@@ -1,6 +1,9 @@
 name: release
+# Publishes kiosk-mav-<version>.tar.gz + .sha256 as GitHub release v<version>.
+# Runs on a pushed v* tag, or on a push to main whose backend/app/__init__.py version has no release yet.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 permissions:
   contents: write
@@ -9,9 +12,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Build tarball
-        run: bash scripts/build-release.sh
-      - name: Publish
+      - name: Decide
+        id: v
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Kiosk-MAV ${GITHUB_REF_NAME#v}" --notes-file CHANGELOG.md
+        run: |
+          VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/app/__init__.py)"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "publish=false" >> "$GITHUB_OUTPUT"; else echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Build tarball
+        if: steps.v.outputs.publish == 'true'
+        run: bash scripts/build-release.sh
+      - name: Publish
+        if: steps.v.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.v.outputs.tag }}" dist/* --target "$GITHUB_SHA" \
+            --title "Kiosk-MAV ${{ steps.v.outputs.tag }}" --notes-file CHANGELOG.md --latest
