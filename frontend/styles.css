@@ -346,3 +346,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
   padding: 12px; overflow-x: auto; font-size: 0.8rem; direction: ltr; text-align: left;
   white-space: pre-wrap; word-break: break-word;
 }
+
+/* v2 additions */
+.toast.warn { border-color: #d29922; }
+.status-banner.warn { background: rgba(210, 153, 34, 0.12); border: 1px solid #d29922; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; }

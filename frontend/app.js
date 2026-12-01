@@ -2,7 +2,7 @@
 
 const state = {
   lang: "fa",
-  token: localStorage.getItem("kiosk_mav_token") || "",
+  idleTimeoutMin: 10,
   user: null,
   selectedUsbId: null,
   currentBrowsePath: "",
@@ -118,15 +118,24 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 }
 
+/* v2: the session lives in an HttpOnly cookie the script cannot read; state-changing requests carry the
+   double-submit CSRF token from the readable kiosk_mav_csrf cookie. Nothing is kept in web storage. */
+function getCookie(name) {
+  const m = document.cookie.split("; ").find((c) => c.startsWith(name + "="));
+  return m ? decodeURIComponent(m.slice(name.length + 1)) : "";
+}
+
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 async function api(url, opts = {}) {
   const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-  if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
-  const res = await fetch(url, Object.assign({}, opts, { headers }));
-  if (res.status === 401) {
-    state.token = "";
-    localStorage.removeItem("kiosk_mav_token");
+  const method = (opts.method || "GET").toUpperCase();
+  if (UNSAFE_METHODS.has(method)) headers["X-CSRF-Token"] = getCookie("kiosk_mav_csrf");
+  const res = await fetch(url, Object.assign({}, opts, { headers, credentials: "same-origin" }));
+  if (res.status === 401 && !opts.allow401) {
+    resetSessionUi();
     showLogin();
-    throw new Error("Session expired");
+    throw new Error(state.lang === "fa" ? "نشست شما منقضی شده است؛ دوباره وارد شوید." : "Session expired");
   }
   const text = await res.text();
   let data = {};
@@ -164,7 +173,93 @@ function showView(name) {
 function showLogin() {
   document.getElementById("main-nav").classList.add("hidden");
   document.getElementById("user-pill").classList.add("hidden");
+  stopIdleWatch();
   showView("login");
+  const otpGroup = document.getElementById("login-otp-group");
+  if (otpGroup) otpGroup.classList.add("hidden");
+  const u = document.getElementById("login-username");
+  if (u) setTimeout(() => u.focus(), 50);
+}
+
+/* Wipes everything the previous operator left on screen (shared kiosk terminal). */
+function resetSessionUi() {
+  if (state.ws) { try { state.ws.close(); } catch {} }
+  Object.assign(state, {
+    user: null, selectedUsbId: null, currentBrowsePath: "", currentBrowseEntries: [], selectedPaths: new Set(),
+    reviewData: null, reviewConfirmedFiles: new Set(), activeTxId: null, ws: null,
+  });
+  ["login-password", "login-otp", "project-name"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  ["live-progress-card", "preflight-review-card"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("hidden");
+  });
+  closeModal();
+}
+
+/* ---------- Idle auto-logout (mirrors the server-side idle timeout) ---------- */
+let idleTimer = null;
+let idleWarnTimer = null;
+function activeTransferRunning() {
+  const badge = document.getElementById("live-status-badge");
+  const st = (badge?.textContent || "").toLowerCase();
+  return state.activeTxId && ["running", "queued", "pending"].includes(st);
+}
+function bumpIdle() {
+  if (!state.user) return;
+  clearTimeout(idleTimer);
+  clearTimeout(idleWarnTimer);
+  const ms = Math.max(1, state.idleTimeoutMin) * 60 * 1000;
+  idleWarnTimer = setTimeout(() => {
+    if (!activeTransferRunning()) toast(state.lang === "fa" ? "به‌دلیل عدم فعالیت تا ۳۰ ثانیه دیگر خارج می‌شوید." : "Signing out in 30 s due to inactivity.", "warn");
+  }, Math.max(0, ms - 30000));
+  idleTimer = setTimeout(async () => {
+    if (activeTransferRunning()) { bumpIdle(); return; } // never log out under a running transfer's progress view
+    try { await api("/api/auth/logout", { method: "POST", allow401: true }); } catch {}
+    resetSessionUi();
+    showLogin();
+    toast(state.lang === "fa" ? "به‌دلیل عدم فعالیت از سیستم خارج شدید." : "Signed out due to inactivity.", "info");
+  }, ms);
+}
+function startIdleWatch() {
+  ["pointerdown", "keydown", "touchstart", "wheel"].forEach((ev) => document.addEventListener(ev, bumpIdle, { passive: true }));
+  bumpIdle();
+}
+function stopIdleWatch() {
+  clearTimeout(idleTimer);
+  clearTimeout(idleWarnTimer);
+}
+
+/* ---------- Password change (forced on first login / expiry) ---------- */
+function openPasswordChange(forced) {
+  openModal(state.lang === "fa" ? "تغییر رمز عبور" : "Change password", `
+    ${forced ? `<div class="status-banner warn">${state.lang === "fa" ? "پیش از ادامه باید رمز عبور خود را تغییر دهید." : "You must change your password before continuing."}</div>` : ""}
+    <form id="pw-change-form" class="form-stack">
+      <div class="form-group"><label>${state.lang === "fa" ? "رمز فعلی" : "Current password"}</label>
+        <input type="password" id="pw-current" required autocomplete="current-password" /></div>
+      <div class="form-group"><label>${state.lang === "fa" ? "رمز جدید (حداقل ۱۲ کاراکتر)" : "New password (min 12 chars)"}</label>
+        <input type="password" id="pw-new" required minlength="12" autocomplete="new-password" /></div>
+      <div class="form-group"><label>${state.lang === "fa" ? "تکرار رمز جدید" : "Repeat new password"}</label>
+        <input type="password" id="pw-new2" required minlength="12" autocomplete="new-password" /></div>
+      <button class="btn btn-primary" type="submit">${state.lang === "fa" ? "ذخیره" : "Save"}</button>
+    </form>`);
+  if (forced) document.getElementById("modal-close").classList.add("hidden");
+  document.getElementById("pw-change-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nw = document.getElementById("pw-new").value;
+    if (nw !== document.getElementById("pw-new2").value) { toast(state.lang === "fa" ? "تکرار رمز مطابقت ندارد." : "Passwords do not match.", "err"); return; }
+    try {
+      await api("/api/auth/password", { method: "POST", body: JSON.stringify({ current_password: document.getElementById("pw-current").value, new_password: nw }) });
+      document.getElementById("modal-close").classList.remove("hidden");
+      closeModal();
+      toast(state.lang === "fa" ? "رمز عبور تغییر کرد." : "Password changed.", "ok");
+    } catch (err) {
+      const errs = err.payload?.errors;
+      toast(errs ? errs.join(" | ") : err.message, "err");
+    }
+  });
 }
 
 async function initAuthProviders() {
@@ -193,6 +288,9 @@ async function bootstrapSession() {
 
 function onAuthenticated(user) {
   state.user = user;
+  state.idleTimeoutMin = Number(user.idle_timeout_minutes) || 10;
+  startIdleWatch();
+  if (user.must_change_password) setTimeout(() => openPasswordChange(true), 100);
   const isAdmin = Boolean(user.is_admin || user.role === "admin");
   document.getElementById("main-nav").classList.remove("hidden");
   document.getElementById("user-pill").classList.remove("hidden");
@@ -611,16 +709,21 @@ function showLiveProgress(sessionId) {
 
   if (state.ws) { try { state.ws.close(); } catch {} }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${location.host}/api/transfers/ws/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(state.token)}`;
+  // The session cookie authenticates the socket; no token ever appears in a URL (v1 leaked it into logs).
+  const wsUrl = `${proto}//${location.host}/api/transfers/ws/${encodeURIComponent(sessionId)}`;
   const ws = new WebSocket(wsUrl);
   state.ws = ws;
+  let finished = false;
 
   ws.onmessage = (ev) => {
     const p = JSON.parse(ev.data);
     if (p.type === "heartbeat") return;
+    if (p.type === "snapshot") p.message = p.message || p.status_message;
+    if (TERMINAL_STATUSES.includes(p.status)) finished = true;
     renderLiveProgress(p);
   };
-  ws.onerror = () => { pollTransferFallback(sessionId); };
+  ws.onerror = () => { if (!finished) pollTransferFallback(sessionId); };
+  ws.onclose = (ev) => { if (!finished && ev.code !== 1000) pollTransferFallback(sessionId); };
   card.scrollIntoView({ behavior: "smooth" });
 }
 
@@ -642,14 +745,16 @@ async function pollTransferFallback(sessionId) {
       eta_seconds: 0,
       destination_path: tx.destination_path,
     });
-    if (tx.status === "pending" || tx.status === "running") {
+    if (["pending", "queued", "running"].includes(tx.status)) {
       setTimeout(() => pollTransferFallback(sessionId), 1000);
     }
   } catch {}
 }
 
+const TERMINAL_STATUSES = ["completed", "aborted_malware", "aborted_spoof", "aborted_policy", "aborted_user", "failed"];
+
 function renderLiveProgress(p) {
-  const isTerminal = ["completed", "aborted_malware", "aborted_spoof", "aborted_policy", "aborted_user", "failed"].includes(p.status);
+  const isTerminal = TERMINAL_STATUSES.includes(p.status);
   const pct = p.total_files > 0 ? Math.min(100, Math.round((p.processed_files / p.total_files) * 100)) : 0;
   document.getElementById("live-progress-bar").style.width = `${p.status === "completed" ? 100 : pct}%`;
   document.getElementById("live-pct").textContent = `${p.status === "completed" ? 100 : pct}% (${p.processed_files}/${p.total_files})`;
@@ -671,7 +776,7 @@ function renderLiveProgress(p) {
   badge.textContent = (p.status || "").toUpperCase();
   badge.className = "badge " + (
     p.status === "completed" ? "badge-ok"
-      : (p.status === "running" || p.status === "pending") ? "badge-info" : "badge-err"
+      : ["running", "pending", "queued"].includes(p.status) ? "badge-info" : "badge-err"
   );
 
   const msgEl = document.getElementById("live-message");
@@ -785,7 +890,36 @@ async function loadAdminOverview() {
       <span class="badge badge-info">سیاست بدافزار: ${esc(o.policy_mode)}</span>
       <span class="badge badge-info">مقاصد فعال: ${o.destinations_enabled}</span>
     </div>
+    <div class="row-gap" id="overview-health" style="margin-top:10px"></div>
+    <div class="row-gap" style="margin-top:12px">
+      <button class="btn btn-outline btn-sm" id="audit-verify-btn">🔗 بررسی یکپارچگی زنجیره ممیزی</button>
+      <button class="btn btn-outline btn-sm" id="signing-key-btn">🔏 کلید عمومی امضای مانیفست</button>
+    </div>
   `;
+  const HEALTH_LABELS = {
+    database: "پایگاه داده", engines: "حد نصاب موتورها", scratch_disk: "فضای Scratch", deep_validation: "اعتبارسنجی عمیق (ffprobe)",
+    sandbox: "سندباکس bubblewrap", privileged_helper: "سرویس helper روت", secrets_encryption: "رمزنگاری اسرار",
+  };
+  try {
+    const h = await api("/api/admin/health");
+    document.getElementById("overview-health").innerHTML = Object.entries(h.checks)
+      .filter(([k, v]) => v && typeof v.ok === "boolean")
+      .map(([k, v]) => `<span class="badge ${v.ok ? "badge-ok" : "badge-err"}">${esc(HEALTH_LABELS[k] || k)}: ${v.ok ? "OK" : "مشکل"}</span>`)
+      .join("") + `<span class="badge ${h.ready ? "badge-ok" : "badge-err"}">${h.ready ? "آماده پذیرش انتقال" : "انتقال مسدود (Fail-Closed)"}</span>`;
+  } catch {}
+  document.getElementById("audit-verify-btn").addEventListener("click", async () => {
+    try {
+      const r = await api("/api/admin/audit-verify");
+      if (r.ok) toast(`زنجیره ممیزی سالم است (${r.checked} رکورد بررسی شد).`, "ok");
+      else toast(`هشدار: زنجیره ممیزی در رکورد ${r.broken_at_id} شکسته است — ${r.reason}`, "err");
+    } catch (err) { toast(err.message, "err"); }
+  });
+  document.getElementById("signing-key-btn").addEventListener("click", async () => {
+    try {
+      const k = await api("/api/admin/signing-key");
+      openModal("کلید عمومی امضای مانیفست (Ed25519)", `<p class="small muted">این کلید را روی سرور آرشیو در ابزار kiosk-mav-verify پین کنید. شناسه کلید: <span class="mono">${esc(k.key_id)}</span></p><pre class="mono small" style="white-space:pre-wrap;user-select:all">${esc(k.public_key_pem)}</pre>`);
+    } catch (err) { toast(err.message, "err"); }
+  });
 }
 
 /* ---- No-Code AV Engines Manager + Manual DB Update ---- */
@@ -1412,30 +1546,45 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
+      const otpEl = document.getElementById("login-otp");
       const res = await fetch("/api/auth/login", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username: document.getElementById("login-username").value.trim(),
           password: document.getElementById("login-password").value,
           provider: document.getElementById("login-provider").value,
+          otp: otpEl && otpEl.value ? otpEl.value.trim() : null,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Login failed");
-      state.token = data.access_token;
-      localStorage.setItem("kiosk_mav_token", state.token);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const code = data.detail?.code;
+        if (code === "TOTP_REQUIRED" || code === "TOTP_INVALID") {
+          document.getElementById("login-otp-group").classList.remove("hidden");
+          otpEl.value = "";
+          otpEl.focus();
+          if (code === "TOTP_REQUIRED") return;
+        }
+        if (res.status === 429) throw new Error(state.lang === "fa" ? "به‌دلیل تلاش‌های ناموفق، حساب موقتاً قفل شده است." : "Too many failed attempts; try again later.");
+        throw new Error(typeof data.detail === "string" ? data.detail : (data.detail?.message || "Login failed"));
+      }
+      document.getElementById("login-password").value = "";
+      if (otpEl) otpEl.value = "";
       const me = await api("/api/auth/me");
       onAuthenticated(me);
     } catch (err) { toast(err.message, "err"); }
   });
 
   document.getElementById("logout-btn").addEventListener("click", async () => {
-    try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    state.token = "";
-    localStorage.removeItem("kiosk_mav_token");
+    try { await api("/api/auth/logout", { method: "POST", allow401: true }); } catch {}
+    resetSessionUi();
     showLogin();
   });
+
+  const pwBtn = document.getElementById("change-pw-btn");
+  if (pwBtn) pwBtn.addEventListener("click", () => openPasswordChange(false));
 
   document.getElementById("refresh-usb-btn").addEventListener("click", loadUsbDevices);
   document.getElementById("usb-up-btn").addEventListener("click", () => {

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
   <title>Kiosk-MAV — Enterprise Media Sanitization Kiosk</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -29,6 +30,7 @@
         <div class="user-pill hidden" id="user-pill">
           <span id="user-display"></span>
           <span class="badge badge-info" id="user-role-badge"></span>
+          <button class="btn btn-ghost btn-sm" id="change-pw-btn" title="Change password">🔑</button>
           <button class="btn btn-ghost btn-sm" id="logout-btn" data-i18n="logout">خروج</button>
         </div>
       </div>
@@ -54,6 +56,10 @@
           <div class="form-group">
             <label data-i18n="password">رمز عبور</label>
             <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••" />
+          </div>
+          <div class="form-group hidden" id="login-otp-group">
+            <label>کد تأیید دومرحله‌ای (TOTP)</label>
+            <input type="text" id="login-otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
           </div>
           <div class="form-group" id="login-provider-group">
             <label data-i18n="auth_method">روش احراز هویت</label>
