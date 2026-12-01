@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.1.0
+
+**Allowed formats are set per role only**
+- The global `policy.allowed_extensions` is gone (config, API, fleet bundles, UI). Each role's own list is
+  the only whitelist; an unknown role or an empty list allows nothing.
+- Upgrade: migration `0003_role_formats` folds an old global list into the roles (a role that relied on the
+  global list gets it; an explicit role list is narrowed by it), then the key is removed from config.yaml.
+- A role may only allow formats the validator can verify (`GET /api/admin/formats`) and needs at least one.
+- `PUT /api/admin/policy`, `/siem` and `/ui` are partial updates: fields not sent keep their value
+  (the old UI reset `min_clean_verdicts_per_file`, SIEM TLS settings and LDAP/OIDC group maps).
+
+**New web UI** (design rules in `docs/DESIGN-LANGUAGE.md`, adapted from the 360 home panel)
+- Operator flow as five steps, one question per screen: drive, files, destination, review, scan & transfer,
+  then a plain result with eject / new transfer / sign out.
+- Review screen blocks a start that the policy would abort (disguised files under the strict policy, quotas).
+- Admin panel with a grouped sidebar: overview, engines, scan policy, quarantine, roles & formats (grouped
+  format picker), users & sessions, sign-in methods, destinations, transfers, file checks, system events,
+  settings (general, SIEM with TLS, central management).
+- Waiting states use the thinking-orbs engine (MIT, vendored); Vazirmatn (OFL) and Lucide icons (ISC) are
+  bundled, so the kiosk stays fully offline. Light and dark, phone to desktop.
+- Disabled destinations are no longer offered to admins in the operator flow; the new-user password hint
+  matches the server rule.
+
 ## 2.0.1
 
 Fixes found while upgrading a real v1 kiosk (Ubuntu 26.04, Python 3.14):

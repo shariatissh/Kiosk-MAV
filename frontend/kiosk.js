@@ -17,9 +17,11 @@
       overlay = document.createElement("div");
       overlay.id = "outage-overlay";
       overlay.setAttribute("role", "alert");
-      overlay.innerHTML = '<div class="outage-box"><div class="outage-spinner"></div>' +
+      const mark = window.KMOrb ? window.KMOrb.html("breathing", 72, "") : "";
+      overlay.innerHTML = '<div class="outage-box">' + mark +
         '<h2>سرویس در حال راه‌اندازی مجدد است…</h2><p>Service is restarting — please wait.</p></div>';
       document.body.appendChild(overlay);
+      if (window.KMOrb) window.KMOrb.scan(overlay);
     }
     overlay.classList.remove("hidden");
     if (polling) return;

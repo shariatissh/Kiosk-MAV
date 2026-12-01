@@ -2,505 +2,77 @@
 <html lang="fa" dir="rtl" translate="no">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
   <meta name="google" content="notranslate" />
-  <title>Kiosk-MAV — Enterprise Media Sanitization Kiosk</title>
+  <meta name="color-scheme" content="light dark" />
+  <title>Kiosk-MAV</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div id="app">
-    <!-- Top Header -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-logo">🛡️</div>
-        <div>
-          <div class="brand-title" id="site-title">Kiosk-MAV</div>
-          <div class="brand-sub" data-i18n="subtitle">کیوسک امن اسکن چندموتوره و انتقال رسانه</div>
-        </div>
-      </div>
+  <!-- Icons: Lucide (ISC License, https://lucide.dev), inlined so the kiosk works offline. -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-shield-alert" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+    <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="i-eject" viewBox="0 0 24 24"><path d="m18 9-6-6-6 6"/><path d="M12 3v14"/><path d="M5 21h14"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></symbol>
+    <symbol id="i-login" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" x2="3" y1="12" y2="12"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-octagon" viewBox="0 0 24 24"><path d="M12 16h.01"/><path d="M12 8v4"/><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+    <symbol id="i-bug" viewBox="0 0 24 24"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
+    <symbol id="i-archive-x" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="m9.5 17 5-5"/><path d="m9.5 12 5 5"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+    <symbol id="i-fingerprint" viewBox="0 0 24 24"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></symbol>
+  </svg>
 
-      <nav class="nav-tabs hidden" id="main-nav">
-        <button class="nav-btn active" data-view="kiosk" data-i18n="nav_kiosk">انتقال رسانه (کیوسک)</button>
-        <button class="nav-btn" data-view="history" data-i18n="nav_history">تاریخچه انتقال‌ها</button>
-        <button class="nav-btn hidden" id="nav-admin-btn" data-view="admin" data-i18n="nav_admin">پنل مدیریت (Admin)</button>
-      </nav>
+  <header class="topbar" id="topbar"></header>
+  <div id="main"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 
-      <div class="topbar-actions">
-        <button class="btn btn-ghost btn-sm" id="lang-toggle">EN / فا</button>
-        <div class="user-pill hidden" id="user-pill">
-          <span id="user-display"></span>
-          <span class="badge badge-info" id="user-role-badge"></span>
-          <button class="btn btn-ghost btn-sm" id="change-pw-btn" title="Change password">🔑</button>
-          <button class="btn btn-ghost btn-sm" id="logout-btn" data-i18n="logout">خروج</button>
-        </div>
-      </div>
-    </header>
-
-    <!-- Toast Notification Container -->
-    <div id="toast-container" class="toast-container"></div>
-
-    <!-- LOGIN VIEW -->
-    <main id="view-login" class="container center-view">
-      <div class="card login-card">
-        <div class="login-header">
-          <div class="shield-big">🛡️</div>
-          <h2 data-i18n="login_title">ورود به کیوسک امن انتقال رسانه</h2>
-          <p class="muted" data-i18n="login_desc">احراز هویت برای اسکن اجباری USB و انتقال ایمن به سرور آرشیو</p>
-        </div>
-
-        <form id="login-form" class="form-stack">
-          <div class="form-group">
-            <label data-i18n="username">نام کاربری</label>
-            <input type="text" id="login-username" required autocomplete="username" placeholder="username" />
-          </div>
-          <div class="form-group">
-            <label data-i18n="password">رمز عبور</label>
-            <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••" />
-          </div>
-          <div class="form-group hidden" id="login-otp-group">
-            <label>کد تأیید دومرحله‌ای (TOTP)</label>
-            <input type="text" id="login-otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
-          </div>
-          <div class="form-group" id="login-provider-group">
-            <label data-i18n="auth_method">روش احراز هویت</label>
-            <select id="login-provider">
-              <option value="auto" data-i18n="auth_auto">خودکار (Local + Active Directory/LDAP)</option>
-              <option value="local" data-i18n="auth_local">حساب محلی (Local)</option>
-              <option value="ldap">Active Directory / LDAP</option>
-            </select>
-          </div>
-          <button type="submit" class="btn btn-primary btn-lg" data-i18n="login_btn">ورود به سیستم</button>
-        </form>
-
-        <div id="oidc-divider" class="divider hidden"><span data-i18n="or">یا</span></div>
-        <a id="oidc-login-btn" href="/api/auth/oidc/start" class="btn btn-outline btn-lg hidden">
-          🔐 <span id="oidc-btn-label">ورود با SSO سازمانی (OAuth2 / OIDC)</span>
-        </a>
-      </div>
-    </main>
-
-    <!-- KIOSK TRANSFER VIEW -->
-    <main id="view-kiosk" class="container hidden">
-      <!-- Security Gate Status Banner -->
-      <div id="gate-banner" class="gate-banner">
-        <div class="gate-status-text">
-          <span id="gate-icon">⏳</span>
-          <div>
-            <strong id="gate-title" data-i18n="gate_checking">در حال بررسی سلامت موتورهای آنتی‌ویروس...</strong>
-            <div class="muted small" id="gate-detail"></div>
-          </div>
-        </div>
-        <div id="gate-engines-badges" class="engine-badges"></div>
-      </div>
-
-      <div class="grid-2">
-        <!-- Step 1: USB Devices -->
-        <section class="card">
-          <div class="card-header">
-            <h3 data-i18n="step1_usb">۱. انتخاب درایو USB متصل‌شده</h3>
-            <button class="btn btn-ghost btn-sm" id="refresh-usb-btn" data-i18n="refresh">بروزرسانی ↻</button>
-          </div>
-          <div id="usb-list" class="usb-list"></div>
-
-          <!-- Read-Only Multi-Directory File Browser -->
-          <div id="usb-browser-box" class="browser-box hidden">
-            <div class="browser-header">
-              <strong data-i18n="select_files">انتخاب فایل‌ها/پوشه‌ها از مسیرهای مختلف (خالی = کل درایو):</strong>
-              <div class="browser-nav row-gap">
-                <button type="button" class="btn btn-ghost btn-xs" id="usb-up-btn">⬆ بالا</button>
-                <button type="button" class="btn btn-outline btn-xs" id="usb-select-dir-valid-btn">☑ انتخاب مجازهای این پوشه</button>
-                <button type="button" class="btn btn-ghost btn-xs" id="usb-clear-sel-btn">✕ پاک کردن انتخاب‌ها</button>
-                <span class="mono small" id="usb-current-path">/</span>
-              </div>
-            </div>
-            <div id="usb-entries" class="browser-entries"></div>
-            <div class="selected-summary small muted" id="selected-paths-summary" style="margin-top:8px"></div>
-            <div id="selected-chips" class="chips-wrap"></div>
-          </div>
-        </section>
-
-        <!-- Step 2: Project & Destination -->
-        <section class="card">
-          <div class="card-header">
-            <h3 data-i18n="step2_dest">۲. مشخصات پروژه و مقصد انتقال (Staging)</h3>
-          </div>
-          <div id="role-quota-banner" class="info-box hidden" style="margin-bottom:12px"></div>
-          <form id="transfer-form" class="form-stack">
-            <div class="form-group">
-              <label data-i18n="project_name">نام پروژه / رویداد (جهت پوشه‌بندی در آرشیو)</label>
-              <input type="text" id="tx-project" required placeholder="مثال: News_Report_4K یا Studio_Shoot_01" />
-            </div>
-            <div class="form-group">
-              <label data-i18n="destination">مقصد خروجی (Staging Server)</label>
-              <select id="tx-destination" required></select>
-            </div>
-            <div class="info-box">
-              <div data-i18n="bit_exact_note">
-                ✅ <strong>تضمین کیفیت و متادیتا:</strong> فایل‌های عکس، RAW و ویدیو به صورت ۱۰۰٪ بیت‌به‌بیت (بدون تغییر متادیتا) با تایید SHA-256 منتقل می‌شوند.
-              </div>
-              <div class="muted small" data-i18n="strict_note">
-                🛡️ پیش از شروع اسکن، لیست فایل‌ها به تفکیک پوشه بررسی و نمایش داده می‌شود تا فایل‌های مجاز/غیرمجاز را ببینید، کم یا تایید کنید.
-              </div>
-            </div>
-            <button type="submit" id="start-tx-btn" class="btn btn-primary btn-lg" data-i18n="start_scan_transfer">
-              🔍 بررسی و پیش‌نمایش فایل‌ها پیش از انتقال
-            </button>
-          </form>
-        </section>
-      </div>
-
-      <!-- Step 2.5: Pre-Transfer Review & Confirmation Stage -->
-      <section id="preflight-review-card" class="card hidden">
-        <div class="card-header">
-          <div>
-            <h3>۳. بررسی و تایید نهایی فایل‌ها پیش از اسکن و انتقال</h3>
-            <div class="small muted" id="review-subtitle"></div>
-          </div>
-          <div class="row-gap">
-            <button type="button" class="btn btn-ghost btn-sm" id="review-back-btn">↩ بازگشت / تغییر انتخاب</button>
-            <button type="button" class="btn btn-ok" id="review-confirm-btn">✅ تایید و شروع اسکن و انتقال</button>
-          </div>
-        </div>
-        <div id="review-quota-alert" class="status-banner err hidden"></div>
-        <div class="stats-grid-4" id="review-stats"></div>
-        <div id="review-directories-container"></div>
-      </section>
-
-      <!-- Step 3: Live Progress Panel -->
-      <section id="live-progress-card" class="card hidden">
-        <div class="card-header">
-          <div>
-            <h3 id="live-tx-title">وضعیت زنده اسکن و انتقال</h3>
-            <div class="mono small muted" id="live-tx-id"></div>
-          </div>
-          <div class="row-gap">
-            <span class="badge" id="live-status-badge">RUNNING</span>
-            <button class="btn btn-danger btn-sm" id="cancel-tx-btn" data-i18n="cancel">لغو انتقال</button>
-          </div>
-        </div>
-
-        <div class="progress-wrap">
-          <div class="progress-bar-bg">
-            <div class="progress-bar-fill" id="live-progress-bar" style="width: 0%"></div>
-          </div>
-          <div class="progress-meta">
-            <span id="live-pct">0%</span>
-            <span id="live-speed">0 MB/s</span>
-            <span id="live-eta">ETA: --</span>
-          </div>
-        </div>
-
-        <div class="stats-grid-4">
-          <div class="stat-mini"><div class="muted small" data-i18n="clean_files">فایل‌های سالم</div><strong class="text-ok" id="stat-clean">0</strong></div>
-          <div class="stat-mini"><div class="muted small" data-i18n="skipped_junk">فایل سیستمی ردشده</div><strong id="stat-junk">0</strong></div>
-          <div class="stat-mini"><div class="muted small" data-i18n="blocked_policy">فرمت غیرمجاز</div><strong class="text-warn" id="stat-blocked">0</strong></div>
-          <div class="stat-mini"><div class="muted small" data-i18n="infected_files">بدافزار / جعلی</div><strong class="text-err" id="stat-infected">0</strong></div>
-        </div>
-
-        <div id="live-message" class="status-banner"></div>
-        <div id="live-dest-box" class="dest-receipt hidden"></div>
-        <div class="live-log" id="live-log"></div>
-      </section>
-    </main>
-
-    <!-- HISTORY VIEW -->
-    <main id="view-history" class="container hidden">
-      <div class="card">
-        <div class="card-header">
-          <h3 data-i18n="history_title">تاریخچه انتقال‌ها و گزارش ممیزی فایل‌ها</h3>
-          <button class="btn btn-ghost btn-sm" id="refresh-history-btn" data-i18n="refresh">بروزرسانی ↻</button>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>شناسه</th>
-                <th>کاربر</th>
-                <th>پروژه</th>
-                <th>مقصد</th>
-                <th>وضعیت</th>
-                <th>سالم / آلوده</th>
-                <th>حجم</th>
-                <th>زمان</th>
-                <th>جزئیات</th>
-              </tr>
-            </thead>
-            <tbody id="history-tbody"></tbody>
-          </table>
-        </div>
-      </div>
-    </main>
-
-    <!-- ADMIN PANEL VIEW -->
-    <main id="view-admin" class="container hidden">
-      <div class="admin-layout">
-        <aside class="admin-sidebar card">
-          <button class="side-btn active" data-admin-tab="overview">📊 وضعیت کلی سیستم</button>
-          <button class="side-btn" data-admin-tab="scanners">🦠 موتورهای آنتی‌ویروس (No-Code)</button>
-          <button class="side-btn" data-admin-tab="destinations">🗄️ مقاصد آرشیو (SMB/SFTP/NFS)</button>
-          <button class="side-btn" data-admin-tab="policy">🛡️ سیاست امنیتی و فرمت‌ها</button>
-          <button class="side-btn" data-admin-tab="auth">🔐 احراز هویت (OAuth2/LDAP/Local)</button>
-          <button class="side-btn" data-admin-tab="quarantine">☣️ قرنطینه بدافزارها</button>
-          <button class="side-btn" data-admin-tab="audit">📜 لاگ‌های ممیزی و SIEM</button>
-        </aside>
-
-        <section class="admin-content">
-          <!-- Admin Tab: Overview -->
-          <div class="admin-panel" id="admin-tab-overview">
-            <div class="stats-grid-4" id="overview-kpis"></div>
-            <div class="card" id="overview-details"></div>
-          </div>
-
-          <!-- Admin Tab: Dynamic No-Code AV Engines -->
-          <div class="admin-panel hidden" id="admin-tab-scanners">
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>مدیریت پویای موتورهای آنتی‌ویروس (بدون نیاز به کدنویسی)</h3>
-                  <div class="muted small">موتورهای محلی (KESL، ClamAV، YARA، Defender، ESET)، شبکه‌ای (ICAP/REST) یا هر آنتی‌ویروس لینوکسی دیگر را اضافه یا حذف کنید.</div>
-                </div>
-                <button class="btn btn-primary" id="open-add-scanner-btn">+ افزودن آنتی‌ویروس جدید</button>
-              </div>
-              <div id="scanners-list" class="cards-stack"></div>
-            </div>
-          </div>
-
-          <!-- Admin Tab: Storage Destinations -->
-          <div class="admin-panel hidden" id="admin-tab-destinations">
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>مقاصد خروجی و سرورهای آرشیو (Staging Destinations)</h3>
-                  <div class="muted small">پشتیبانی هم‌زمان از Windows SMBv3، Linux SFTP/NAS، NFSv4 و مسیر محلی</div>
-                </div>
-                <button class="btn btn-primary" id="open-add-dest-btn">+ افزودن مقصد جدید</button>
-              </div>
-              <div id="destinations-list" class="cards-stack"></div>
-            </div>
-          </div>
-
-          <!-- Admin Tab: Security Policy & Extensions -->
-          <div class="admin-panel hidden" id="admin-tab-policy">
-            <div class="card">
-              <div class="card-header"><h3>سیاست‌های امنیتی، برخورد با تهدید و لیست سفید فرمت‌ها</h3></div>
-              <form id="policy-form" class="form-stack">
-                <div class="grid-2">
-                  <div class="form-group">
-                    <label>سیاست برخورد با بدافزار (Malware Action)</label>
-                    <select id="pol-malware-action">
-                      <option value="strict_abort_rollback">توقف کامل و Rollback اتمیک (استاندارد پیشنهادی)</option>
-                      <option value="per_file_quarantine">قرنطینه همان فایل و ادامه فایل‌های سالم</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label>سیاست برخورد با فایل جعلی (Spoofed Magic-Byte)</label>
-                    <select id="pol-spoof-action">
-                      <option value="strict_abort_rollback">توقف کامل و Rollback اتمیک (استاندارد پیشنهادی)</option>
-                      <option value="per_file_quarantine">قرنطینه همان فایل و ادامه</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label>حداقل تعداد آنتی‌ویروس فعال (محافظ حذف تصادفی)</label>
-                    <input type="number" id="pol-min-engines" min="0" max="10" />
-                  </div>
-                  <div class="form-group">
-                    <label>سیاست فایل‌های خارج از لیست سفید</label>
-                    <select id="pol-unsupported-action">
-                      <option value="block_preflight">رد فوری پیش از اسکن (عدم اجازه ادامه — پیشنهادی)</option>
-                      <option value="skip_and_log">رد کردن خودکار و ادامه فایل‌های مجاز</option>
-                      <option value="strict_abort_rollback">توقف کامل جلسه</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="checkbox-row">
-                  <label><input type="checkbox" id="pol-fail-closed-err" /> Fail-Closed در صورت خطای آنتی‌ویروس</label>
-                  <label><input type="checkbox" id="pol-fail-closed-db" /> Fail-Closed در صورت قدیمی بودن دیتابیس</label>
-                  <label><input type="checkbox" id="pol-ffprobe" /> تایید ساختار ویدیو با ffprobe (بدون تغییر متادیتا)</label>
-                  <label><input type="checkbox" id="pol-sha256" /> تایید End-to-End SHA-256</label>
-                </div>
-                <div class="form-group">
-                  <label>پسوندهای مجاز رسانه و تدوین (با کاما جدا کنید)</label>
-                  <textarea id="pol-extensions" rows="4" class="mono"></textarea>
-                </div>
-                <div class="form-group">
-                  <label>الگوهای فایل‌های سیستمی بی‌ضرر جهت رد شدن خودکار (هر الگو یک خط)</label>
-                  <textarea id="pol-junk" rows="4" class="mono"></textarea>
-                </div>
-                <button type="submit" class="btn btn-primary">ذخیره سیاست امنیتی</button>
-              </form>
-            </div>
-          </div>
-
-          <!-- Admin Tab: Auth & Users -->
-          <div class="admin-panel hidden" id="admin-tab-auth">
-            <div class="card">
-              <div class="card-header"><h3>پیکربندی احراز هویت (Local + LDAP/AD + OAuth2/OIDC)</h3></div>
-              <form id="auth-config-form" class="form-stack">
-                <div class="checkbox-row">
-                  <label><input type="checkbox" id="auth-local-en" /> فعال بودن کاربران محلی (Local)</label>
-                  <label><input type="checkbox" id="auth-ldap-en" /> فعال بودن LDAP / Active Directory</label>
-                  <label><input type="checkbox" id="auth-oidc-en" /> فعال بودن OAuth2 / OIDC SSO</label>
-                </div>
-
-                <h4 class="section-sub">تنظیمات LDAP / Active Directory</h4>
-                <div class="grid-2">
-                  <div class="form-group"><label>Server URL (مثلاً ldaps://dc.corp.local:636)</label><input id="ldap-url" /></div>
-                  <div class="form-group"><label>Base DN (مثلاً DC=corp,DC=local)</label><input id="ldap-basedn" /></div>
-                  <div class="form-group"><label>Bind DN</label><input id="ldap-binddn" /></div>
-                  <div class="form-group"><label>Bind Password (خالی = بدون تغییر)</label><input type="password" id="ldap-bindpw" /></div>
-                  <div class="form-group"><label>Admin Group DN</label><input id="ldap-admingrp" /></div>
-                  <div class="form-group"><label>User Search Filter</label><input id="ldap-filter" /></div>
-                </div>
-                <div><button type="button" class="btn btn-outline btn-sm" id="test-ldap-btn">تست اتصال زنده LDAP</button></div>
-
-                <h4 class="section-sub">تنظیمات OAuth2 / OIDC</h4>
-                <div class="grid-2">
-                  <div class="form-group"><label>نام دکمه SSO</label><input id="oidc-name" /></div>
-                  <div class="form-group"><label>Issuer URL (مثلاً Keycloak/Authentik)</label><input id="oidc-issuer" /></div>
-                  <div class="form-group"><label>Client ID</label><input id="oidc-clientid" /></div>
-                  <div class="form-group"><label>Client Secret (خالی = بدون تغییر)</label><input type="password" id="oidc-secret" /></div>
-                  <div class="form-group"><label>Redirect URI (اختیاری)</label><input id="oidc-redirect" /></div>
-                  <div class="form-group"><label>گروه‌های ادمین (با کاما)</label><input id="oidc-admingrps" /></div>
-                </div>
-                <div class="row-gap">
-                  <button type="button" class="btn btn-outline btn-sm" id="test-oidc-btn">تست زنده OIDC Discovery</button>
-                  <button type="submit" class="btn btn-primary">ذخیره تنظیمات احراز هویت</button>
-                </div>
-              </form>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>نقش‌های کاربری و محدودیت‌های فایل / حجم (Per-Role Quotas)</h3>
-                  <div class="muted small">برای هر نقش (مثلاً عکاس، تدوین‌گر، خبرنگار) سقف حجم تک‌فایل، سقف حجم کل جلسه، تعداد فایل و فرمت‌های مجاز اختصاصی تعریف کنید.</div>
-                </div>
-                <button class="btn btn-primary btn-sm" id="open-add-role-btn">+ افزودن نقش جدید</button>
-              </div>
-              <div id="roles-list" class="cards-stack"></div>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <h3>کاربران محلی (Local Users)</h3>
-                <button class="btn btn-primary btn-sm" id="open-add-user-btn">+ کاربر جدید</button>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead><tr><th>نام کاربری</th><th>نام نمایشی</th><th>نقش</th><th>وضعیت</th><th>عملیات</th></tr></thead>
-                  <tbody id="users-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- Admin Tab: Quarantine -->
-          <div class="admin-panel hidden" id="admin-tab-quarantine">
-            <div class="card">
-              <div class="card-header">
-                <h3>مخزن قرنطینه بدافزارها و فایل‌های جعلی (Quarantine Vault)</h3>
-                <button class="btn btn-ghost btn-sm" id="refresh-quarantine-btn">بروزرسانی ↻</button>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead><tr><th>زمان</th><th>کاربر</th><th>سریال USB</th><th>فایل</th><th>تهدید</th><th>تشخیص توسط</th><th>SHA-256</th><th>وضعیت</th><th>عملیات</th></tr></thead>
-                  <tbody id="quarantine-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- Admin Tab: Audit Logs, Detailed Scan Logs & SIEM -->
-          <div class="admin-panel hidden" id="admin-tab-audit">
-            <div class="card">
-              <div class="card-header"><h3>ارسال لاگ به SIEM / Syslog (RFC 5424)</h3></div>
-              <form id="siem-form" class="grid-4-inline">
-                <label class="checkbox-inline"><input type="checkbox" id="siem-enabled" /> فعال</label>
-                <input id="siem-host" placeholder="SIEM IP / Host" />
-                <input type="number" id="siem-port" value="514" placeholder="514" />
-                <select id="siem-proto"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
-                <button type="submit" class="btn btn-primary btn-sm">ذخیره SIEM</button>
-              </form>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>گزارش دقیق اسکن تک‌تک فایل‌ها (Detailed File Scan Logs)</h3>
-                  <div class="muted small">نتیجه هر موتور آنتی‌ویروس، مدت‌زمان اسکن، نوع MIME واقعی و SHA-256 هر فایل</div>
-                </div>
-                <button class="btn btn-ghost btn-sm" id="refresh-scanlogs-btn">بروزرسانی ↻</button>
-              </div>
-              <div class="filter-bar">
-                <select id="scanlog-status-filter">
-                  <option value="">همه وضعیت‌ها</option>
-                  <option value="clean">سالم (clean)</option>
-                  <option value="infected">بدافزار (infected)</option>
-                  <option value="spoofed">تغییرنام‌یافته/جعلی (spoofed)</option>
-                  <option value="blocked_policy">غیرمجاز (blocked_policy)</option>
-                  <option value="skipped_junk">سیستمی (skipped_junk)</option>
-                </select>
-                <input id="scanlog-search" placeholder="جستجو: نام فایل، کاربر، پروژه یا SHA-256..." style="min-width:260px" />
-                <button type="button" class="btn btn-outline btn-sm" id="scanlog-apply-btn">فیلتر</button>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>زمان</th>
-                      <th>کاربر / پروژه</th>
-                      <th>فایل</th>
-                      <th>حجم / MIME</th>
-                      <th>وضعیت</th>
-                      <th>نتیجه موتورهای آنتی‌ویروس</th>
-                      <th>جزئیات</th>
-                    </tr>
-                  </thead>
-                  <tbody id="scanlogs-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <h3>گزارش ممیزی رویدادهای سیستم (Audit Trail)</h3>
-                <button class="btn btn-ghost btn-sm" id="refresh-audit-btn">بروزرسانی ↻</button>
-              </div>
-              <div class="filter-bar">
-                <select id="audit-sev-filter">
-                  <option value="">همه سطوح</option>
-                  <option value="CRITICAL">CRITICAL</option>
-                  <option value="WARNING">WARNING</option>
-                  <option value="INFO">INFO</option>
-                </select>
-                <input id="audit-search" placeholder="جستجو در رویدادها..." style="min-width:220px" />
-                <button type="button" class="btn btn-outline btn-sm" id="audit-apply-btn">فیلتر</button>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead><tr><th>زمان</th><th>سطح</th><th>کاربر</th><th>عملیات</th><th>منبع</th><th>جزئیات</th></tr></thead>
-                  <tbody id="audit-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- Generic Modal -->
-    <div id="modal-backdrop" class="modal-backdrop hidden">
-      <div class="modal-box">
-        <div class="modal-header">
-          <h3 id="modal-title"></h3>
-          <button class="btn btn-ghost btn-sm" id="modal-close">✕</button>
-        </div>
-        <div id="modal-body" class="modal-body"></div>
-      </div>
-    </div>
-  </div>
   <script src="/static/kiosk.js"></script>
+  <script src="/static/vendor/thinking-orbs.js"></script>
+  <script src="/static/orbs.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
