@@ -120,7 +120,7 @@ FLAGS=(
   --lang="$UI_LANG"
 )
 [ "$SCALE" != 1 ] && FLAGS+=(--force-device-scale-factor="$SCALE")
-FLAGS+=(--start-fullscreen --window-position=0,0)
+FLAGS+=(--start-fullscreen "--window-position=0,0")
 if ! is_wayland; then
   # Without a window manager Chromium's kiosk window does not always cover the panel: size it explicitly.
   dims="$(xrandr --current 2>/dev/null | awk '/\*/{print $1; exit}')"

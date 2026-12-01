@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (hash-verified)
+        run: |
+          pip install --require-hashes -r requirements.lock
+          pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Types
+        run: mypy backend
+      - name: Shell
+        run: shellcheck -S warning install.sh upgrade.sh system/deploy/*.sh system/kiosk/*.sh system/kiosk/kiosk-session system/kiosk/kiosk-mav-kiosk system/bin/kiosk-mav-ctl scripts/*.sh
+      - name: Tests
+        run: pytest -q
+      - name: Dependency audit
+        run: pip-audit -r requirements.txt || true
