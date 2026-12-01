@@ -36,6 +36,18 @@ class EffectiveRolePolicy:
         }
 
 
+def _narrow(role_exts: list[str], global_exts: list[str]) -> list[str]:
+    global_set = [str(e).strip().lower().lstrip(".") for e in global_exts]
+    if not role_exts:
+        return global_set
+    allowed = set(global_set)
+    return [e for e in role_exts if e in allowed]
+
+
+def role_exists(role_name: str, db: Session) -> bool:
+    return db.query(RoleProfile).filter(RoleProfile.name == role_name).first() is not None
+
+
 def get_effective_role_policy(
     role_name: str,
     global_policy: SecurityPolicyConfig | None = None,
@@ -47,14 +59,16 @@ def get_effective_role_policy(
     try:
         row = session.query(RoleProfile).filter(RoleProfile.name == role_name).first()
         if not row:
+            # I6: an unknown role (deleted, typo in an IdP mapping) gets NOTHING, not the global policy
+            # and certainly not admin because of its name.
             return EffectiveRolePolicy(
                 name=role_name,
                 display_name=role_name,
-                is_admin=(role_name == "admin"),
+                is_admin=False,
                 max_file_size_mb=0,
                 max_session_size_mb=0,
                 max_files_per_session=0,
-                allowed_extensions=list(gp.allowed_extensions),
+                allowed_extensions=[],
                 allowed_destination_ids=[],
             )
         try:
@@ -73,7 +87,8 @@ def get_effective_role_policy(
             max_file_size_mb=max(0, int(row.max_file_size_mb or 0)),
             max_session_size_mb=max(0, int(row.max_session_size_mb or 0)),
             max_files_per_session=max(0, int(row.max_files_per_session or 0)),
-            allowed_extensions=role_exts if role_exts else list(gp.allowed_extensions),
+            # I6: a role can only NARROW the global whitelist (intersection), never widen it.
+            allowed_extensions=_narrow(role_exts, gp.allowed_extensions),
             allowed_destination_ids=dest_ids,
         )
     finally:

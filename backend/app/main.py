@@ -1,32 +1,198 @@
-"""Kiosk-MAV FastAPI Application Entrypoint."""
+"""Kiosk-MAV FastAPI application entrypoint (v2).
+
+* lifespan: config load -> DB migration -> crash recovery of interrupted transfers -> janitor thread;
+* security headers on every response (strict CSP: no inline script, no third-party origins);
+* ``/api/health`` – unauthenticated liveness/readiness (no internals), ``/api/admin/health`` – full detail;
+* ``/metrics`` – Prometheus text format, only from loopback or ``admin_allowed_networks``;
+* structured JSON logging to stdout/journald (``KIOSK_MAV_LOG_FORMAT=text`` for humans).
+"""
 
 from __future__ import annotations
 
+import json
+import logging
+import os
+import shutil
+import sys
+import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app import __version__
 from backend.app.admin_router import router as admin_router
 from backend.app.auth.router import router as auth_router
-from backend.app.config import get_config_manager
-from backend.app.db import init_db
+from backend.app.auth.security import CurrentUser, client_ip, ip_in_networks, is_local_kiosk_client, require_admin
+from backend.app.config import get_config_manager, is_dev_mode
+from backend.app.db import ScannerEngine, TransferSession, get_session_factory, init_db
 from backend.app.pipeline.router import router as transfers_router
 from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
 from backend.app.usb.router import router as usb_router
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+_STARTED = time.time()
+
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+class _JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        doc: dict[str, Any] = {
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "level": record.levelname, "logger": record.name, "msg": record.getMessage(),
+        }
+        if record.exc_info:
+            doc["exc"] = self.formatException(record.exc_info)
+        return json.dumps(doc, ensure_ascii=False)
+
+
+def configure_logging() -> None:
+    root = logging.getLogger()
+    if any(getattr(h, "_kiosk_mav", False) for h in root.handlers):
+        return
+    handler = logging.StreamHandler(sys.stdout)
+    handler._kiosk_mav = True  # type: ignore[attr-defined]
+    if os.environ.get("KIOSK_MAV_LOG_FORMAT", "json") == "text":
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    else:
+        handler.setFormatter(_JsonFormatter())
+    root.addHandler(handler)
+    root.setLevel(os.environ.get("KIOSK_MAV_LOG_LEVEL", "INFO").upper())
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from backend.app.pipeline.worker import janitor, recover_interrupted_sessions, shutdown_pool
+
+    configure_logging()
+    log = logging.getLogger("kiosk_mav")
     get_config_manager().load()
     init_db()
-    yield
+    recovered = recover_interrupted_sessions()
+    if recovered:
+        log.warning("recovered %d interrupted transfer(s): %s", len(recovered), ", ".join(recovered))
+    if os.environ.get("KIOSK_MAV_DISABLE_JANITOR") != "1":
+        janitor.start()
+    log.info("Kiosk-MAV %s started%s", __version__, " (DEV MODE)" if is_dev_mode() else "")
+    try:
+        yield
+    finally:
+        janitor.stop()
+        shutdown_pool(wait=False)
+
+
+def _disk(path: str) -> dict[str, Any]:
+    try:
+        u = shutil.disk_usage(path)
+        return {"path": path, "free_bytes": u.free, "used_percent": round(u.used * 100 / u.total, 1)}
+    except OSError as exc:
+        return {"path": path, "error": exc.__class__.__name__}
+
+
+def collect_health() -> dict[str, Any]:
+    """Detailed readiness, built from cached state only (never runs a scan or a network probe)."""
+    from backend.app.audit import siem
+    from backend.app.pipeline.worker import _WorkerPool, janitor
+    from backend.app.privileged import HELPER_SOCKET
+    from backend.app.sandbox import sandbox_status
+    from backend.app.scanners.validator import deep_validation_available
+
+    cm = get_config_manager()
+    cfg = cm.config
+    checks: dict[str, Any] = {}
+    problems: list[str] = []
+
+    db = get_session_factory()()
+    try:
+        engines = db.query(ScannerEngine).filter(ScannerEngine.enabled.is_(True)).all()
+        healthy = [e.name for e in engines if e.last_health_status == "healthy"]
+        active = db.query(TransferSession).filter(TransferSession.status.in_(["queued", "running"])).count()
+        checks["database"] = {"ok": True}
+    except Exception as exc:
+        engines, healthy, active = [], [], 0
+        checks["database"] = {"ok": False, "error": exc.__class__.__name__}
+        problems.append("database")
+    finally:
+        db.close()
+
+    need = max(cfg.policy.min_required_engines, cfg.policy.min_clean_verdicts_per_file)
+    checks["engines"] = {"ok": len(healthy) >= need, "enabled": len(engines), "healthy": healthy, "required": need}
+    if len(healthy) < need:
+        problems.append("engines")
+
+    scratch = _disk(cfg.paths.scratch_dir)
+    scratch_ok = "error" not in scratch and scratch["used_percent"] < cfg.policy.scratch_max_usage_percent
+    checks["scratch_disk"] = {"ok": scratch_ok, **scratch}
+    if not scratch_ok:
+        problems.append("scratch_disk")
+
+    deep = deep_validation_available()
+    checks["deep_validation"] = {"ok": deep or not cfg.policy.require_deep_validation, "available": deep}
+    if not checks["deep_validation"]["ok"]:
+        problems.append("deep_validation")
+
+    sb = sandbox_status()
+    checks["sandbox"] = {"ok": bool(sb.get("available")) or is_dev_mode(), "detail": sb.get("detail")}
+    checks["privileged_helper"] = {"ok": os.path.exists(HELPER_SOCKET) or is_dev_mode(), "socket": HELPER_SOCKET}
+    checks["secrets_encryption"] = {"ok": bool(cm.secrets_encrypted) or is_dev_mode()}
+    checks["siem"] = {"enabled": cfg.siem.enabled, "sent": siem.sent, "dropped": siem.dropped, "failures": siem.failures}
+    checks["workers"] = {"active_transfers": active, "running_in_pool": _WorkerPool.active_count(),
+                         "max_concurrent": cfg.policy.max_concurrent_workers}
+    checks["janitor"] = {"last_run": janitor.last_run.isoformat() if janitor.last_run else None,
+                         "last_report": janitor.last_report}
+    for name in ("sandbox", "privileged_helper"):
+        if not checks[name]["ok"]:
+            problems.append(name)
+
+    return {
+        "status": "ok" if not problems else "degraded",
+        "ready": not any(p in problems for p in ("database", "engines", "scratch_disk", "deep_validation")),
+        "problems": problems,
+        "version": __version__,
+        "uptime_seconds": int(time.time() - _STARTED),
+        "dev_mode": is_dev_mode(),
+        "checks": checks,
+    }
+
+
+def _metrics_text(h: dict[str, Any]) -> str:
+    c = h["checks"]
+    lines = [
+        "# HELP kiosk_mav_up 1 if the service answers.", "# TYPE kiosk_mav_up gauge", "kiosk_mav_up 1",
+        "# TYPE kiosk_mav_ready gauge", f"kiosk_mav_ready {1 if h['ready'] else 0}",
+        "# TYPE kiosk_mav_engines_healthy gauge", f"kiosk_mav_engines_healthy {len(c['engines']['healthy'])}",
+        "# TYPE kiosk_mav_engines_required gauge", f"kiosk_mav_engines_required {c['engines']['required']}",
+        "# TYPE kiosk_mav_active_transfers gauge", f"kiosk_mav_active_transfers {c['workers']['active_transfers']}",
+        "# TYPE kiosk_mav_scratch_used_percent gauge",
+        f"kiosk_mav_scratch_used_percent {c['scratch_disk'].get('used_percent', -1)}",
+        "# TYPE kiosk_mav_siem_sent_total counter", f"kiosk_mav_siem_sent_total {c['siem']['sent']}",
+        "# TYPE kiosk_mav_siem_dropped_total counter", f"kiosk_mav_siem_dropped_total {c['siem']['dropped']}",
+        "# TYPE kiosk_mav_uptime_seconds gauge", f"kiosk_mav_uptime_seconds {h['uptime_seconds']}",
+    ]
+    for name, chk in c.items():
+        if isinstance(chk, dict) and "ok" in chk:
+            lines.append(f'kiosk_mav_check_ok{{check="{name}"}} {1 if chk["ok"] else 0}')
+    lines.append(f'kiosk_mav_build_info{{version="{__version__}"}} 1')
+    return "\n".join(lines) + "\n"
 
 
 def create_app() -> FastAPI:
@@ -34,7 +200,19 @@ def create_app() -> FastAPI:
         title="Kiosk-MAV — Enterprise Multi-AV Media Sanitization Kiosk",
         version=__version__,
         lifespan=lifespan,
+        docs_url="/api/docs" if is_dev_mode() else None,
+        redoc_url=None,
+        openapi_url="/api/openapi.json" if is_dev_mode() else None,
     )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     app.include_router(auth_router)
     app.include_router(scanners_router)
@@ -45,14 +223,27 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return JSONResponse({"status": "ok", "service": "kiosk-mav", "version": __version__})
+        h = collect_health()
+        body = {"status": h["status"], "ready": h["ready"], "service": "kiosk-mav", "version": __version__}
+        return JSONResponse(body, status_code=200 if h["checks"]["database"]["ok"] else 503)
+
+    @app.get("/api/admin/health")
+    def admin_health(_admin: CurrentUser = Depends(require_admin)):
+        return collect_health()
+
+    @app.get("/metrics")
+    def metrics(request: Request):
+        nets = get_config_manager().config.auth.admin_allowed_networks
+        if not (is_local_kiosk_client(request) or ip_in_networks(client_ip(request), nets)):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        return PlainTextResponse(_metrics_text(collect_health()), media_type="text/plain; version=0.0.4")
 
     if FRONTEND_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
         @app.get("/")
         def index():
-            return FileResponse(str(FRONTEND_DIR / "index.html"))
+            return FileResponse(str(FRONTEND_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
 
     return app
 

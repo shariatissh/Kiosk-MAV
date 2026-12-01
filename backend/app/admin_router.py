@@ -8,15 +8,19 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.app.audit import record_audit
-from backend.app.auth.security import CurrentUser, require_admin
+from backend.app.audit import record_audit, verify_audit_chain
+from backend.app.auth.security import CurrentUser, client_ip, require_admin, revoke_sessions
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
 from backend.app.db import (
     AuditLog,
+    AuthSession,
     QuarantineRecord,
     RoleProfile,
     ScannerEngine,
@@ -192,9 +196,80 @@ def api_list_quarantine(
             "detected_by": r.detected_by,
             "status": r.status,
             "created_at": r.created_at,
+            "encrypted": bool(r.encrypted),
+            "purge_after": r.purge_after,
         }
         for r in rows
     ]
+
+
+@router.get("/quarantine/{record_id}/download")
+def api_download_quarantine(
+    record_id: int,
+    request: Request,
+    confirm: str = "",
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Streams decrypted evidence for analysis. Live malware: requires an explicit confirmation and is audited."""
+    if confirm != "I-UNDERSTAND-THIS-IS-MALWARE":
+        raise HTTPException(status_code=400, detail="Add ?confirm=I-UNDERSTAND-THIS-IS-MALWARE to download live malware")
+    rec = db.query(QuarantineRecord).filter(QuarantineRecord.id == record_id).first()
+    if not rec or rec.status != "quarantined" or not Path(rec.quarantine_path).is_file():
+        raise HTTPException(status_code=404, detail="Quarantine evidence not available")
+    record_audit(action="admin.quarantine_downloaded", actor=admin.username, severity="CRITICAL",
+                 resource_type="quarantine_record", resource_id=str(record_id), source_ip=client_ip(request),
+                 details={"sha256": rec.sha256, "threat_name": rec.threat_name})
+    if rec.encrypted:
+        from backend.app.quarantine import decrypt_stream
+
+        body = decrypt_stream(Path(rec.quarantine_path), rec.wrapped_key)
+    else:  # legacy v1 clear-text evidence
+        def _legacy():
+            with open(rec.quarantine_path, "rb") as fh:
+                while chunk := fh.read(1024 * 1024):
+                    yield chunk
+
+        body = _legacy()
+    return StreamingResponse(body, media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="{rec.sha256}.malware"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.get("/audit-verify")
+def api_audit_verify(admin: CurrentUser = Depends(require_admin)):
+    res = verify_audit_chain()
+    record_audit(action="admin.audit_verified", actor=admin.username, severity="INFO" if res["ok"] else "CRITICAL",
+                 resource_type="audit", details=res)
+    return res
+
+
+@router.get("/signing-key")
+def api_signing_key(_admin: CurrentUser = Depends(require_admin)):
+    """Public key that ``kiosk-mav-verify`` pins to check ``_SCAN_MANIFEST.json.sig``."""
+    from backend.app import signing
+
+    key = signing.load_private_key().public_key()
+    return {"alg": "Ed25519", "key_id": signing.key_id(key), "public_key_pem": signing.public_key_pem()}
+
+
+@router.get("/sessions")
+def api_list_auth_sessions(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    rows = (db.query(AuthSession).filter(AuthSession.revoked_at.is_(None), AuthSession.expires_at > now)
+            .order_by(AuthSession.last_seen_at.desc()).limit(500).all())
+    return [{"id": r.id, "username": r.username, "provider": r.provider, "role": r.role, "client_ip": r.client_ip,
+             "user_agent": r.user_agent, "mfa_verified": r.mfa_verified, "created_at": r.created_at,
+             "last_seen_at": r.last_seen_at, "expires_at": r.expires_at} for r in rows]
+
+
+@router.post("/sessions/revoke-user/{username}")
+def api_revoke_user_sessions(username: str, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    n = revoke_sessions(db, username, reason="admin_revoked")
+    record_audit(action="admin.sessions_revoked", actor=admin.username, severity="WARNING", resource_type="user",
+                 resource_id=username, details={"count": n})
+    return {"ok": True, "revoked": n}
 
 
 @router.delete("/quarantine/{record_id}")
@@ -214,6 +289,7 @@ def api_purge_quarantine(
         except OSError:
             pass
     rec.status = "purged"
+    rec.wrapped_key = ""  # crypto-shredding: even a backup copy of the vault file is now undecryptable
     db.commit()
     record_audit(
         action="admin.quarantine_purged",
@@ -338,6 +414,19 @@ class RoleProfileUpdate(BaseModel):
     allowed_destination_ids: list[int] | None = None
 
 
+def _validated_role_extensions(raw: list[str]) -> list[str]:
+    """I6: role extensions must be a subset of the global whitelist."""
+    exts = sorted({e.strip().lower().lstrip(".") for e in raw if e.strip()})
+    global_exts = {e.strip().lower().lstrip(".") for e in get_config_manager().config.policy.allowed_extensions}
+    outside = [e for e in exts if e not in global_exts]
+    if outside:
+        raise HTTPException(
+            status_code=400,
+            detail=f"پسوندهای خارج از لیست سفید سراسری برای نقش مجاز نیستند: {', '.join(outside)}",
+        )
+    return exts
+
+
 def _serialize_role(r: RoleProfile) -> dict[str, Any]:
     return {
         "id": r.id,
@@ -369,7 +458,7 @@ def api_create_role(
     name = payload.name.strip().lower()
     if db.query(RoleProfile).filter(RoleProfile.name == name).first():
         raise HTTPException(status_code=409, detail="نقش با این نام از قبل وجود دارد")
-    exts = [e.strip().lower().lstrip(".") for e in payload.allowed_extensions if e.strip()]
+    exts = _validated_role_extensions(payload.allowed_extensions)
     row = RoleProfile(
         name=name,
         display_name=payload.display_name.strip() or name,
@@ -421,8 +510,7 @@ def api_update_role(
     if payload.max_files_per_session is not None:
         row.max_files_per_session = payload.max_files_per_session
     if payload.allowed_extensions is not None:
-        exts = [e.strip().lower().lstrip(".") for e in payload.allowed_extensions if e.strip()]
-        row.allowed_extensions_json = json.dumps(exts)
+        row.allowed_extensions_json = json.dumps(_validated_role_extensions(payload.allowed_extensions))
     if payload.allowed_destination_ids is not None:
         row.allowed_destination_ids_json = json.dumps(payload.allowed_destination_ids)
     db.commit()

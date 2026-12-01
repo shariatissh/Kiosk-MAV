@@ -522,7 +522,7 @@ def test_frontend_serving_destination_test_and_fail_closed_gate(env_ctx):
     assert client.get("/").status_code == 200
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/api/health").json()["status"] == "ok"
+    assert client.get("/api/health").json()["status"] in ("ok", "degraded")
 
     # Destination live write + SHA-256 test endpoint
     dest_id = env_ctx["dest_id"]

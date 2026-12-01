@@ -67,11 +67,65 @@ def test_ldap_connection(cfg: LdapConfig | None = None, bind_password: str | Non
         return {"ok": False, "message": f"LDAP error: {exc}"}
 
 
+def _normalize_dn(dn: str) -> str:
+    """Case-insensitive, whitespace-normalised DN comparison key (RFC 4514 semantics, pragmatic)."""
+    parts = []
+    for rdn in dn.split(","):
+        if "=" in rdn:
+            k, v = rdn.split("=", 1)
+            parts.append(f"{k.strip().lower()}={' '.join(v.strip().lower().split())}")
+    return ",".join(parts)
+
+
+def map_groups_to_role(groups: list[str], cfg: LdapConfig) -> str:
+    """I4: EXACT DN matching. v1 used a substring test, so 'CN=Kiosk-Admins-Requests,...' or any group
+    whose DN merely contained the admin DN text granted admin."""
+    normalized = {_normalize_dn(g) for g in groups if g}
+    if cfg.admin_group_dn and _normalize_dn(cfg.admin_group_dn) in normalized:
+        return "admin"
+    mapped = [role for dn, role in cfg.group_role_map.items() if _normalize_dn(dn) in normalized]
+    if "admin" in mapped:
+        return "admin"
+    if mapped:
+        return sorted(mapped)[0]
+    return cfg.default_role or "user"
+
+
+def _nested_groups(server, cfg: LdapConfig, bind_pw: str, user_dn: str) -> list[str]:
+    """Active Directory transitive membership via LDAP_MATCHING_RULE_IN_CHAIN (1.2.840.113556.1.4.1941)."""
+    try:
+        conn = ldap3.Connection(server, user=cfg.bind_dn or None, password=bind_pw or None,
+                                auto_bind=False, receive_timeout=cfg.timeout_seconds)
+        conn.open()
+        if cfg.start_tls and not cfg.use_ssl:
+            conn.start_tls()
+        if not conn.bind():
+            return []
+        conn.search(
+            search_base=cfg.base_dn,
+            search_filter=f"(member:1.2.840.113556.1.4.1941:={escape_filter_chars(user_dn)})",
+            search_scope=ldap3.SUBTREE,
+            attributes=["distinguishedName"],
+            size_limit=500,
+        )
+        found = [e.entry_dn for e in conn.entries]
+        conn.unbind()
+        return found
+    except Exception:
+        return []
+
+
 def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
     cm = get_config_manager()
     cfg = cm.config.auth.ldap
-    if not cfg.enabled or not HAS_LDAP3 or not password:
+    if not cfg.enabled or not HAS_LDAP3 or not password or not password.strip():
         return None
+    if cfg.verify_tls is False or not (cfg.use_ssl or cfg.start_tls):
+        # Never send directory credentials in clear text or to an unverified server in production.
+        from backend.app.config import is_dev_mode
+
+        if not is_dev_mode():
+            return None
     if not cfg.server_url or not cfg.base_dn:
         return None
 
@@ -115,7 +169,8 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
         user_dn = entry.entry_dn
         conn.unbind()
 
-        # Verify user credentials via direct bind
+        # Verify user credentials via direct bind (simple bind with a non-empty password only;
+        # an empty password would be an "unauthenticated bind" that many servers accept).
         user_conn = ldap3.Connection(
             server,
             user=user_dn,
@@ -145,12 +200,10 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
                 groups = [str(g) for g in raw_groups]
             elif raw_groups:
                 groups = [str(raw_groups)]
+        if cfg.resolve_nested_groups:
+            groups = list(dict.fromkeys(groups + _nested_groups(server, cfg, bind_pw, user_dn)))
 
-        role = "user"
-        if cfg.admin_group_dn:
-            target = cfg.admin_group_dn.strip().lower()
-            if any(g.strip().lower() == target or target in g.strip().lower() for g in groups):
-                role = "admin"
+        role = map_groups_to_role(groups, cfg)
 
         return CurrentUser(
             username=_get_first(cfg.username_attribute, username),
@@ -158,7 +211,7 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
             email=_get_first(cfg.email_attribute, ""),
             role=role,
             provider="ldap",
-            is_admin=(role == "admin"),
+            is_admin=False,  # evaluated from the role profile at request time
         )
     except Exception:
         return None

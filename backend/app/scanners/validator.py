@@ -251,6 +251,9 @@ def inspect_video_container_ffprobe(
         "-show_streams",
         str(file_path),
     ]
+    from backend.app.sandbox import wrap
+
+    cmd = wrap(cmd, [file_path.resolve()])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, shell=False)
         if proc.returncode != 0:

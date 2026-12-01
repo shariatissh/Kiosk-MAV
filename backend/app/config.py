@@ -306,6 +306,28 @@ class ConfigManager:
             self._secrets["jwt_secret"] = secrets.token_urlsafe(48)
             self._save_secrets()
 
+    def _value_fernet(self):
+        """Fernet for field-level encryption (TOTP seeds, quarantine key wrapping)."""
+        fernet = self._fernet()
+        if fernet is not None:
+            return fernet
+        import base64
+
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+        material = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"kiosk-mav-v2", info=b"field-encryption").derive(
+            self._secrets["jwt_secret"].encode("utf-8")
+        )
+        return Fernet(base64.urlsafe_b64encode(material))
+
+    def encrypt_value(self, plaintext: bytes) -> str:
+        return self._value_fernet().encrypt(plaintext).decode("ascii")
+
+    def decrypt_value(self, token: str) -> bytes:
+        return self._value_fernet().decrypt(token.encode("ascii"))
+
     @property
     def secrets_encrypted(self) -> bool:
         return self._fernet() is not None
