@@ -138,6 +138,27 @@ def supported_extensions() -> set[str]:
     return set(_HEADER_CHECKS)
 
 
+# How the admin panel groups formats when an admin picks a role's allowed formats (display only).
+FORMAT_GROUPS: dict[str, tuple[str, ...]] = {
+    "photo": ("jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "webp", "bmp", "gif", "psd", "psb"),
+    "raw": ("dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "iiq"),
+    "video": ("mp4", "mov", "m4v", "3gp", "mxf", "mkv", "avi", "mts", "m2ts", "ts", "webm", "wmv", "mpg", "mpeg",
+              "vob", "dv"),
+    "cinema": ("r3d", "braw", "ari", "crm", "cine", "prores", "icpf"),
+    "audio": ("wav", "aif", "aiff", "mp3", "flac", "aac", "m4a", "ogg"),
+    "sidecar": ("srt", "ass", "ssa", "vtt", "sub", "xmp", "xml", "edl", "fcpxml", "cdl", "ale", "cube", "3dl", "lut",
+                "drp"),
+}
+
+
+def format_catalog() -> list[dict[str, str]]:
+    """Every format a role may allow (the validator can verify it), with its display group."""
+    group_of = {ext: g for g, exts in FORMAT_GROUPS.items() for ext in exts}
+    order = {g: i for i, g in enumerate(FORMAT_GROUPS)}
+    items = [{"ext": e, "group": group_of.get(e, "other")} for e in supported_extensions()]
+    return sorted(items, key=lambda i: (order.get(i["group"], 99), i["ext"]))
+
+
 def check_header(ext: str, head: bytes) -> tuple[bool, str]:
     fn = _HEADER_CHECKS.get(ext)
     if fn is None:

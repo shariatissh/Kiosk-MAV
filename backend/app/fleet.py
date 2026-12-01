@@ -38,7 +38,8 @@ POLICY_PURPOSE = "kiosk-mav-policy-v1"
 HEARTBEAT_PURPOSE = "kiosk-mav-heartbeat-v1"
 SCHEMA = "kiosk-mav-policy/1"
 ALLOWED_SECTIONS = {"policy", "siem", "ui", "auth"}
-FORBIDDEN_KEYS = {"auth": {"ldap", "oidc", "local_enabled"}}  # identity wiring stays a local decision
+# identity wiring stays a local decision; file formats are a per-role setting (2.1), there is no global list
+FORBIDDEN_KEYS = {"auth": {"ldap", "oidc", "local_enabled"}, "policy": {"allowed_extensions"}}
 MAX_BUNDLE = 256 * 1024
 
 

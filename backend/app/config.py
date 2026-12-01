@@ -12,7 +12,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field
 
-DEFAULT_ALLOWED_EXTENSIONS: list[str] = [
+# Allowed file formats are a per-role setting only (RoleProfile.allowed_extensions_json). This list is the
+# starting set for the built-in roles and for new roles; the kiosk never applies a global whitelist.
+# A role may only hold formats the validator can verify (scanners.formats.supported_extensions()).
+DEFAULT_ROLE_EXTENSIONS: list[str] = [
     # Photos & RAW camera formats
     "jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "webp", "bmp", "gif",
     "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "iiq",
@@ -79,7 +82,6 @@ class SecurityPolicyConfig(BaseModel):
     transfer_retention_days: int = Field(default=365, ge=7, le=36500)
     audit_retention_days: int = Field(default=730, ge=30, le=36500)
     verify_end_to_end_sha256: bool = True
-    allowed_extensions: list[str] = Field(default_factory=lambda: list(DEFAULT_ALLOWED_EXTENSIONS))
     junk_patterns: list[str] = Field(default_factory=lambda: list(DEFAULT_JUNK_PATTERNS))
 
 
@@ -211,6 +213,8 @@ class ConfigManager:
         self.secrets_path = resolve_secrets_path(self.config_path)
         self._config: AppConfig | None = None
         self._secrets: dict[str, str] = {}
+        # set by load() when config.yaml still has the pre-2.1 global policy.allowed_extensions list
+        self.legacy_allowed_extensions: list[str] | None = None
         self.load()
 
     def _default_local_config(self) -> AppConfig:
@@ -233,6 +237,12 @@ class ConfigManager:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         if self.config_path.exists():
             raw = yaml.safe_load(self.config_path.read_text(encoding="utf-8")) or {}
+            # 2.1: the global policy.allowed_extensions whitelist is gone (formats are set per role). An older
+            # config still carrying it is read once so the role migration can keep the formats each role had.
+            policy_raw = raw.get("policy") if isinstance(raw, dict) else None
+            if isinstance(policy_raw, dict) and "allowed_extensions" in policy_raw:
+                legacy = policy_raw.pop("allowed_extensions")
+                self.legacy_allowed_extensions = [str(e) for e in legacy] if isinstance(legacy, list) else []
             self._config = AppConfig.model_validate(raw)
         else:
             self._config = self._default_local_config()

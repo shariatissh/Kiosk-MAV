@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from backend.app.config import SecurityPolicyConfig
+from backend.app.roles import EffectiveTransferPolicy, default_role_extensions
 from backend.app.scanners.base import ScanResult, ScanVerdict
 from backend.app.scanners.validator import (
     ValidationStatus,
@@ -45,7 +46,8 @@ def _res(name: str, verdict: ScanVerdict, required: bool = True) -> ScanResult:
     return ScanResult(engine_id=hash(name) % 1000, engine_name=name, engine_type="x", verdict=verdict, required=required)
 
 
-POLICY = SecurityPolicyConfig()
+# formats come from a role (2.1): validator tests use the default media formats a role starts with
+POLICY = EffectiveTransferPolicy(allowed_extensions=default_role_extensions())
 
 
 # ---------------------------------------------------------------- C1 coverage
@@ -277,7 +279,7 @@ def test_drp_with_embedded_executable_rejected(tmp_path):
 
 
 def test_extension_without_validator_is_blocked(tmp_path):
-    pol = SecurityPolicyConfig(allowed_extensions=["jpg", "xyz"])
+    pol = EffectiveTransferPolicy(allowed_extensions=["jpg", "xyz"])
     p = _write(tmp_path, "a.xyz", b"whatever data here")
     assert fast_preflight_validate_file(p, "a.xyz", pol).status == ValidationStatus.BLOCKED_POLICY
 
