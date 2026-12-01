@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from datetime import datetime, timezone
 from collections.abc import Generator
 
@@ -40,7 +42,8 @@ class RoleProfile(Base):
     max_file_size_mb: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
     max_session_size_mb: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
     max_files_per_session: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
-    # Empty JSON list "[]" means inherit global policy allowed_extensions
+    # The role's allowed file formats: the ONLY format list the kiosk applies (2.1, no global whitelist).
+    # An empty list allows nothing.
     allowed_extensions_json: Mapped[str] = mapped_column(Text, default="[]")
     # Empty JSON list "[]" means all enabled destinations allowed
     allowed_destination_ids_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -286,7 +289,20 @@ def init_db(database_url: str | None = None):
 
     upgrade_to_head(_engine)
     seed_default_roles()
+    _drop_legacy_global_formats()
     return _engine
+
+
+def _drop_legacy_global_formats() -> None:
+    """After the role migration ran, rewrite config.yaml without the old policy.allowed_extensions key."""
+    cm = get_config_manager()
+    if cm.legacy_allowed_extensions is None:
+        return
+    try:
+        cm.save()
+        cm.legacy_allowed_extensions = None
+    except OSError:
+        pass  # read-only config (tests, dry runs): the key is ignored anyway
 
 
 def get_engine():
@@ -298,6 +314,9 @@ def get_engine():
 def seed_default_roles() -> None:
     if _SessionLocal is None:
         return
+    from backend.app.roles import default_role_extensions
+
+    default_formats = json.dumps(default_role_extensions())
     db = _SessionLocal()
     try:
         defaults = [
@@ -309,19 +328,19 @@ def seed_default_roles() -> None:
                 "max_file_size_mb": 0,
                 "max_session_size_mb": 0,
                 "max_files_per_session": 0,
-                "allowed_extensions_json": "[]",
+                "allowed_extensions_json": default_formats,
                 "allowed_destination_ids_json": "[]",
                 "is_system": True,
             },
             {
                 "name": "user",
                 "display_name": "اپراتور رسانه (Standard User)",
-                "description": "انتقال امن فایل‌های رسانه طبق سیاست سراسری",
+                "description": "انتقال امن فایل‌های رسانه",
                 "is_admin": False,
                 "max_file_size_mb": 0,
                 "max_session_size_mb": 0,
                 "max_files_per_session": 0,
-                "allowed_extensions_json": "[]",
+                "allowed_extensions_json": default_formats,
                 "allowed_destination_ids_json": "[]",
                 "is_system": True,
             },

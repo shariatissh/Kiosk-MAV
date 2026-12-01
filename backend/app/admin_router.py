@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit, verify_audit_chain
@@ -109,14 +109,25 @@ def api_get_policy(_admin: CurrentUser = Depends(require_admin)):
     }
 
 
+class SecurityPolicyUpdate(SecurityPolicyConfig):
+    """Partial update: only the fields the client sends change (a form that shows a few settings must not
+    reset the others to their defaults). Unknown keys are refused, notably the pre-2.1 global
+    allowed_extensions: formats are set per role (/api/admin/roles)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 @router.put("/policy")
 def api_update_policy(
-    payload: SecurityPolicyConfig,
+    payload: SecurityPolicyUpdate,
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
-    cm.update_section("policy", payload.model_dump())
+    try:
+        cm.update_section("policy", payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     record_audit(
         action="admin.policy_updated",
         actor=admin.username,
@@ -126,7 +137,7 @@ def api_update_policy(
             "malware_action": payload.malware_action,
             "spoof_action": payload.spoof_action,
             "min_required_engines": payload.min_required_engines,
-            "allowed_extensions_count": len(payload.allowed_extensions),
+            "changed": sorted(payload.model_fields_set),
         },
         db=db,
     )
@@ -140,7 +151,10 @@ def api_update_siem(
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
-    cm.update_section("siem", payload.model_dump())
+    try:  # partial: fields the client does not send keep their value
+        cm.update_section("siem", payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     record_audit(
         action="admin.siem_updated",
         actor=admin.username,
@@ -158,7 +172,10 @@ def api_update_ui(
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
-    cm.update_section("ui", payload.model_dump())
+    try:  # partial: fields the client does not send keep their value
+        cm.update_section("ui", payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     record_audit(
         action="admin.ui_updated",
         actor=admin.username,
@@ -421,7 +438,7 @@ class RoleProfileCreate(BaseModel):
     max_file_size_mb: int = Field(default=0, ge=0, le=1048576)
     max_session_size_mb: int = Field(default=0, ge=0, le=10485760)
     max_files_per_session: int = Field(default=0, ge=0, le=1000000)
-    allowed_extensions: list[str] = Field(default_factory=list)
+    allowed_extensions: list[str] | None = None  # None = the default media formats
     allowed_destination_ids: list[int] = Field(default_factory=list)
 
 
@@ -437,16 +454,30 @@ class RoleProfileUpdate(BaseModel):
 
 
 def _validated_role_extensions(raw: list[str]) -> list[str]:
-    """I6: role extensions must be a subset of the global whitelist."""
-    exts = sorted({e.strip().lower().lstrip(".") for e in raw if e.strip()})
-    global_exts = {e.strip().lower().lstrip(".") for e in get_config_manager().config.policy.allowed_extensions}
-    outside = [e for e in exts if e not in global_exts]
+    """2.1: a role's formats are the only whitelist. Each one must be a format the validator can verify,
+    and a role needs at least one (an empty list would silently block every file)."""
+    from backend.app.roles import normalize_extensions
+    from backend.app.scanners.formats import supported_extensions
+
+    exts = normalize_extensions(raw)
+    outside = [e for e in exts if e not in supported_extensions()]
     if outside:
         raise HTTPException(
             status_code=400,
-            detail=f"پسوندهای خارج از لیست سفید سراسری برای نقش مجاز نیستند: {', '.join(outside)}",
+            detail=f"این فرمت‌ها قابل بررسی محتوا نیستند و نمی‌توانند مجاز شوند: {', '.join(outside)}",
         )
+    if not exts:
+        raise HTTPException(status_code=400, detail="برای نقش حداقل یک فرمت مجاز انتخاب کنید.")
     return exts
+
+
+@router.get("/formats")
+def api_format_catalog(_admin: CurrentUser = Depends(require_admin)):
+    """Formats a role may allow, grouped for the role editor."""
+    from backend.app.roles import default_role_extensions
+    from backend.app.scanners.formats import format_catalog
+
+    return {"formats": format_catalog(), "defaults": default_role_extensions()}
 
 
 def _serialize_role(r: RoleProfile) -> dict[str, Any]:
@@ -480,7 +511,12 @@ def api_create_role(
     name = payload.name.strip().lower()
     if db.query(RoleProfile).filter(RoleProfile.name == name).first():
         raise HTTPException(status_code=409, detail="نقش با این نام از قبل وجود دارد")
-    exts = _validated_role_extensions(payload.allowed_extensions)
+    if payload.allowed_extensions is None:
+        from backend.app.roles import default_role_extensions
+
+        exts = default_role_extensions()
+    else:
+        exts = _validated_role_extensions(payload.allowed_extensions)
     row = RoleProfile(
         name=name,
         display_name=payload.display_name.strip() or name,

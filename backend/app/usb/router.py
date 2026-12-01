@@ -65,6 +65,8 @@ def api_preflight_usb(
         "role_policy": role_pol.to_dict(),
         "quota_violations": pf.quota_violations,
         "unsupported_action": effective_policy.unsupported_action,
+        # the review screen blocks "start" when a spoofed file was found and the policy aborts on spoofs
+        "spoof_action": effective_policy.spoof_action,
     }
 
 

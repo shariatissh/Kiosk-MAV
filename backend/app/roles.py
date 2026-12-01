@@ -8,8 +8,15 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.app.config import SecurityPolicyConfig, get_config_manager
+from backend.app.config import DEFAULT_ROLE_EXTENSIONS, SecurityPolicyConfig, get_config_manager
 from backend.app.db import RoleProfile, get_session_factory
+
+
+class EffectiveTransferPolicy(SecurityPolicyConfig):
+    """The global security policy plus the formats of ONE role. Only this runtime copy carries
+    allowed_extensions: the global policy has no format list, so a check without a role allows nothing."""
+
+    allowed_extensions: list[str] = []
 
 
 @dataclass
@@ -36,12 +43,39 @@ class EffectiveRolePolicy:
         }
 
 
-def _narrow(role_exts: list[str], global_exts: list[str]) -> list[str]:
-    global_set = [str(e).strip().lower().lstrip(".") for e in global_exts]
-    if not role_exts:
-        return global_set
-    allowed = set(global_set)
-    return [e for e in role_exts if e in allowed]
+def normalize_extensions(raw: list[Any]) -> list[str]:
+    return sorted({str(e).strip().lower().lstrip(".") for e in raw if str(e).strip().lstrip(".")})
+
+
+def _verifiable(exts: list[str]) -> list[str]:
+    """A role can only allow formats the validator knows how to verify (anything else is rejected anyway)."""
+    from backend.app.scanners.formats import supported_extensions
+
+    ok = supported_extensions()
+    return [e for e in exts if e in ok]
+
+
+def default_role_extensions() -> list[str]:
+    return _verifiable(normalize_extensions(DEFAULT_ROLE_EXTENSIONS))
+
+
+def legacy_base_extensions(legacy_global: list[str] | None) -> list[str]:
+    """What the old global whitelist allowed: the config value, or the built-in default when never changed."""
+    return _verifiable(normalize_extensions(legacy_global)) if legacy_global is not None else default_role_extensions()
+
+
+def migrated_extensions(own_json: str | None, base: list[str]) -> list[str]:
+    """2.1 data migration for one role (formats moved from the global whitelist into each role):
+    a role that inherited the global list ("[]") gets that list; a role with its own list keeps the formats it
+    could really use before, i.e. its list narrowed by the old global list."""
+    try:
+        own = normalize_extensions(json.loads(own_json or "[]"))
+    except Exception:
+        own = []
+    if not own:
+        return list(base)
+    allowed = set(base)
+    return [e for e in own if e in allowed]
 
 
 def role_exists(role_name: str, db: Session) -> bool:
@@ -50,10 +84,9 @@ def role_exists(role_name: str, db: Session) -> bool:
 
 def get_effective_role_policy(
     role_name: str,
-    global_policy: SecurityPolicyConfig | None = None,
+    global_policy: SecurityPolicyConfig | None = None,  # kept for callers; formats no longer depend on it
     db: Session | None = None,
 ) -> EffectiveRolePolicy:
-    gp = global_policy or get_config_manager().config.policy
     own = db is None
     session = db or get_session_factory()()
     try:
@@ -87,8 +120,9 @@ def get_effective_role_policy(
             max_file_size_mb=max(0, int(row.max_file_size_mb or 0)),
             max_session_size_mb=max(0, int(row.max_session_size_mb or 0)),
             max_files_per_session=max(0, int(row.max_files_per_session or 0)),
-            # I6: a role can only NARROW the global whitelist (intersection), never widen it.
-            allowed_extensions=_narrow(role_exts, gp.allowed_extensions),
+            # 2.1: the role is the only source of allowed formats (no global whitelist); an empty list allows
+            # nothing, and only formats the validator can verify count.
+            allowed_extensions=_verifiable(normalize_extensions(role_exts)),
             allowed_destination_ids=dest_ids,
         )
     finally:
@@ -100,12 +134,11 @@ def apply_role_to_policy(
     role_name: str,
     global_policy: SecurityPolicyConfig | None = None,
     db: Session | None = None,
-) -> tuple[SecurityPolicyConfig, EffectiveRolePolicy]:
-    """Returns a copy of SecurityPolicyConfig narrowed by the user's RoleProfile."""
+) -> tuple[EffectiveTransferPolicy, EffectiveRolePolicy]:
+    """The global security policy combined with the user's role (its formats and quotas)."""
     gp = global_policy or get_config_manager().config.policy
-    role_pol = get_effective_role_policy(role_name, global_policy=gp, db=db)
-    effective = gp.model_copy(deep=True)
-    effective.allowed_extensions = list(role_pol.allowed_extensions)
+    role_pol = get_effective_role_policy(role_name, db=db)
+    effective = EffectiveTransferPolicy(**gp.model_dump(), allowed_extensions=list(role_pol.allowed_extensions))
     return effective, role_pol
 
 

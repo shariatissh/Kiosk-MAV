@@ -181,7 +181,8 @@ def fast_preflight_validate_file(
         )
 
     ext = file_path.suffix.lstrip(".").lower()
-    allowed = {e.strip().lower().lstrip(".") for e in policy.allowed_extensions}
+    # Formats come from the user's role (roles.EffectiveTransferPolicy); the global policy has none -> nothing allowed.
+    allowed = {e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())}
 
     detected_mime, danger_sig, head = detect_mime_and_magic(file_path, fast_header_only=True)
 
@@ -189,7 +190,7 @@ def fast_preflight_validate_file(
         return ValidationResult(
             status=ValidationStatus.BLOCKED_POLICY,
             detected_mime=detected_mime,
-            reason=f"فرمت غیرمجاز ('.{ext or 'بدون پسوند'}') — در لیست سفید رسانه نیست",
+            reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست",
         )
 
     # Check dangerous/non-media signatures masquerading under an allowed extension!

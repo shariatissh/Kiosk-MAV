@@ -224,14 +224,20 @@ def test_auth_rbac_and_dynamic_no_code_av_manager(env_ctx):
 
 def test_validator_3_tier_and_spoof_detection(env_ctx):
     tmp: Path = env_ctx["tmp_path"]
-    policy = env_ctx["cm"].config.policy
+    from backend.app.roles import apply_role_to_policy
+
+    # formats come from the role (2.1): the global policy alone allows nothing
+    policy, _role = apply_role_to_policy("user")
+    bare = tmp / "bare.jpg"
+    bare.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 64)
+    assert validate_media_file(bare, "bare.jpg", env_ctx["cm"].config.policy).status == ValidationStatus.BLOCKED_POLICY
 
     # Tier 1: OS Junk Auto-Skip
     junk = tmp / ".DS_Store"
     junk.write_bytes(b"Mac OS X junk")
     assert validate_media_file(junk, "folder/.DS_Store", policy).status == ValidationStatus.SKIPPED_JUNK
 
-    # Tier 2: Non-whitelisted extension blocked
+    # Tier 2: a format the role does not allow is blocked
     doc = tmp / "notes.pdf"
     doc.write_bytes(b"%PDF-1.7 sample")
     assert validate_media_file(doc, "notes.pdf", policy).status == ValidationStatus.BLOCKED_POLICY
