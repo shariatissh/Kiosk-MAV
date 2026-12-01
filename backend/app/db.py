@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Generator
+from collections.abc import Generator
 
 from sqlalchemy import (
     BigInteger,
@@ -57,10 +57,65 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(255), default="")
     email: Mapped[str] = mapped_column(String(255), default="")
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    role: Mapped[str] = mapped_column(String(32), default="user")  # "admin" | "user"
+    role: Mapped[str] = mapped_column(String(32), default="user")  # RoleProfile.name
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # v2 (I2): lockout, password rotation and optional TOTP second factor
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_secret_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class AuthSession(Base):
+    """v2 (I1): server-side sessions. The browser only holds an opaque random token in an HttpOnly,
+    Secure, SameSite=Strict cookie; logout, idle timeout and admin revocation take effect immediately."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    username: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="local")
+    display_name: Mapped[str] = mapped_column(String(255), default="")
+    email: Mapped[str] = mapped_column(String(255), default="")
+    role: Mapped[str] = mapped_column(String(64), default="user")
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    csrf_token: Mapped[str] = mapped_column(String(64), default="")
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+    user_agent: Mapped[str] = mapped_column(String(255), default="")
+    mfa_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_reason: Mapped[str] = mapped_column(String(64), default="")
+
+
+class LoginThrottle(Base):
+    """v2 (I2): per-username and per-source-IP failure counters (covers LDAP users too)."""
+
+    __tablename__ = "login_throttle"
+
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OidcState(Base):
+    """v2 (I3): OIDC state/nonce/PKCE verifier persisted (survives restarts, single use, short TTL)."""
+
+    __tablename__ = "oidc_states"
+
+    state: Mapped[str] = mapped_column(String(128), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_verifier: Mapped[str] = mapped_column(String(256), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ScannerEngine(Base):
@@ -134,6 +189,13 @@ class TransferSession(Base):
     transferred_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     engines_snapshot_json: Mapped[str] = mapped_column(Text, default="[]")
     manifest_json: Mapped[str] = mapped_column(Text, default="")
+    # v2: data needed to recover/requeue after a crash and to sign the manifest
+    usb_device_id: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
+    user_role: Mapped[str] = mapped_column(String(64), default="user", server_default="user")
+    selected_paths_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    manifest_signature: Mapped[str] = mapped_column(Text, default="", server_default="")
+    manifest_key_id: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -174,6 +236,10 @@ class QuarantineRecord(Base):
     detected_by: Mapped[str] = mapped_column(String(128), default="")
     status: Mapped[str] = mapped_column(String(32), default="quarantined")  # quarantined | purged
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # v2 (I15): evidence is stored AES-256-GCM encrypted with a per-file key wrapped by the vault key
+    encrypted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    wrapped_key: Mapped[str] = mapped_column(Text, default="", server_default="")
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditLog(Base):
@@ -188,6 +254,9 @@ class AuditLog(Base):
     resource_id: Mapped[str] = mapped_column(String(128), default="")
     source_ip: Mapped[str] = mapped_column(String(64), default="")
     details_json: Mapped[str] = mapped_column(Text, default="{}")
+    # v2 (I14): tamper-evident hash chain: entry_hash = SHA256(prev_hash || canonical(entry))
+    prev_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    entry_hash: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
 
 
 _engine = None
@@ -197,8 +266,8 @@ _SessionLocal = None
 def init_db(database_url: str | None = None):
     global _engine, _SessionLocal
     url = database_url or get_config_manager().config.paths.database_url
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    _engine = create_engine(url, connect_args=connect_args, future=True)
+    connect_args = {"check_same_thread": False, "timeout": 30} if url.startswith("sqlite") else {}
+    _engine = create_engine(url, connect_args=connect_args, future=True, pool_pre_ping=True)
 
     if url.startswith("sqlite"):
         @event.listens_for(_engine, "connect")
@@ -206,11 +275,23 @@ def init_db(database_url: str | None = None):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA journal_mode=WAL;")
             cursor.execute("PRAGMA foreign_keys=ON;")
+            # I9: concurrent workers + API wait for the write lock instead of failing with "database is locked"
+            cursor.execute("PRAGMA busy_timeout=30000;")
+            cursor.execute("PRAGMA synchronous=NORMAL;")
             cursor.close()
 
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    Base.metadata.create_all(bind=_engine)
+    # Q2: versioned schema migrations (adopts a v1.0.0 database as the baseline automatically)
+    from backend.app.migrations.runner import upgrade_to_head
+
+    upgrade_to_head(_engine)
     seed_default_roles()
+    return _engine
+
+
+def get_engine():
+    if _engine is None:
+        init_db()
     return _engine
 
 

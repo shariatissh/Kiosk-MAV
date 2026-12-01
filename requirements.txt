@@ -1,26 +1,27 @@
-# Core Backend
+# Kiosk-MAV 2.0 runtime dependencies (exact, hash-pinned versions: requirements.lock)
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.8.0
 sqlalchemy>=2.0.32
+alembic>=1.13.0
 pyyaml>=6.0.2
 httpx>=0.27.2
 python-multipart>=0.0.9
 websockets>=13.0
 
-# Authentication & Cryptography
-pyjwt>=2.9.0
+# Authentication & cryptography
+pyjwt[crypto]>=2.9.0
 argon2-cffi>=23.1.0
 ldap3>=2.9.1
 cryptography>=43.0.0
+pyotp>=2.9.0
 
-# Storage & File Inspection
+# Storage & file inspection
 paramiko>=3.5.0
+smbprotocol>=1.14.0
 python-magic>=0.4.27
+defusedxml>=0.7.1
+pillow>=10.4.0
 
-# Interactive CLI Wizard & TUI
+# Interactive CLI wizard & TUI
 rich>=13.8.0
-
-# Testing
-pytest>=8.3.0
-pytest-asyncio>=0.24.0

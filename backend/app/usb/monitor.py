@@ -11,7 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.app.config import get_config_manager
+from backend.app.config import get_config_manager, is_dev_mode
+from backend.app.privileged import HelperUnavailable, run_privileged
+
+MAX_FILES_PER_SELECTION = 200_000
+MAX_DIRECTORY_DEPTH = 48
 
 
 @dataclass
@@ -112,17 +116,16 @@ def list_usb_devices() -> list[UsbDeviceInfo]:
                 data = json.loads(proc.stdout or "{}")
                 for blk in data.get("blockdevices", []):
                     tran = str(blk.get("tran") or "").lower()
-                    hotplug = bool(blk.get("hotplug")) or str(blk.get("hotplug")) == "1"
-                    rm = bool(blk.get("rm")) or str(blk.get("rm")) == "1"
-                    # Include USB transport drives (both flash drives and external USB SSDs/HDDs)
-                    if tran == "usb" or (hotplug and rm and tran not in ("sata", "nvme")):
+                    # C8: only USB-transport disks. The old "hotplug+removable" heuristic also matched
+                    # SD/MMC readers and some internal bays; the mount helper re-checks ID_BUS=usb anyway.
+                    if tran == "usb":
                         devices.extend(_extract_partitions(blk, {}))
         except Exception:
             pass
 
-    # Optional Mock USB folder for lab/dev testing without physical hardware
+    # Optional Mock USB folder for lab/dev testing without physical hardware (KIOSK_MAV_DEV_MODE=1 only)
     ui_cfg = get_config_manager().config.ui
-    if ui_cfg.allow_mock_usb and ui_cfg.mock_usb_root:
+    if is_dev_mode() and ui_cfg.allow_mock_usb and ui_cfg.mock_usb_root:
         mock_path = Path(ui_cfg.mock_usb_root)
         if mock_path.is_dir():
             usage = shutil.disk_usage(mock_path)
@@ -159,7 +162,8 @@ def _validate_dev_name(device_id: str) -> str:
 
 
 def mount_usb_readonly(device_id: str) -> Path:
-    """Mounts a USB partition strictly read-only with noexec,nosuid,nodev via privileged helper."""
+    """Mounts a USB partition strictly read-only (ro,noexec,nosuid,nodev + journal replay disabled)
+    through the privileged helper, which independently verifies the device is a USB disk."""
     dev = find_usb_device(device_id)
     if not dev:
         raise ValueError(f"USB device '{device_id}' not found or disconnected")
@@ -168,43 +172,37 @@ def mount_usb_readonly(device_id: str) -> Path:
         return Path(dev.mountpoint)
 
     mount_root = Path(get_config_manager().config.paths.mount_root)
-    if dev.mountpoint and Path(dev.mountpoint).is_dir():
-        # Already mounted — verify it's under our safe mount root if possible
-        if str(Path(dev.mountpoint).resolve()).startswith(str(mount_root.resolve())):
-            return Path(dev.mountpoint)
-
     safe_id = _validate_dev_name(dev.id)
     target = mount_root / safe_id
-    helper = "/usr/local/bin/kiosk-mav-mount"
-
-    if os.path.isfile(helper) and os.access(helper, os.X_OK):
-        cmd = ["sudo", "-n", helper, "mount", dev.device_path, str(target)]
-        if os.geteuid() == 0:
-            cmd = [helper, "mount", dev.device_path, str(target)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
-        if proc.returncode != 0:
-            raise RuntimeError(f"Safe USB mount failed: {(proc.stderr or proc.stdout).strip()}")
-        return target
-
-    if os.geteuid() == 0:
-        target.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
-            ["mount", "-o", "ro,noexec,nosuid,nodev", dev.device_path, str(target)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            shell=False,
+    if dev.mountpoint:
+        if Path(dev.mountpoint).resolve() == target.resolve():
+            return target
+        # Mounted elsewhere (desktop automounter, possibly read-write): refuse instead of reusing it.
+        raise RuntimeError(
+            f"{dev.device_path} is already mounted at {dev.mountpoint} by another component; "
+            "disable automounting (udisks2) on the kiosk"
         )
-        if proc.returncode != 0:
-            raise RuntimeError(f"USB mount failed: {(proc.stderr or proc.stdout).strip()}")
-        return target
 
-    if dev.mountpoint and Path(dev.mountpoint).is_dir():
-        return Path(dev.mountpoint)
+    try:
+        res = run_privileged("usb.mount", [dev.device_path, str(target)], timeout=60)
+    except HelperUnavailable as exc:
+        raise RuntimeError(f"Privileged mount helper unavailable: {exc}") from exc
+    if not res.ok:
+        raise RuntimeError(f"Safe USB mount failed: {(res.stderr or res.stdout).strip()[:300]}")
+    return target
 
-    raise RuntimeError(
-        "Mount helper '/usr/local/bin/kiosk-mav-mount' not installed and service is non-root."
-    )
+
+def unmount_usb(device_id: str) -> None:
+    """Best-effort unmount after a transfer (keeps the device attached)."""
+    dev = find_usb_device(device_id)
+    if not dev or dev.is_mock or not dev.mountpoint:
+        return
+    mount_root = Path(get_config_manager().config.paths.mount_root)
+    target = mount_root / _validate_dev_name(dev.id)
+    try:
+        run_privileged("usb.unmount", [dev.device_path, str(target)], timeout=60)
+    except Exception:
+        pass
 
 
 def safe_eject_usb(device_id: str) -> dict[str, Any]:
@@ -216,23 +214,14 @@ def safe_eject_usb(device_id: str) -> dict[str, Any]:
         return {"ok": True, "message": "Simulated USB safely ejected"}
 
     mount_root = Path(get_config_manager().config.paths.mount_root)
-    target = Path(dev.mountpoint) if dev.mountpoint else (mount_root / _validate_dev_name(dev.id))
-    helper = "/usr/local/bin/kiosk-mav-mount"
-
-    if os.path.isfile(helper) and os.access(helper, os.X_OK):
-        cmd = ["sudo", "-n", helper, "eject", dev.device_path, str(target)]
-        if os.geteuid() == 0:
-            cmd = [helper, "eject", dev.device_path, str(target)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
-        if proc.returncode != 0:
-            return {"ok": False, "message": f"Safe eject failed: {(proc.stderr or proc.stdout).strip()}"}
-        return {"ok": True, "message": f"Device {dev.name} ({dev.device_path}) safely unmounted and ready to remove"}
-
-    if os.geteuid() == 0 and target.exists():
-        subprocess.run(["umount", str(target)], capture_output=True, text=True, timeout=20, shell=False)
-        return {"ok": True, "message": f"Device {dev.name} unmounted"}
-
-    return {"ok": False, "message": "Mount helper unavailable for safe eject"}
+    target = mount_root / _validate_dev_name(dev.id)
+    try:
+        res = run_privileged("usb.eject", [dev.device_path, str(target)], timeout=60)
+    except HelperUnavailable as exc:
+        return {"ok": False, "message": f"Privileged helper unavailable for safe eject: {exc}"}
+    if not res.ok:
+        return {"ok": False, "message": f"Safe eject failed: {(res.stderr or res.stdout).strip()[:300]}"}
+    return {"ok": True, "message": f"Device {dev.name} ({dev.device_path}) safely unmounted and ready to remove"}
 
 
 def browse_readonly_directory(
@@ -319,6 +308,8 @@ def collect_selected_files(mount_root: Path, selected_paths: list[str] | None = 
     def _add_file(fp: Path) -> None:
         if fp.is_symlink() or not fp.is_file():
             return
+        if len(files) >= MAX_FILES_PER_SELECTION:
+            raise ValueError(f"Selection contains more than {MAX_FILES_PER_SELECTION} files")
         rel = str(fp.relative_to(root_resolved)).replace("\\", "/")
         if rel in seen:
             return
@@ -334,7 +325,9 @@ def collect_selected_files(mount_root: Path, selected_paths: list[str] | None = 
             _add_file(target)
         elif target.is_dir():
             for dirpath, dirnames, filenames in os.walk(target, followlinks=False):
-                # Skip symlink directories
+                # Skip symlink directories and refuse pathological nesting (directory bombs)
+                if len(Path(dirpath).relative_to(root_resolved).parts) > MAX_DIRECTORY_DEPTH:
+                    raise ValueError(f"Directory nesting deeper than {MAX_DIRECTORY_DEPTH} levels")
                 dirnames[:] = [d for d in sorted(dirnames) if not (Path(dirpath) / d).is_symlink()]
                 for fn in sorted(filenames):
                     _add_file(Path(dirpath) / fn)

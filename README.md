@@ -1,5 +1,10 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
+> **Kiosk-MAV 2.0.0** – first production release. Fresh install: `sudo ./install.sh`.
+> Upgrade from v1: `sudo ./upgrade.sh` (backup + automatic rollback, see [docs/UPGRADE.md](docs/UPGRADE.md)).
+> Security notes incl. USB2Shell (CVE-2026-98232): [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG](CHANGELOG.md)
+
+
 **کیوسک سازمانی اسکن اجباری چندموتوره آنتی‌ویروس و انتقال امن فایل‌های حجیم عکس، فیلم و خروجی تدوین**
 
 ---

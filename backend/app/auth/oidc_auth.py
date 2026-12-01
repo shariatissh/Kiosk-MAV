@@ -1,11 +1,23 @@
-"""OAuth2 / OIDC Authentication Provider (Authorization Code + PKCE)."""
+"""OAuth2 / OIDC Authentication Provider (Authorization Code + PKCE), v2.
+
+I3 fixes versus v1:
+* state / nonce / PKCE verifier are persisted in the database (single use, 10-minute TTL), not in a
+  per-process dict that is lost on restart and grows without bound;
+* an ID token is REQUIRED and its signature is REQUIRED (v1 silently accepted an unsigned/unverified
+  token when the provider had no jwks_uri);
+* ``iss`` must equal the configured issuer and the discovery issuer; ``aud`` must contain the client id
+  (``azp`` checked when there are several audiences); ``nonce`` must match; ``exp``/``iat``/``nbf`` are
+  enforced with small leeway;
+* UserInfo claims are only merged when their ``sub`` equals the ID token ``sub``;
+* group -> role mapping is exact (``group_role_map`` / ``admin_groups``).
+"""
 
 from __future__ import annotations
 
 import base64
 import hashlib
 import secrets
-import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -14,29 +26,33 @@ import jwt
 
 from backend.app.auth.security import CurrentUser
 from backend.app.config import OidcConfig, get_config_manager
+from backend.app.db import OidcState, get_session_factory
 
-# In-memory short-lived PKCE/state store (cleaned automatically on access)
-_OIDC_STATES: dict[str, dict[str, Any]] = {}
+STATE_TTL = timedelta(minutes=10)
+ALLOWED_ALGS = {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 
 
-def _cleanup_states() -> None:
-    now = time.time()
-    expired = [k for k, v in _OIDC_STATES.items() if now - v["created_at"] > 600]
-    for k in expired:
-        _OIDC_STATES.pop(k, None)
+def _discovery_url(cfg: OidcConfig) -> str:
+    url = cfg.issuer_url.rstrip("/")
+    if not url.endswith("/.well-known/openid-configuration"):
+        url = f"{url}/.well-known/openid-configuration"
+    return url
 
 
 def fetch_discovery(cfg: OidcConfig | None = None) -> dict[str, Any]:
     cfg = cfg or get_config_manager().config.auth.oidc
     if not cfg.issuer_url:
         raise ValueError("OIDC issuer_url is not configured")
-    url = cfg.issuer_url.rstrip("/")
-    if not url.endswith("/.well-known/openid-configuration"):
-        url = f"{url}/.well-known/openid-configuration"
     with httpx.Client(verify=cfg.verify_tls, timeout=10.0) as client:
-        resp = client.get(url)
+        resp = client.get(_discovery_url(cfg))
         resp.raise_for_status()
-        return resp.json()
+        doc = resp.json()
+    expected_issuer = cfg.issuer_url.rstrip("/").removesuffix("/.well-known/openid-configuration")
+    if str(doc.get("issuer", "")).rstrip("/") != expected_issuer.rstrip("/"):
+        raise ValueError(f"Discovery issuer {doc.get('issuer')!r} does not match configured issuer {expected_issuer!r}")
+    if not doc.get("jwks_uri"):
+        raise ValueError("Provider metadata has no jwks_uri; ID token signatures cannot be verified")
+    return doc
 
 
 def test_oidc_discovery(cfg: OidcConfig | None = None) -> dict[str, Any]:
@@ -44,37 +60,41 @@ def test_oidc_discovery(cfg: OidcConfig | None = None) -> dict[str, Any]:
         doc = fetch_discovery(cfg)
         return {
             "ok": True,
-            "message": "OIDC discovery metadata fetched successfully",
+            "message": "OIDC discovery metadata fetched and validated",
             "issuer": doc.get("issuer"),
             "authorization_endpoint": doc.get("authorization_endpoint"),
             "token_endpoint": doc.get("token_endpoint"),
             "userinfo_endpoint": doc.get("userinfo_endpoint"),
+            "jwks_uri": doc.get("jwks_uri"),
         }
     except Exception as exc:
         return {"ok": False, "message": f"OIDC discovery failed: {exc}"}
 
 
+def _purge_expired(db) -> None:
+    cutoff = datetime.now(timezone.utc) - STATE_TTL
+    db.query(OidcState).filter(OidcState.created_at < cutoff).delete(synchronize_session=False)
+
+
 def build_authorization_url(redirect_uri_override: str = "") -> str:
-    _cleanup_states()
     cfg = get_config_manager().config.auth.oidc
     if not cfg.enabled:
         raise ValueError("OIDC authentication is disabled")
     doc = fetch_discovery(cfg)
-    auth_endpoint = doc["authorization_endpoint"]
 
     state = secrets.token_urlsafe(32)
-    nonce = secrets.token_urlsafe(24)
-    code_verifier = secrets.token_urlsafe(48)
-    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
-    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    nonce = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(64)
+    code_challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    redirect_uri = cfg.redirect_uri or redirect_uri_override
 
-    redirect_uri = redirect_uri_override or cfg.redirect_uri
-    _OIDC_STATES[state] = {
-        "nonce": nonce,
-        "code_verifier": code_verifier,
-        "redirect_uri": redirect_uri,
-        "created_at": time.time(),
-    }
+    db = get_session_factory()()
+    try:
+        _purge_expired(db)
+        db.add(OidcState(state=state, nonce=nonce, code_verifier=code_verifier, redirect_uri=redirect_uri))
+        db.commit()
+    finally:
+        db.close()
 
     params = {
         "response_type": "code",
@@ -86,82 +106,105 @@ def build_authorization_url(redirect_uri_override: str = "") -> str:
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
     }
-    return f"{auth_endpoint}?{urlencode(params)}"
+    return f"{doc['authorization_endpoint']}?{urlencode(params)}"
+
+
+def _consume_state(state: str) -> OidcState:
+    db = get_session_factory()()
+    try:
+        row = db.get(OidcState, state)
+        if row is None:
+            raise ValueError("Invalid or already used OIDC state")
+        db.delete(row)
+        db.commit()
+        created = row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - created > STATE_TTL:
+            raise ValueError("OIDC state expired")
+        return row
+    finally:
+        db.close()
+
+
+def validate_id_token(id_token: str, doc: dict[str, Any], cfg: OidcConfig, nonce: str, signing_key: Any) -> dict[str, Any]:
+    header = jwt.get_unverified_header(id_token)
+    alg = header.get("alg", "")
+    supported = set(doc.get("id_token_signing_alg_values_supported") or ALLOWED_ALGS)
+    if alg not in ALLOWED_ALGS or alg not in supported:
+        raise ValueError(f"ID token algorithm {alg!r} is not allowed")
+    claims = jwt.decode(
+        id_token,
+        signing_key,
+        algorithms=[alg],
+        audience=cfg.client_id,
+        issuer=doc["issuer"],
+        leeway=60,
+        options={"require": ["iss", "aud", "exp", "iat", "sub"], "verify_signature": True},
+    )
+    aud = claims.get("aud")
+    if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != cfg.client_id:
+        raise ValueError("ID token azp does not match client_id")
+    if not nonce or not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+        raise ValueError("ID token nonce mismatch (possible replay)")
+    return claims
+
+
+def map_claims_to_role(claims: dict[str, Any], cfg: OidcConfig) -> str:
+    raw_groups = claims.get(cfg.groups_claim, [])
+    if isinstance(raw_groups, str):
+        raw_groups = [raw_groups]
+    groups = {str(g).strip().lower() for g in (raw_groups or [])}
+    if groups & {g.strip().lower() for g in cfg.admin_groups}:
+        return "admin"
+    mapped = [role for grp, role in cfg.group_role_map.items() if grp.strip().lower() in groups]
+    if "admin" in mapped:
+        return "admin"
+    if mapped:
+        return sorted(mapped)[0]
+    return cfg.default_role or "user"
 
 
 def complete_oidc_callback(code: str, state: str) -> CurrentUser:
-    _cleanup_states()
-    entry = _OIDC_STATES.pop(state, None)
-    if not entry:
-        raise ValueError("Invalid or expired OIDC state")
-
+    entry = _consume_state(state)
     cm = get_config_manager()
     cfg = cm.config.auth.oidc
     doc = fetch_discovery(cfg)
-    token_endpoint = doc["token_endpoint"]
     client_secret = cm.get_secret(cfg.client_secret_ref)
 
     form = {
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": entry["redirect_uri"],
+        "redirect_uri": entry.redirect_uri,
         "client_id": cfg.client_id,
-        "code_verifier": entry["code_verifier"],
+        "code_verifier": entry.code_verifier,
     }
     if client_secret:
         form["client_secret"] = client_secret
 
     with httpx.Client(verify=cfg.verify_tls, timeout=15.0) as client:
-        token_resp = client.post(token_endpoint, data=form)
+        token_resp = client.post(doc["token_endpoint"], data=form)
         token_resp.raise_for_status()
         tokens = token_resp.json()
-
-        claims: dict[str, Any] = {}
         id_token = tokens.get("id_token")
-        if id_token:
-            jwks_uri = doc.get("jwks_uri")
-            if jwks_uri:
-                jwk_client = jwt.PyJWKClient(jwks_uri)
-                signing_key = jwk_client.get_signing_key_from_jwt(id_token)
-                claims = jwt.decode(
-                    id_token,
-                    signing_key.key,
-                    algorithms=["RS256", "RS384", "RS512", "ES256", "ES384", "PS256"],
-                    audience=cfg.client_id,
-                    options={"verify_exp": True},
-                )
-            else:
-                claims = jwt.decode(id_token, options={"verify_signature": False})
+        if not id_token:
+            raise ValueError("Token response contains no id_token")
+        signing_key = jwt.PyJWKClient(doc["jwks_uri"], cache_keys=True).get_signing_key_from_jwt(id_token).key
+        claims = validate_id_token(id_token, doc, cfg, entry.nonce, signing_key)
 
         access_token = tokens.get("access_token")
         userinfo_endpoint = doc.get("userinfo_endpoint")
         if access_token and userinfo_endpoint:
             ui_resp = client.get(userinfo_endpoint, headers={"Authorization": f"Bearer {access_token}"})
             if ui_resp.status_code == 200:
-                claims.update(ui_resp.json())
+                info = ui_resp.json()
+                if str(info.get("sub", "")) == str(claims["sub"]):
+                    claims = {**info, **claims}  # signed ID-token claims take precedence
 
-    username = (
-        claims.get(cfg.username_claim)
-        or claims.get("preferred_username")
-        or claims.get("email")
-        or claims.get("sub")
-        or "oidc_user"
-    )
-    display_name = claims.get("name") or username
-    email = claims.get("email") or ""
-
-    raw_groups = claims.get(cfg.groups_claim, [])
-    if isinstance(raw_groups, str):
-        raw_groups = [raw_groups]
-    groups_lower = {str(g).strip().lower() for g in (raw_groups or [])}
-    admin_groups_lower = {g.strip().lower() for g in cfg.admin_groups}
-
-    role = "admin" if groups_lower.intersection(admin_groups_lower) else "user"
+    username = claims.get(cfg.username_claim) or claims.get("preferred_username") or claims.get("email") or claims["sub"]
     return CurrentUser(
-        username=str(username),
-        display_name=str(display_name),
-        email=str(email),
-        role=role,
+        username=str(username)[:128],
+        display_name=str(claims.get("name") or username)[:255],
+        email=str(claims.get("email") or "")[:255],
+        role=map_claims_to_role(claims, cfg),
         provider="oidc",
-        is_admin=(role == "admin"),
+        is_admin=False,
     )

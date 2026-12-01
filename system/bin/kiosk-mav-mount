@@ -1,72 +1,114 @@
 #!/usr/bin/env bash
-# Kiosk-MAV Privileged Safe Read-Only USB Mount & Eject Helper
-# Installed to /usr/local/bin/kiosk-mav-mount (root:root 0755)
+# Kiosk-MAV privileged read-only USB mount / unmount / eject helper (v2).
+# Installed to /usr/local/bin/kiosk-mav-mount (root:root 0755). Called by kiosk-mav-helperd (or, on
+# un-migrated hosts, via a sudoers entry that allows ONLY this script).
+#
+# C8 hardening versus v1:
+#   * the device must be a USB-bus block device (udev ID_BUS=usb / sysfs path through a USB host);
+#     internal SATA/NVMe/MMC disks and the disk holding / are refused even if the name matches;
+#   * explicit filesystem whitelist, mounted with an explicit -t (no kernel probing of exotic FS);
+#   * the block devices are switched read-only at the block layer (blockdev --setro) BEFORE mounting;
+#   * journal replay is disabled (ext*: noload, xfs: norecovery) so a crafted journal is never written;
+#   * ro,noexec,nosuid,nodev,nosymfollow; per-device lock against concurrent mount/eject races.
 set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 ACTION="${1:-}"
 DEV_PATH="${2:-}"
 TARGET_DIR="${3:-}"
 MOUNT_ROOT="/run/kiosk-mav/mounts"
 
-if [[ -z "$ACTION" || -z "$DEV_PATH" || -z "$TARGET_DIR" ]]; then
-  echo "Usage: $0 <mount|eject> <dev_path> <target_dir>" >&2
-  exit 2
-fi
+die() { echo "kiosk-mav-mount: $*" >&2; exit "${2:-1}"; }
 
-# Strictly validate block device path (prevents arbitrary device/file mounts)
-if [[ ! "$DEV_PATH" =~ ^/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]]; then
-  echo "Rejected device path: $DEV_PATH" >&2
-  exit 3
-fi
+[[ -n "$ACTION" && -n "$DEV_PATH" && -n "$TARGET_DIR" ]] || die "usage: $0 <mount|umount|eject> <dev> <target>" 2
+[[ "$DEV_PATH" =~ ^/dev/sd[a-z]{1,2}[0-9]{0,3}$ ]] || die "rejected device path: $DEV_PATH" 3
+[[ "$TARGET_DIR" =~ ^/run/kiosk-mav/mounts/[A-Za-z0-9_-]{2,32}$ ]] || die "rejected mount target: $TARGET_DIR" 4
 
-# Strictly validate mount target under /run/kiosk-mav/mounts/<safe_id>
-if [[ ! "$TARGET_DIR" =~ ^/run/kiosk-mav/mounts/[A-Za-z0-9_-]{2,32}$ ]]; then
-  echo "Rejected mount target: $TARGET_DIR" >&2
-  exit 4
-fi
+DEV_NAME="${DEV_PATH#/dev/}"
+exec 9>"/run/lock/kiosk-mav-${DEV_NAME}.lock"
+flock -w 30 9 || die "device busy" 9
 
-KIOSK_UID="$(id -u kiosk-mav 2>/dev/null || echo 0)"
-KIOSK_GID="$(id -g kiosk-mav 2>/dev/null || echo 0)"
+parent_disk() {
+  local pk
+  pk="$(lsblk -ndo PKNAME "$DEV_PATH" 2>/dev/null | head -n1 || true)"
+  if [[ -n "$pk" ]]; then echo "/dev/$pk"; else echo "$DEV_PATH"; fi
+}
+
+assert_usb_device() {
+  [[ -b "$DEV_PATH" ]] || die "not a block device: $DEV_PATH" 5
+  local bus syspath disk root_src root_disk
+  bus="$(udevadm info --query=property --name="$DEV_PATH" 2>/dev/null | sed -n 's/^ID_BUS=//p' | head -n1)"
+  syspath="$(readlink -f "/sys/class/block/${DEV_NAME}" 2>/dev/null || true)"
+  [[ "$bus" == "usb" && "$syspath" == */usb[0-9]*/* ]] || die "refusing non-USB block device $DEV_PATH (ID_BUS=${bus:-none})" 10
+  disk="$(parent_disk)"
+  root_src="$(findmnt -no SOURCE / 2>/dev/null || true)"
+  if [[ -n "$root_src" && -b "$root_src" ]]; then
+    root_disk="$(lsblk -ndo PKNAME "$root_src" 2>/dev/null | head -n1 || true)"
+    [[ "/dev/${root_disk}" != "$disk" && "$root_src" != "$disk" ]] || die "refusing the system disk" 11
+  fi
+  # Any partition of this disk mounted outside our mount root (swap, /boot, desktop automount...)?
+  while read -r name mnt; do
+    [[ -z "$mnt" ]] && continue
+    [[ "$mnt" == "$MOUNT_ROOT"/* ]] || die "/dev/$name is mounted at $mnt outside $MOUNT_ROOT" 12
+  done < <(lsblk -nlo NAME,MOUNTPOINT "$disk" 2>/dev/null)
+}
+
+KIOSK_UID="$(id -u kiosk-mav 2>/dev/null || echo 65534)"
+KIOSK_GID="$(id -g kiosk-mav 2>/dev/null || echo 65534)"
+BASE_OPTS="ro,noexec,nosuid,nodev,nosymfollow,noatime"
+
+do_mount() {
+  assert_usb_device
+  mkdir -p "$MOUNT_ROOT"
+  chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
+  if mountpoint -q "$TARGET_DIR"; then
+    findmnt -no SOURCE "$TARGET_DIR" | grep -qx "$DEV_PATH" || die "target already used by another device" 13
+    exit 0
+  fi
+  mkdir -p "$TARGET_DIR"
+  local fstype opts disk
+  fstype="$(blkid -p -o value -s TYPE "$DEV_PATH" 2>/dev/null || true)"
+  case "${fstype,,}" in
+    vfat|msdos)  opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},fmask=0337,dmask=0227,iocharset=utf8,shortname=mixed"; fstype=vfat ;;
+    exfat)       opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},fmask=0337,dmask=0227,iocharset=utf8" ;;
+    ntfs|ntfs3)  if grep -qw ntfs3 /proc/filesystems || modprobe -q ntfs3; then fstype=ntfs3; else fstype=ntfs; fi
+                 opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},umask=0227" ;;
+    ext2|ext3|ext4) opts="${BASE_OPTS},noload" ;;
+    xfs)         opts="${BASE_OPTS},norecovery,nouuid" ;;
+    hfsplus)     opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},umask=0227" ;;
+    iso9660|udf) opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID}" ;;
+    *) rmdir "$TARGET_DIR" 2>/dev/null || true; die "filesystem '${fstype:-unknown}' is not allowed" 14 ;;
+  esac
+  disk="$(parent_disk)"
+  blockdev --setro "$disk" 2>/dev/null || true
+  blockdev --setro "$DEV_PATH" || die "cannot switch $DEV_PATH read-only at block layer" 15
+  if ! mount -t "$fstype" -o "$opts" "$DEV_PATH" "$TARGET_DIR"; then
+    rmdir "$TARGET_DIR" 2>/dev/null || true
+    die "mount failed" 16
+  fi
+}
+
+do_umount() {
+  if mountpoint -q "$TARGET_DIR"; then
+    umount "$TARGET_DIR" || umount -l "$TARGET_DIR"
+  fi
+  rmdir "$TARGET_DIR" 2>/dev/null || true
+}
 
 case "$ACTION" in
-  mount)
-    if [[ ! -b "$DEV_PATH" ]]; then
-      echo "Not a block device: $DEV_PATH" >&2
-      exit 5
-    fi
-    mkdir -p "$MOUNT_ROOT" "$TARGET_DIR"
-    if mountpoint -q "$TARGET_DIR"; then
-      exit 0
-    fi
-    FSTYPE="$(blkid -o value -s TYPE "$DEV_PATH" 2>/dev/null || true)"
-    BASE_OPTS="ro,noexec,nosuid,nodev"
-    case "${FSTYPE,,}" in
-      vfat|fat32|msdos|exfat)
-        OPTS="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},fmask=0133,dmask=0022,iocharset=utf8"
-        ;;
-      ntfs|ntfs3)
-        OPTS="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},umask=0022"
-        ;;
-      *)
-        OPTS="${BASE_OPTS}"
-        ;;
-    esac
-    mount -o "$OPTS" "$DEV_PATH" "$TARGET_DIR"
-    ;;
+  mount)  do_mount ;;
+  umount) do_umount ;;
   eject)
-    sync || true
-    if mountpoint -q "$TARGET_DIR"; then
-      umount "$TARGET_DIR"
-    fi
-    rmdir "$TARGET_DIR" 2>/dev/null || true
-    # Power off parent USB block device if udisksctl is available
-    PARENT_DEV="$(lsblk -no PKNAME "$DEV_PATH" 2>/dev/null | head -n1 || true)"
-    if [[ -n "$PARENT_DEV" && -b "/dev/$PARENT_DEV" ]] && command -v udisksctl >/dev/null 2>&1; then
-      udisksctl power-off -b "/dev/$PARENT_DEV" 2>/dev/null || true
+    do_umount
+    PARENT="$(parent_disk)"
+    if [[ -b "$PARENT" ]]; then
+      if command -v udisksctl >/dev/null 2>&1; then
+        udisksctl power-off -b "$PARENT" --no-user-interaction 2>/dev/null || true
+      elif [[ -w "/sys/block/${PARENT#/dev/}/device/delete" ]]; then
+        echo 1 > "/sys/block/${PARENT#/dev/}/device/delete" || true
+      fi
     fi
     ;;
-  *)
-    echo "Unsupported action: $ACTION" >&2
-    exit 6
-    ;;
+  *) die "unsupported action: $ACTION" 6 ;;
 esac

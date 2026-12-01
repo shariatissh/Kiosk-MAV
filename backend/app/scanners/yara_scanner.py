@@ -46,8 +46,8 @@ class YaraScanner(BaseScanner):
                 engine_id=self.engine_id,
                 engine_name=self.name,
                 engine_type=self.engine_type,
-                verdict=ScanVerdict.CLEAN,
-                details="No YARA rule files present in rules_dir",
+                verdict=ScanVerdict.ERROR,
+                details="No YARA rule files present in rules_dir (fail-closed: an empty rule set proves nothing)",
                 duration_ms=int((time.monotonic() - t0) * 1000),
                 required=self.required,
             )
@@ -92,6 +92,17 @@ class YaraScanner(BaseScanner):
                     duration_ms=elapsed,
                     required=self.required,
                 )
+            if tmp_sample is not None:
+                # Only head+tail windows were inspected: that is not full coverage, so it never counts as CLEAN.
+                return ScanResult(
+                    engine_id=self.engine_id,
+                    engine_name=self.name,
+                    engine_type=self.engine_type,
+                    verdict=ScanVerdict.SKIPPED_OVERSIZE,
+                    details=f"Partial YARA scan (head/tail {head_tail_mb} MB windows): no match, not counted as coverage",
+                    duration_ms=elapsed,
+                    required=self.required,
+                )
             return ScanResult(
                 engine_id=self.engine_id,
                 engine_name=self.name,
@@ -125,6 +136,22 @@ class YaraScanner(BaseScanner):
             ver = (proc.stdout or "").strip()
         except Exception as exc:
             return EngineHealth(healthy=False, status="error", message=f"yara version error: {exc}")
+        if not rules:
+            return EngineHealth(healthy=False, status="error", message="YARA rules directory contains no .yar/.yara files")
+        for rule_file in rules:
+            # Compile-check every rule file against an empty target so a broken rule fails the gate early.
+            try:
+                chk = subprocess.run(
+                    [binary, "--no-warnings", str(rule_file), "/dev/null"],
+                    capture_output=True, text=True, timeout=30, shell=False,
+                )
+            except Exception as exc:
+                return EngineHealth(healthy=False, status="error", message=f"YARA rule check failed: {exc}")
+            if chk.returncode != 0:
+                return EngineHealth(
+                    healthy=False, status="error",
+                    message=f"YARA rule file {rule_file.name} does not compile: {(chk.stderr or '').strip()[:200]}",
+                )
         return EngineHealth(
             healthy=True,
             status="healthy",

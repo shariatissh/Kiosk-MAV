@@ -16,14 +16,14 @@ DEFAULT_ALLOWED_EXTENSIONS: list[str] = [
     # Photos & RAW camera formats
     "jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "webp", "bmp", "gif",
     "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "iiq",
-    "psd", "psb", "ai", "eps",
+    "psd", "psb",
     # Video & Cinema / Editing formats
     "mp4", "mov", "mxf", "mkv", "avi", "mts", "m2ts", "ts", "webm", "wmv", "mpg", "mpeg",
     "r3d", "braw", "ari", "crm", "cine", "prores", "dv", "vob",
     # Audio & Editing sidecars / metadata
     "wav", "aif", "aiff", "mp3", "flac", "aac", "m4a", "ogg",
     "srt", "ass", "ssa", "vtt", "sub",
-    "xmp", "xml", "edl", "aaf", "fcpxml", "drp", "cube", "3dl", "lut", "ale", "cdl",
+    "xmp", "xml", "edl", "fcpxml", "drp", "cube", "3dl", "lut", "ale", "cdl",
 ]
 
 DEFAULT_JUNK_PATTERNS: list[str] = [
@@ -59,11 +59,25 @@ class SecurityPolicyConfig(BaseModel):
     unsupported_action: Literal["block_preflight", "skip_and_log", "strict_abort_rollback"] = "block_preflight"
     fail_closed_on_av_error: bool = True
     fail_closed_on_stale_db: bool = True
-    min_required_engines: int = Field(default=1, ge=0, le=10)
+    # C1: at least one healthy engine must exist, and every file needs at least N positive CLEAN verdicts.
+    # An engine that skipped a file (oversize) or errored never counts toward coverage.
+    min_required_engines: int = Field(default=1, ge=1, le=10)
+    min_clean_verdicts_per_file: int = Field(default=1, ge=1, le=10)
     max_concurrent_workers: int = Field(default=2, ge=1, le=16)
     scratch_max_usage_percent: int = Field(default=85, ge=50, le=98)
     quarantine_retention_days: int = Field(default=30, ge=1, le=3650)
     verify_ffprobe_media: bool = True
+    # C2: when the deep validator cannot run (ffprobe missing / timed out) the file is rejected.
+    require_deep_validation: bool = True
+    ffprobe_timeout_seconds: int = Field(default=120, ge=10, le=3600)
+    # Reject files with bytes appended after the format's logical end (polyglot / appended payloads).
+    reject_trailing_data: bool = True
+    # Phase 4: opt-in Content Disarm & Reconstruction for still images (re-encode, strip metadata).
+    cdr_images: bool = False
+    # I8: worker pool / housekeeping
+    stale_session_minutes: int = Field(default=240, ge=10, le=10080)
+    transfer_retention_days: int = Field(default=365, ge=7, le=36500)
+    audit_retention_days: int = Field(default=730, ge=30, le=36500)
     verify_end_to_end_sha256: bool = True
     allowed_extensions: list[str] = Field(default_factory=lambda: list(DEFAULT_ALLOWED_EXTENSIONS))
     junk_patterns: list[str] = Field(default_factory=lambda: list(DEFAULT_JUNK_PATTERNS))
@@ -84,6 +98,11 @@ class LdapConfig(BaseModel):
     email_attribute: str = "mail"
     group_attribute: str = "memberOf"
     admin_group_dn: str = ""
+    # I4: exact (case-insensitive) group DN -> role name. Nested AD groups are resolved via
+    # LDAP_MATCHING_RULE_IN_CHAIN when resolve_nested_groups is True.
+    group_role_map: dict[str, str] = Field(default_factory=dict)
+    resolve_nested_groups: bool = True
+    default_role: str = "user"
     timeout_seconds: int = 10
 
 
@@ -98,31 +117,59 @@ class OidcConfig(BaseModel):
     admin_groups: list[str] = Field(default_factory=lambda: ["kiosk-admins", "admins"])
     groups_claim: str = "groups"
     username_claim: str = "preferred_username"
+    group_role_map: dict[str, str] = Field(default_factory=dict)
+    default_role: str = "user"
     verify_tls: bool = True
 
 
 class AuthConfig(BaseModel):
     local_enabled: bool = True
-    session_ttl_minutes: int = Field(default=480, ge=10, le=43200)
+    # C9/I1: short absolute lifetime + idle timeout for shared kiosk terminals.
+    session_ttl_minutes: int = Field(default=60, ge=5, le=1440)
+    idle_timeout_minutes: int = Field(default=10, ge=1, le=240)
+    # I2: brute-force protection & password policy
+    max_failed_logins: int = Field(default=5, ge=3, le=50)
+    lockout_minutes: int = Field(default=15, ge=1, le=1440)
+    password_min_length: int = Field(default=12, ge=8, le=128)
+    require_totp_for_admins: bool = False
+    # I18: admin endpoints reachable only from these client networks (CIDR); kiosk loopback is always allowed.
+    admin_allowed_networks: list[str] = Field(default_factory=lambda: ["127.0.0.0/8", "::1/128"])
+    # Operators use the physical kiosk only; set True to let non-admin users log in from the network.
+    allow_remote_operator_login: bool = False
     ldap: LdapConfig = Field(default_factory=LdapConfig)
     oidc: OidcConfig = Field(default_factory=OidcConfig)
 
 
 class SiemConfig(BaseModel):
     enabled: bool = False
-    protocol: Literal["udp", "tcp"] = "udp"
+    protocol: Literal["udp", "tcp", "tls"] = "tls"
     host: str = ""
-    port: int = 514
+    port: int = 6514
     facility: str = "local4"
     app_name: str = "kiosk-mav"
+    tls_ca_file: str = ""
+    tls_verify: bool = True
+    queue_size: int = Field(default=10000, ge=100, le=1000000)
 
 
 class UiConfig(BaseModel):
     site_name: str = "Kiosk-MAV"
     default_language: Literal["fa", "en"] = "fa"
     kiosk_mode: bool = False
+    # Honoured ONLY when the process runs with KIOSK_MAV_DEV_MODE=1 (tests / development).
     allow_mock_usb: bool = False
     mock_usb_root: str = ""
+
+
+class FleetConfig(BaseModel):
+    """Phase 4: centrally managed, Ed25519-signed policy bundles."""
+
+    enabled: bool = False
+    policy_url: str = ""
+    trusted_public_keys: list[str] = Field(default_factory=list)
+    poll_interval_minutes: int = Field(default=15, ge=1, le=1440)
+    heartbeat_url: str = ""
+    kiosk_id: str = ""
 
 
 class AppConfig(BaseModel):
@@ -131,6 +178,12 @@ class AppConfig(BaseModel):
     auth: AuthConfig = Field(default_factory=AuthConfig)
     siem: SiemConfig = Field(default_factory=SiemConfig)
     ui: UiConfig = Field(default_factory=UiConfig)
+    fleet: FleetConfig = Field(default_factory=FleetConfig)
+
+
+def is_dev_mode() -> bool:
+    """Development/test switches (mock USB, extra scanner bin dirs) are only honoured with this env var."""
+    return os.environ.get("KIOSK_MAV_DEV_MODE", "").strip().lower() in ("1", "true", "yes")
 
 
 def resolve_config_path() -> Path:
@@ -208,26 +261,99 @@ class ConfigManager:
             except PermissionError:
                 pass
 
+    # ---- I17: secrets at rest are Fernet-encrypted with a key delivered by systemd LoadCredential ----
+    @staticmethod
+    def _secrets_key_path() -> Path | None:
+        explicit = os.environ.get("KIOSK_MAV_SECRETS_KEY_FILE")
+        if explicit:
+            return Path(explicit)
+        cred_dir = os.environ.get("CREDENTIALS_DIRECTORY")
+        if cred_dir and (Path(cred_dir) / "secrets_key").exists():
+            return Path(cred_dir) / "secrets_key"
+        return None
+
+    def _fernet(self):
+        key_path = self._secrets_key_path()
+        if key_path is None or not key_path.exists():
+            return None
+        from cryptography.fernet import Fernet
+
+        return Fernet(key_path.read_bytes().strip())
+
     def _load_secrets(self) -> None:
+        self._secrets = {}
         if self.secrets_path.exists():
+            raw = self.secrets_path.read_text(encoding="utf-8")
             try:
-                self._secrets = json.loads(self.secrets_path.read_text(encoding="utf-8"))
-            except Exception:
-                self._secrets = {}
-        else:
-            self._secrets = {}
+                doc = json.loads(raw)
+            except Exception as exc:
+                raise RuntimeError(f"Secrets file {self.secrets_path} is corrupt: {exc}") from exc
+            if isinstance(doc, dict) and doc.get("_format") == "fernet-v1":
+                fernet = self._fernet()
+                if fernet is None:
+                    raise RuntimeError(
+                        "Secrets file is encrypted but no key is available "
+                        "(expected systemd credential 'secrets_key' or KIOSK_MAV_SECRETS_KEY_FILE)"
+                    )
+                self._secrets = json.loads(fernet.decrypt(doc["data"].encode("ascii")).decode("utf-8"))
+            elif isinstance(doc, dict):
+                self._secrets = {k: v for k, v in doc.items() if not k.startswith("_")}
+                if self._fernet() is not None:
+                    # Transparent upgrade of a legacy plaintext v1 secrets file.
+                    self._save_secrets()
 
         if "jwt_secret" not in self._secrets or len(self._secrets["jwt_secret"]) < 32:
             self._secrets["jwt_secret"] = secrets.token_urlsafe(48)
             self._save_secrets()
 
+    def _derived_field_fernet(self):
+        import base64
+
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+        material = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"kiosk-mav-v2", info=b"field-encryption").derive(
+            self._secrets["jwt_secret"].encode("utf-8")
+        )
+        return Fernet(base64.urlsafe_b64encode(material))
+
+    def _value_fernet(self):
+        """Field-level encryption (TOTP seeds, quarantine key wrapping).
+
+        Encrypts with the vault key (systemd credential) when present; decryption also accepts the
+        derived fallback key, so values written before the credential was provisioned stay readable.
+        """
+        from cryptography.fernet import MultiFernet
+
+        keys = [f for f in (self._fernet(), self._derived_field_fernet()) if f is not None]
+        return MultiFernet(keys)
+
+    def encrypt_value(self, plaintext: bytes) -> str:
+        return self._value_fernet().encrypt(plaintext).decode("ascii")
+
+    def decrypt_value(self, token: str) -> bytes:
+        return self._value_fernet().decrypt(token.encode("ascii"))
+
+    @property
+    def secrets_encrypted(self) -> bool:
+        return self._fernet() is not None
+
     def _save_secrets(self) -> None:
         self.secrets_path.parent.mkdir(parents=True, exist_ok=True)
+        fernet = self._fernet()
+        if fernet is not None:
+            token = fernet.encrypt(json.dumps(self._secrets).encode("utf-8")).decode("ascii")
+            payload: dict[str, Any] = {"_format": "fernet-v1", "data": token}
+        else:
+            payload = dict(self._secrets)
         fd, tmp = tempfile.mkstemp(dir=str(self.secrets_path.parent), prefix=".secrets_")
         try:
             os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(self._secrets, handle, indent=2)
+                json.dump(payload, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
             os.replace(tmp, self.secrets_path)
             os.chmod(self.secrets_path, 0o600)
         finally:
@@ -277,12 +403,46 @@ class ConfigManager:
         data = self.config.model_dump(mode="json")
         if section not in data:
             raise ValueError(f"Unknown config section: {section}")
+        enforce_production_lock(section, data.get(section) or {}, values)
         if isinstance(data[section], dict):
             data[section].update(values)
         else:
             data[section] = values
         updated = AppConfig.model_validate(data)
         return self.save(updated)
+
+
+# I7: settings that silently weaken the security guarantees cannot be changed from the web UI/API.
+# They can only be changed on the box (edit config.yaml as root) or with KIOSK_MAV_ALLOW_UNSAFE_POLICY=1.
+PRODUCTION_LOCKED_SETTINGS: dict[str, dict[str, Any]] = {
+    "policy": {
+        "fail_closed_on_av_error": True,
+        "fail_closed_on_stale_db": True,
+        "verify_end_to_end_sha256": True,
+        "verify_ffprobe_media": True,
+        "require_deep_validation": True,
+        "reject_trailing_data": True,
+    },
+    "ui": {"allow_mock_usb": False},
+    "ldap": {"verify_tls": True},
+    "oidc": {"verify_tls": True},
+}
+
+
+def enforce_production_lock(section: str, current: dict[str, Any], values: dict[str, Any]) -> None:
+    if is_dev_mode() or os.environ.get("KIOSK_MAV_ALLOW_UNSAFE_POLICY") == "1":
+        return
+    locked = PRODUCTION_LOCKED_SETTINGS.get(section, {})
+    for key, safe_value in locked.items():
+        if key in values and values[key] != safe_value and current.get(key, safe_value) == safe_value:
+            raise ValueError(
+                f"Setting '{section}.{key}' is production-locked and cannot be weakened via the API "
+                "(edit /etc/kiosk-mav/config.yaml on the appliance as root)."
+            )
+    if section == "auth":
+        for sub in ("ldap", "oidc"):
+            if isinstance(values.get(sub), dict):
+                enforce_production_lock(sub, current.get(sub) or {}, values[sub])
 
 
 _manager: ConfigManager | None = None

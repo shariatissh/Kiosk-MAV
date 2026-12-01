@@ -1,0 +1,383 @@
+#!/usr/bin/env bash
+# Kiosk-MAV physical-monitor kiosk manager for Ubuntu Server / Debian (no desktop environment).
+#
+#   kiosk-mav-kiosk enable  [options]   install + lock down + start the full-screen kiosk on tty1
+#   kiosk-mav-kiosk disable [--purge]   stop it and restore the normal tty1 console
+#   kiosk-mav-kiosk status              show service state and effective settings
+#   kiosk-mav-kiosk selftest            verify every lock-down control (exit 1 on failure)
+#
+# Design (v2, replaces enable-kiosk-monitor.sh from v1):
+#   * Wayland kiosk compositor `cage` by default: one full-screen app, no window manager, no VT switching,
+#     no root display server. Xorg + Openbox (rootless, DontVTSwitch/DontZap) is available as --backend xorg.
+#   * Display user `kiosk-display`: nologin shell, locked password, no tty/input group membership
+#     (device access comes from the logind seat session only).
+#   * Chromium is pinned by *managed policy* to http://127.0.0.1:8440 (loopback straight to the backend, so no
+#     self-signed TLS and no --ignore-certificate-errors); devtools, downloads, printing, file dialogs,
+#     chrome:// pages, extensions and new profiles are disabled; a fresh tmpfs profile on every start.
+#   * Ctrl+Alt+Del masked, magic SysRq disabled, screen blanking off, Persian/English keyboard layouts.
+set -euo pipefail
+
+PREFIX_LIB=/usr/local/lib/kiosk-mav
+CONF_DIR=/etc/kiosk-mav
+CONF="$CONF_DIR/kiosk.conf"
+UNIT=/etc/systemd/system/kiosk-mav-display.service
+PAM_FILE=/etc/pam.d/kiosk-mav-display
+DISPLAY_USER=kiosk-display
+SRC_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+POLICY_DIRS=(/etc/chromium/policies/managed /etc/chromium-browser/policies/managed /etc/opt/chrome/policies/managed /etc/opt/chrome_for_testing/policies/managed)
+XORG_CONF=/etc/X11/xorg.conf.d/90-kiosk-mav.conf
+SYSCTL_CONF=/etc/sysctl.d/90-kiosk-mav.conf
+SYSTEMD_CONF=/etc/systemd/system.conf.d/90-kiosk-mav.conf
+
+c_ok() { printf '  [\033[32mPASS\033[0m] %s\n' "$*"; }
+c_warn() { printf '  [\033[33mWARN\033[0m] %s\n' "$*"; }
+c_fail() { printf '  [\033[31mFAIL\033[0m] %s\n' "$*"; }
+die() { echo "[ERROR] $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run as root: sudo $0 $*"; }
+
+usage() {
+  cat <<EOF
+Usage: $0 enable [options] | disable [--purge] | status | selftest
+
+enable options:
+  --backend cage|xorg     display stack (default: cage; xorg for GPUs/drivers without KMS support)
+  --url URL               kiosk start page (default: http://127.0.0.1:8440/ — must stay on loopback)
+  --rotate normal|left|right|inverted   panel rotation (touch input follows on Xorg)
+  --resolution WxH        force a mode, e.g. 1920x1080 (default: auto / panel native)
+  --scale N               UI scale factor, e.g. 1.25 on small HiDPI panels, 0.9 on 1024x768
+  --touch                 touch-screen kiosk: show the built-in on-screen keyboard (FA/EN)
+  --keyboard LAYOUTS      XKB layouts (default: us,ir — switch with Alt+Shift)
+  --lang fa|en            browser UI language (default: fa)
+  --allow-vt-switch       keep Ctrl+Alt+F1..F6 console switching (maintenance builds only)
+  --chromium-snap DIR     offline install: DIR contains chromium_*.snap and chromium_*.assert
+  --no-install            do not apt/snap install anything (air-gapped, packages pre-staged)
+EOF
+}
+
+# ---------------------------------------------------------------------------------------------- enable
+cmd_enable() {
+  need_root enable
+  local backend=cage url="http://127.0.0.1:8440/" rotate=normal resolution=auto scale=1 touch=0
+  local layouts="us,ir" lang=fa allow_vt=0 snap_dir="" install=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --backend) backend="$2"; shift ;;
+      --url) url="$2"; shift ;;
+      --rotate) rotate="$2"; shift ;;
+      --resolution) resolution="$2"; shift ;;
+      --scale) scale="$2"; shift ;;
+      --touch) touch=1 ;;
+      --keyboard) layouts="$2"; shift ;;
+      --lang) lang="$2"; shift ;;
+      --allow-vt-switch) allow_vt=1 ;;
+      --chromium-snap) snap_dir="$2"; shift ;;
+      --no-install) install=0 ;;
+      # v1 compatibility: enable-kiosk-monitor.sh <URL>
+      http://*|https://*) url="$1" ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+    shift
+  done
+  case "$backend" in cage|xorg) ;; *) die "--backend must be cage or xorg" ;; esac
+  case "$rotate" in normal|left|right|inverted) ;; *) die "--rotate must be normal|left|right|inverted" ;; esac
+  [[ "$resolution" =~ ^(auto|[0-9]{3,5}x[0-9]{3,5})$ ]] || die "--resolution must be auto or WIDTHxHEIGHT"
+  [[ "$scale" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--scale must be a number"
+  [[ "$layouts" =~ ^[a-z,]+$ ]] || die "--keyboard must look like us,ir"
+  [[ "$lang" =~ ^(fa|en)$ ]] || die "--lang must be fa or en"
+  if [[ "$url" == https://127.0.0.1* ]]; then
+    echo "[INFO] v1 URL https://127.0.0.1 replaced by http://127.0.0.1:8440/ (loopback, no certificate bypass needed)"
+    url="http://127.0.0.1:8440/"
+  fi
+  [[ "$url" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/.*)?$ ]] || die "--url must point at the local backend (http://127.0.0.1:PORT/)"
+
+  echo "== Kiosk-MAV physical display: backend=$backend rotate=$rotate resolution=$resolution scale=$scale touch=$touch"
+
+  if [ "$install" = 1 ]; then
+    echo "[1/7] Installing display packages..."
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq || echo "[WARN] apt-get update failed (offline?) — continuing with what is installed"
+    local pkgs=(curl dbus-user-session fonts-vazirmatn fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core)
+    if [ "$backend" = cage ]; then
+      pkgs+=(cage wlr-randr)
+    else
+      pkgs+=(xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-xkb-utils xinput openbox unclutter)
+    fi
+    local p
+    for p in "${pkgs[@]}"; do
+      apt-get install -y -qq --no-install-recommends "$p" >/dev/null 2>&1 || echo "[WARN] package $p not available"
+    done
+    [ "$backend" = cage ] && ! command -v cage >/dev/null && die "cage is not installable here; re-run with --backend xorg"
+    install_browser "$snap_dir"
+  else
+    echo "[1/7] Skipping package installation (--no-install)"
+  fi
+  find_browser >/dev/null || die "Chromium/Chrome not found (install it or pass --chromium-snap DIR)"
+
+  echo "[2/7] Creating locked display user '$DISPLAY_USER'..."
+  if ! id -u "$DISPLAY_USER" >/dev/null 2>&1; then
+    useradd --create-home --home-dir "/home/$DISPLAY_USER" --shell /usr/sbin/nologin --user-group "$DISPLAY_USER"
+  fi
+  usermod --shell /usr/sbin/nologin "$DISPLAY_USER"
+  passwd --lock "$DISPLAY_USER" >/dev/null 2>&1 || true
+  # v1 put the user into tty/input (keyboard snooping, writing to other consoles): remove those.
+  local g
+  for g in tty input sudo adm disk plugdev; do gpasswd -d "$DISPLAY_USER" "$g" >/dev/null 2>&1 || true; done
+  usermod -aG video,render "$DISPLAY_USER" 2>/dev/null || usermod -aG video "$DISPLAY_USER"
+  chmod 0750 "/home/$DISPLAY_USER"
+  rm -f "/home/$DISPLAY_USER/.xinitrc"
+
+  echo "[3/7] Writing configuration $CONF ..."
+  install -d -m 0755 "$CONF_DIR"
+  cat > "$CONF" <<EOF
+# Kiosk-MAV physical display settings (read by kiosk-session and kiosk-mav-display.service).
+# Change with: sudo kiosk-mav-kiosk enable [options]   (re-running is safe)
+BACKEND=$backend
+KIOSK_URL=$url
+ROTATE=$rotate
+RESOLUTION=$resolution
+SCALE=$scale
+TOUCH=$touch
+UI_LANG=$lang
+XKB_DEFAULT_LAYOUT=$layouts
+XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle
+HEALTH_WAIT_SECONDS=180
+EOF
+  chmod 0644 "$CONF"
+  install -d -m 0755 "$PREFIX_LIB"
+  install -m 0755 "$SRC_DIR/kiosk-session" "$PREFIX_LIB/kiosk-session"
+
+  echo "[4/7] Installing managed Chromium policy (URL allow-list, no devtools/downloads/printing)..."
+  local d policy_tmp
+  policy_tmp="$(mktemp)"
+  python3 - "$SRC_DIR/chromium-policy.json" "$url" > "$policy_tmp" <<'PY'
+import json, sys
+from urllib.parse import urlsplit
+pol = json.load(open(sys.argv[1]))
+u = urlsplit(sys.argv[2])
+origin = f"{u.scheme}://{u.netloc}"
+start = sys.argv[2]
+pol["URLAllowlist"] = sorted({origin, origin.replace("127.0.0.1", "localhost"), origin.replace("localhost", "127.0.0.1")}) + ["about:blank"]
+for k in ("HomepageLocation", "NewTabPageLocation"):
+    pol[k] = start
+pol["RestoreOnStartupURLs"] = [start]
+print(json.dumps(pol, indent=2))
+PY
+  for d in "${POLICY_DIRS[@]}"; do
+    install -d -m 0755 "$d"
+    install -m 0644 "$policy_tmp" "$d/kiosk-mav.json"
+  done
+  rm -f "$policy_tmp"
+
+  echo "[5/7] Locking the console (Ctrl+Alt+Del, SysRq, VT switching, blanking)..."
+  systemctl mask ctrl-alt-del.target >/dev/null 2>&1 || true
+  install -d -m 0755 "$(dirname "$SYSTEMD_CONF")"
+  printf '[Manager]\nCtrlAltDelBurstAction=none\n' > "$SYSTEMD_CONF"
+  printf '# Kiosk-MAV: no magic SysRq from the kiosk keyboard\nkernel.sysrq = 0\n' > "$SYSCTL_CONF"
+  sysctl -q -p "$SYSCTL_CONF" || true
+  # Console blanking off on the kernel side too (tty1 shows the kiosk 24/7).
+  if [ -w /sys/module/kernel/parameters/consoleblank ]; then echo 0 > /sys/module/kernel/parameters/consoleblank || true; fi
+  install -d -m 0755 /etc/X11/xorg.conf.d
+  cat > "$XORG_CONF" <<EOF
+# Kiosk-MAV: no VT switching, no Ctrl+Alt+Backspace, no blanking (applies to the Xorg backend)
+Section "ServerFlags"
+    Option "DontVTSwitch" "$([ "$allow_vt" = 1 ] && echo false || echo true)"
+    Option "DontZap" "true"
+    Option "BlankTime" "0"
+    Option "StandbyTime" "0"
+    Option "SuspendTime" "0"
+    Option "OffTime" "0"
+EndSection
+EOF
+  # Rootless Xorg: only the user owning the active console session may start X, never as root.
+  printf 'allowed_users=console\nneeds_root_rights=no\n' > /etc/X11/Xwrapper.config
+  cat > "$CONF_DIR/openbox-rc.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Kiosk-MAV: no key or mouse bindings at all (no menus, no Alt+F4, no window switching) -->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <desktops><number>1</number></desktops>
+  <keyboard><chainQuitKey></chainQuitKey></keyboard>
+  <mouse></mouse>
+  <menu><file>/dev/null</file></menu>
+  <applications>
+    <application class="*"><decor>no</decor><fullscreen>yes</fullscreen><maximized>yes</maximized></application>
+  </applications>
+</openbox_config>
+EOF
+  cat > "$PREFIX_LIB/kiosk-xsession" <<'EOF'
+#!/usr/bin/env bash
+exec /usr/local/lib/kiosk-mav/kiosk-session
+EOF
+  chmod 0755 "$PREFIX_LIB/kiosk-xsession"
+
+  echo "[6/7] Installing kiosk-mav-display.service (logind seat session on tty1)..."
+  cat > "$PAM_FILE" <<'EOF'
+# Kiosk-MAV display session: no authentication step (systemd starts it), but a real logind session so the
+# unprivileged user gets DRM/input access to seat0 only while it owns tty1.
+account   required  pam_unix.so
+session   required  pam_unix.so
+session   required  pam_systemd.so
+session   optional  pam_keyinit.so force revoke
+EOF
+  local exec_start cage_flags="" hardening browser_path
+  browser_path="$(readlink -f "$(find_browser)")"
+  if [[ "$browser_path" == /snap/* ]] || [[ "$browser_path" == /usr/bin/snap ]]; then
+    # snap-confine is setuid and builds its own mount namespace: it refuses NoNewPrivileges/ProtectSystem.
+    hardening="# snap Chromium: confinement is provided by snapd (AppArmor + seccomp + mount namespace)"
+  else
+    hardening=$'NoNewPrivileges=yes\nProtectSystem=full\nPrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes'
+  fi
+  [ "$allow_vt" = 1 ] && cage_flags="-s"
+  if [ "$backend" = cage ]; then
+    exec_start="/usr/bin/cage -d $cage_flags -- $PREFIX_LIB/kiosk-session"
+  else
+    exec_start="/usr/bin/xinit $PREFIX_LIB/kiosk-xsession -- /usr/bin/Xorg :0 vt1 -keeptty -nolisten tcp -novtswitch -s 0 -dpms"
+  fi
+  cat > "$UNIT" <<EOF
+[Unit]
+Description=Kiosk-MAV full-screen kiosk on the physical monitor (tty1, $backend)
+Documentation=file:///opt/kiosk-mav/current/docs/OPERATIONS.md
+After=systemd-user-sessions.service systemd-logind.service dbus.socket plymouth-quit-wait.service getty@tty1.service kiosk-mav.service
+Wants=systemd-logind.service dbus.socket kiosk-mav.service
+Conflicts=getty@tty1.service
+ConditionPathExists=/dev/tty0
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=$DISPLAY_USER
+PAMName=kiosk-mav-display
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+EnvironmentFile=$CONF
+Environment=XDG_SESSION_TYPE=$([ "$backend" = cage ] && echo wayland || echo x11)
+Environment=XDG_SESSION_CLASS=user
+ExecStart=$exec_start
+Restart=always
+RestartSec=3
+$hardening
+
+[Install]
+WantedBy=graphical.target multi-user.target
+EOF
+
+  echo "[7/7] Enabling the kiosk on tty1..."
+  systemctl daemon-reload
+  systemctl daemon-reexec >/dev/null 2>&1 || true   # pick up CtrlAltDelBurstAction
+  systemctl disable --now getty@tty1.service >/dev/null 2>&1 || true
+  systemctl enable kiosk-mav-display.service >/dev/null
+  systemctl restart kiosk-mav-display.service
+  sleep 3
+  echo ""
+  cmd_selftest || true
+  echo ""
+  echo "[OK] Kiosk-MAV is on the physical monitor. SSH is unaffected."
+  echo "     Disable:   sudo kiosk-mav-kiosk disable"
+  echo "     Settings:  $CONF (re-run 'enable' with new options to change them)"
+}
+
+find_browser() {
+  local c
+  for c in chromium /snap/bin/chromium chromium-browser google-chrome-stable google-chrome; do
+    command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
+  done
+  return 1
+}
+
+install_browser() {
+  local snap_dir="$1"
+  find_browser >/dev/null && return 0
+  if [ -n "$snap_dir" ]; then
+    local s a
+    s="$(ls "$snap_dir"/chromium_*.snap 2>/dev/null | head -1)"; a="$(ls "$snap_dir"/chromium_*.assert 2>/dev/null | head -1)"
+    [ -n "$s" ] && [ -n "$a" ] || die "--chromium-snap: chromium_*.snap and chromium_*.assert not found in $snap_dir"
+    snap ack "$a" && snap install "$s"
+    return 0
+  fi
+  if grep -qi '^ID=debian' /etc/os-release 2>/dev/null; then
+    apt-get install -y -qq chromium >/dev/null 2>&1 && return 0
+  fi
+  if command -v snap >/dev/null 2>&1; then
+    echo "      installing Chromium from the Snap Store..."
+    snap install chromium && return 0
+  fi
+  apt-get install -y -qq chromium >/dev/null 2>&1 || true
+}
+
+# ---------------------------------------------------------------------------------------------- disable
+cmd_disable() {
+  need_root disable
+  local purge=0
+  [ "${1:-}" = "--purge" ] && purge=1
+  systemctl disable --now kiosk-mav-display.service >/dev/null 2>&1 || true
+  rm -f "$UNIT" "$PAM_FILE" "$XORG_CONF" "$SYSCTL_CONF" "$SYSTEMD_CONF"
+  local d
+  for d in "${POLICY_DIRS[@]}"; do rm -f "$d/kiosk-mav.json"; done
+  systemctl unmask ctrl-alt-del.target >/dev/null 2>&1 || true
+  sysctl -q --system >/dev/null 2>&1 || true
+  printf 'allowed_users=console\n' > /etc/X11/Xwrapper.config 2>/dev/null || true
+  systemctl daemon-reload
+  systemctl daemon-reexec >/dev/null 2>&1 || true
+  systemctl enable --now getty@tty1.service >/dev/null 2>&1 || true
+  if [ "$purge" = 1 ]; then
+    userdel --remove "$DISPLAY_USER" >/dev/null 2>&1 || true
+    rm -f "$CONF" "$CONF_DIR/openbox-rc.xml"
+    rm -rf "$PREFIX_LIB/kiosk-session" "$PREFIX_LIB/kiosk-xsession"
+  fi
+  echo "[OK] Kiosk display disabled; tty1 console restored$([ "$purge" = 1 ] && echo ' (display user and settings removed)')."
+}
+
+# ---------------------------------------------------------------------------------------------- status/selftest
+cmd_status() {
+  systemctl --no-pager status kiosk-mav-display.service 2>/dev/null | head -15 || true
+  echo "--- $CONF"
+  cat "$CONF" 2>/dev/null || echo "(not configured)"
+}
+
+cmd_selftest() {
+  local fail=0 url browser
+  # shellcheck disable=SC1090
+  [ -r "$CONF" ] && . "$CONF"
+  url="${KIOSK_URL:-http://127.0.0.1:8440/}"
+  echo "Kiosk display self-test"
+  if systemctl is-active --quiet kiosk-mav-display.service; then c_ok "kiosk-mav-display.service active"; else c_fail "kiosk-mav-display.service not active (journalctl -u kiosk-mav-display)"; fail=1; fi
+  if systemctl is-enabled --quiet kiosk-mav-display.service 2>/dev/null; then c_ok "starts at boot"; else c_fail "not enabled at boot"; fail=1; fi
+  if curl -fsS --max-time 3 "${url%/}/api/health" >/dev/null 2>&1; then c_ok "backend reachable at $url"; else c_fail "backend not reachable at ${url%/}/api/health"; fail=1; fi
+  if browser="$(find_browser)"; then c_ok "browser: $browser"; else c_fail "no Chromium/Chrome installed"; fail=1; fi
+  if python3 -c "import json,sys; json.load(open(sys.argv[1]))" /etc/chromium-browser/policies/managed/kiosk-mav.json 2>/dev/null \
+     || python3 -c "import json,sys; json.load(open(sys.argv[1]))" /etc/chromium/policies/managed/kiosk-mav.json 2>/dev/null; then
+    c_ok "managed Chromium policy installed"
+  else c_fail "managed Chromium policy missing"; fail=1; fi
+  local shell; shell="$(getent passwd "$DISPLAY_USER" | cut -d: -f7)"
+  if [ "$shell" = /usr/sbin/nologin ] || [ "$shell" = /bin/false ]; then c_ok "$DISPLAY_USER has no login shell"; else c_fail "$DISPLAY_USER shell is '$shell'"; fail=1; fi
+  if id -nG "$DISPLAY_USER" 2>/dev/null | tr ' ' '\n' | grep -qxE 'tty|input|sudo|adm|disk'; then c_fail "$DISPLAY_USER is in a privileged group: $(id -nG "$DISPLAY_USER")"; fail=1; else c_ok "$DISPLAY_USER group membership minimal"; fi
+  if [ "$(systemctl is-enabled ctrl-alt-del.target 2>/dev/null)" = masked ]; then c_ok "Ctrl+Alt+Del reboot masked"; else c_fail "ctrl-alt-del.target not masked"; fail=1; fi
+  if [ "$(cat /proc/sys/kernel/sysrq 2>/dev/null)" = 0 ]; then c_ok "magic SysRq disabled"; else c_fail "kernel.sysrq=$(cat /proc/sys/kernel/sysrq 2>/dev/null)"; fail=1; fi
+  if grep -q 'needs_root_rights=yes' /etc/X11/Xwrapper.config 2>/dev/null || grep -q 'allowed_users=anybody' /etc/X11/Xwrapper.config 2>/dev/null; then
+    c_fail "Xwrapper.config still allows root Xorg for anybody (v1 setting)"; fail=1
+  else c_ok "no root Xorg wrapper"; fi
+  if grep -rqs -- '--ignore-certificate-errors' /usr/local/bin/kiosk-mav-display-session "$PREFIX_LIB" 2>/dev/null; then c_fail "certificate errors are ignored somewhere"; fail=1; else c_ok "TLS errors are not ignored"; fi
+  if systemctl is-enabled --quiet getty@tty1.service 2>/dev/null; then c_warn "getty@tty1 still enabled (conflicts with kiosk)"; fi
+  if ! grep -qs '^password_pbkdf2\|^set superusers' /boot/grub/grub.cfg /etc/grub.d/40_custom 2>/dev/null; then
+    c_warn "GRUB has no password: anyone at the keyboard can edit boot entries (see docs/SECURITY.md)"
+  else c_ok "GRUB password set"; fi
+  if systemctl is-active --quiet usbguard 2>/dev/null; then c_ok "USBGuard active (new USB keyboards/HID are blocked)"; else c_warn "USBGuard not active"; fi
+  return $fail
+}
+
+case "${1:-help}" in
+  enable) shift; cmd_enable "$@" ;;
+  disable) shift; cmd_disable "$@" ;;
+  status) cmd_status ;;
+  selftest) cmd_selftest ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac

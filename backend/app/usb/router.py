@@ -1,10 +1,6 @@
-"""USB Devices, Read-Only Multi-Directory Browser & Pre-Transfer Review API Router."""
+"""USB devices, read-only multi-directory browser & pre-transfer review API router."""
 
 from __future__ import annotations
-
-from collections import OrderedDict
-from pathlib import PurePosixPath
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -12,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, get_current_user
-from backend.app.db import get_db
-from backend.app.roles import apply_role_to_policy, check_file_size_quota, check_session_quotas
-from backend.app.scanners.validator import ValidationStatus, fast_preflight_validate_file
+from backend.app.db import TransferSession, get_db, get_session_factory
+from backend.app.pipeline.preflight import evaluate_preflight
+from backend.app.roles import apply_role_to_policy
 from backend.app.usb.monitor import (
     browse_readonly_directory,
     collect_selected_files,
@@ -37,7 +33,7 @@ def api_preflight_usb(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Instant (<1ms/file) header-only pre-transfer review grouped by directory with Role Quotas."""
+    """Header-only pre-transfer review grouped by directory, with role quotas (shared evaluator, Q3)."""
     effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
     try:
         mp = mount_usb_readonly(device_id)
@@ -45,91 +41,42 @@ def api_preflight_usb(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    valid_files: list[dict[str, Any]] = []
-    blocked_files: list[dict[str, Any]] = []
-    spoofed_files: list[dict[str, Any]] = []
-    junk_count = 0
-    valid_bytes = 0
-    dir_map: OrderedDict[str, dict[str, Any]] = OrderedDict()
-
-    def _get_dir_bucket(rel: str) -> dict[str, Any]:
-        parent = str(PurePosixPath(rel).parent)
-        dir_key = "/" if parent in (".", "") else f"/{parent}"
-        if dir_key not in dir_map:
-            dir_map[dir_key] = {
-                "directory": dir_key,
-                "valid_files": [],
-                "blocked_files": [],
-                "spoofed_files": [],
-                "junk_count": 0,
-                "valid_bytes": 0,
-            }
-        return dir_map[dir_key]
-
-    for fp, rel, sz in files:
-        bucket = _get_dir_bucket(rel)
-        res = fast_preflight_validate_file(fp, rel, effective_policy)
-
-        if res.status == ValidationStatus.SKIPPED_JUNK:
-            junk_count += 1
-            bucket["junk_count"] += 1
-            continue
-
-        if res.status == ValidationStatus.SPOOFED:
-            item = {"path": rel, "name": fp.name, "size_bytes": sz, "reason": res.reason, "mime": res.detected_mime}
-            spoofed_files.append(item)
-            bucket["spoofed_files"].append(item)
-            continue
-
-        if res.status == ValidationStatus.BLOCKED_POLICY:
-            item = {"path": rel, "name": fp.name, "size_bytes": sz, "reason": res.reason, "mime": res.detected_mime}
-            blocked_files.append(item)
-            bucket["blocked_files"].append(item)
-            continue
-
-        # Check Role per-file size quota
-        sz_ok, sz_msg = check_file_size_quota(sz, role_pol)
-        if not sz_ok:
-            item = {"path": rel, "name": fp.name, "size_bytes": sz, "reason": sz_msg, "mime": res.detected_mime}
-            blocked_files.append(item)
-            bucket["blocked_files"].append(item)
-            continue
-
-        item = {"path": rel, "name": fp.name, "size_bytes": sz, "mime": res.detected_mime}
-        valid_files.append(item)
-        bucket["valid_files"].append(item)
-        bucket["valid_bytes"] += sz
-        valid_bytes += sz
-
-    quota_violations = check_session_quotas(len(valid_files), valid_bytes, role_pol)
+    pf = evaluate_preflight(files, effective_policy, role_pol)
+    valid_files = [i.to_dict() for i in pf.valid]
+    blocked_files = [i.to_dict() for i in pf.blocked]
+    spoofed_files = [i.to_dict() for i in pf.spoofed]
 
     if spoofed_files:
-        record_audit(
-            action="security.preflight_spoof_blocked",
-            actor=user.username,
-            severity="CRITICAL",
-            resource_type="usb_device",
-            resource_id=device_id,
-            details={"spoofed_files": spoofed_files[:20]},
-            db=db,
-        )
+        record_audit(action="security.preflight_spoof_blocked", actor=user.username, severity="CRITICAL",
+                     resource_type="usb_device", resource_id=device_id, details={"spoofed_files": spoofed_files[:20]})
 
     return {
-        "ok": len(valid_files) > 0 and len(spoofed_files) == 0 and len(quota_violations) == 0,
-        "total_files": len(files),
+        "ok": bool(valid_files) and not spoofed_files and not pf.quota_violations,
+        "total_files": pf.total_files,
         "valid_count": len(valid_files),
-        "valid_bytes": valid_bytes,
-        "junk_count": junk_count,
+        "valid_bytes": pf.valid_bytes,
+        "junk_count": len(pf.junk),
         "blocked_count": len(blocked_files),
         "spoofed_count": len(spoofed_files),
-        "valid_files": valid_files,
-        "blocked_files": blocked_files,
-        "spoofed_files": spoofed_files,
-        "directories": list(dir_map.values()),
+        "valid_files": valid_files[:5000],
+        "blocked_files": blocked_files[:5000],
+        "spoofed_files": spoofed_files[:5000],
+        "directories": pf.directories(),
         "role_policy": role_pol.to_dict(),
-        "quota_violations": quota_violations,
+        "quota_violations": pf.quota_violations,
         "unsupported_action": effective_policy.unsupported_action,
     }
+
+
+def _device_busy(device_id: str) -> bool:
+    db = get_session_factory()()
+    try:
+        return db.query(TransferSession.id).filter(
+            TransferSession.usb_device_id == device_id,
+            TransferSession.status.in_(["pending", "queued", "running"]),
+        ).first() is not None
+    finally:
+        db.close()
 
 
 @router.get("/devices")
@@ -168,6 +115,8 @@ def api_browse_usb(
 
 @router.post("/devices/{device_id}/eject")
 def api_eject_usb(device_id: str, user: CurrentUser = Depends(get_current_user)):
+    if _device_busy(device_id):
+        raise HTTPException(status_code=409, detail="این حافظه در حال انتقال است؛ ابتدا انتقال را لغو کنید یا منتظر پایان آن بمانید.")
     res = safe_eject_usb(device_id)
     record_audit(
         action="usb.ejected",

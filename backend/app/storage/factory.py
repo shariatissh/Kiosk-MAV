@@ -32,7 +32,7 @@ SUPPORTED_DRIVERS = {
             {"key": "domain", "label": "AD Domain / Workgroup (optional)", "type": "text", "default": ""},
             {"key": "username", "label": "Write-Only Service Username", "type": "text", "default": ""},
             {"key": "password", "label": "Service Password", "type": "password", "default": ""},
-            {"key": "min_protocol", "label": "Minimum SMB Protocol", "type": "select", "options": ["SMB3", "SMB3_11", "SMB2"], "default": "SMB3"},
+            {"key": "min_protocol", "label": "Minimum SMB Dialect", "type": "select", "options": ["SMB3", "SMB3_02", "SMB3_11"], "default": "SMB3"},
             {"key": "encrypt", "label": "Require SMB3 Encryption (Seal)", "type": "boolean", "default": True},
         ],
     },
@@ -47,6 +47,7 @@ SUPPORTED_DRIVERS = {
             {"key": "base_path", "label": "Remote Staging Path", "type": "text", "default": "/archive/staging"},
             {"key": "private_key_path", "label": "SSH Private Key Path (optional)", "type": "text", "default": ""},
             {"key": "password", "label": "SSH Password (optional if key used)", "type": "password", "default": ""},
+            {"key": "host_key_fingerprint", "label": "Pinned Host Key Fingerprint (SHA256:...) — required", "type": "text", "default": ""},
         ],
     },
     "nfs": {

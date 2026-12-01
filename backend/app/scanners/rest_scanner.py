@@ -52,7 +52,7 @@ class RestApiScanner(BaseScanner):
 
         try:
             with file_path.open("rb") as handle:
-                files = {file_field: (file_path.name, handle, "application/octet-stream")}
+                files = {file_field: ("kiosk-mav-scan.bin", handle, "application/octet-stream")}
                 with httpx.Client(verify=verify_tls, timeout=self.timeout_seconds) as client:
                     resp = client.post(scan_url, headers=self._headers(), files=files)
             resp.raise_for_status()
@@ -72,10 +72,31 @@ class RestApiScanner(BaseScanner):
         infected_key = str(self.config.get("infected_json_key", "infected"))
         threat_key = str(self.config.get("threat_json_key", "threat"))
 
-        infected_val = _extract_nested(payload, infected_key)
-        is_infected = bool(infected_val) if not isinstance(infected_val, str) else infected_val.lower() in ("true", "1", "infected", "yes")
+        _missing = object()
+        infected_val = _extract_nested(payload, infected_key) if isinstance(payload, dict) else _missing
+        if infected_val is None:
+            infected_val = _missing
+        # C2: positive parsing. The verdict key must be present and unambiguous.
+        if isinstance(infected_val, bool):
+            state = "infected" if infected_val else "clean"
+        elif isinstance(infected_val, (int, float)) and infected_val in (0, 1):
+            state = "infected" if infected_val == 1 else "clean"
+        elif isinstance(infected_val, str) and infected_val.strip().lower() in ("true", "1", "infected", "yes", "malicious"):
+            state = "infected"
+        elif isinstance(infected_val, str) and infected_val.strip().lower() in ("false", "0", "clean", "no", "benign"):
+            state = "clean"
+        else:
+            return ScanResult(
+                engine_id=self.engine_id,
+                engine_name=self.name,
+                engine_type=self.engine_type,
+                verdict=ScanVerdict.ERROR,
+                details=f"REST response has no unambiguous '{infected_key}' verdict: {str(payload)[:300]}",
+                duration_ms=elapsed,
+                required=self.required,
+            )
 
-        if is_infected:
+        if state == "infected":
             threat = str(_extract_nested(payload, threat_key) or "REST.Malware.Detected")
             return ScanResult(
                 engine_id=self.engine_id,

@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -I
+"""Kiosk-MAV root helper daemon (Q12) – replaces open-ended sudoers entries.
+
+Listens on /run/kiosk-mav-helper/helper.sock (0660 root:kiosk-mav). Every request is one JSON line
+{"op": "<name>", "args": [...]}; the peer is authenticated with SO_PEERCRED and must be the kiosk-mav
+service user (or root). Only the named operations below exist; each maps to a fixed, hardened helper
+that re-validates its own arguments. Nothing is ever passed through a shell.
+"""
+
+from __future__ import annotations
+
+import grp
+import json
+import os
+import pwd
+import signal
+import socket
+import socketserver
+import struct
+import subprocess
+import sys
+import syslog
+import threading
+
+SOCKET_DIR = "/run/kiosk-mav-helper"
+SOCKET_PATH = os.path.join(SOCKET_DIR, "helper.sock")
+SERVICE_USER = os.environ.get("KIOSK_MAV_SERVICE_USER", "kiosk-mav")
+MAX_REQUEST = 8192
+MAX_PARALLEL = 4
+
+OPS: dict[str, tuple[list[str], int, int, int]] = {
+    # op: (argv prefix, min extra args, max extra args, timeout seconds)
+    "usb.mount": (["/usr/local/bin/kiosk-mav-mount", "mount"], 2, 2, 60),
+    "usb.unmount": (["/usr/local/bin/kiosk-mav-mount", "umount"], 2, 2, 60),
+    "usb.eject": (["/usr/local/bin/kiosk-mav-mount", "eject"], 2, 2, 60),
+    "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 1, 1200),
+    "kesl.scan": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"], 1, 1, 3600),
+    "kesl.info": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"], 0, 0, 60),
+}
+ARG_RULES = {"av.update": {"clamav", "kesl"}}
+
+_slots = threading.BoundedSemaphore(MAX_PARALLEL)
+
+
+def _allowed_uids() -> set[int]:
+    uids = {0}
+    try:
+        uids.add(pwd.getpwnam(SERVICE_USER).pw_uid)
+    except KeyError:
+        pass
+    return uids
+
+
+class Handler(socketserver.StreamRequestHandler):
+    timeout = 30
+
+    def _reply(self, rc: int, stdout: str = "", stderr: str = "") -> None:
+        payload = json.dumps({"rc": rc, "stdout": stdout[-1_000_000:], "stderr": stderr[-100_000:]})
+        self.wfile.write(payload.encode("utf-8") + b"\n")
+
+    def handle(self) -> None:
+        creds = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        pid, uid, _gid = struct.unpack("3i", creds)
+        if uid not in _allowed_uids():
+            syslog.syslog(syslog.LOG_WARNING, f"rejected helper request from uid={uid} pid={pid}")
+            self._reply(126, stderr="permission denied")
+            return
+        line = self.rfile.readline(MAX_REQUEST + 1)
+        if len(line) > MAX_REQUEST:
+            self._reply(64, stderr="request too large")
+            return
+        try:
+            req = json.loads(line.decode("utf-8"))
+            op = str(req["op"])
+            args = [str(a) for a in req.get("args", [])]
+        except Exception:
+            self._reply(64, stderr="malformed request")
+            return
+        spec = OPS.get(op)
+        if spec is None:
+            self._reply(64, stderr=f"unknown op {op}")
+            return
+        prefix, amin, amax, timeout = spec
+        if not (amin <= len(args) <= amax) or any(("\x00" in a or "\n" in a or len(a) > 4096) for a in args):
+            self._reply(64, stderr="invalid arguments")
+            return
+        if op in ARG_RULES and args[0] not in ARG_RULES[op]:
+            self._reply(64, stderr="argument not allowed")
+            return
+        if not _slots.acquire(timeout=60):
+            self._reply(75, stderr="helper busy")
+            return
+        try:
+            syslog.syslog(syslog.LOG_INFO, f"op={op} uid={uid} pid={pid} args={args!r}")
+            proc = subprocess.run(
+                prefix + args, capture_output=True, text=True, timeout=timeout, shell=False,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
+            )
+            self._reply(proc.returncode, proc.stdout, proc.stderr)
+        except subprocess.TimeoutExpired:
+            self._reply(124, stderr=f"{op} timed out after {timeout}s")
+        except Exception as exc:  # noqa: BLE001
+            self._reply(1, stderr=f"{op} failed: {exc}")
+        finally:
+            _slots.release()
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main() -> int:
+    if os.geteuid() != 0:
+        print("kiosk-mav-helperd must run as root", file=sys.stderr)
+        return 1
+    syslog.openlog("kiosk-mav-helperd", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
+    os.makedirs(SOCKET_DIR, mode=0o750, exist_ok=True)
+    try:
+        os.unlink(SOCKET_PATH)
+    except FileNotFoundError:
+        pass
+    old_umask = os.umask(0o117)
+    server = Server(SOCKET_PATH, Handler)
+    os.umask(old_umask)
+    try:
+        gid = grp.getgrnam(SERVICE_USER).gr_gid
+        os.chown(SOCKET_DIR, 0, gid)
+        os.chown(SOCKET_PATH, 0, gid)
+    except KeyError:
+        pass
+    os.chmod(SOCKET_PATH, 0o660)
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
+    syslog.syslog(syslog.LOG_INFO, f"listening on {SOCKET_PATH}")
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

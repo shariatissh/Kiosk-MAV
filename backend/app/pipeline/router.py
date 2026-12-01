@@ -1,35 +1,61 @@
-"""Transfer Pipeline & Live WebSocket Progress API Router."""
+"""Transfer pipeline & live WebSocket progress API (v2).
+
+* Q3 – the pre-flight evaluation is the single shared ``evaluate_preflight`` (also used by the USB review
+  endpoint and the worker).
+* I5 – transfers are owned by (username, auth provider); a local "ali" can never see or cancel the LDAP
+  "ali"'s transfer. The WebSocket authenticates with the server-side session cookie (no ``?token=`` in URLs),
+  checks the Origin header and the ownership of the requested session.
+* I9 – one active transfer per operator and per USB device.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
-from backend.app.auth.security import CurrentUser, decode_access_token, get_current_user
-from backend.app.db import StorageDestination, TransferFile, TransferSession, get_db
+from backend.app.auth.security import SESSION_COOKIE, CurrentUser, get_current_user, resolve_session
+from backend.app.db import RoleProfile, StorageDestination, TransferFile, TransferSession, get_db, get_session_factory
 from backend.app.pipeline.engine import (
+    ACTIVE_STATUSES,
+    TERMINAL_STATUSES,
     progress_hub,
     request_cancel_transfer,
     start_transfer_async,
 )
-from backend.app.roles import apply_role_to_policy, check_file_size_quota, check_session_quotas
-from backend.app.scanners.validator import ValidationStatus, fast_preflight_validate_file
+from backend.app.pipeline.preflight import evaluate_preflight
+from backend.app.roles import apply_role_to_policy
 from backend.app.usb.monitor import collect_selected_files, mount_usb_readonly
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
+
+_start_lock = threading.Lock()
 
 
 class StartTransferRequest(BaseModel):
     device_id: str = Field(..., min_length=1, max_length=128)
     destination_id: int | None = None
     project_name: str = Field(..., min_length=1, max_length=200)
-    selected_paths: list[str] = Field(default_factory=list)
+    selected_paths: list[str] = Field(default_factory=list, max_length=10000)
+
+
+def owns(user: CurrentUser, row: TransferSession) -> bool:
+    return user.is_admin or (row.username == user.username and (row.auth_provider or "local") == user.provider)
+
+
+def _get_owned(db: Session, session_id: str, user: CurrentUser) -> TransferSession:
+    row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
+    # 404 (not 403) for foreign sessions so IDs cannot be enumerated.
+    if not row or not owns(user, row):
+        raise HTTPException(status_code=404, detail="Transfer session not found")
+    return row
 
 
 def _serialize_session(row: TransferSession) -> dict[str, Any]:
@@ -57,6 +83,7 @@ def _serialize_session(row: TransferSession) -> dict[str, Any]:
         "total_bytes": row.total_bytes,
         "transferred_bytes": row.transferred_bytes,
         "engines_snapshot": json.loads(row.engines_snapshot_json or "[]"),
+        "manifest_key_id": getattr(row, "manifest_key_id", "") or "",
         "started_at": row.started_at,
         "finished_at": row.finished_at,
     }
@@ -79,107 +106,75 @@ def api_start_transfer(
         if not default_dest:
             raise HTTPException(status_code=400, detail="No active storage destination configured")
         dest_id = default_dest.id
+    else:
+        dest = db.get(StorageDestination, dest_id)
+        if dest is None or not dest.enabled:
+            raise HTTPException(status_code=400, detail="مقصد انتخاب‌شده وجود ندارد یا غیرفعال است.")
 
-    # Instant Header-Only Pre-Flight Check with User's Role Quotas BEFORE starting scan!
     policy, role_pol = apply_role_to_policy(user.role, db=db)
-
-    if role_pol.allowed_destination_ids and dest_id not in role_pol.allowed_destination_ids and not (user.is_admin or user.role == "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.",
-        )
+    if role_pol.allowed_destination_ids and dest_id not in role_pol.allowed_destination_ids and not user.is_admin:
+        raise HTTPException(status_code=403, detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.")
 
     try:
         mp = mount_usb_readonly(payload.device_id)
         files = collect_selected_files(mp, payload.selected_paths or None)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
     if not files:
         raise HTTPException(status_code=400, detail="هیچ فایلی در مسیر انتخاب‌شده روی USB یافت نشد.")
 
-    valid_count = 0
-    valid_bytes = 0
-    blocked_files = []
-    spoofed_files = []
-    for fp, rel, sz in files:
-        res = fast_preflight_validate_file(fp, rel, policy)
-        if res.status == ValidationStatus.VALID:
-            sz_ok, sz_msg = check_file_size_quota(sz, role_pol)
-            if not sz_ok:
-                blocked_files.append({"path": rel, "reason": sz_msg})
-            else:
-                valid_count += 1
-                valid_bytes += sz
-        elif res.status == ValidationStatus.BLOCKED_POLICY:
-            blocked_files.append({"path": rel, "reason": res.reason})
-        elif res.status == ValidationStatus.SPOOFED:
-            spoofed_files.append({"path": rel, "reason": res.reason})
+    pf = evaluate_preflight(files, policy, role_pol)
+    spoofed = [i.to_dict() for i in pf.spoofed]
+    blocked = [i.to_dict() for i in pf.blocked]
 
-    if spoofed_files and policy.spoof_action == "strict_abort_rollback":
-        record_audit(
-            action="security.preflight_spoof_rejected",
-            actor=user.username,
-            severity="CRITICAL",
-            resource_type="usb_device",
-            resource_id=payload.device_id,
-            details={"spoofed_files": spoofed_files[:20]},
-            db=db,
-        )
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "PREFLIGHT_SPOOFED",
-                "message": "فایل تغییرنام‌یافته/جعلی پیش از شروع اسکن شناسایی و مسدود شد! ادامه انتقال مجاز نیست.",
-                "spoofed_files": spoofed_files[:50],
-                "blocked_files": blocked_files[:50],
-            },
-        )
-
-    if blocked_files and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
-        record_audit(
-            action="transfer.preflight_blocked_policy",
-            actor=user.username,
-            severity="WARNING",
-            resource_type="usb_device",
-            resource_id=payload.device_id,
-            details={"blocked_files": blocked_files[:30]},
-            db=db,
-        )
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "PREFLIGHT_BLOCKED",
-                "message": "فایل‌های غیرمجاز یا خارج از محدودیت نقش شما در لیست انتخاب‌شده وجود دارند.",
-                "blocked_files": blocked_files[:50],
-                "spoofed_files": [],
-            },
-        )
-
-    quota_violations = check_session_quotas(valid_count, valid_bytes, role_pol)
-    if quota_violations:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "PREFLIGHT_QUOTA",
-                "message": " | ".join(quota_violations),
-                "blocked_files": [],
-                "spoofed_files": [],
-            },
-        )
-
-    if valid_count == 0:
+    if spoofed and policy.spoof_action == "strict_abort_rollback":
+        record_audit(action="security.preflight_spoof_rejected", actor=user.username, severity="CRITICAL",
+                     resource_type="usb_device", resource_id=payload.device_id, details={"spoofed_files": spoofed[:20]})
+        raise HTTPException(status_code=400, detail={
+            "code": "PREFLIGHT_SPOOFED",
+            "message": "فایل تغییرنام‌یافته/جعلی پیش از شروع اسکن شناسایی و مسدود شد! ادامه انتقال مجاز نیست.",
+            "spoofed_files": spoofed[:50], "blocked_files": blocked[:50],
+        })
+    if blocked and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
+        record_audit(action="transfer.preflight_blocked_policy", actor=user.username, severity="WARNING",
+                     resource_type="usb_device", resource_id=payload.device_id, details={"blocked_files": blocked[:30]})
+        raise HTTPException(status_code=400, detail={
+            "code": "PREFLIGHT_BLOCKED",
+            "message": "فایل‌های غیرمجاز یا خارج از محدودیت نقش شما در لیست انتخاب‌شده وجود دارند.",
+            "blocked_files": blocked[:50], "spoofed_files": [],
+        })
+    if pf.quota_violations:
+        raise HTTPException(status_code=400, detail={
+            "code": "PREFLIGHT_QUOTA", "message": " | ".join(pf.quota_violations), "blocked_files": [], "spoofed_files": [],
+        })
+    if not pf.valid:
         raise HTTPException(status_code=400, detail="هیچ فایل مجاز عکس/فیلمی برای انتقال وجود ندارد.")
 
-    row = start_transfer_async(
-        username=user.username,
-        auth_provider=user.provider,
-        device_id=payload.device_id,
-        destination_id=dest_id,
-        project_name=payload.project_name,
-        selected_paths=payload.selected_paths or None,
-        user_role=user.role,
-    )
+    with _start_lock:  # check + insert must be atomic, otherwise two clicks start two transfers (I9)
+        sf = get_session_factory()()
+        try:
+            active = sf.query(TransferSession).filter(TransferSession.status.in_(list(ACTIVE_STATUSES)))
+            if active.filter(TransferSession.usb_device_id == payload.device_id).first():
+                raise HTTPException(status_code=409, detail={
+                    "code": "DEVICE_BUSY", "message": "یک انتقال دیگر روی همین حافظه USB در حال اجراست."})
+            if active.filter(TransferSession.username == user.username,
+                             TransferSession.auth_provider == user.provider).first():
+                raise HTTPException(status_code=409, detail={
+                    "code": "USER_BUSY", "message": "شما یک انتقال فعال دارید؛ تا پایان آن صبر کنید یا آن را لغو کنید."})
+        finally:
+            sf.close()
+        row = start_transfer_async(
+            username=user.username,
+            auth_provider=user.provider,
+            device_id=payload.device_id,
+            destination_id=dest_id,
+            project_name=payload.project_name,
+            selected_paths=payload.selected_paths or None,
+            user_role=user.role,
+        )
+    record_audit(action="transfer.queued", actor=user.username, resource_type="transfer_session", resource_id=row.id,
+                 details={"device_id": payload.device_id, "destination_id": dest_id, "valid_files": len(pf.valid),
+                          "valid_bytes": pf.valid_bytes})
     return _serialize_session(row)
 
 
@@ -189,11 +184,9 @@ def api_cancel_transfer(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Transfer session not found")
-    if not (user.is_admin or user.role == "admin") and row.username != user.username:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    row = _get_owned(db, session_id, user)
+    if row.status in TERMINAL_STATUSES:
+        return {"ok": True, "signalled": False, "status": row.status}
     cancelled = request_cancel_transfer(session_id)
     record_audit(
         action="transfer.cancel_requested",
@@ -202,7 +195,6 @@ def api_cancel_transfer(
         resource_type="transfer_session",
         resource_id=session_id,
         details={"signalled": cancelled},
-        db=db,
     )
     return {"ok": True, "signalled": cancelled}
 
@@ -214,9 +206,9 @@ def api_list_transfers(
     db: Session = Depends(get_db),
 ):
     q = db.query(TransferSession)
-    if not (user.is_admin or user.role == "admin"):
-        q = q.filter(TransferSession.username == user.username)
-    rows = q.order_by(TransferSession.started_at.desc()).limit(min(limit, 200)).all()
+    if not user.is_admin:
+        q = q.filter(TransferSession.username == user.username, TransferSession.auth_provider == user.provider)
+    rows = q.order_by(TransferSession.started_at.desc()).limit(max(1, min(limit, 200))).all()
     return [_serialize_session(r) for r in rows]
 
 
@@ -226,11 +218,7 @@ def api_get_transfer(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Transfer session not found")
-    if not (user.is_admin or user.role == "admin") and row.username != user.username:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    row = _get_owned(db, session_id, user)
     files = (
         db.query(TransferFile)
         .filter(TransferFile.session_id == session_id)
@@ -256,31 +244,65 @@ def api_get_transfer(
     return data
 
 
+def _origin_ok(websocket: WebSocket) -> bool:
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True  # non-browser clients send no Origin; they still need a valid session token
+    host = websocket.headers.get("host", "")
+    return urlsplit(origin).netloc.lower() == host.lower()
+
+
 @router.websocket("/ws/{session_id}")
 async def ws_transfer_progress(websocket: WebSocket, session_id: str):
-    token = websocket.query_params.get("token") or websocket.cookies.get("kiosk_mav_token")
+    if not _origin_ok(websocket):
+        await websocket.close(code=4403)
+        return
+    token = websocket.cookies.get(SESSION_COOKIE)
+    auth = websocket.headers.get("authorization", "")
+    if not token and auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
     if not token:
         await websocket.close(code=4401)
         return
+
+    db = get_session_factory()()
     try:
-        decode_access_token(token)
-    except Exception:
-        await websocket.close(code=4401)
-        return
+        sess = resolve_session(db, token)
+        if sess is None:
+            await websocket.close(code=4401)
+            return
+        rp = db.query(RoleProfile).filter(RoleProfile.name == sess.role).first()
+        user = CurrentUser(username=sess.username, display_name=sess.display_name, email=sess.email, role=sess.role,
+                           provider=sess.provider, is_admin=bool(rp.is_admin) if rp else False, session_id=sess.id)
+        row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
+        if row is None or not owns(user, row):
+            await websocket.close(code=4404)
+            return
+        snapshot = _serialize_session(row)
+    finally:
+        db.close()
 
     await websocket.accept()
     loop = asyncio.get_running_loop()
     queue = progress_hub.subscribe(session_id, loop)
     try:
+        # Send the current state first so a late subscriber (or a reconnect) never misses a terminal status.
+        await websocket.send_json(json.loads(json.dumps({"type": "snapshot", **snapshot}, default=str)))
+        if snapshot["status"] in TERMINAL_STATUSES:
+            return
         while True:
             try:
                 payload = await asyncio.wait_for(queue.get(), timeout=20.0)
                 await websocket.send_json(payload)
-                if payload.get("status") in ("completed", "aborted_malware", "aborted_spoof", "aborted_user", "failed"):
+                if payload.get("status") in TERMINAL_STATUSES:
                     break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await websocket.send_json({"type": "heartbeat", "session_id": session_id})
     except WebSocketDisconnect:
         pass
     finally:
         progress_hub.unsubscribe(session_id, queue)
+        try:
+            await websocket.close()
+        except Exception:
+            pass

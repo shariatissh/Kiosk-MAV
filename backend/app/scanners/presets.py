@@ -18,14 +18,13 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
             "max_db_age_hours": 72,
             "required": True,
             "config": {
-                "binary_path": "/usr/bin/kesl-control",
-                "use_sudo": True,
+                "binary_path": "/opt/kaspersky/kesl/bin/kesl-control",
+
                 "scan_action": "Skip",
             },
         },
         "fields": [
-            {"key": "binary_path", "label": "kesl-control Path", "type": "text", "default": "/usr/bin/kesl-control"},
-            {"key": "use_sudo", "label": "Invoke via sudo helper", "type": "boolean", "default": True},
+            {"key": "binary_path", "label": "kesl-control Path", "type": "text", "default": "/opt/kaspersky/kesl/bin/kesl-control"},
         ],
     },
     "clamav": {
@@ -161,12 +160,10 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
                 "infected_exit_codes": [2],
                 "threat_regex": r"Threat\s*:\s*(.+)",
                 "health_args": ["health", "--field", "healthy"],
-                "use_sudo": False,
             },
         },
         "fields": [
             {"key": "binary_path", "label": "mdatp Path", "type": "text", "default": "/usr/bin/mdatp"},
-            {"key": "use_sudo", "label": "Run with sudo", "type": "boolean", "default": False},
         ],
     },
     "eset": {
@@ -188,12 +185,10 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
                 "infected_exit_codes": [1, 50],
                 "threat_regex": r'threat="([^"]+)"',
                 "health_args": ["--version"],
-                "use_sudo": False,
             },
         },
         "fields": [
             {"key": "binary_path", "label": "ESET cls/odscan Path", "type": "text", "default": "/opt/eset/efs/sbin/cls/cls"},
-            {"key": "use_sudo", "label": "Run with sudo", "type": "boolean", "default": False},
         ],
     },
     "sophos": {
@@ -215,12 +210,10 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
                 "infected_exit_codes": [3],
                 "threat_regex": r"Detected\s+'([^']+)'",
                 "health_args": ["--version"],
-                "use_sudo": False,
             },
         },
         "fields": [
             {"key": "binary_path", "label": "avscanner Path", "type": "text", "default": "/usr/local/bin/avscanner"},
-            {"key": "use_sudo", "label": "Run with sudo", "type": "boolean", "default": False},
         ],
     },
     "bitdefender": {
@@ -242,12 +235,10 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
                 "infected_exit_codes": [1],
                 "threat_regex": r"infected:\s*(.+)",
                 "health_args": ["--version"],
-                "use_sudo": False,
             },
         },
         "fields": [
             {"key": "binary_path", "label": "Bitdefender CLI Path", "type": "text", "default": "/opt/bitdefender-security-tools/bin/bduitool"},
-            {"key": "use_sudo", "label": "Run with sudo", "type": "boolean", "default": False},
         ],
     },
     "custom_cli": {
@@ -269,7 +260,6 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
                 "infected_exit_codes": [1],
                 "threat_regex": r"(?:FOUND|INFECTED|Threat)[:\s]+(.+)",
                 "health_args": ["--version"],
-                "use_sudo": False,
             },
         },
         "fields": [
@@ -279,7 +269,6 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
             {"key": "infected_exit_codes", "label": "Infected Exit Codes (e.g. 1)", "type": "int_list", "default": [1]},
             {"key": "threat_regex", "label": "Threat Name Regex (optional)", "type": "text", "default": r"(?:FOUND|INFECTED|Threat)[:\s]+(.+)"},
             {"key": "health_args", "label": "Health/Version Check Args (optional)", "type": "list", "default": ["--version"]},
-            {"key": "use_sudo", "label": "Run with sudo", "type": "boolean", "default": False},
         ],
     },
 }

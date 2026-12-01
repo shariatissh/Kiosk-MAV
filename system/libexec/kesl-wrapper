@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Kiosk-MAV restricted kesl-control wrapper (/usr/local/libexec/kiosk-mav/kesl-wrapper, root:root 0755).
+# C7: v1 granted "kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control" with ANY arguments, which lets
+# the service account stop protection, add exclusions, change tasks or delete quarantine. This wrapper
+# accepts exactly two operations and only files inside the scratch directory.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+SCRATCH_ROOT="${KIOSK_MAV_SCRATCH:-/var/lib/kiosk-mav/scratch}"
+
+KESL=""
+for c in /opt/kaspersky/kesl/bin/kesl-control /usr/bin/kesl-control; do
+  [[ -x "$c" ]] && { KESL="$c"; break; }
+done
+[[ -n "$KESL" ]] || { echo "kesl-control not installed" >&2; exit 2; }
+
+case "${1:-}" in
+  --app-info)
+    [[ $# -eq 1 ]] || exit 64
+    exec "$KESL" --app-info
+    ;;
+  --scan-file)
+    [[ $# -eq 2 ]] || exit 64
+    target="$2"
+    [[ "$target" != *$'\n'* ]] || exit 64
+    real="$(realpath -e -- "$target" 2>/dev/null)" || { echo "no such file" >&2; exit 65; }
+    root="$(realpath -e -- "$SCRATCH_ROOT")"
+    [[ "$real" == "$root"/* && -f "$real" && ! -L "$target" ]] || { echo "refused: outside scratch" >&2; exit 66; }
+    exec "$KESL" --scan-file "$real"
+    ;;
+  *)
+    echo "refused" >&2
+    exit 64
+    ;;
+esac

@@ -1,0 +1,20 @@
+[Unit]
+Description=Kiosk-MAV privileged helper (fixed, named root operations over a peer-authenticated socket)
+Documentation=file:///opt/kiosk-mav/current/docs/SECURITY.md
+Before=kiosk-mav.service
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/kiosk-mav-helperd
+Restart=always
+RestartSec=2
+# Deliberately NO mount-namespace options (ProtectSystem/PrivateTmp/...): USB mounts made here must be
+# visible to the host and to kiosk-mav.service.
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,30 @@
+# Changelog
+
+## 2.0.0 – first production release
+
+**Security**
+- Server-side sessions (HttpOnly cookie + CSRF), TOTP, lockout, idle timeout; tokens never in query strings.
+- Per-user transfer ownership, device/user locks, WebSocket origin + session checks.
+- Tamper-evident audit hash chain (`kiosk-mav-ctl audit-verify`).
+- AES-GCM encrypted quarantine vault; secrets encrypted at rest (systemd credentials).
+- Ed25519-signed transfer manifests + standalone `kiosk-mav-verify` for the archive side.
+- Privilege separation: root helper daemon (SO_PEERCRED), no sudoers grant, hardened systemd units.
+- USBGuard deny-by-default + approved-media mode; host check for CVE-2026-98232 "USB2Shell".
+
+**Reliability**
+- Worker pool, crash recovery of interrupted transfers, janitor (sessions, scratch, retention, audit pruning).
+- Alembic migrations with v1 baseline stamping and downgrade to the exact v1 schema.
+- `/api/admin/health`, `/metrics`, structured JSON logs.
+
+**Kiosk**
+- Full-screen kiosk on a physical monitor (cage/Wayland, Xorg fallback), locked Chromium policies,
+  on-screen keyboard (FA/EN), outage overlay, rotation/touch support (`kiosk-mav-kiosk enable`).
+
+**Fleet (Phase 4)**
+- Centrally managed, Ed25519-signed policy bundles with anti-rollback serials (`kiosk-mav-policy`),
+  signed heartbeats, `/api/admin/fleet`.
+
+**Operations**
+- Releases layout `/opt/kiosk-mav/releases/<v>`, hash-locked dependencies, Python 3.11+.
+- `upgrade.sh`: v1 → v2 migration with backup, health gate and automatic rollback; `--rollback` to v1.
+- CI (ruff, mypy, shellcheck, pytest on 3.11/3.12) and tag-driven release tarball + sha256.

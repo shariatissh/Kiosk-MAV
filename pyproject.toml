@@ -1,0 +1,53 @@
+[project]
+name = "kiosk-mav"
+version = "2.0.0"
+description = "Enterprise multi-AV media sanitization and secure transfer kiosk"
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "Proprietary" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+  "ignore::DeprecationWarning:ldap3.*",
+  "ignore:Using `httpx` with `starlette.testclient`",
+]
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+extend-exclude = ["backend/app/migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP", "PIE", "RUF100"]
+ignore = [
+  "E501",   # long Persian UI strings
+  "S101",   # asserts in tests
+  "S603", "S607",  # subprocess with fixed argv lists is the design (no shell anywhere)
+  "S104",   # binding is configured, not hard-coded
+  "B008",   # FastAPI Depends() in defaults
+  "UP007", "UP045",
+  "UP017", "UP042",  # timezone.utc / str+Enum kept: standalone tools also run on Python 3.9 archive hosts
+  "B904",   # HTTPException re-raise inside except is intentional (no internal detail leaks to clients)
+  "S110",   # best-effort cleanup paths
+  "E402",   # wizard adjusts sys.path before importing the app
+  "S105",   # *_secret field names hold secret *references*, not secrets
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "B"]
+"wizard/*" = ["S"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = false
+warn_unused_ignores = false
+files = ["backend/app"]
+explicit_package_bases = true
+exclude = ["backend/app/migrations/versions/"]
+
+[tool.bandit]
+exclude_dirs = ["tests", "backend/app/migrations/versions"]
+skips = ["B101", "B404", "B603", "B607"]

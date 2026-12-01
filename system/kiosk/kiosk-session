@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Kiosk-MAV display session (runs as the unprivileged kiosk-display user).
+#
+# Started by kiosk-mav-display.service either inside `cage` (Wayland, default) or inside `xinit`
+# (Xorg fallback). Configures the output, then runs Chromium in a supervised loop: every start gets a
+# brand-new profile on tmpfs, so nothing typed by one operator survives a browser restart.
+set -u
+
+CONF=/etc/kiosk-mav/kiosk.conf
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+KIOSK_URL="${KIOSK_URL:-http://127.0.0.1:8440/}"
+ROTATE="${ROTATE:-normal}"            # normal | left | right | inverted
+RESOLUTION="${RESOLUTION:-auto}"      # auto | 1920x1080 | 1280x1024 ...
+SCALE="${SCALE:-1}"                   # e.g. 1.25 for small high-DPI panels, 0.9 for 1024x768
+TOUCH="${TOUCH:-0}"                   # 1 = show the in-page on-screen keyboard
+UI_LANG="${UI_LANG:-fa}"
+XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-us,ir}"
+XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-grp:alt_shift_toggle}"
+HEALTH_WAIT_SECONDS="${HEALTH_WAIT_SECONDS:-180}"
+
+RUNDIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+log() { logger -t kiosk-mav-display -- "$*" 2>/dev/null || echo "kiosk-mav-display: $*" >&2; }
+
+find_browser() {
+  local c
+  for c in chromium /snap/bin/chromium chromium-browser google-chrome-stable google-chrome; do
+    if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
+  done
+  return 1
+}
+
+health_url() {
+  local base="${KIOSK_URL%%\?*}"
+  echo "${base%/}/api/health"
+}
+
+wait_for_backend() {
+  local i url
+  url="$(health_url)"
+  for ((i = 0; i < HEALTH_WAIT_SECONDS; i++)); do
+    if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  log "backend not healthy after ${HEALTH_WAIT_SECONDS}s, starting browser anyway (page auto-retries)"
+  return 1
+}
+
+is_wayland() { [ -n "${WAYLAND_DISPLAY:-}" ]; }
+
+setup_wayland_output() {
+  command -v wlr-randr >/dev/null 2>&1 || { [ "$ROTATE$RESOLUTION" = "normalauto" ] || log "wlr-randr missing: rotation/resolution ignored"; return; }
+  local out transform="" args=()
+  out="$(wlr-randr 2>/dev/null | awk '/^[^ ]/{print $1; exit}')"
+  [ -n "$out" ] || return
+  case "$ROTATE" in left) transform=90 ;; right) transform=270 ;; inverted) transform=180 ;; esac
+  [ -n "$transform" ] && args+=(--transform "$transform")
+  [ "$RESOLUTION" != auto ] && args+=(--mode "$RESOLUTION")
+  [ ${#args[@]} -gt 0 ] && wlr-randr --output "$out" "${args[@]}" || true
+}
+
+setup_x11_output() {
+  xset s off s noblank -dpms 2>/dev/null || true
+  setxkbmap -layout "$XKB_DEFAULT_LAYOUT" -option "" -option "$XKB_DEFAULT_OPTIONS" 2>/dev/null || true
+  local out matrix=""
+  out="$(xrandr --query 2>/dev/null | awk '/ connected/{print $1; exit}')"
+  if [ -n "$out" ]; then
+    local args=(--output "$out")
+    [ "$RESOLUTION" != auto ] && args+=(--mode "$RESOLUTION") || args+=(--auto)
+    args+=(--rotate "$ROTATE")
+    xrandr "${args[@]}" 2>/dev/null || log "xrandr failed for ${args[*]}"
+  fi
+  # Keep touch input aligned with a rotated panel.
+  case "$ROTATE" in
+    left) matrix="0 -1 1 1 0 0 0 0 1" ;;
+    right) matrix="0 1 0 -1 0 1 0 0 1" ;;
+    inverted) matrix="-1 0 1 0 -1 1 0 0 1" ;;
+  esac
+  if [ -n "$matrix" ] && command -v xinput >/dev/null 2>&1; then
+    xinput list --name-only 2>/dev/null | grep -i -E 'touch|wacom|digitizer' | while read -r dev; do
+      # shellcheck disable=SC2086
+      xinput set-prop "$dev" "Coordinate Transformation Matrix" $matrix 2>/dev/null || true
+    done
+  fi
+  command -v unclutter >/dev/null 2>&1 && unclutter -idle 3 -root >/dev/null 2>&1 &
+  if command -v openbox >/dev/null 2>&1; then
+    openbox --config-file /etc/kiosk-mav/openbox-rc.xml >/dev/null 2>&1 &
+    sleep 0.5
+  fi
+}
+
+BROWSER="$(find_browser)" || { log "no Chromium/Chrome found"; sleep 30; exit 1; }
+if is_wayland; then setup_wayland_output; else setup_x11_output; fi
+
+# Snap Chromium may only write below ~/snap/chromium; everything else gets a tmpfs profile.
+if [[ "$BROWSER" == /snap/* ]] || [[ "$(readlink -f "$BROWSER" 2>/dev/null)" == /snap/* ]]; then
+  PROFILE_DIR="$HOME/snap/chromium/common/kiosk-profile"
+else
+  PROFILE_DIR="$RUNDIR/kiosk-profile"
+fi
+
+URL="$KIOSK_URL"
+sep="?"; [[ "$URL" == *\?* ]] && sep="&"
+URL="${URL}${sep}kiosk=1"
+[ "$TOUCH" = 1 ] && URL="${URL}&osk=1"
+
+# shellcheck disable=SC2054  # commas belong to --disable-features
+FLAGS=(
+  --kiosk
+  --no-first-run --no-default-browser-check --noerrdialogs
+  --disable-infobars --disable-session-crashed-bubble --disable-translate
+  --disable-sync --disable-background-networking --disable-component-update
+  --disable-domain-reliability --disable-breakpad --deny-permission-prompts
+  --disable-features=Translate,TranslateUI,MediaRouter,DialMediaRouteProvider,OptimizationHints,AutofillServerCommunication,HardwareMediaKeyHandling,GlobalMediaControls
+  --check-for-update-interval=31536000
+  --password-store=basic
+  --overscroll-history-navigation=0 --disable-pinch
+  --incognito
+  --lang="$UI_LANG"
+)
+[ "$SCALE" != 1 ] && FLAGS+=(--force-device-scale-factor="$SCALE")
+FLAGS+=(--start-fullscreen "--window-position=0,0")
+if ! is_wayland; then
+  # Without a window manager Chromium's kiosk window does not always cover the panel: size it explicitly.
+  dims="$(xrandr --current 2>/dev/null | awk '/\*/{print $1; exit}')"
+  [ -n "$dims" ] || dims="$(xdpyinfo 2>/dev/null | awk '/dimensions:/{print $2; exit}')"
+  [ -n "$dims" ] || dims="$(xwininfo -root 2>/dev/null | awk '/geometry/{split($2,a,"+"); print a[1]; exit}')"
+  [[ "$dims" =~ ^[0-9]+x[0-9]+$ ]] && FLAGS+=(--window-size="${dims/x/,}")
+fi
+[ "$TOUCH" = 1 ] && FLAGS+=(--touch-events=enabled)
+if is_wayland; then FLAGS+=(--ozone-platform=wayland --enable-wayland-ime); fi
+
+trap 'rm -rf "$PROFILE_DIR"; exit 0' TERM INT
+
+wait_for_backend
+while true; do
+  rm -rf "$PROFILE_DIR"
+  mkdir -p "$(dirname "$PROFILE_DIR")" && mkdir -m 0700 "$PROFILE_DIR"
+  log "starting $BROWSER -> $URL"
+  "$BROWSER" "${FLAGS[@]}" --user-data-dir="$PROFILE_DIR" "$URL" >/dev/null 2>&1
+  rc=$?
+  log "browser exited (rc=$rc); wiping profile and restarting"
+  rm -rf "$PROFILE_DIR"
+  sleep 2
+  curl -fsS --max-time 2 "$(health_url)" >/dev/null 2>&1 || wait_for_backend
+done
