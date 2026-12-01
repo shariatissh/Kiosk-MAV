@@ -111,9 +111,9 @@ def deploy_system_binaries_and_sudoers() -> None:
     os.chmod("/usr/local/bin/kiosk-mav-ctl", 0o755)
 
     # Strictly scoped sudoers allowing kiosk-mav user ONLY to run mount helper and kesl-control
+    # Note: omit legacy '!requiretty' for full Ubuntu 26.04 sudo-rs compatibility
     sudoers_content = (
         "# Kiosk-MAV strictly scoped privilege separation\n"
-        "Defaults:kiosk-mav !requiretty\n"
         "kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-mount\n"
         "kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control\n"
     )
