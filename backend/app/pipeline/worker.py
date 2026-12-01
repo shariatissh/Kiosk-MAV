@@ -26,7 +26,8 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
@@ -55,7 +56,7 @@ def _aware(ts: datetime | None) -> datetime | None:
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
-def get_worker_pool() -> "_WorkerPool":
+def get_worker_pool() -> _WorkerPool:
     return _WorkerPool()
 
 
@@ -76,7 +77,10 @@ class _WorkerPool:
             sid = kwargs.get("session_id")
             if sid:
                 _futures[sid] = fut
-                fut.add_done_callback(lambda _f, s=sid: _futures.pop(s, None))
+                def _forget(_f: Future, s: str = sid) -> None:
+                    _futures.pop(s, None)
+
+                fut.add_done_callback(_forget)
             return fut
 
     @staticmethod

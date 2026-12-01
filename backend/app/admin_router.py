@@ -254,6 +254,28 @@ def api_signing_key(_admin: CurrentUser = Depends(require_admin)):
     return {"alg": "Ed25519", "key_id": signing.key_id(key), "public_key_pem": signing.public_key_pem()}
 
 
+@router.get("/fleet")
+def api_fleet_status(_admin: CurrentUser = Depends(require_admin)):
+    """Phase 4: centrally managed policy – applied serial, signer, last poll/heartbeat result."""
+    from backend.app import fleet
+
+    cfg = get_config_manager().config.fleet
+    return {"enabled": cfg.enabled, "kiosk_id": cfg.kiosk_id, "policy_url": cfg.policy_url,
+            "trusted_keys": len(cfg.trusted_public_keys), "state": fleet.load_state(),
+            "last_poll": fleet.fleet_agent.last_poll, "last_heartbeat": fleet.fleet_agent.last_heartbeat}
+
+
+@router.post("/fleet/poll")
+def api_fleet_poll(admin: CurrentUser = Depends(require_admin)):
+    from backend.app import fleet
+
+    res = fleet.poll_once()
+    fleet.fleet_agent.last_poll = res
+    record_audit(action="fleet.manual_poll", actor=admin.username, resource_type="fleet_policy",
+                 details={"status": res.get("status")})
+    return res
+
+
 @router.get("/sessions")
 def api_list_auth_sessions(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)

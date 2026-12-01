@@ -92,11 +92,16 @@ async def lifespan(_app: FastAPI):
         log.warning("recovered %d interrupted transfer(s): %s", len(recovered), ", ".join(recovered))
     if os.environ.get("KIOSK_MAV_DISABLE_JANITOR") != "1":
         janitor.start()
+    from backend.app.fleet import fleet_agent
+
+    if get_config_manager().config.fleet.enabled and os.environ.get("KIOSK_MAV_DISABLE_FLEET") != "1":
+        fleet_agent.start()
     log.info("Kiosk-MAV %s started%s", __version__, " (DEV MODE)" if is_dev_mode() else "")
     try:
         yield
     finally:
         janitor.stop()
+        fleet_agent.stop()
         shutdown_pool(wait=False)
 
 

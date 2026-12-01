@@ -99,13 +99,13 @@ class LocalStorageDriver(BaseStorageDriver):
         sent_hash = h.hexdigest()
         if expected_sha256 and sent_hash != expected_sha256:
             part_file.unlink(missing_ok=True)
-            raise IOError(f"Scratch copy changed before staging for {rel_file_path} (SHA-256 mismatch)")
+            raise OSError(f"Scratch copy changed before staging for {rel_file_path} (SHA-256 mismatch)")
         # C4: read back what is actually on the destination (drop the page cache first so the bytes come
         # from the storage, not from memory) and compare with the hash taken when reading the USB stick.
         stored_hash = _read_back_sha256(part_file)
         if stored_hash != (expected_sha256 or sent_hash):
             part_file.unlink(missing_ok=True)
-            raise IOError(
+            raise OSError(
                 f"End-to-end SHA-256 mismatch for {rel_file_path}: expected {expected_sha256 or sent_hash}, "
                 f"destination has {stored_hash}"
             )

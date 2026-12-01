@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import socket
 import stat
 import subprocess
@@ -17,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.auth.local_auth import ensure_local_user
 from backend.app.config import get_config_manager, reset_config_manager
-from backend.app.db import QuarantineRecord, ScannerEngine, StorageDestination, TransferSession, get_session_factory, init_db, reset_db_engine
+from backend.app.db import QuarantineRecord, StorageDestination, TransferSession, get_session_factory, init_db, reset_db_engine
 from backend.app.main import create_app
 from backend.app.pipeline.engine import run_transfer_pipeline
 from backend.app.scanners.base import EICAR_TEST_STRING, ScanVerdict
@@ -470,7 +469,7 @@ def test_rfc3507_icap_client_clean_and_infected(tmp_path: Path):
         while not stop_ev.is_set():
             try:
                 conn, _ = srv.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 break
@@ -480,7 +479,7 @@ def test_rfc3507_icap_client_clean_and_infected(tmp_path: Path):
                 while True:
                     try:
                         chunk = conn.recv(8192)
-                    except socket.timeout:
+                    except TimeoutError:
                         break
                     if not chunk:
                         break

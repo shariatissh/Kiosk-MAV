@@ -82,7 +82,7 @@ def kernel_usb_cve_status(release: str | None = None, changelog: str | None = No
         else:
             state = "vulnerable_or_unknown"
         findings.append({"cve": c.cve, "name": c.name, "state": state, "summary": c.summary,
-                         "introduced": "%d.%d" % c.introduced, "fix_commit": c.fixed_in_stable_commit[:12]})
+                         "introduced": f"{c.introduced[0]}.{c.introduced[1]}", "fix_commit": c.fixed_in_stable_commit[:12]})
     exposed = [f for f in findings if f["state"] == "vulnerable_or_unknown"]
     return {
         "ok": not exposed,

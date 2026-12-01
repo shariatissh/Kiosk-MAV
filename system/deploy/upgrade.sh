@@ -116,7 +116,7 @@ restore_from_backup() {
   local listing p
   listing="$(tar -tzf "$B/system-files.tgz")"
   for p in usr/local/bin/kiosk-mav-mount usr/local/bin/kiosk-mav-ctl usr/local/bin/kiosk-mav-av-update \
-           usr/local/bin/kiosk-mav-verify usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd \
+           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-policy usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd \
            usr/local/libexec/kiosk-mav etc/tmpfiles.d/kiosk-mav.conf etc/sysctl.d/80-kiosk-mav-hardening.conf \
            etc/systemd/system/kiosk-mav-helperd.service etc/nginx/sites-available/kiosk-mav etc/nginx/sites-enabled/kiosk-mav; do
     if ! grep -qxE "$p/?" <<<"$listing"; then rm -rf "/${p:?}"; fi
@@ -166,7 +166,16 @@ step "Pre-flight: Kiosk-MAV $PREV_VERSION ($PREV_LAYOUT) -> $NEW_VERSION"
 if ver_le "$NEW_VERSION" "$PREV_VERSION" && [ "$FORCE" = 0 ]; then
   fail "installed version $PREV_VERSION is not older than $NEW_VERSION (use --force to reinstall)"
 fi
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || fail "python3 >= 3.10 required"
+PYBIN=""
+for c in python3.13 python3.12 python3.11 python3; do
+  if command -v "$c" >/dev/null && "$c" -c 'import sys, venv; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then PYBIN="$(command -v "$c")"; break; fi
+done
+if [ -z "$PYBIN" ] && [ "$CHECK_ONLY" = 0 ] && command -v apt-get >/dev/null; then
+  info "Python >= 3.11 not found – installing python3.11 (Ubuntu 22.04: universe)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3.11 python3.11-venv >/dev/null 2>&1 && PYBIN="$(command -v python3.11 || true)"
+fi
+[ -n "$PYBIN" ] || fail "Python >= 3.11 with venv is required (Ubuntu 22.04: apt install python3.11 python3.11-venv)"
+info "python: $PYBIN ($("$PYBIN" -V))"
 command -v curl >/dev/null || fail "curl is required"
 avail_opt=$(df -Pm "$(dirname "$BASE")" | awk 'NR==2{print $4}')
 [ "$avail_opt" -ge 1500 ] || fail "need at least 1.5 GB free under $(dirname "$BASE") (have ${avail_opt} MB)"
@@ -204,7 +213,7 @@ install -d -m 0700 "$B"
 sqlite_backup "$DBP" "$B/kiosk_mav.db" && info "database copied (sqlite online backup)"
 paths=()
 for p in /etc/kiosk-mav /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf \
-         /usr/local/bin/kiosk-mav-verify /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd \
+         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd \
          /usr/local/libexec/kiosk-mav /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-display.service \
          /etc/systemd/system/kiosk-mav-helperd.service /etc/sudoers.d/kiosk-mav /etc/nginx/sites-available/kiosk-mav \
          /etc/nginx/sites-available/kiosk-mav.conf /etc/nginx/sites-enabled/kiosk-mav /etc/nginx/sites-enabled/kiosk-mav.conf \
@@ -261,7 +270,7 @@ rm -rf "$REL"
 install -d -m 0755 "$REL"
 (cd "$SRC" && tar --exclude='./.git' --exclude='./.venv' --exclude='__pycache__' --exclude='./.pytest_cache' \
   --exclude='./tests' --exclude='./data' -cf - .) | (cd "$REL" && tar -xf -)
-python3 -m venv "$REL/.venv"
+"$PYBIN" -m venv "$REL/.venv"
 "$REL/.venv/bin/pip" install -q --upgrade pip 2>/dev/null || true
 req="$REL/requirements.txt"; hashes=()
 [ -f "$REL/requirements.lock" ] && req="$REL/requirements.lock" && hashes=(--require-hashes)

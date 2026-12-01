@@ -296,7 +296,7 @@ async def ws_transfer_progress(websocket: WebSocket, session_id: str):
                 await websocket.send_json(payload)
                 if payload.get("status") in TERMINAL_STATUSES:
                     break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await websocket.send_json({"type": "heartbeat", "session_id": session_id})
     except WebSocketDisconnect:
         pass

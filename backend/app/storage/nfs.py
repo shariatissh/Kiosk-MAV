@@ -16,7 +16,7 @@ class NfsStorageDriver(LocalStorageDriver):
         try:
             target = str(mount_point.resolve())
             best_len, best_fs = -1, ""
-            with open("/proc/self/mounts", "r", encoding="utf-8") as handle:
+            with open("/proc/self/mounts", encoding="utf-8") as handle:
                 for line in handle:
                     parts = line.split()
                     if len(parts) < 3:
@@ -49,7 +49,7 @@ class NfsStorageDriver(LocalStorageDriver):
         # I13: verify at transfer time, not only in the admin "test" button. If the NFS export dropped,
         # the mountpoint is just an empty local directory and files would silently land on the kiosk disk.
         if self.config.get("require_nfs_mount", True) and not self._is_mounted(self._base_dir()):
-            raise IOError(f"NFS destination '{self._base_dir()}' is not mounted; refusing to write locally")
+            raise OSError(f"NFS destination '{self._base_dir()}' is not mounted; refusing to write locally")
 
     def begin_session(self, transfer_id: str, final_rel_path: str) -> str:
         self._require_mounted()

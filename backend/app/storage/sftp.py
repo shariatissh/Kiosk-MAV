@@ -46,7 +46,7 @@ class _PinnedFingerprintPolicy(paramiko.MissingHostKeyPolicy):
     def __init__(self, expected: str):
         self.expected = expected.strip().rstrip("=")
 
-    def missing_host_key(self, client, hostname, key):  # noqa: D401 - paramiko API
+    def missing_host_key(self, client, hostname, key):
         presented = key_fingerprint(key)
         if self.expected and secrets.compare_digest(presented, self.expected):
             return
@@ -130,7 +130,7 @@ class SftpStorageDriver(BaseStorageDriver):
                 last = exc
                 self.close()
                 time.sleep(min(2 ** attempt, 8))
-        raise IOError(f"SFTP operation failed after {attempts} attempts: {last}")
+        raise OSError(f"SFTP operation failed after {attempts} attempts: {last}")
 
     def _base_path(self) -> str:
         return str(self.config.get("base_path", "/archive/staging")).rstrip("/") or "/"
@@ -233,10 +233,10 @@ class SftpStorageDriver(BaseStorageDriver):
                         dst.write(chunk)
                         h.update(chunk)
                 if expected_sha256 and h.hexdigest() != expected_sha256:
-                    raise IOError(f"Scratch copy changed before upload for {rel_file_path}")
+                    raise OSError(f"Scratch copy changed before upload for {rel_file_path}")
                 stored = self._remote_sha256(sftp, remote_part)
                 if stored != (expected_sha256 or h.hexdigest()):
-                    raise IOError(f"SFTP read-back SHA-256 mismatch for {rel_file_path}: server has {stored}")
+                    raise OSError(f"SFTP read-back SHA-256 mismatch for {rel_file_path}: server has {stored}")
                 st = local_path.stat()
                 sftp.utime(remote_part, (st.st_atime, st.st_mtime))
                 sftp.posix_rename(remote_part, remote_target)
@@ -260,7 +260,7 @@ class SftpStorageDriver(BaseStorageDriver):
                 with sftp.open(path, "wb") as f:
                     f.write(data)
                 if self._remote_sha256(sftp, path) != hashlib.sha256(data).hexdigest():
-                    raise IOError(f"SFTP read-back mismatch for {name}")
+                    raise OSError(f"SFTP read-back mismatch for {name}")
             self._mkdir_p(sftp, posixpath.dirname(final_dir))
             target = final_dir
             try:

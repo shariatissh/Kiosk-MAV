@@ -87,6 +87,7 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-mount" /usr/local/bin
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-av-update" /usr/local/bin/kiosk-mav-av-update
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bin/kiosk-mav-verify
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd
 install -d -m 0755 /usr/local/libexec/kiosk-mav
@@ -117,7 +118,8 @@ if [ ! -s "$CRED/manifest_signing_key" ]; then
   umask 077
   legacy=/var/lib/kiosk-mav/keys/manifest_signing.key
   if [ -s "$legacy" ]; then
-    cp "$legacy" "$CRED/manifest_signing_key" && shred -u "$legacy" 2>/dev/null || rm -f "$legacy"
+    cp "$legacy" "$CRED/manifest_signing_key"   # set -e: never delete the old key if the copy failed
+    shred -u "$legacy" 2>/dev/null || rm -f "$legacy"
     say "moved existing manifest signing key into $CRED (key id unchanged)"
   else
     "$PY" - "$CRED/manifest_signing_key" <<'PYEOF'

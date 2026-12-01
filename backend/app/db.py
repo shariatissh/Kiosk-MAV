@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Generator
+from collections.abc import Generator
 
 from sqlalchemy import (
     BigInteger,

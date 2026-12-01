@@ -48,13 +48,13 @@ class IcapScanner(BaseScanner):
             f"GET /{filename} HTTP/1.1\r\n"
             f"Host: kiosk-mav.local\r\n"
             f"\r\n"
-        ).encode("utf-8")
+        ).encode()
         http_res = (
             f"HTTP/1.1 200 OK\r\n"
             f"Content-Type: application/octet-stream\r\n"
             f"Content-Length: {file_size}\r\n"
             f"\r\n"
-        ).encode("utf-8")
+        ).encode()
 
         res_hdr_offset = len(http_req)
         res_body_offset = len(http_req) + len(http_res)
@@ -64,7 +64,7 @@ class IcapScanner(BaseScanner):
             f"Allow: 204\r\n"
             f"Encapsulated: req-hdr=0, res-hdr={res_hdr_offset}, res-body={res_body_offset}\r\n"
             f"\r\n"
-        ).encode("utf-8")
+        ).encode()
 
         try:
             with socket.create_connection((host, port), timeout=self.timeout_seconds) as sock:
@@ -174,7 +174,7 @@ class IcapScanner(BaseScanner):
             f"OPTIONS icap://{host}:{port}/{service} ICAP/1.0\r\n"
             f"Host: {host}:{port}\r\n"
             f"\r\n"
-        ).encode("utf-8")
+        ).encode()
         try:
             with socket.create_connection((host, port), timeout=10) as sock:
                 sock.settimeout(10)

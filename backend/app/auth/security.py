@@ -15,6 +15,8 @@ v1 issued 8-hour HS256 JWTs that could not be revoked, accepted them from a ``?t
 
 from __future__ import annotations
 
+from typing import overload
+
 import base64
 import hashlib
 import hmac
@@ -38,7 +40,7 @@ try:
     _argon2 = PasswordHasher()
     HAS_ARGON2 = True
 except Exception:  # pragma: no cover
-    _argon2 = None
+    _argon2 = None  # type: ignore[assignment]
     HAS_ARGON2 = False
 
 SESSION_COOKIE = "kiosk_mav_session"
@@ -209,6 +211,10 @@ def revoke_sessions(db: Session, username: str, provider: str | None = None, rea
     return count
 
 
+@overload
+def _aware(dt: datetime) -> datetime: ...
+@overload
+def _aware(dt: None) -> None: ...
 def _aware(dt: datetime | None) -> datetime | None:
     if dt is not None and dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)

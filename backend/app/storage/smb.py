@@ -97,7 +97,7 @@ class SmbStorageDriver(BaseStorageDriver):
         dialect = int(session.connection.dialect)
         if dialect < floor:
             smbclient.delete_session(self._host(), port=int(self.config.get("port", 445)), connection_cache=self._cache)
-            raise IOError(f"Server negotiated SMB dialect 0x{dialect:04x}, below required minimum 0x{floor:04x}")
+            raise OSError(f"Server negotiated SMB dialect 0x{dialect:04x}, below required minimum 0x{floor:04x}")
         self._session = session
         return session
 
@@ -136,7 +136,7 @@ class SmbStorageDriver(BaseStorageDriver):
                 h.update(buf)
         sent = h.hexdigest()
         if expected_sha256 and sent != expected_sha256:
-            raise IOError("Local source changed while uploading (SHA-256 mismatch before read-back)")
+            raise OSError("Local source changed while uploading (SHA-256 mismatch before read-back)")
         # C4: real end-to-end check: read the bytes back from the server.
         rb = hashlib.sha256()
         with smbclient.open_file(unc, mode="rb", **self._kw()) as back:
@@ -147,7 +147,7 @@ class SmbStorageDriver(BaseStorageDriver):
                 rb.update(buf)
         stored = rb.hexdigest()
         if stored != (expected_sha256 or sent):
-            raise IOError(f"SMB read-back SHA-256 mismatch: expected {expected_sha256 or sent}, server has {stored}")
+            raise OSError(f"SMB read-back SHA-256 mismatch: expected {expected_sha256 or sent}, server has {stored}")
         return stored
 
     def _remove_quiet(self, unc: str) -> None:

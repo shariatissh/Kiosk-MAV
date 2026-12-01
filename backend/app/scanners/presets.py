@@ -19,7 +19,7 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
             "required": True,
             "config": {
                 "binary_path": "/opt/kaspersky/kesl/bin/kesl-control",
-                
+
                 "scan_action": "Skip",
             },
         },

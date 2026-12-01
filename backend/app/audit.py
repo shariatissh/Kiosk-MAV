@@ -153,7 +153,7 @@ def send_syslog_event(severity: str, actor: str, action: str, resource_type: str
         ensure_ascii=False, default=str,
     )
     msgid = "".join(c for c in action if 33 <= ord(c) <= 126)[:32] or "-"
-    frame = f"<{pri}>1 {ts} {socket.gethostname()} {cfg.app_name} - {msgid} - {payload}".encode("utf-8")
+    frame = f"<{pri}>1 {ts} {socket.gethostname()} {cfg.app_name} - {msgid} - {payload}".encode()
     siem.submit(frame, cfg.queue_size)
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import overload
+
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -12,6 +14,10 @@ from backend.app.db import LoginThrottle
 IP_MULTIPLIER = 5  # an IP may fail for several users before it is locked out itself
 
 
+@overload
+def _aware(dt: datetime) -> datetime: ...
+@overload
+def _aware(dt: None) -> None: ...
 def _aware(dt: datetime | None) -> datetime | None:
     if dt is not None and dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)

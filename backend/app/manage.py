@@ -46,7 +46,7 @@ def main(argv: list[str]) -> int:
         if not cm.secrets_encrypted:
             print("no vault key available; secrets stay as they are", file=sys.stderr)
             return 1
-        cm._save_secrets()  # noqa: SLF001 - re-serialises with the vault key
+        cm._save_secrets()
         print("secrets.json is encrypted (fernet-v1)")
         return 0
 

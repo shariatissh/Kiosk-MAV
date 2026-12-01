@@ -54,7 +54,7 @@ def wrap(cmd: list[str], read_only_files: list[Path]) -> list[str]:
         "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
         "--proc", "/proc",
         "--dev", "/dev",
-        "--tmpfs", "/tmp",
+        "--tmpfs", "/tmp",  # noqa: S108  # nosec B108 - private tmpfs inside the sandbox
         "--unshare-all",
         "--die-with-parent",
         "--new-session",

@@ -26,7 +26,7 @@ from rich.prompt import Confirm, IntPrompt, Prompt
 from backend.app.auth.ldap_auth import test_ldap_connection
 from backend.app.auth.local_auth import ensure_local_user
 from backend.app.auth.oidc_auth import test_oidc_discovery
-from backend.app.config import LdapConfig, OidcConfig, get_config_manager
+from backend.app.config import get_config_manager
 from backend.app.db import ScannerEngine, StorageDestination, get_session_factory, init_db
 from backend.app.scanners.presets import ENGINE_PRESETS
 from backend.app.storage.factory import build_storage_driver
@@ -36,7 +36,7 @@ console = Console()
 
 def run_cmd(cmd: list[str], check: bool = False, quiet: bool = False) -> subprocess.CompletedProcess:
     if quiet:
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
+        return subprocess.run(cmd, capture_output=True, text=True, check=check)
     return subprocess.run(cmd, check=check)
 
 
@@ -190,7 +190,7 @@ def step_antivirus_setup(db) -> None:
         if clamd_conf.exists():
             lines = clamd_conf.read_text(encoding="utf-8").splitlines()
             tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
-            filtered = [l for l in lines if not any(l.strip().startswith(k) for k in tuned_keys)]
+            filtered = [ln for ln in lines if not any(ln.strip().startswith(k) for k in tuned_keys)]
             filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
             clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
 

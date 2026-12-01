@@ -19,7 +19,7 @@ try:
 
     HAS_LIBMAGIC = True
 except Exception:
-    _pymagic = None
+    _pymagic = None  # type: ignore[assignment]
     HAS_LIBMAGIC = False
 
 # Dangerous executable/script/archive/document magic prefixes that must NEVER masquerade as media!

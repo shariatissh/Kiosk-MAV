@@ -17,7 +17,7 @@ import re
 import struct
 import zipfile
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 HEAD_BYTES = 1024
 MAX_SIDECAR_BYTES = 16 * 1024 * 1024
@@ -118,7 +118,7 @@ _reg(("aif", "aiff"), lambda e, h: (h.startswith(b"FORM") and h[8:12] in (b"AIFF
 _reg(("flac",), lambda e, h: (h.startswith(b"fLaC"), "Expected FLAC header"))
 _reg(("ogg",), lambda e, h: (h.startswith(b"OggS"), "Expected Ogg header"))
 _reg(("mp3",), lambda e, h: (h.startswith(b"ID3") or (len(h) > 1 and h[0] == 0xFF and (h[1] & 0xE0) == 0xE0), "Expected MP3/ID3 header"))
-_reg(("aac",), lambda e, h: (h.startswith(b"ADIF") or h.startswith(b"ID3") or (len(h) > 1 and h[0] == 0xFF and (h[1] & 0xF6) == 0xF0), "Expected AAC ADTS/ADIF header"))
+_reg(("aac",), lambda e, h: (h.startswith((b"ADIF", b"ID3")) or len(h) > 1 and h[0] == 255 and h[1] & 246 == 240, "Expected AAC ADTS/ADIF header"))
 _reg(("mxf",), lambda e, h: (h.startswith(b"\x06\x0e\x2b\x34\x02\x05\x01\x01\x0d\x01\x02"), "Expected SMPTE MXF partition pack"))
 _reg(("wmv",), lambda e, h: (h.startswith(b"\x30\x26\xb2\x75\x8e\x66\xcf\x11"), "Expected ASF/WMV header"))
 _reg(("r3d",), lambda e, h: (b"RED1" in h[:16] or b"RED2" in h[:16], "Expected RED R3D header"))

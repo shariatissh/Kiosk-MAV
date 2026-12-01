@@ -11,7 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from backend.app.audit import record_audit, verify_audit_chain
 from backend.app.db import AuditLog, AuthSession, QuarantineRecord, TransferSession, get_session_factory
-from tests.test_kiosk_mav import _login, env_ctx  # noqa: F401  (fixture re-export)
+from tests.test_kiosk_mav import _login
 
 
 def _row(**kw) -> TransferSession:
