@@ -88,6 +88,7 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-av-update" /usr/local
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bin/kiosk-mav-verify
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
+ln -sfn /opt/kiosk-mav/current/system/kiosk/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-kiosk
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd
 install -d -m 0755 /usr/local/libexec/kiosk-mav
@@ -167,7 +168,8 @@ fi
 # 10. kiosk display (re-apply v2 lock-down if the monitor kiosk is in use) -------------------------------
 if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
   backend=cage
-  command -v cage >/dev/null 2>&1 || backend=xorg
+  # keep an already-working Xorg stack; otherwise the default (cage) is installed below
+  if ! command -v cage >/dev/null 2>&1 && command -v xinit >/dev/null 2>&1 && [ -x /usr/bin/Xorg ]; then backend=xorg; fi
   args=(enable --no-install --backend "$backend")
   if [ -r "$ETC/kiosk.conf" ]; then
     # shellcheck disable=SC1091
@@ -176,7 +178,15 @@ if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
           --scale "${SCALE:-1}" --lang "${UI_LANG:-fa}" --keyboard "${XKB_DEFAULT_LAYOUT:-us,ir}")
     [ "${TOUCH:-0}" = 1 ] && args+=(--touch)
   fi
-  "$REL/system/kiosk/kiosk-mav-kiosk" "${args[@]}" >/dev/null 2>&1 && say "kiosk display re-locked with the v2 profile ($backend)" \
+  # only skip package installation when the chosen display stack is actually present (v1 hosts often
+  # ran a desktop autostart and have neither cage nor a standalone Xorg/xinit)
+  chosen="${BACKEND:-$backend}"
+  if { [ "$chosen" = cage ] && ! command -v cage >/dev/null 2>&1; } || \
+     { [ "$chosen" = xorg ] && ! { command -v xinit >/dev/null 2>&1 && [ -x /usr/bin/Xorg ]; }; }; then
+    args=("${args[@]/--no-install}")
+    mapfile -t args < <(printf '%s\n' "${args[@]}" | grep -v '^$')
+  fi
+  "$REL/system/kiosk/kiosk-mav-kiosk" "${args[@]}" >/dev/null 2>&1 && say "kiosk display re-locked with the v2 profile ($chosen)" \
     || echo "  ! kiosk display not re-applied (run: sudo kiosk-mav-ctl enable-monitor)" >&2
 fi
 # 11. host kernel exposure to plug-time USB kernel CVEs (cannot be fixed by the application) ------------

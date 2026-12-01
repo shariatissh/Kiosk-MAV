@@ -116,7 +116,7 @@ restore_from_backup() {
   local listing p
   listing="$(tar -tzf "$B/system-files.tgz")"
   for p in usr/local/bin/kiosk-mav-mount usr/local/bin/kiosk-mav-ctl usr/local/bin/kiosk-mav-av-update \
-           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-policy usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd \
+           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-policy usr/local/sbin/kiosk-mav-kiosk usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd \
            usr/local/libexec/kiosk-mav etc/tmpfiles.d/kiosk-mav.conf etc/sysctl.d/80-kiosk-mav-hardening.conf \
            etc/systemd/system/kiosk-mav-helperd.service etc/nginx/sites-available/kiosk-mav etc/nginx/sites-enabled/kiosk-mav; do
     if ! grep -qxE "$p/?" <<<"$listing"; then rm -rf "/${p:?}"; fi
@@ -213,7 +213,7 @@ install -d -m 0700 "$B"
 sqlite_backup "$DBP" "$B/kiosk_mav.db" && info "database copied (sqlite online backup)"
 paths=()
 for p in /etc/kiosk-mav /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf \
-         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd \
+         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd \
          /usr/local/libexec/kiosk-mav /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-display.service \
          /etc/systemd/system/kiosk-mav-helperd.service /etc/sudoers.d/kiosk-mav /etc/nginx/sites-available/kiosk-mav \
          /etc/nginx/sites-available/kiosk-mav.conf /etc/nginx/sites-enabled/kiosk-mav /etc/nginx/sites-enabled/kiosk-mav.conf \
@@ -277,7 +277,10 @@ req="$REL/requirements.txt"; hashes=()
 if [ "$OFFLINE" = 1 ]; then
   "$REL/.venv/bin/pip" install -q --no-index --find-links "$REL/wheels" "${hashes[@]}" -r "$req"
 else
-  "$REL/.venv/bin/pip" install -q "${hashes[@]}" -r "$req"
+  info "installing Python dependencies from PyPI (hash-verified; a few minutes on slow links)..."
+  "$REL/.venv/bin/pip" install --progress-bar off "${hashes[@]}" -r "$req" | grep -E '^(Collecting|Successfully installed)' | sed 's/^/      /' || true
+  # a failed install must hit the ERR trap (automatic rollback), not a plain exit
+  "$REL/.venv/bin/python" -c 'import fastapi, sqlalchemy, cryptography, alembic, pyotp'
 fi
 chown -R root:root "$REL"
 chmod -R go-w "$REL"
