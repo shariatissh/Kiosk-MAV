@@ -12,17 +12,22 @@ class NfsStorageDriver(LocalStorageDriver):
     """Operates on a systemd/fstab mounted NFSv4 share with mountpoint verification."""
 
     def _is_mounted(self, mount_point: Path) -> bool:
+        """True only if the *deepest* mount containing the path is an NFS mount."""
         try:
             target = str(mount_point.resolve())
-            with open("/proc/mounts", "r", encoding="utf-8") as handle:
+            best_len, best_fs = -1, ""
+            with open("/proc/self/mounts", "r", encoding="utf-8") as handle:
                 for line in handle:
                     parts = line.split()
-                    if len(parts) >= 3 and (parts[1] == target or target.startswith(parts[1].rstrip("/") + "/")):
-                        if parts[2].startswith("nfs"):
-                            return True
+                    if len(parts) < 3:
+                        continue
+                    mnt = parts[1].replace("\\040", " ")
+                    if target == mnt or target.startswith(mnt.rstrip("/") + "/"):
+                        if len(mnt) > best_len:
+                            best_len, best_fs = len(mnt), parts[2]
+            return best_fs.startswith("nfs")
         except Exception:
-            pass
-        return False
+            return False
 
     def test_connection(self) -> dict[str, Any]:
         mount_point = Path(str(self.config.get("mount_point") or self.config.get("base_path", "")).strip())
@@ -39,6 +44,24 @@ class NfsStorageDriver(LocalStorageDriver):
         # Normalize base_path for parent LocalStorageDriver
         self.config["base_path"] = str(mount_point)
         return super().test_connection()
+
+    def _require_mounted(self) -> None:
+        # I13: verify at transfer time, not only in the admin "test" button. If the NFS export dropped,
+        # the mountpoint is just an empty local directory and files would silently land on the kiosk disk.
+        if self.config.get("require_nfs_mount", True) and not self._is_mounted(self._base_dir()):
+            raise IOError(f"NFS destination '{self._base_dir()}' is not mounted; refusing to write locally")
+
+    def begin_session(self, transfer_id: str, final_rel_path: str) -> str:
+        self._require_mounted()
+        return super().begin_session(transfer_id, final_rel_path)
+
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
+        self._require_mounted()
+        return super().upload_file(local_path, rel_file_path, expected_sha256, cancel_event)
+
+    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+        self._require_mounted()
+        return super().commit_session(manifest_bytes, extra_files)
 
     def _base_dir(self) -> Path:
         return Path(str(self.config.get("mount_point") or self.config.get("base_path", "/mnt/kiosk-nfs")).strip())

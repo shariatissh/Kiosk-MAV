@@ -47,9 +47,19 @@ def _create_fake_av_script(bin_dir: Path, name: str = "mock_av.py") -> Path:
     return script
 
 
-def _generate_valid_jpeg_bytes() -> bytes:
-    """Minimal valid JPEG header+EOI bytes (non-dangerous magic)."""
-    return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + b"\x00" * 64 + b"\xff\xd9"
+def _generate_valid_jpeg_bytes(comment: bytes = b"") -> bytes:
+    """A real, structurally valid JPEG (Pillow). ``comment`` is embedded in a COM segment."""
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (200, 30, 30)).save(buf, format="JPEG", quality=80)
+    data = buf.getvalue()
+    if comment:
+        com = b"\xff\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment
+        data = data[:2] + com + data[2:]
+    return data
 
 
 def _generate_valid_mp4(dest: Path) -> bool:
@@ -87,6 +97,7 @@ def env_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("KIOSK_MAV_CONFIG", str(cfg_path))
     monkeypatch.setenv("KIOSK_MAV_SECRETS", str(sec_path))
     monkeypatch.setenv("KIOSK_MAV_EXTRA_BIN_DIR", str(bin_dir))
+    monkeypatch.setenv("KIOSK_MAV_DEV_MODE", "1")
 
     cm = get_config_manager(cfg_path)
     cm.update_section("ui", {"allow_mock_usb": True, "mock_usb_root": str(mock_usb)})
@@ -377,7 +388,9 @@ def test_pipeline_strict_abort_and_atomic_rollback_on_malware(env_ctx):
 
     # Put 1 clean photo FIRST (so it gets uploaded to .inflight), THEN 1 infected file!
     (mock_usb / "01_clean.jpg").write_bytes(_generate_valid_jpeg_bytes())
-    (mock_usb / "02_infected.jpg").write_bytes(_generate_valid_jpeg_bytes() + EICAR_TEST_STRING.encode("ascii"))
+    # EICAR hidden inside a structurally valid JPEG (COM segment) so it passes the validator and must be
+    # caught by the AV engine. (Appending it after EOI is now rejected earlier as a polyglot.)
+    (mock_usb / "02_infected.jpg").write_bytes(_generate_valid_jpeg_bytes(EICAR_TEST_STRING.encode("ascii")))
 
     db = get_session_factory()()
     session_id = "TX-TEST-MALWARE-01"
@@ -454,7 +467,7 @@ def test_rfc3507_icap_client_clean_and_infected(tmp_path: Path):
                     data += chunk
                     if data.startswith(b"OPTIONS") and b"\r\n\r\n" in data:
                         break
-                    if b"0\r\n\r\n" in data:
+                    if data.endswith(b"\r\n0\r\n\r\n"):
                         break
                 if data.startswith(b"OPTIONS"):
                     conn.sendall(
@@ -487,7 +500,8 @@ def test_rfc3507_icap_client_clean_and_infected(tmp_path: Path):
 
         clean_f = tmp_path / "clean.jpg"
         clean_f.write_bytes(_generate_valid_jpeg_bytes())
-        assert scanner.scan_file(clean_f).verdict == ScanVerdict.CLEAN
+        _r = scanner.scan_file(clean_f)
+        assert _r.verdict == ScanVerdict.CLEAN, _r.details
 
         bad_f = tmp_path / "eicar.com"
         bad_f.write_text(EICAR_TEST_STRING, encoding="ascii")
@@ -667,7 +681,7 @@ def test_role_quotas_multidir_review_db_update_cancel_and_scan_logs(env_ctx):
     (mock_usb / "DOCS").mkdir()
 
     (mock_usb / "DCIM" / "small.jpg").write_bytes(_generate_valid_jpeg_bytes())
-    (mock_usb / "DCIM" / "oversize.jpg").write_bytes(_generate_valid_jpeg_bytes() + b"\x00" * (2 * 1024 * 1024))
+    (mock_usb / "DCIM" / "oversize.jpg").write_bytes(_generate_valid_jpeg_bytes(b"\x00" * 60000) + b"\x00" * (2 * 1024 * 1024))
     (mock_usb / "AUDIO" / "track.wav").write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 48)
     (mock_usb / "DOCS" / "disguised.jpg").write_bytes(b"%PDF-1.7\nSpoofed PDF")
 

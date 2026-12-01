@@ -214,11 +214,14 @@ def run_live_eicar_selftest(engine_id: int, db: Session | None = None) -> dict[s
 
 
 def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[dict[str, Any]]]:
-    """Pre-transfer enterprise security gate.
+    """Pre-transfer enterprise security gate (fail-closed).
 
-    Verifies:
-      1. Active enabled engines >= policy.min_required_engines
-      2. Every required engine is healthy & DB freshness within limit (if fail_closed enabled)
+    Blocks the transfer unless:
+      1. At least ``policy.min_required_engines`` enabled engines are *healthy* right now
+         (a disabled, broken or stale engine never counts), and the number of healthy engines can
+         satisfy ``policy.min_clean_verdicts_per_file``;
+      2. Every engine marked ``required`` is healthy. A stale DB / error is only tolerated for a required
+         engine when the corresponding fail_closed_* switch is explicitly off (production-locked to on).
     """
     policy = get_config_manager().config.policy
     own = db is None
@@ -230,19 +233,31 @@ def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[d
             .order_by(ScannerEngine.priority.asc(), ScannerEngine.id.asc())
             .all()
         )
-        if len(rows) < policy.min_required_engines:
+        if policy.verify_ffprobe_media and policy.require_deep_validation:
+            from backend.app.scanners.validator import deep_validation_available
+
+            dv_ok, dv_msg = deep_validation_available()
+            if not dv_ok:
+                return False, f"Fail-Closed: {dv_msg}", []
+
+        min_engines = max(1, int(policy.min_required_engines))
+        if len(rows) < min_engines:
             return (
                 False,
-                f"Fail-Closed: Only {len(rows)} AV engine(s) active; minimum required is {policy.min_required_engines}",
+                f"Fail-Closed: Only {len(rows)} AV engine(s) active; minimum required is {min_engines}",
                 [],
             )
 
         snapshots: list[dict[str, Any]] = []
         failures: list[str] = []
+        healthy_count = 0
 
         for row in rows:
             scanner = build_scanner_instance(row)
-            health = scanner.check_health()
+            try:
+                health = scanner.check_health()
+            except Exception as exc:  # a crashing health check is an unhealthy engine, never a pass
+                health = EngineHealth(healthy=False, status="error", message=f"Health check crashed: {exc}")
             row.last_health_status = health.status
             row.last_health_message = health.message
             if health.db_version:
@@ -250,6 +265,8 @@ def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[d
             if health.db_updated_at:
                 row.last_db_updated_at = health.db_updated_at
             row.last_tested_at = datetime.now(timezone.utc)
+            if health.healthy:
+                healthy_count += 1
 
             snapshots.append(
                 {
@@ -275,7 +292,14 @@ def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[d
 
         if failures:
             return False, "Fail-Closed Gate Blocked Transfer: " + " ; ".join(failures), snapshots
-        return True, f"All {len(rows)} active AV engine(s) passed health gate", snapshots
+        needed = max(min_engines, int(policy.min_clean_verdicts_per_file))
+        if healthy_count < needed:
+            return (
+                False,
+                f"Fail-Closed: only {healthy_count} healthy AV engine(s); policy requires {needed}",
+                snapshots,
+            )
+        return True, f"{healthy_count}/{len(rows)} active AV engine(s) healthy; gate passed", snapshots
     finally:
         if own:
             session.close()

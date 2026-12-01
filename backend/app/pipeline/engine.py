@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from backend.app import __version__
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -24,7 +25,7 @@ from backend.app.db import (
     get_session_factory,
 )
 from backend.app.roles import apply_role_to_policy, check_file_size_quota, check_session_quotas
-from backend.app.scanners.base import ScanVerdict
+from backend.app.scanners.verdict import FileVerdict, evaluate_scan_results
 from backend.app.scanners.registry import (
     check_fail_closed_gate,
     get_active_scanners,
@@ -82,6 +83,10 @@ class ProgressHub:
         with self._lock:
             subs = self._subscribers.get(session_id, [])
             self._subscribers[session_id] = [(l, q) for (l, q) in subs if q is not queue]
+
+
+class ScratchSpaceError(IOError):
+    """Raised when the scratch disk cannot safely hold the next file."""
 
 
 progress_hub = ProgressHub()
@@ -329,7 +334,7 @@ def run_transfer_pipeline(
                 )
                 reasons_list.append(f"{rel_path}: {reason}")
             msg = (
-                f"مسدودسازی فوری پیش از اسکن (تغییر نام جعلی/Spoof): "
+                "مسدودسازی فوری پیش از اسکن (تغییر نام جعلی/Spoof): "
                 + " | ".join(reasons_list[:5])
             )
             session_row.status = "aborted_spoof"
@@ -489,16 +494,14 @@ def run_transfer_pipeline(
                 destination_path=planned_final_path,
             )
 
-            # Check Scratch Disk Watermark before copying large file
-            try:
-                usage = shutil.disk_usage(scratch_session_dir)
-                used_pct = (usage.used / usage.total) * 100
-                if used_pct >= policy.scratch_max_usage_percent and usage.free < size_bytes + 512 * 1024 * 1024:
-                    raise IOError(
-                        f"NVMe Scratch disk usage ({used_pct:.1f}%) exceeded safety limit for file {rel_path}"
-                    )
-            except OSError:
-                pass
+            # I10: Scratch disk watermark. A failure to read disk usage is itself fatal (fail-closed).
+            usage = shutil.disk_usage(scratch_session_dir)
+            projected_used_pct = ((usage.used + size_bytes) / usage.total) * 100
+            if projected_used_pct >= policy.scratch_max_usage_percent or usage.free < size_bytes + 512 * 1024 * 1024:
+                raise ScratchSpaceError(
+                    f"Scratch disk would reach {projected_used_pct:.1f}% (limit {policy.scratch_max_usage_percent}%) "
+                    f"or lacks free space for '{rel_path}' ({size_bytes} bytes)"
+                )
 
             # Copy from Read-Only USB to NVMe Scratch (protects against TOCTOU + computes bit-exact SHA-256)
             scratch_file = scratch_session_dir / f"f_{processed}_{Path(rel_path).name}"
@@ -511,6 +514,9 @@ def run_transfer_pipeline(
 
                 # Tier 1/2/3 Validation (Junk / Policy / Magic-Byte Spoof / ffprobe)
                 val = validate_media_file(scratch_file, rel_path, policy)
+
+                if val.status == ValidationStatus.UNVERIFIABLE:
+                    raise RuntimeError(f"Fail-Closed: '{rel_path}' could not be verified: {val.reason}")
 
                 if val.status == ValidationStatus.SKIPPED_JUNK:
                     skipped_junk += 1
@@ -610,14 +616,14 @@ def run_transfer_pipeline(
                     raise TransferCancelledError("Transfer cancelled after AV scan")
                 scan_dicts = [r.to_dict() for r in scan_results]
 
-                infected_hits = [r for r in scan_results if r.verdict == ScanVerdict.INFECTED]
-                required_errors = [r for r in scan_results if r.verdict == ScanVerdict.ERROR and r.required]
+                decision = evaluate_scan_results(scan_results, policy)
 
-                if infected_hits:
+                if decision.verdict == FileVerdict.INFECTED:
+                    infected_hits = decision.infected_hits
                     infected_count += 1
                     processed += 1
                     hit = infected_hits[0]
-                    detectors = ", ".join(f"{h.engine_name}:{h.threat_name}" for h in infected_hits)
+                    detectors = decision.reason
                     qpath = _preserve_quarantine_evidence(scratch_file, quarantine_root, session_id, rel_path, file_sha256)
                     db.add(
                         QuarantineRecord(
@@ -669,9 +675,22 @@ def run_transfer_pipeline(
                         break
                     continue
 
-                if required_errors and policy.fail_closed_on_av_error:
-                    err_summary = "; ".join(f"{e.engine_name}: {e.details}" for e in required_errors)
-                    raise RuntimeError(f"Fail-Closed AV scanner error on '{rel_path}': {err_summary}")
+                if not decision.releasable:
+                    # C1: errors AND insufficient coverage are both fail-closed: nothing unscanned is released.
+                    db.add(
+                        TransferFile(
+                            session_id=session_id,
+                            relative_path=rel_path,
+                            size_bytes=size_bytes,
+                            sha256=file_sha256,
+                            detected_mime=val.detected_mime,
+                            status="scan_error" if decision.verdict == FileVerdict.ERROR else "uncovered",
+                            reason=decision.reason[:1000],
+                            scan_results_json=json.dumps(scan_dicts, ensure_ascii=False),
+                        )
+                    )
+                    db.commit()
+                    raise RuntimeError(f"Fail-Closed on '{rel_path}': {decision.reason}")
 
                 # File is verified bit-exact & clean -> Stream to Atomic Staging Destination
                 storage_driver.upload_file(
@@ -779,7 +798,7 @@ def run_transfer_pipeline(
             return
 
         manifest_obj = {
-            "kiosk_mav_version": "1.0.0",
+            "kiosk_mav_version": __version__,
             "transfer_id": session_id,
             "completed_at_utc": datetime.now(timezone.utc).isoformat(),
             "operator": {"username": username, "auth_provider": auth_provider},

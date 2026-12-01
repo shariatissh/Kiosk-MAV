@@ -1,25 +1,34 @@
 #!/usr/bin/env bash
-# Kiosk-MAV Privileged Antivirus Database Update Helper (/usr/local/bin/kiosk-mav-av-update)
-set -euo pipefail
+# Kiosk-MAV privileged AV signature update helper (/usr/local/bin/kiosk-mav-av-update).
+# I16: the real result is propagated; v1 ended with "|| true" and always reported success.
+set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 ENGINE="${1:-}"
 case "$ENGINE" in
   clamav)
-    systemctl stop clamav-freshclam 2>/dev/null || true
-    freshclam --stdout || true
-    systemctl start clamav-freshclam 2>/dev/null || true
-    # Notify clamd to reload updated signatures immediately
-    if command -v clamdscan >/dev/null 2>&1; then
-      clamdscan --reload 2>/dev/null || systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon 2>/dev/null || true
+    systemctl stop clamav-freshclam 2>/dev/null
+    freshclam --stdout --show-progress=no
+    rc=$?
+    systemctl start clamav-freshclam 2>/dev/null
+    # freshclam: 0 = updated, 1 = already up to date; anything else is a failure.
+    if [[ $rc -ne 0 && $rc -ne 1 ]]; then
+      echo "freshclam failed with exit code $rc" >&2
+      exit "$rc"
     fi
+    if ! clamdscan --reload >/dev/null 2>&1; then
+      systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon || { echo "clamd reload failed" >&2; exit 20; }
+    fi
+    exit 0
     ;;
   kesl)
-    if [[ ! -x /usr/bin/kesl-control ]]; then
-      echo "kesl-control not found" >&2
-      exit 2
-    fi
-    # Start built-in Update task (ID 6 / Update) and wait for completion
-    /usr/bin/kesl-control --start-task 6 -W || /usr/bin/kesl-control --start-task Update -W
+    KESL=""
+    for c in /opt/kaspersky/kesl/bin/kesl-control /usr/bin/kesl-control; do
+      [[ -x "$c" ]] && { KESL="$c"; break; }
+    done
+    [[ -n "$KESL" ]] || { echo "kesl-control not found" >&2; exit 2; }
+    "$KESL" --start-task 6 -W || "$KESL" --start-task Update -W
+    exit $?
     ;;
   *)
     echo "Usage: $0 <clamav|kesl>" >&2

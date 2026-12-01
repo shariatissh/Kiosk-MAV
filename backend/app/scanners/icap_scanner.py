@@ -41,7 +41,8 @@ class IcapScanner(BaseScanner):
         t0 = time.monotonic()
         host, port, service = self._endpoint()
         file_size = file_path.stat().st_size
-        filename = file_path.name.replace('"', "")
+        # Never put the (attacker-controlled) USB file name on the wire: CR/LF would inject ICAP headers.
+        filename = "kiosk-mav-scan.bin"
 
         http_req = (
             f"GET /{filename} HTTP/1.1\r\n"
@@ -110,7 +111,7 @@ class IcapScanner(BaseScanner):
             )
 
         # ICAP 204 No Modifications -> explicitly clean
-        if " 204 " in status_line:
+        if status_line.startswith("ICAP/1.0 204"):
             return ScanResult(
                 engine_id=self.engine_id,
                 engine_name=self.name,
@@ -122,7 +123,7 @@ class IcapScanner(BaseScanner):
             )
 
         # ICAP 200 OK without infection header: check if embedded HTTP response is 403/blocked
-        if " 200 " in status_line:
+        if status_line.startswith("ICAP/1.0 200"):
             rest_text = rest.decode("utf-8", errors="replace")
             if "HTTP/1.1 403" in rest_text or "HTTP/1.0 403" in rest_text or "VIRUS" in rest_text.upper():
                 return ScanResult(
@@ -135,12 +136,24 @@ class IcapScanner(BaseScanner):
                     duration_ms=elapsed,
                     required=self.required,
                 )
+            # C2: a 200 means the appliance *modified* the response. Without explicit configuration
+            # that this appliance echoes clean content with 200, it is not evidence of cleanliness.
+            if self.config.get("treat_200_as_clean", False) and ("HTTP/1.1 200" in rest_text or "HTTP/1.0 200" in rest_text):
+                return ScanResult(
+                    engine_id=self.engine_id,
+                    engine_name=self.name,
+                    engine_type=self.engine_type,
+                    verdict=ScanVerdict.CLEAN,
+                    details="ICAP 200 with unmodified HTTP 200 (treat_200_as_clean)",
+                    duration_ms=elapsed,
+                    required=self.required,
+                )
             return ScanResult(
                 engine_id=self.engine_id,
                 engine_name=self.name,
                 engine_type=self.engine_type,
-                verdict=ScanVerdict.CLEAN,
-                details="ICAP 200 OK (Clean)",
+                verdict=ScanVerdict.ERROR,
+                details=f"ICAP 200 without verdict headers (ambiguous): {rest_text[:200]}",
                 duration_ms=elapsed,
                 required=self.required,
             )

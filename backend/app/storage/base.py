@@ -58,8 +58,9 @@ class TransferCancelledError(Exception):
 class BaseStorageDriver(ABC):
     """All storage backends implement atomic staging:
     1. begin_session(transfer_id, final_rel_path) -> prepares hidden .inflight_<transfer_id>
-    2. upload_file(local_path, rel_file_path, expected_sha256) -> writes bit-exact file + verifies hash
-    3. commit_session(manifest_bytes) -> writes _SCAN_MANIFEST.json + atomically renames .inflight -> final
+    2. upload_file(local_path, rel_file_path, expected_sha256) -> writes the file, then READS IT BACK from the
+       destination and verifies its SHA-256 against the hash computed when it was read from the USB (C4)
+    3. commit_session(manifest_bytes, extra_files) -> writes _SCAN_MANIFEST.json (+ .sig) + atomically renames
     4. abort_session() -> completely deletes .inflight_<transfer_id> (Rollback on malware/error)
     """
 
@@ -83,9 +84,14 @@ class BaseStorageDriver(ABC):
         ...
 
     @abstractmethod
-    def commit_session(self, manifest_bytes: bytes) -> str:
+    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+        """Writes the manifest (+ extra files such as its detached signature) and atomically promotes."""
         ...
 
     @abstractmethod
     def abort_session(self) -> None:
         ...
+
+    def close(self) -> None:
+        """Releases any persistent connection held by the driver (idempotent)."""
+        return None

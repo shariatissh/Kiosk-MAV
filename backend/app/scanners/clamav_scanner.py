@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend.app.privileged import run_privileged
 from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, ScanVerdict
 
 
@@ -54,6 +55,18 @@ class ClamAvScanner(BaseScanner):
             return version, dt, age_h
         return version, None, None
 
+    @staticmethod
+    def _parse_version_date(version: str) -> tuple[datetime | None, float | None]:
+        """clamd VERSION reply: 'ClamAV 1.3.1/27450/Mon Nov 30 08:23:45 2026' -> signature date."""
+        parts = version.split("/")
+        if len(parts) >= 3:
+            try:
+                dt = datetime.strptime(parts[2].strip(), "%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc)
+                return dt, (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
+            except ValueError:
+                pass
+        return None, None
+
     def _scan_via_socket(self, file_path: Path) -> ScanResult:
         t0 = time.monotonic()
         chunk_size = 1024 * 1024  # 1MB streaming chunks
@@ -88,7 +101,7 @@ class ClamAvScanner(BaseScanner):
             )
 
         elapsed = int((time.monotonic() - t0) * 1000)
-        if raw.endswith("OK"):
+        if raw == "stream: OK":
             return ScanResult(
                 engine_id=self.engine_id,
                 engine_name=self.name,
@@ -98,7 +111,7 @@ class ClamAvScanner(BaseScanner):
                 duration_ms=elapsed,
                 required=self.required,
             )
-        if raw.endswith("FOUND"):
+        if raw.startswith("stream:") and raw.endswith(" FOUND"):
             # Format: "stream: Eicar-Signature FOUND"
             body = raw.rsplit("FOUND", 1)[0].strip()
             threat = body.split(":", 1)[-1].strip() if ":" in body else body
@@ -206,6 +219,23 @@ class ClamAvScanner(BaseScanner):
                 return EngineHealth(healthy=False, status="error", message=f"Binary missing: {binary}")
 
         version, dt, age_h = self._db_freshness()
+        if dt is None and self.max_db_age_hours > 0 and mode not in ("tcp",):
+            # C2: no signature files visible means freshness is unknown -> not healthy.
+            return EngineHealth(
+                healthy=False,
+                status="degraded",
+                message=f"ClamAV signature files not found in {self.config.get('db_dir', '/var/lib/clamav')}",
+                db_version=version,
+            )
+        if dt is None and mode == "tcp" and version:
+            dt, age_h = self._parse_version_date(version)
+        if dt is None and self.max_db_age_hours > 0:
+            return EngineHealth(
+                healthy=False,
+                status="degraded",
+                message="ClamAV signature age could not be determined",
+                db_version=version,
+            )
         if age_h is not None and self.max_db_age_hours > 0 and age_h > self.max_db_age_hours:
             return EngineHealth(
                 healthy=False,
@@ -226,15 +256,10 @@ class ClamAvScanner(BaseScanner):
 
     def update_database(self) -> dict:
         t0 = time.monotonic()
-        helper = "/usr/local/bin/kiosk-mav-av-update"
-        if os.path.isfile(helper) and os.access(helper, os.X_OK):
-            cmd = [helper, "clamav"] if os.geteuid() == 0 else ["sudo", "-n", helper, "clamav"]
-        else:
-            cmd = ["/usr/bin/freshclam"]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, shell=False)
-            out = (proc.stdout or proc.stderr or "").strip()
-            ok = proc.returncode == 0
+            res = run_privileged("av.update", ["clamav"], timeout=600)
+            out = (res.stdout or res.stderr or "").strip()
+            ok = res.ok
         except Exception as exc:
             out = f"ClamAV update error: {exc}"
             ok = False

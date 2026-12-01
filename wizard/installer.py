@@ -146,15 +146,7 @@ def step_usb_hardening() -> None:
             "Enable USBGuard (blocks BadUSB keyboards/network adapters; allows ONLY current keyboard/mouse + Mass Storage USB)?",
             default=True,
         ):
-            proc = run_cmd(["usbguard", "generate-policy"], quiet=True)
-            policy_lines = [line for line in (proc.stdout or "").splitlines() if line.strip()]
-            policy_lines.append("# Kiosk-MAV: Allow ONLY USB Mass Storage (class 08) on any port")
-            policy_lines.append("allow with-interface one-of { 08:*:* }")
-            policy_lines.append("# Block any new HID (BadUSB keyboard) or USB Ethernet adapters")
-            policy_lines.append("block with-interface one-of { 03:*:* 02:*:* e0:*:* }")
-            Path("/etc/usbguard/rules.conf").write_text("\n".join(policy_lines) + "\n", encoding="utf-8")
-            os.chmod("/etc/usbguard/rules.conf", 0o600)
-            run_cmd(["systemctl", "enable", "--now", "usbguard"], quiet=True)
+            run_cmd([str(APP_ROOT / "system" / "bin" / "kiosk-mav-usbguard-policy")], quiet=True)
             console.print("[green]✓[/green] USBGuard enabled with baseline keyboard/mouse + Mass Storage only rule.")
         else:
             console.print("[yellow]![/yellow] Skipped USBGuard activation (you can enable it later).")

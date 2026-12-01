@@ -9,7 +9,23 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, compute_sha256
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError
+
+
+def _read_back_sha256(path: Path) -> str:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        if hasattr(os, "posix_fadvise"):
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        h = hashlib.sha256()
+        while True:
+            buf = os.read(fd, 4 * 1024 * 1024)
+            if not buf:
+                break
+            h.update(buf)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
 
 
 class LocalStorageDriver(BaseStorageDriver):
@@ -34,7 +50,7 @@ class LocalStorageDriver(BaseStorageDriver):
             payload = b"Kiosk-MAV storage write verification payload\n"
             expected = hashlib.sha256(payload).hexdigest()
             probe.write_bytes(payload)
-            actual = compute_sha256(probe)
+            actual = _read_back_sha256(probe)
             probe.unlink(missing_ok=True)
             if actual != expected:
                 return {"ok": False, "message": "Checksum mismatch during write probe"}
@@ -80,10 +96,19 @@ class LocalStorageDriver(BaseStorageDriver):
             dst.flush()
             os.fsync(dst.fileno())
 
-        written_hash = h.hexdigest()
-        if expected_sha256 and written_hash != expected_sha256:
+        sent_hash = h.hexdigest()
+        if expected_sha256 and sent_hash != expected_sha256:
             part_file.unlink(missing_ok=True)
-            raise IOError(f"End-to-end SHA-256 mismatch for {rel_file_path}: expected {expected_sha256}, got {written_hash}")
+            raise IOError(f"Scratch copy changed before staging for {rel_file_path} (SHA-256 mismatch)")
+        # C4: read back what is actually on the destination (drop the page cache first so the bytes come
+        # from the storage, not from memory) and compare with the hash taken when reading the USB stick.
+        stored_hash = _read_back_sha256(part_file)
+        if stored_hash != (expected_sha256 or sent_hash):
+            part_file.unlink(missing_ok=True)
+            raise IOError(
+                f"End-to-end SHA-256 mismatch for {rel_file_path}: expected {expected_sha256 or sent_hash}, "
+                f"destination has {stored_hash}"
+            )
 
         # Preserve exact modification/access timestamps (important for media/camera workflows)
         st = local_path.stat()
@@ -91,11 +116,15 @@ class LocalStorageDriver(BaseStorageDriver):
         os.replace(part_file, dest_file)
         return str(dest_file)
 
-    def commit_session(self, manifest_bytes: bytes) -> str:
+    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
         base = self._base_dir()
         inflight_dir = base / self.inflight_rel_path
-        manifest_file = inflight_dir / "_SCAN_MANIFEST.json"
-        manifest_file.write_bytes(manifest_bytes)
+        for name, data in {"_SCAN_MANIFEST.json": manifest_bytes, **(extra_files or {})}.items():
+            target = inflight_dir / name
+            with target.open("wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
 
         final_dir = self._safe_join(base, self.final_rel_path)
         final_dir.parent.mkdir(parents=True, exist_ok=True)

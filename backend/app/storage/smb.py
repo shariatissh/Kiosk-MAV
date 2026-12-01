@@ -1,25 +1,47 @@
-"""SMBv3 Storage Driver (Windows File Server / Synology / TrueNAS / Samba) with Atomic Staging."""
+"""SMB 3.x Storage Driver (Windows File Server / Synology / TrueNAS / Samba) with Atomic Staging.
+
+v2 (C3/C4): implemented natively on the ``smbprotocol`` library instead of shelling out to the
+``smbclient`` CLI. The v1 driver built ``-c 'put "<usb file name>" ...'`` command strings, and smbclient
+splits those on ``;`` – a file named ``a;!sh -c ...;.jpg`` on the USB stick was command injection.
+There is now no command string at all, every path component is validated, the negotiated dialect is
+checked against the configured minimum, signing is always required and every uploaded file is read
+back from the server and SHA-256 verified before it is accepted.
+"""
 
 from __future__ import annotations
 
 import hashlib
-import os
+import io
+import re
 import secrets
-import shutil
-import subprocess
-import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
 from backend.app.config import get_config_manager
-from backend.app.storage.base import BaseStorageDriver
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError
+
+_DIALECT_FLOOR = {"SMB2": 0x0202, "SMB3": 0x0300, "SMB3_02": 0x0302, "SMB3_11": 0x0311}
+_BAD_COMPONENT = re.compile(r'[\x00-\x1f\x7f\\/:*?"<>|]')
+_CHUNK = 4 * 1024 * 1024
+
+
+def _validate_component(part: str) -> str:
+    if not part or part in (".", "..") or _BAD_COMPONENT.search(part) or part != part.rstrip(" ."):
+        raise ValueError(f"Unsafe SMB path component: {part!r}")
+    if len(part.encode("utf-16-le")) > 510:
+        raise ValueError("SMB path component too long")
+    return part
 
 
 class SmbStorageDriver(BaseStorageDriver):
-    """Connects to Windows Server / NAS SMBv3 shares using smbclient (no root required)
-    with credentials passed via an ephemeral 0600 auth file.
-    """
+    def __init__(self, name: str, config: dict[str, Any]):
+        super().__init__(name, config)
+        self._cache: dict[str, Any] = {}
+        self._session = None
+        self._client_guid = uuid.uuid4()
 
+    # ------------------------------------------------------------------ helpers
     def _resolve_password(self) -> str:
         secret_key = self.config.get("password_secret_ref", "")
         if secret_key:
@@ -28,155 +50,198 @@ class SmbStorageDriver(BaseStorageDriver):
                 return val
         return str(self.config.get("password", ""))
 
-    def _service_unc(self) -> str:
+    def _host(self) -> str:
         host = str(self.config.get("host", "")).strip()
+        if not host or not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]+", host):
+            raise ValueError("SMB host is required (hostname or IP)")
+        return host
+
+    def _share(self) -> str:
         share = str(self.config.get("share", "")).strip().strip("/\\")
-        if not host or not share:
-            raise ValueError("SMB host and share are required")
-        return f"//{host}/{share}"
+        if not share:
+            raise ValueError("SMB share is required")
+        return _validate_component(share)
 
-    def _base_subpath(self) -> str:
-        return str(self.config.get("base_subpath", "")).strip().strip("/\\")
+    def _parts(self, rel: str) -> list[str]:
+        return [_validate_component(p) for p in rel.replace("\\", "/").split("/") if p]
 
-    def _make_auth_file(self) -> Path:
+    def _unc(self, rel: str = "") -> str:
+        base = self._parts(str(self.config.get("base_subpath", "")))
+        parts = base + self._parts(rel)
+        return "\\\\" + "\\".join([self._host(), self._share()] + parts)
+
+    def _display(self, unc: str) -> str:
+        return "//" + unc.lstrip("\\").replace("\\", "/")
+
+    def _connect(self):
+        if self._session is not None:
+            return self._session
+        import smbclient
+
         username = str(self.config.get("username", "")).strip()
-        password = self._resolve_password()
         domain = str(self.config.get("domain", "")).strip()
-        fd, path = tempfile.mkstemp(prefix="kiosk_smb_auth_")
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(f"username = {username}\n")
-            handle.write(f"password = {password}\n")
-            if domain:
-                handle.write(f"domain = {domain}\n")
-        return Path(path)
+        if domain and username and "\\" not in username and "@" not in username:
+            username = f"{domain}\\{username}"
+        session = smbclient.register_session(
+            self._host(),
+            username=username or None,
+            password=self._resolve_password() or None,
+            port=int(self.config.get("port", 445)),
+            encrypt=bool(self.config.get("encrypt", True)),
+            require_signing=True,
+            connection_timeout=int(self.config.get("connection_timeout", 30)),
+            connection_cache=self._cache,
+            auth_protocol=str(self.config.get("auth_protocol", "negotiate")),
+        )
+        floor = _DIALECT_FLOOR.get(str(self.config.get("min_protocol", "SMB3")).upper(), 0x0300)
+        dialect = int(session.connection.dialect)
+        if dialect < floor:
+            smbclient.delete_session(self._host(), port=int(self.config.get("port", 445)), connection_cache=self._cache)
+            raise IOError(f"Server negotiated SMB dialect 0x{dialect:04x}, below required minimum 0x{floor:04x}")
+        self._session = session
+        return session
 
-    def _run_smb(self, commands: str, timeout: int = 300) -> subprocess.CompletedProcess:
-        smbclient = shutil.which("smbclient")
-        if not smbclient:
-            raise FileNotFoundError("smbclient is not installed (install smbclient / cifs-utils)")
-        auth_file = self._make_auth_file()
+    def _kw(self) -> dict[str, Any]:
+        self._connect()
+        return {"connection_cache": self._cache}
+
+    def close(self) -> None:
+        if self._session is None:
+            return
         try:
-            min_proto = str(self.config.get("min_protocol", "SMB3"))
-            cmd = [
-                smbclient,
-                self._service_unc(),
-                "-A", str(auth_file),
-                "-m", min_proto,
-                "-c", commands,
-            ]
-            if self.config.get("encrypt", True):
-                cmd.insert(2, "-e")
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, shell=False)
-        finally:
-            auth_file.unlink(missing_ok=True)
+            import smbclient
 
-    def _mkdir_p_commands(self, rel_path: str) -> list[str]:
-        parts = [p for p in rel_path.replace("\\", "/").split("/") if p and p not in (".", "..")]
-        cmds: list[str] = []
-        acc: list[str] = []
-        for p in parts:
-            acc.append(p)
-            full = "\\".join(acc)
-            cmds.append(f'mkdir "{full}"')
-        return cmds
+            smbclient.reset_connection_cache(connection_cache=self._cache)
+        except Exception:
+            pass
+        self._session = None
 
-    def _full_smb_path(self, rel: str) -> str:
-        base = self._base_subpath()
-        parts = [p for p in f"{base}/{rel}".replace("\\", "/").split("/") if p and p not in (".", "..")]
-        return "\\".join(parts)
+    def _makedirs(self, rel: str) -> None:
+        import smbclient
 
+        smbclient.makedirs(self._unc(rel), exist_ok=True, **self._kw())
+
+    def _write_and_verify(self, unc: str, src: io.BufferedReader | io.BytesIO, expected_sha256: str, cancel_event=None) -> str:
+        import smbclient
+
+        h = hashlib.sha256()
+        with smbclient.open_file(unc, mode="wb", **self._kw()) as dst:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise TransferCancelledError("Transfer cancelled during SMB upload")
+                buf = src.read(_CHUNK)
+                if not buf:
+                    break
+                dst.write(buf)
+                h.update(buf)
+        sent = h.hexdigest()
+        if expected_sha256 and sent != expected_sha256:
+            raise IOError("Local source changed while uploading (SHA-256 mismatch before read-back)")
+        # C4: real end-to-end check: read the bytes back from the server.
+        rb = hashlib.sha256()
+        with smbclient.open_file(unc, mode="rb", **self._kw()) as back:
+            while True:
+                buf = back.read(_CHUNK)
+                if not buf:
+                    break
+                rb.update(buf)
+        stored = rb.hexdigest()
+        if stored != (expected_sha256 or sent):
+            raise IOError(f"SMB read-back SHA-256 mismatch: expected {expected_sha256 or sent}, server has {stored}")
+        return stored
+
+    def _remove_quiet(self, unc: str) -> None:
+        try:
+            import smbclient
+
+            smbclient.remove(unc, **self._kw())
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ API
     def test_connection(self) -> dict[str, Any]:
         try:
-            probe_name = f".kiosk_mav_probe_{secrets.token_hex(6)}.tmp"
-            payload = b"Kiosk-MAV SMBv3 write verification\n"
+            self._makedirs("")
+            probe = self._unc(f".kiosk_mav_probe_{secrets.token_hex(6)}.tmp")
+            payload = b"Kiosk-MAV SMB3 write verification\n"
             expected = hashlib.sha256(payload).hexdigest()
-
-            fd1, local_up = tempfile.mkstemp(prefix="smb_up_")
-            fd2, local_down = tempfile.mkstemp(prefix="smb_down_")
-            os.close(fd2)
             try:
-                with os.fdopen(fd1, "wb") as f:
-                    f.write(payload)
-                remote_dir = self._full_smb_path("")
-                remote_file = self._full_smb_path(probe_name)
-                cmds = self._mkdir_p_commands(remote_dir) + [
-                    f'put "{local_up}" "{remote_file}"',
-                    f'get "{remote_file}" "{local_down}"',
-                    f'del "{remote_file}"',
-                ]
-                proc = self._run_smb("; ".join(cmds), timeout=30)
-                if proc.returncode != 0:
-                    err = (proc.stderr or proc.stdout or "").strip()
-                    return {"ok": False, "message": f"SMB test failed: {err[:300]}"}
-                actual = hashlib.sha256(Path(local_down).read_bytes()).hexdigest()
-                if actual != expected:
-                    return {"ok": False, "message": "SMB read-back SHA-256 verification failed"}
-                return {
-                    "ok": True,
-                    "message": f"SMBv3 share {self._service_unc()} verified (read/write + SHA-256 OK)",
-                }
+                self._write_and_verify(probe, io.BytesIO(payload), expected)
             finally:
-                Path(local_up).unlink(missing_ok=True)
-                Path(local_down).unlink(missing_ok=True)
+                self._remove_quiet(probe)
+            dialect = int(self._session.connection.dialect) if self._session else 0
+            enc = "encrypted" if self.config.get("encrypt", True) else "signed"
+            return {
+                "ok": True,
+                "message": f"SMB share {self._display(self._unc())} verified (dialect 0x{dialect:04x}, {enc}, read-back SHA-256 OK)",
+            }
+        except ImportError:
+            return {"ok": False, "message": "Python package 'smbprotocol' is not installed"}
         except Exception as exc:
             return {"ok": False, "message": f"SMB error: {exc}"}
+        finally:
+            self.close()
 
     def begin_session(self, transfer_id: str, final_rel_path: str) -> str:
         self.transfer_id = transfer_id
-        self.final_rel_path = final_rel_path.strip("/")
-        self.inflight_rel_path = f".inflight_{transfer_id}"
-        inflight_smb = self._full_smb_path(self.inflight_rel_path)
-        cmds = self._mkdir_p_commands(inflight_smb)
-        proc = self._run_smb("; ".join(cmds), timeout=60)
-        if proc.returncode != 0:
-            raise IOError(f"SMB begin_session failed: {(proc.stderr or proc.stdout)[:300]}")
-        return f"{self._service_unc()}/{self._full_smb_path(self.final_rel_path).replace(chr(92), '/')}"
+        self.final_rel_path = "/".join(self._parts(final_rel_path))
+        self.inflight_rel_path = f".inflight_{_validate_component(transfer_id)}"
+        self._makedirs(self.inflight_rel_path)
+        return self._display(self._unc(self.final_rel_path))
 
     def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
-        if cancel_event is not None and cancel_event.is_set():
-            from backend.app.storage.base import TransferCancelledError
-            raise TransferCancelledError("Transfer cancelled before SMB upload")
-        clean_rel = "/".join(p for p in rel_file_path.replace("\\", "/").split("/") if p and p not in (".", ".."))
-        remote_full = self._full_smb_path(f"{self.inflight_rel_path}/{clean_rel}")
-        remote_parent = "\\".join(remote_full.split("\\")[:-1])
-        cmds = self._mkdir_p_commands(remote_parent) + [f'put "{local_path}" "{remote_full}"']
-        # Scale timeout generously for huge video files (minimum 300s, +1s per 5MB)
-        size_mb = local_path.stat().st_size / (1024 * 1024)
-        timeout = max(300, int(size_mb / 5) + 300)
-        proc = self._run_smb("; ".join(cmds), timeout=timeout)
-        if proc.returncode != 0:
-            raise IOError(f"SMB upload failed for {rel_file_path}: {(proc.stderr or proc.stdout)[:300]}")
-        return f"{self._service_unc()}/{remote_full.replace(chr(92), '/')}"
+        import smbclient
 
-    def commit_session(self, manifest_bytes: bytes) -> str:
-        fd, tmp_manifest = tempfile.mkstemp(prefix="kiosk_manifest_")
+        if cancel_event is not None and cancel_event.is_set():
+            raise TransferCancelledError("Transfer cancelled before SMB upload")
+        parts = self._parts(rel_file_path)
+        if not parts:
+            raise ValueError("Empty destination file name")
+        parent_rel = "/".join([self.inflight_rel_path] + parts[:-1])
+        self._makedirs(parent_rel)
+        final_unc = self._unc("/".join([self.inflight_rel_path] + parts))
+        part_unc = final_unc + ".kpart"
         try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(manifest_bytes)
-            inflight_smb = self._full_smb_path(self.inflight_rel_path)
-            manifest_smb = f"{inflight_smb}\\_SCAN_MANIFEST.json"
-            final_smb = self._full_smb_path(self.final_rel_path)
-            final_parent = "\\".join(final_smb.split("\\")[:-1])
-            cmds = (
-                self._mkdir_p_commands(final_parent)
-                + [
-                    f'put "{tmp_manifest}" "{manifest_smb}"',
-                    f'rename "{inflight_smb}" "{final_smb}"',
-                ]
-            )
-            proc = self._run_smb("; ".join(cmds), timeout=120)
-            if proc.returncode != 0:
-                raise IOError(f"SMB commit_session failed: {(proc.stderr or proc.stdout)[:300]}")
-            return f"{self._service_unc()}/{final_smb.replace(chr(92), '/')}"
-        finally:
-            Path(tmp_manifest).unlink(missing_ok=True)
+            with local_path.open("rb") as src:
+                self._write_and_verify(part_unc, src, expected_sha256, cancel_event)
+            st = local_path.stat()
+            try:
+                smbclient.utime(part_unc, times=(st.st_atime, st.st_mtime), **self._kw())
+            except Exception:
+                pass  # timestamps are best effort on some NAS firmwares
+            smbclient.replace(part_unc, final_unc, **self._kw())
+        except BaseException:
+            self._remove_quiet(part_unc)
+            raise
+        return self._display(final_unc)
+
+    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+        import smbclient
+
+        for name, data in {"_SCAN_MANIFEST.json": manifest_bytes, **(extra_files or {})}.items():
+            target = self._unc(f"{self.inflight_rel_path}/{name}")
+            self._write_and_verify(target, io.BytesIO(data), hashlib.sha256(data).hexdigest())
+        final_parts = self._parts(self.final_rel_path)
+        if len(final_parts) > 1:
+            self._makedirs("/".join(final_parts[:-1]))
+        final_unc = self._unc(self.final_rel_path)
+        try:
+            smbclient.stat(final_unc, **self._kw())
+            final_unc = f"{final_unc}_{secrets.token_hex(3)}"
+        except OSError:
+            pass
+        smbclient.rename(self._unc(self.inflight_rel_path), final_unc, **self._kw())
+        self.close()
+        return self._display(final_unc)
 
     def abort_session(self) -> None:
         if not self.inflight_rel_path:
             return
-        inflight_smb = self._full_smb_path(self.inflight_rel_path)
         try:
-            self._run_smb(f'deltree "{inflight_smb}"', timeout=120)
+            from smbclient import shutil as smb_shutil
+
+            smb_shutil.rmtree(self._unc(self.inflight_rel_path), ignore_errors=True, **self._kw())
         except Exception:
             pass
+        finally:
+            self.close()

@@ -9,23 +9,31 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend.app.privileged import run_privileged
 from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, ScanVerdict
 
 
 class KeslScanner(BaseScanner):
     """Interfaces with Kaspersky Endpoint Security for Linux via kesl-control."""
 
-    def _prefix(self) -> list[str]:
-        binary = self.config.get("binary_path", "/usr/bin/kesl-control")
-        if self.config.get("use_sudo", True) and os.geteuid() != 0:
-            return ["sudo", "-n", binary]
-        return [binary]
+    # C7: the service account never gets kesl-control with arbitrary arguments. Unprivileged callers go
+    # through the root helper (named operations kesl.info / kesl.scan / av.update), which only accepts
+    # --app-info, --scan-file <file under the scratch dir> and the signature-update task.
+    def _binary(self) -> str:
+        return self.config.get("binary_path", "/opt/kaspersky/kesl/bin/kesl-control")
+
+    def _run(self, op: str, args: list[str], timeout: float) -> tuple[int, str, str]:
+        if os.geteuid() == 0:
+            native = {"kesl.info": ["--app-info"], "kesl.scan": ["--scan-file"]}[op] + args
+            proc = subprocess.run([self._binary()] + native, capture_output=True, text=True, timeout=timeout, shell=False)
+            return proc.returncode, proc.stdout or "", proc.stderr or ""
+        res = run_privileged(op, args, timeout=timeout)
+        return res.returncode, res.stdout, res.stderr
 
     def _app_info(self) -> dict[str, str]:
-        cmd = self._prefix() + ["--app-info"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, shell=False)
-        info: dict[str, str] = {"_returncode": str(proc.returncode), "_raw": (proc.stdout or proc.stderr or "").strip()}
-        for line in (proc.stdout or "").splitlines():
+        rc, out, err = self._run("kesl.info", [], timeout=30)
+        info: dict[str, str] = {"_returncode": str(rc), "_raw": (out or err or "").strip()}
+        for line in out.splitlines():
             if ":" in line:
                 k, v = line.split(":", 1)
                 info[k.strip().lower()] = v.strip()
@@ -82,35 +90,34 @@ class KeslScanner(BaseScanner):
             )
             return ScanVerdict.INFECTED, threat_name[:200], combined[:600]
 
+        # C2: positive parsing. CLEAN requires *explicit* evidence: return code 0, at least one scanned
+        # object, an explicit "0 detected" counter and no scan errors. Anything else is an ERROR.
         scan_err_match = re.search(r"Scan errors\s*:\s*(\d+)", combined, re.IGNORECASE)
         scan_errors = int(scan_err_match.group(1)) if scan_err_match else 0
 
         scanned_match = re.search(r"Scanned objects\s*:\s*(\d+)", combined, re.IGNORECASE)
-        scanned_objects = int(scanned_match.group(1)) if scanned_match else -1
+        scanned_objects = int(scanned_match.group(1)) if scanned_match else 0
 
-        if scan_errors > 0 and scanned_objects == 0:
-            return ScanVerdict.ERROR, "", f"KESL scan error ({scan_errors}): {combined[:400]}"
+        explicit_zero = any(
+            (m := re.search(pat, combined, re.IGNORECASE)) is not None and int(m.group(1)) == 0
+            for pat in count_patterns
+        )
 
-        if returncode == 0 and (scanned_objects >= 0 or "Scanned objects" in combined):
-            return ScanVerdict.CLEAN, "", "KESL clean (0 detected objects)"
-
-        if returncode == 0:
-            return ScanVerdict.CLEAN, "", "KESL clean"
-
-        return ScanVerdict.ERROR, "", f"KESL returned code {returncode}: {combined[:400]}"
+        if scan_errors > 0:
+            return ScanVerdict.ERROR, "", f"KESL reported {scan_errors} scan error(s): {combined[:400]}"
+        if returncode != 0:
+            return ScanVerdict.ERROR, "", f"KESL returned code {returncode}: {combined[:400]}"
+        if scanned_objects < 1:
+            return ScanVerdict.ERROR, "", f"KESL did not report any scanned object: {combined[:400]}"
+        if not explicit_zero:
+            return ScanVerdict.ERROR, "", f"KESL output has no explicit detection counter: {combined[:400]}"
+        return ScanVerdict.CLEAN, "", f"KESL clean ({scanned_objects} object(s) scanned, 0 detected)"
 
     def scan_file(self, file_path: Path) -> ScanResult:
         t0 = time.monotonic()
         # KESL 12.x syntax: kesl-control --scan-file <path> (does NOT take --action)
-        cmd = self._prefix() + ["--scan-file", str(file_path)]
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_seconds,
-                shell=False,
-            )
+            rc, out, err = self._run("kesl.scan", [str(file_path)], timeout=self.timeout_seconds)
         except subprocess.TimeoutExpired:
             return ScanResult(
                 engine_id=self.engine_id,
@@ -133,8 +140,8 @@ class KeslScanner(BaseScanner):
             )
 
         elapsed = int((time.monotonic() - t0) * 1000)
-        combined = f"{proc.stdout}\n{proc.stderr}".strip()
-        verdict, threat_name, details = self.parse_scan_output(proc.returncode, combined)
+        combined = f"{out}\n{err}".strip()
+        verdict, threat_name, details = self.parse_scan_output(rc, combined)
 
         return ScanResult(
             engine_id=self.engine_id,
@@ -148,8 +155,8 @@ class KeslScanner(BaseScanner):
         )
 
     def check_health(self) -> EngineHealth:
-        binary = self.config.get("binary_path", "/usr/bin/kesl-control")
-        if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
+        binary = self._binary()
+        if os.geteuid() == 0 and not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
             return EngineHealth(
                 healthy=False,
                 status="error",
@@ -185,6 +192,14 @@ class KeslScanner(BaseScanner):
 
         db_dt = self._parse_db_time(db_date_str)
         age_h: float | None = None
+        if db_dt is None and self.max_db_age_hours > 0:
+            # C2: an unknown signature date is not evidence of freshness.
+            return EngineHealth(
+                healthy=False,
+                status="degraded",
+                message=f"KESL database release date could not be determined ('{db_date_str or 'missing'}')",
+                db_version=f"KESL {version} | DB {db_date_str}".strip(" |"),
+            )
         if db_dt is not None:
             age_h = (datetime.now(timezone.utc) - db_dt).total_seconds() / 3600.0
             if self.max_db_age_hours > 0 and age_h > self.max_db_age_hours:
@@ -208,15 +223,10 @@ class KeslScanner(BaseScanner):
 
     def update_database(self) -> dict:
         t0 = time.monotonic()
-        helper = "/usr/local/bin/kiosk-mav-av-update"
-        if os.path.isfile(helper) and os.access(helper, os.X_OK):
-            cmd = [helper, "kesl"] if os.geteuid() == 0 else ["sudo", "-n", helper, "kesl"]
-        else:
-            cmd = self._prefix() + ["--start-task", "6", "-W"]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, shell=False)
-            out = f"{proc.stdout}\n{proc.stderr}".strip()
-            ok = proc.returncode == 0
+            res = run_privileged("av.update", ["kesl"], timeout=900)
+            out = f"{res.stdout}\n{res.stderr}".strip()
+            ok = res.ok
         except subprocess.TimeoutExpired:
             out = "آپدیت دیتابیس KESL در پس‌زمینه ادامه دارد (Timeout پس از 600 ثانیه)."
             ok = False

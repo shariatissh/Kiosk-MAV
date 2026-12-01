@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from backend.app.config import SecurityPolicyConfig
+from backend.app.scanners.formats import FFPROBE_EXTS, HEAD_BYTES, check_header, check_structure
 
 try:
     import magic as _pymagic
@@ -63,66 +65,29 @@ DANGEROUS_MIMES_PREFIXES = (
     "text/x-php",
 )
 
-VIDEO_CONTAINER_EXTENSIONS = {
-    "mp4", "mov", "mxf", "mkv", "avi", "mts", "m2ts", "ts", "webm", "wmv", "mpg", "mpeg",
-}
+VIDEO_CONTAINER_EXTENSIONS = FFPROBE_EXTS
+
+# C3: names that are dangerous on the destination (SMB/NTFS) or in shell/CLI tooling.
+_WINDOWS_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE)
+_FORBIDDEN_NAME_CHARS = re.compile(r'[\x00-\x1f\x7f\\:*?"<>|;]|[\u202a-\u202e\u2066-\u2069\u200e\u200f]')
 
 
-def _check_expected_media_magic(ext: str, head: bytes) -> tuple[bool, str]:
-    """Positive Magic-Byte signature check for common media extensions.
-
-    Catches ANY renamed non-media file (e.g., PDF/TXT/EXE/DOCX renamed to .jpg or .mp4)
-    in <1ms by inspecting ONLY the first 64 bytes — before copying or AV scanning!
-    """
-    if len(head) < 4:
-        return True, ""
-
-    if ext in ("jpg", "jpeg"):
-        return (head.startswith(b"\xff\xd8\xff"), "Expected JPEG header (FF D8 FF)")
-    if ext == "png":
-        return (head.startswith(b"\x89PNG\r\n\x1a\n"), "Expected PNG header (89 50 4E 47)")
-    if ext == "gif":
-        return (head.startswith((b"GIF87a", b"GIF89a")), "Expected GIF header")
-    if ext == "bmp":
-        return (head.startswith(b"BM"), "Expected BMP header")
-    if ext == "webp":
-        return (head.startswith(b"RIFF") and len(head) >= 12 and head[8:12] == b"WEBP", "Expected RIFF/WEBP header")
-    if ext in ("tif", "tiff", "dng", "cr2", "nef", "nrw", "arw", "srf", "sr2", "pef", "iiq"):
-        return (head.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")), "Expected TIFF/RAW header")
-    if ext == "orf":
-        return (head.startswith((b"IIRO", b"IIRS", b"MMOR", b"II*\x00", b"MM\x00*")), "Expected Olympus RAW header")
-    if ext == "rw2":
-        return (head.startswith((b"IIU\x00", b"II*\x00")), "Expected Panasonic RAW header")
-    if ext == "raf":
-        return (head.startswith(b"FUJIFILMCCD-RAW"), "Expected Fujifilm RAF header")
-    if ext in ("psd", "psb"):
-        return (head.startswith(b"8BPS"), "Expected Adobe Photoshop (8BPS) header")
-    if ext in ("mp4", "mov", "m4a", "heic", "heif", "cr3", "braw", "crm"):
-        # ISO Base Media / QuickTime atoms at offset 4
-        if len(head) >= 8 and head[4:8] in (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot", b"uuid"):
-            return True, ""
-        return False, "Expected ISO/QuickTime media atom (ftyp/moov/mdat/wide)"
-    if ext in ("mkv", "webm"):
-        return (head.startswith(b"\x1a\x45\xdf\xa3"), "Expected Matroska/EBML header")
-    if ext == "avi":
-        return (head.startswith(b"RIFF") and len(head) >= 12 and head[8:12] == b"AVI ", "Expected RIFF/AVI header")
-    if ext == "wav":
-        return (head.startswith((b"RIFF", b"RF64")) and len(head) >= 12 and head[8:12] == b"WAVE", "Expected RIFF/WAVE header")
-    if ext in ("aif", "aiff"):
-        return (head.startswith(b"FORM") and len(head) >= 12 and head[8:12] in (b"AIFF", b"AIFC"), "Expected AIFF header")
-    if ext == "flac":
-        return (head.startswith(b"fLaC"), "Expected FLAC header")
-    if ext == "ogg":
-        return (head.startswith(b"OggS"), "Expected Ogg header")
-    if ext == "mp3":
-        return (head.startswith(b"ID3") or (head[0] == 0xFF and (head[1] & 0xE0) == 0xE0), "Expected MP3/ID3 frame header")
-    if ext == "mxf":
-        return (head.startswith(b"\x06\x0e\x2b\x34"), "Expected SMPTE MXF header")
-    if ext == "wmv":
-        return (head.startswith(b"\x30\x26\xb2\x75\x8e\x66\xcf\x11"), "Expected ASF/WMV header")
-    if ext == "r3d":
-        return (b"RED1" in head[:16] or b"RED2" in head[:16], "Expected RED R3D header")
-    return True, ""
+def filename_rejection_reason(rel_path: str) -> str | None:
+    """Rejects path components that could break or abuse destination filesystems and tooling."""
+    if len(rel_path.encode("utf-8")) > 1024:
+        return "Path longer than 1024 bytes"
+    for part in rel_path.split("/"):
+        if not part or part in (".", ".."):
+            return f"Invalid path component '{part}'"
+        if len(part.encode("utf-8")) > 255:
+            return f"Name longer than 255 bytes: {part[:40]}..."
+        if _FORBIDDEN_NAME_CHARS.search(part):
+            return f"Forbidden character in name (control, bidi-override or one of \\ : * ? \" < > | ;): {part!r}"
+        if part != part.rstrip(" ."):
+            return f"Name ends with a space or dot: {part!r}"
+        if _WINDOWS_RESERVED.match(part):
+            return f"Reserved Windows device name: {part}"
+    return None
 
 
 class ValidationStatus(str, Enum):
@@ -130,6 +95,8 @@ class ValidationStatus(str, Enum):
     SKIPPED_JUNK = "skipped_junk"
     BLOCKED_POLICY = "blocked_policy"
     SPOOFED = "spoofed"
+    # The file could not be verified (validator unavailable / timed out): never released, transfer fails.
+    UNVERIFIABLE = "unverifiable"
 
 
 @dataclass
@@ -156,16 +123,19 @@ def detect_mime_and_magic(file_path: Path, fast_header_only: bool = False) -> tu
     """Reads first 64 bytes (+ optional libmagic) and returns (detected_mime, dangerous_sig_or_None, head_bytes)."""
     try:
         with file_path.open("rb") as handle:
-            head = handle.read(64)
+            head = handle.read(HEAD_BYTES)
     except OSError:
         return "application/octet-stream", None, b""
 
-    head_stripped_lower = head.lstrip().lower()
+    # C2: a BOM or leading whitespace must not hide a dangerous signature.
+    normalized = head
+    for bom in (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
+        if normalized.startswith(bom):
+            normalized = normalized[len(bom):]
+            break
+    normalized_lower = normalized.lstrip().lower()
     for sig, label in DANGEROUS_MAGIC_PREFIXES:
-        if sig in (b"<?php", b"<script", b"<!doctype html", b"<html"):
-            if head_stripped_lower.startswith(sig):
-                return "application/x-dangerous-magic", label, head
-        elif head.startswith(sig):
+        if head.startswith(sig) or normalized.startswith(sig) or normalized_lower.startswith(sig.lower()):
             return "application/x-dangerous-magic", label, head
 
     mime = "application/octet-stream"
@@ -203,6 +173,13 @@ def fast_preflight_validate_file(
             reason="Benign OS/camera junk file auto-skipped",
         )
 
+    name_problem = filename_rejection_reason(relative_path.replace("\\", "/").strip("/"))
+    if name_problem:
+        return ValidationResult(
+            status=ValidationStatus.BLOCKED_POLICY,
+            reason=f"نام فایل ناامن: {name_problem}",
+        )
+
     ext = file_path.suffix.lstrip(".").lower()
     allowed = {e.strip().lower().lstrip(".") for e in policy.allowed_extensions}
 
@@ -227,10 +204,20 @@ def fast_preflight_validate_file(
             )
 
     if len(head) == 0:
-        return ValidationResult(status=ValidationStatus.VALID, detected_mime="inode/x-empty", reason="Empty file")
+        return ValidationResult(
+            status=ValidationStatus.BLOCKED_POLICY,
+            detected_mime="inode/x-empty",
+            reason="فایل خالی (۰ بایت) منتقل نمی‌شود",
+        )
 
-    # Positive magic-byte verification (catches plain text / unknown binary renamed to .jpg/.png/.mp4/.mov/...)
-    magic_ok, expected_hint = _check_expected_media_magic(ext, head)
+    # Positive magic-byte verification for EVERY allowed extension (no validator -> not accepted).
+    magic_ok, expected_hint = check_header(ext, head)
+    if not magic_ok and expected_hint.startswith("No content validator"):
+        return ValidationResult(
+            status=ValidationStatus.BLOCKED_POLICY,
+            detected_mime=detected_mime,
+            reason=f"فرمت '.{ext}' اعتبارسنج محتوا ندارد و پذیرفته نمی‌شود (fail-closed)",
+        )
     if not magic_ok:
         return ValidationResult(
             status=ValidationStatus.SPOOFED,
@@ -245,11 +232,16 @@ def fast_preflight_validate_file(
     )
 
 
-def inspect_video_container_ffprobe(file_path: Path) -> tuple[bool, str, dict | None]:
-    """Non-destructively inspects video container structure using ffprobe."""
+def inspect_video_container_ffprobe(
+    file_path: Path, timeout_seconds: int = 120
+) -> tuple[bool | None, str, dict | None]:
+    """Non-destructively inspects container structure using ffprobe.
+
+    Returns (True, ...) valid, (False, ...) invalid, (None, ...) could not verify (fail-closed upstream).
+    """
     ffprobe_bin = shutil.which("ffprobe")
     if not ffprobe_bin:
-        return True, "ffprobe not installed; skipped container inspection", None
+        return None, "ffprobe is not installed; deep container validation impossible", None
 
     cmd = [
         ffprobe_bin,
@@ -260,12 +252,12 @@ def inspect_video_container_ffprobe(file_path: Path) -> tuple[bool, str, dict | 
         str(file_path),
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, shell=False)
         if proc.returncode != 0:
             return False, f"Invalid or corrupted video container (ffprobe failed): {(proc.stderr or '')[:200]}", None
         data = json.loads(proc.stdout or "{}")
     except subprocess.TimeoutExpired:
-        return True, "ffprobe timeout on huge file; allowing AV engines to decide", None
+        return None, f"ffprobe timed out after {timeout_seconds}s", None
     except Exception as exc:
         return False, f"ffprobe inspection error: {exc}", None
 
@@ -302,19 +294,32 @@ def validate_media_file(
     relative_path: str,
     policy: SecurityPolicyConfig,
 ) -> ValidationResult:
-    """Full 3-Tier validation (header check + deep ffprobe container check) without altering a single byte."""
+    """Full validation on the scratch copy (header + structure + ffprobe) without altering a single byte."""
     pre = fast_preflight_validate_file(file_path, relative_path, policy)
     if pre.status != ValidationStatus.VALID:
         return pre
 
-    if file_path.stat().st_size == 0:
-        return pre
-
     ext = file_path.suffix.lstrip(".").lower()
+
+    problem = check_structure(ext, file_path, reject_trailing_data=policy.reject_trailing_data)
+    if problem:
+        return ValidationResult(
+            status=ValidationStatus.SPOOFED,
+            detected_mime=pre.detected_mime,
+            reason=f"ساختار فایل نامعتبر/مشکوک: {problem}",
+        )
+
     media_info = None
-    if policy.verify_ffprobe_media and ext in VIDEO_CONTAINER_EXTENSIONS:
-        ok, msg, media_info = inspect_video_container_ffprobe(file_path)
-        if not ok:
+    if policy.verify_ffprobe_media and ext in FFPROBE_EXTS:
+        ok, msg, media_info = inspect_video_container_ffprobe(file_path, policy.ffprobe_timeout_seconds)
+        if ok is None:
+            if policy.require_deep_validation:
+                return ValidationResult(
+                    status=ValidationStatus.UNVERIFIABLE,
+                    detected_mime=pre.detected_mime,
+                    reason=msg,
+                )
+        elif not ok:
             return ValidationResult(
                 status=ValidationStatus.SPOOFED,
                 detected_mime=pre.detected_mime,
@@ -327,3 +332,10 @@ def validate_media_file(
         reason="Valid bit-exact media file",
         media_info=media_info,
     )
+
+
+def deep_validation_available() -> tuple[bool, str]:
+    """Used by the fail-closed gate: ffprobe must exist when deep validation is required."""
+    if shutil.which("ffprobe"):
+        return True, "ffprobe available"
+    return False, "ffprobe is not installed (apt install ffmpeg); deep media validation is required by policy"

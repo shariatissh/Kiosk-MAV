@@ -1,0 +1,94 @@
+"""Client for the root helper daemon (Q12) with a sudo fallback for v1-style installations.
+
+The web service runs unprivileged. Every operation that needs root (mounting a USB stick read-only,
+ejecting it, talking to kesl-control, updating AV signatures) is a *named operation* with validated
+arguments, executed by ``kiosk-mav-helperd`` (see ``system/bin/kiosk-mav-helperd``). The daemon
+listens on a Unix socket and authenticates callers with SO_PEERCRED, so there is no sudoers entry with
+open-ended arguments at all.
+
+When the daemon socket is absent (e.g. an old v1 host that has not been migrated yet) the client falls
+back to the legacy ``sudo -n /usr/local/bin/kiosk-mav-*`` helpers, which are themselves hardened.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+from dataclasses import dataclass
+from typing import Any
+
+HELPER_SOCKET = os.environ.get("KIOSK_MAV_HELPER_SOCKET", "/run/kiosk-mav-helper/helper.sock")
+MAX_REPLY = 4 * 1024 * 1024
+
+LEGACY_COMMANDS: dict[str, list[str]] = {
+    "usb.mount": ["/usr/local/bin/kiosk-mav-mount", "mount"],
+    "usb.eject": ["/usr/local/bin/kiosk-mav-mount", "eject"],
+    "usb.unmount": ["/usr/local/bin/kiosk-mav-mount", "umount"],
+    "av.update": ["/usr/local/bin/kiosk-mav-av-update"],
+    "kesl.scan": ["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"],
+    "kesl.info": ["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"],
+}
+
+
+@dataclass
+class HelperResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+
+class HelperUnavailable(RuntimeError):
+    pass
+
+
+def helper_daemon_available() -> bool:
+    return os.path.exists(HELPER_SOCKET)
+
+
+def _call_daemon(op: str, args: list[str], timeout: float) -> HelperResult:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(HELPER_SOCKET)
+        sock.sendall(json.dumps({"op": op, "args": args}).encode("utf-8") + b"\n")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            buf = sock.recv(65536)
+            if not buf:
+                break
+            chunks.append(buf)
+            total += len(buf)
+            if total > MAX_REPLY:
+                raise HelperUnavailable("Helper reply too large")
+            if buf.endswith(b"\n"):
+                break
+    reply: dict[str, Any] = json.loads(b"".join(chunks).decode("utf-8") or "{}")
+    return HelperResult(int(reply.get("rc", 1)), str(reply.get("stdout", "")), str(reply.get("stderr", "")))
+
+
+def _call_legacy(op: str, args: list[str], timeout: float) -> HelperResult:
+    base = LEGACY_COMMANDS.get(op)
+    if not base:
+        raise HelperUnavailable(f"Unknown privileged operation {op}")
+    binary = base[0]
+    if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
+        raise HelperUnavailable(f"Privileged helper {binary} is not installed")
+    cmd = base + args if os.geteuid() == 0 else ["sudo", "-n"] + base + args
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, shell=False)
+    return HelperResult(proc.returncode, proc.stdout or "", proc.stderr or "")
+
+
+def run_privileged(op: str, args: list[str], timeout: float = 60) -> HelperResult:
+    """Runs a named privileged operation. Raises HelperUnavailable if no helper is installed."""
+    for a in args:
+        if not isinstance(a, str) or "\x00" in a or "\n" in a:
+            raise ValueError("Invalid helper argument")
+    if helper_daemon_available():
+        return _call_daemon(op, args, timeout)
+    return _call_legacy(op, args, timeout)
