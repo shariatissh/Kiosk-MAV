@@ -350,3 +350,26 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 /* v2 additions */
 .toast.warn { border-color: #d29922; }
 .status-banner.warn { background: rgba(210, 153, 34, 0.12); border: 1px solid #d29922; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; }
+
+/* ---------- physical kiosk display ---------- */
+html.kiosk-display, html.kiosk-display body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html.kiosk-display input, html.kiosk-display textarea, html.kiosk-display .mono { -webkit-user-select: text; user-select: text; }
+html.kiosk-display .btn, html.kiosk-display .nav-btn, html.kiosk-display .side-btn { min-height: 44px; }
+#outage-overlay { position: fixed; inset: 0; z-index: 9999; background: rgba(6, 10, 20, 0.92); display: flex; align-items: center; justify-content: center; text-align: center; color: #e5e7eb; }
+#outage-overlay.hidden { display: none; }
+.outage-box h2 { margin: 18px 0 6px; font-size: 1.4rem; }
+.outage-spinner { width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; border: 5px solid rgba(255,255,255,0.15); border-top-color: #3b82f6; animation: osk-spin 1s linear infinite; }
+@keyframes osk-spin { to { transform: rotate(360deg); } }
+#osk { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9000; background: #0b1220; border-top: 1px solid #1f2a44; padding: 8px; direction: ltr; box-shadow: 0 -8px 24px rgba(0,0,0,0.5); }
+#osk.hidden { display: none; }
+.osk-row { display: flex; gap: 6px; justify-content: center; margin-bottom: 6px; }
+.osk-key { flex: 1 1 0; max-width: 84px; min-height: 52px; font-size: 1.25rem; border-radius: 8px; border: 1px solid #2a3a5e; background: #16213a; color: #f3f4f6; font-family: inherit; touch-action: manipulation; }
+.osk-key:active { background: #2563eb; }
+.osk-wide { max-width: 120px; font-size: 1rem; }
+.osk-space { flex: 4 1 0; max-width: 420px; }
+body.osk-open { padding-bottom: 300px; }
+@media (max-width: 1150px) {
+  .brand-sub { display: none; }
+  .nav-btn { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
+  #user-display { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
