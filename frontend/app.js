@@ -14,7 +14,10 @@ const S = {
   providers: null,
   user: null,
   idleMin: 10,
-  view: "login", // login | kiosk | history | admin
+  view: "login", // login | kiosk | history | admin | guide
+  guide: null, // { id: section / chapter id or null for the index, q: search text }
+  guideBack: null, // section id while "Back to the guide" is shown
+  guideFrom: null,
   admin: "overview",
   adminTab: {},
   flow: null,
@@ -202,7 +205,7 @@ function menu(anchor, items) {
   m.className = "menu";
   m.setAttribute("role", "menu");
   m.innerHTML = items.filter(Boolean).map((it, i) => it === "-" ? "<hr>" :
-    `<button type="button" role="menuitem" data-i="${i}" class="${it.danger ? "danger" : ""}">${ic(it.icon || "chev-left", "ic-sm")}<span>${esc(it.label)}</span></button>`).join("");
+    `<button type="button" role="menuitem" data-i="${i}" class="${it.danger ? "danger" : ""} ${it.cls || ""}">${ic(it.icon || "chev-left", "ic-sm")}<span>${esc(it.label)}</span></button>`).join("");
   document.body.appendChild(m);
   const r = anchor.getBoundingClientRect();
   const w = m.offsetWidth; const h = m.offsetHeight;
@@ -240,6 +243,24 @@ function emptyState(icon, title, text = "", action = "") {
   return `<div class="empty"><div class="item-icon neutral" style="width:56px;height:56px;border-radius:16px">${ic(icon, "ic-lg")}</div>
     <div class="e-title">${title}</div>${text ? `<div>${text}</div>` : ""}${action}</div>`;
 }
+/* Search field: magnifier at the start, clear button at the end (format picker, global search, guide). */
+function searchField(id, placeholder, value = "", extra = "") {
+  return `<div class="search-field">${ic("search", "sf-ic")}<input class="input" type="search" id="${id}" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" spellcheck="false" ${extra}/>
+    <button type="button" class="sf-clear" data-clear="${id}" aria-label="${L("پاک کردن", "Clear")}" ${value ? "" : "hidden"}>${ic("x", "ic-sm")}</button></div>`;
+}
+function bindSearchField(root, id, onInput) {
+  const inp = $("#" + id, root); const clr = $(`[data-clear="${id}"]`, root);
+  const fire = () => { clr.hidden = !inp.value; onInput(inp.value); };
+  inp.addEventListener("input", fire);
+  clr.addEventListener("click", () => { inp.value = ""; fire(); inp.focus(); });
+  return inp;
+}
+/* Lower case, no leading dot, Arabic letter variants folded, Persian digits to Latin: for matching typed text. */
+function fold(t) {
+  return String(t || "").toLowerCase().replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/ي/g, "ی").replace(/ك/g, "ک")
+    .replace(/[\u064B-\u0652\u200c]/g, "").replace(/^\./, "").trim();
+}
 function stateChip(kind, text) { return `<span class="chip ${kind}">${esc(text)}</span>`; }
 function loadingBlock(state, text) {
   return `<div class="wait-block">${orb(state, 64, text)}<div>${esc(text)}</div></div>`;
@@ -268,16 +289,32 @@ function currentDark() {
 }
 
 /* ==================================================================================== top bar */
+/* Touch mode = bigger targets + on-screen keyboard on the same screens (kiosk.js). The choice lasts for this page
+ * session only (shared terminal: nothing in web storage); Settings › General can make it the start state. */
+function touchMode() { return Boolean(window.KMTouch && window.KMTouch.on); }
+function setTouch(on, tell = false) {
+  if (!window.KMTouch) return;
+  window.KMTouch.set(on);
+  if (tell) toast(on ? L("حالت لمسی روشن شد: دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه.", "Touch mode on: bigger buttons and an on-screen keyboard.")
+    : L("حالت لمسی خاموش شد.", "Touch mode off."), "info");
+}
+document.addEventListener("km-touch", () => { if ($("#topbar")) renderTop(); });
+
 function isAdmin() { return Boolean(S.user && (S.user.is_admin || S.user.role === "admin")); }
 function roleName() { return S.user?.role_policy?.display_name || S.user?.role || ""; }
 
 function renderTop() {
   const t = $("#topbar");
   const u = S.user;
-  const langSeg = `<div class="seg" role="group" aria-label="${L("زبان", "Language")}">
+  const langSeg = `<div class="seg${u ? " hide-sm" : ""}" role="group" aria-label="${L("زبان", "Language")}">
       <button type="button" data-lang="fa" aria-pressed="${S.lang === "fa"}">فا</button>
       <button type="button" data-lang="en" aria-pressed="${S.lang === "en"}">EN</button></div>`;
-  const themeBtn = `<button type="button" class="icon-btn" id="theme-btn" aria-label="${L("روشن یا تیره", "Light or dark")}">${ic(currentDark() ? "sun" : "moon")}</button>`;
+  const sm = u ? " hide-sm" : ""; // on phones language and theme move into the account menu
+  const themeBtn = `<button type="button" class="icon-btn${sm}" id="theme-btn" aria-label="${L("روشن یا تیره", "Light or dark")}" title="${L("روشن یا تیره", "Light or dark")}">${ic(currentDark() ? "sun" : "moon")}</button>`;
+  const touchOn = touchMode();
+  const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
+  const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
+  const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
   if (u && isAdmin()) {
     switcher = `<div class="seg" role="group" aria-label="${L("بخش", "Section")}">
@@ -293,6 +330,9 @@ function renderTop() {
     <div class="top-actions">
       ${switcher}
       ${u && S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${searchBtn}
+      ${helpBtn}
+      ${touchBtn}
       ${langSeg}
       ${themeBtn}
       ${u ? `<button type="button" class="user-chip" id="user-chip" style="border:0;cursor:pointer;color:inherit" aria-label="${L("حساب کاربری", "Account")}">
@@ -301,11 +341,17 @@ function renderTop() {
     </div>`;
   $$("[data-lang]", t).forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
   $("#theme-btn", t).addEventListener("click", () => setTheme(currentDark() ? "light" : "dark"));
+  $("#touch-btn", t).addEventListener("click", () => setTouch(!touchMode(), true));
+  $("#help-btn", t).addEventListener("click", () => openGuide(guideContext()));
+  if ($("#search-btn", t)) $("#search-btn", t).addEventListener("click", () => openSearch());
   $$("[data-go]", t).forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
   const chip = $("#user-chip", t);
   if (chip) chip.addEventListener("click", () => menu(chip, [
     u.provider === "local" ? { label: L("تغییر رمز عبور", "Change password"), icon: "key", run: () => openPasswordChange(false) } : null,
     u.provider === "local" && !u.totp_enabled ? { label: L("فعال‌سازی ورود دومرحله‌ای", "Turn on two-step sign-in"), icon: "fingerprint", run: openTotpSetup } : null,
+    { label: L("راهنما", "Guide"), icon: "book", run: () => openGuide(null) },
+    { label: S.lang === "fa" ? "English" : "فارسی", icon: "globe", run: () => setLang(S.lang === "fa" ? "en" : "fa"), cls: "show-sm" },
+    { label: currentDark() ? L("ظاهر روشن", "Light look") : L("ظاهر تیره", "Dark look"), icon: currentDark() ? "sun" : "moon", run: () => setTheme(currentDark() ? "light" : "dark"), cls: "show-sm" },
     "-",
     { label: L("خروج", "Sign out"), icon: "logout", danger: true, run: signOut },
   ]));
@@ -316,6 +362,7 @@ function stopTimers() { Object.values(S.timers).forEach((t) => clearInterval(t))
 function go(view) {
   if (view === "admin" && !isAdmin()) view = "kiosk";
   if (S.view === "kiosk" && view !== "kiosk") stopTimers();
+  if (view !== "guide") S.guideBack = null;
   S.view = view;
   render();
 }
@@ -323,11 +370,15 @@ function render() {
   $$(".menu").forEach((m) => m.remove());
   document.title = S.siteName;
   renderTop();
-  const main = $("#main");
-  if (!S.user || S.view === "login") { stopTimers(); renderLogin(main); }
+  const old = $("#main");
+  const main = old.cloneNode(false); // drop listeners a previous view added to the container
+  old.replaceWith(main);
+  if (S.view === "guide") { if (!S.user) stopTimers(); renderGuide(main); }
+  else if (!S.user || S.view === "login") { stopTimers(); renderLogin(main); }
   else if (S.view === "kiosk") renderKiosk(main);
   else if (S.view === "history") renderHistory(main);
   else if (S.view === "admin") renderAdmin(main);
+  renderGuideBack();
   startOrbs(main);
 }
 
@@ -422,7 +473,8 @@ function resetSession() {
   sheetStack.slice().forEach((s) => { s.closable = true; s.close(); });
   $$(".menu").forEach((m) => m.remove());
   pending(false);
-  Object.assign(S, { user: null, view: "login", flow: null, cache: {}, admin: "overview", adminTab: {} });
+  Object.assign(S, { user: null, view: "login", flow: null, cache: {}, admin: "overview", adminTab: {}, guide: null, guideBack: null, guideFrom: null });
+  $$("#guide-back").forEach((x) => x.remove());
   stopIdleWatch();
 }
 function signedOut(msg) {
@@ -677,7 +729,9 @@ function stepFiles() {
   const pickedN = f.picked.size;
   const formatsLine = exts.length
     ? `<details class="small" style="margin-top:16px"><summary class="muted" style="cursor:pointer">${L(`فرمت‌هایی که نقش «${esc(roleName())}» می‌تواند منتقل کند (${num(exts.length)})`, `Formats your role “${esc(roleName())}” can transfer (${exts.length})`)}</summary>
-        <div class="ext-cloud" style="margin-top:8px">${exts.map((e) => `<span class="chip">${esc(e)}</span>`).join("")}</div></details>`
+        ${exts.length > 12 ? `<div style="margin-top:8px;max-width:360px">${searchField("op-fmt-q", L("آیا فرمت من مجاز است؟ مثلاً mov", "Is my format allowed? e.g. mov"))}</div>` : ""}
+        <div class="ext-cloud" id="op-fmt" style="margin-top:8px">${exts.map((e) => `<span class="chip" data-x="${esc(fold(e))}">${esc(e)}</span>`).join("")}</div>
+        <div class="muted small hidden" id="op-fmt-none" style="margin-top:6px">${L("این فرمت برای نقش شما مجاز نیست. اگر لازم دارید، به مدیر سیستم بگویید.", "Your role does not allow this format. Ask your administrator if you need it.")}</div></details>`
     : `<div class="banner warn" style="margin-top:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("هیچ فرمتی برای نقش شما مجاز نیست", "Your role allows no file formats")}</div><div class="b-text">${L("مدیر سیستم باید فرمت‌های مجاز نقش شما را تعیین کند.", "Ask your administrator to set the formats for your role.")}</div></div></div>`;
   let html = `${stepHead(L("چه چیزی منتقل شود؟", "What should be transferred?"), dev ? esc(dev.label || dev.name) : "")}
     <div class="choices" role="radiogroup">
@@ -703,6 +757,11 @@ function stepFiles() {
         rerenderFlow();
       }));
       bindBrowser(root);
+      if ($("#op-fmt-q", root)) bindSearchField(root, "op-fmt-q", (v) => {
+        const q = fold(v); let n = 0;
+        $$("#op-fmt [data-x]", root).forEach((c) => { const ok = !q || c.dataset.x.includes(q); c.classList.toggle("hidden", !ok); if (ok) n++; });
+        $("#op-fmt-none", root).classList.toggle("hidden", n > 0);
+      });
       $("#back-btn").addEventListener("click", () => { f.step = 1; f.missing = ""; rerenderFlow(); });
       $("#next-btn").addEventListener("click", () => {
         if (!f.mode) { f.missing = L("یکی از دو گزینه را انتخاب کنید.", "Choose one of the two options."); rerenderFlow(); return; }
@@ -1586,6 +1645,12 @@ function roleSheet(existing) {
       <div>
         <div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="section-title" style="margin:0">${L("فرمت‌های مجاز", "Allowed formats")}</div><span class="muted small" id="fmt-count"></span></div>
         <p class="muted small" style="margin:0 0 10px">${L("فقط فرمت‌هایی فهرست شده‌اند که کیوسک می‌تواند محتوای واقعی‌شان را بررسی کند. هر فایل دیگری پیش از اسکن کنار گذاشته می‌شود.", "Only formats whose real content the kiosk can verify are listed. Every other file is left out before the scan.")}</p>
+        <div class="fmt-search">${searchField("fmt-q", L("جستجوی فرمت، مثلاً mp4، raw یا صدا", "Search formats, e.g. mp4, raw or audio"))}
+          <div class="seg" role="group" id="fmt-show" aria-label="${L("نمایش", "Show")}"><button type="button" data-show="all" aria-pressed="true">${L("همه", "All")}</button><button type="button" data-show="on" aria-pressed="false">${L("انتخاب‌شده", "Ticked")}</button></div></div>
+        <div class="fmt-match hidden" id="fmt-match"><span class="muted small grow" id="fmt-match-n"></span>
+          <button type="button" class="btn btn-plain btn-sm" id="fmt-pick-m">${L("انتخاب همه نتیجه‌ها", "Tick all matches")}</button>
+          <button type="button" class="btn btn-plain btn-sm" id="fmt-drop-m">${L("برداشتن همه نتیجه‌ها", "Untick all matches")}</button></div>
+        <div class="muted small hidden" id="fmt-none" style="padding:12px 4px">${L("هیچ فرمتی با این جستجو پیدا نشد. فقط فرمت‌هایی که کیوسک می‌تواند بررسی کند در فهرست هستند.", "No format matches. Only formats the kiosk can verify are in the list.")}</div>
         <div class="stack" style="gap:10px">${Object.entries(groups).map(([g, exts]) => `
           <div class="fmt-group" data-group="${g}"><div class="fmt-head"><span class="item-icon neutral" style="width:30px;height:30px">${ic((G[g] || G.other)[1], "ic-sm")}</span>
             <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>
@@ -1610,8 +1675,33 @@ function roleSheet(existing) {
   const count = () => { $("#fmt-count", s.el).textContent = L(`${num(picked.size)} از ${num(cat.formats.length)}`, `${picked.size} of ${cat.formats.length}`); };
   const paint = () => { $$("[data-ext]", s.el).forEach((c) => c.setAttribute("aria-pressed", String(picked.has(c.dataset.ext)))); count(); };
   $$("[data-ext]", s.el).forEach((c) => c.addEventListener("click", () => { const e = c.dataset.ext; if (picked.has(e)) picked.delete(e); else picked.add(e); paint(); }));
-  $$("[data-gall]", s.el).forEach((b) => b.addEventListener("click", () => { (groups[b.dataset.gall] || []).forEach((e) => picked.add(e)); paint(); }));
-  $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { (groups[b.dataset.gnone] || []).forEach((e) => picked.delete(e)); paint(); }));
+  // Search: matches the extension or the family name ("raw", "ویدیو"); All / None and "Tick all matches" act on what is shown.
+  let q = ""; let show = "all";
+  const shown = (g) => $$(`[data-group="${g}"] [data-ext]`, s.el).filter((c) => !c.hidden).map((c) => c.dataset.ext);
+  const filter = () => {
+    const fq = fold(q); let total = 0;
+    $$("[data-group]", s.el).forEach((box) => {
+      const g = box.dataset.group; const gName = fold((G[g] || G.other)[0]) + " " + g;
+      let n = 0;
+      $$("[data-ext]", box).forEach((c) => {
+        const ok = (!fq || c.dataset.ext.includes(fq) || gName.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
+        c.hidden = !ok; if (ok) n++;
+      });
+      box.hidden = n === 0; total += n;
+    });
+    $("#fmt-none", s.el).classList.toggle("hidden", total > 0);
+    $("#fmt-match", s.el).classList.toggle("hidden", !fq || total === 0);
+    $("#fmt-match-n", s.el).textContent = L(`${num(total)} فرمت پیدا شد`, `${total} format${total === 1 ? "" : "s"} found`);
+  };
+  bindSearchField(s.el, "fmt-q", (v) => { q = v; filter(); });
+  $$("[data-show]", s.el).forEach((b) => b.addEventListener("click", () => {
+    show = b.dataset.show; $$("[data-show]", s.el).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); filter();
+  }));
+  const visibleAll = () => $$("[data-ext]", s.el).filter((c) => !c.hidden).map((c) => c.dataset.ext);
+  $("#fmt-pick-m", s.el).addEventListener("click", () => { visibleAll().forEach((e) => picked.add(e)); paint(); });
+  $("#fmt-drop-m", s.el).addEventListener("click", () => { visibleAll().forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); });
+  $$("[data-gall]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gall).forEach((e) => picked.add(e)); paint(); }));
+  $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gnone).forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); }));
   count();
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
@@ -2067,7 +2157,7 @@ PAGES.settings = async (box) => {
         ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("در صفحه ورود و نوار بالا دیده می‌شود.", "Shown on the sign-in screen and the top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
       </div></div>
-      <div class="group">${toggleRow("ui-kiosk", L("حالت کیوسک", "Kiosk display mode"), L("صفحه‌کلید لمسی و دکمه‌های بزرگ‌تر برای نمایشگر لمسی.", "On-screen keyboard and bigger targets for a touch screen."), u.kiosk_mode)}</div>
+      <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه از همان صفحه ورود. هر کسی می‌تواند با دکمه دست در نوار بالا آن را برای همان نشست خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
     </div>
     <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="ui-save">${L("ذخیره", "Save")}</button></div></div>`;
   bindTabs(box, "settings");
@@ -2083,13 +2173,366 @@ PAGES.settings = async (box) => {
 };
 
 /* ==================================================================================== boot */
+/* ==================================================================================== guide
+ * Content in guide.js (window.KMGuide, docs/GUIDE.md). Three links tie it to the screens, as in 360 home:
+ * "?" in the top bar opens the section of the current screen (`pages`), "Go to this screen" opens the
+ * section's `where` and lights up its spot with a "Back to the guide" capsule, and the admin search lists
+ * guide sections next to settings. Operators see only the chapters that are not `who: "admin"`. */
+const GD = () => window.KMGuide || { chapters: [], words: [], quick: { all: [], admin: [] } };
+const gt = (o) => (o ? (o[S.lang] || o.fa || "") : "");
+function guideChapters() {
+  const admin = isAdmin();
+  return GD().chapters.filter((c) => admin || c.who !== "admin")
+    .map((c) => ({ ...c, sections: c.sections.filter((s) => admin || s.who !== "admin") }))
+    .filter((c) => c.sections.length);
+}
+function guideSections() { return guideChapters().flatMap((c) => c.sections.map((s) => ({ c, s }))); }
+function guideFind(id) { return guideSections().find((x) => x.s.id === id) || null; }
+/* **bold** = a button name as on screen; [[id]] = link to another section. Everything else is escaped. */
+function rich(text) {
+  return esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\s*\(\[\[([a-z0-9-]+)\]\]\)/g, (m, id) => (guideFind(id) ? ` ([[${id}]])` : "")) // a link this person cannot open is dropped with its brackets
+    .replace(/\[\[([a-z0-9-]+)\]\]/g, (m, id) => {
+    const t = guideFind(id);
+    return t ? `<a href="#" class="g-link" data-gs="${id}">${esc(gt(t.s.title))}</a>` : "";
+  });
+}
+function guideContext() {
+  let keys = [];
+  if (!S.user || S.view === "login") keys = ["login"];
+  else if (S.view === "admin") keys = [`admin:${S.admin}:${S.adminTab[S.admin] || ""}`, `admin:${S.admin}`];
+  else if (S.view === "kiosk") keys = [`kiosk:${S.flow?.step || 1}`, "kiosk"];
+  else if (S.view === "history") keys = ["history"];
+  else if (S.view === "guide") return S.guide?.id || null;
+  for (const k of keys) { const hit = guideSections().find((x) => (x.s.pages || []).includes(k)); if (hit) return hit.s.id; }
+  return null;
+}
+function openGuide(id) {
+  if (S.view !== "guide") S.guideFrom = S.view;
+  S.guide = { id: id || null, q: S.guide?.q || "" };
+  S.guideBack = null;
+  S.view = "guide";
+  render();
+  window.scrollTo(0, 0);
+}
+function closeGuide() {
+  const back = S.guideFrom && S.guideFrom !== "guide" ? S.guideFrom : (S.user ? "kiosk" : "login");
+  S.view = S.user ? back : "login";
+  render();
+}
+/* Where "Go to this screen" can take this person now (the sign-in screen only when signed out, admin pages only for admins). */
+function guideCanGo(w) {
+  if (!w) return false;
+  if (w.view === "login") return !S.user;
+  if (!S.user) return false;
+  if (w.view === "admin") return isAdmin();
+  return true;
+}
+function guideGo(id) {
+  const t = guideFind(id); if (!t || !guideCanGo(t.s.where)) return;
+  const w = t.s.where;
+  S.guideBack = id;
+  if (w.view === "admin") { S.admin = w.page; if (w.tab) S.adminTab[w.page] = w.tab; }
+  S.view = w.view;
+  render();
+  window.scrollTo(0, 0);
+  if (w.spot) spotlight(w.spot);
+}
+/* Lights up a setting or button for a moment once it is on screen (pages load asynchronously). */
+function spotlight(sel, tries = 0) {
+  const el = typeof sel === "function" ? sel() : $(sel);
+  if (!el) { if (tries < 40) setTimeout(() => spotlight(sel, tries + 1), 100); return; }
+  const t = el.closest(".field, .group > .item, .choices, .banner, .fmt-group") || el;
+  t.scrollIntoView({ block: "center", behavior: "smooth" });
+  t.classList.remove("spot"); void t.offsetWidth; t.classList.add("spot");
+  setTimeout(() => t.classList.remove("spot"), 2800);
+}
+function spotText(text) {
+  return () => $$("#page .group > .item, #page .table tr").find((r) => r.textContent.includes(text)) || null;
+}
+function renderGuideBack() {
+  $$("#guide-back").forEach((x) => x.remove());
+  if (!S.guideBack || S.view === "guide") return;
+  const t = guideFind(S.guideBack); if (!t) return;
+  const b = document.createElement("div");
+  b.id = "guide-back";
+  b.className = "guide-back";
+  b.innerHTML = `<button type="button" class="gb-go">${ic("book", "ic-sm")}<span>${L("بازگشت به راهنما", "Back to the guide")}</span></button>
+    <button type="button" class="gb-x" aria-label="${L("بستن", "Close")}">${ic("x", "ic-sm")}</button>`;
+  document.body.appendChild(b);
+  $(".gb-go", b).addEventListener("click", () => openGuide(t.s.id));
+  $(".gb-x", b).addEventListener("click", () => { S.guideBack = null; b.remove(); });
+}
+function guideScore(x, words) {
+  const s = x.s;
+  const parts = [
+    [fold(gt(s.title)), 6], [fold((s.keywords?.fa || "") + " " + (s.keywords?.en || "")), 4], [fold(gt(s.summary)), 3],
+    [fold([...(s.steps || []), ...(s.tips || []), s.example].map(gt).join(" ") + " " + (s.trouble || []).map((r) => gt(r[0]) + " " + gt(r[1])).join(" ")), 1],
+  ];
+  let total = 0;
+  for (const w of words) {
+    let best = 0;
+    for (const [hay, weight] of parts) if (hay.includes(w)) best = Math.max(best, weight);
+    if (!best) return 0;
+    total += best;
+  }
+  return total;
+}
+function guideSearch(q) {
+  const words = fold(q).split(/\s+/).filter((w) => w.length > 1 || /\d/.test(w));
+  if (!words.length) return [];
+  return guideSections().map((x) => ({ x, score: guideScore(x, words) })).filter((r) => r.score).sort((a, b) => b.score - a.score).map((r) => r.x);
+}
+const sectionRow = (x) => `<button type="button" class="item" data-gs="${x.s.id}">
+  <span class="item-icon" style="background:${x.c.color}">${ic(x.c.icon, "ic-sm")}</span>
+  <span class="grow" style="min-width:0"><span class="item-title" style="display:block">${esc(gt(x.s.title))}</span><span class="item-sub">${esc(gt(x.s.summary))}</span></span>
+  ${ic("chev-left", "flip faint")}</button>`;
+
+function renderGuide(main) {
+  const g = S.guide || { id: null, q: "" };
+  let html;
+  const chapter = guideChapters().find((c) => c.id === g.id);
+  const sec = guideFind(g.id);
+  const crumbs = (items) => `<nav class="g-crumbs" aria-label="${L("مسیر", "Path")}"><button type="button" class="btn btn-plain btn-sm" data-gs="">${ic("book", "ic-sm")}<span>${L("راهنما", "Guide")}</span></button>${items.map((i) => `${ic("chev-left", "flip faint ic-sm")}${i}`).join("")}</nav>`;
+  if (g.id === "words") {
+    html = `${crumbs([])}${pageHead(L("واژه‌نامه", "Words used on the screens"), L("هر واژه‌ای که روی صفحه‌ها می‌بینید، یک بار و ساده.", "Every word you see on the screens, explained once and simply."))}
+      <div class="group">${GD().words.map(([w, m]) => `<div class="item no-icon"><div class="grow"><div class="item-title">${esc(gt(w))}</div><div class="item-sub" style="white-space:normal">${esc(gt(m))}</div></div></div>`).join("")}</div>`;
+  } else if (sec) {
+    const s = sec.s;
+    const list = guideSections(); const i = list.findIndex((x) => x.s.id === s.id);
+    const prev = list[i - 1]; const next = list[i + 1];
+    const go = guideCanGo(s.where) ? `<button type="button" class="btn btn-tinted" data-ggo="${s.id}"><span>${L("برو به این صفحه", "Go to this screen")}</span>${ic("chev-left", "flip ic-sm")}</button>` : "";
+    html = `${crumbs([`<button type="button" class="btn btn-plain btn-sm" data-gs="${sec.c.id}">${esc(gt(sec.c.title))}</button>`])}
+      <article class="g-article">
+        <h1 class="g-title">${esc(gt(s.title))}</h1>
+        <p class="g-summary">${rich(gt(s.summary))}</p>
+        ${go ? `<div class="g-actions">${go}</div>` : ""}
+        ${(s.steps || []).length ? `<div class="section-title">${L("قدم به قدم", "Step by step")}</div>
+          <ol class="g-steps">${s.steps.map((st, n) => `<li><span class="g-n">${num(n + 1)}</span><span>${rich(gt(st))}</span></li>`).join("")}</ol>` : ""}
+        ${(s.tips || []).length ? `<div class="g-tips">${s.tips.map((t) => `<div class="g-tip">${ic("bulb", "ic-sm")}<span>${rich(gt(t))}</span></div>`).join("")}</div>` : ""}
+        ${s.example ? `<div class="g-example"><div class="g-ex-label">${ic("user", "ic-sm")}<span>${L("مثال", "Example")}</span></div><p>${rich(gt(s.example))}</p></div>` : ""}
+        ${(s.trouble || []).length ? `<div class="section-title">${L("اگر چیزی درست کار نکرد", "If something goes wrong")}</div>
+          <div class="group">${s.trouble.map(([p, f]) => `<div class="item no-icon"><div class="grow"><div class="item-title">${rich(gt(p))}</div><div class="item-sub" style="white-space:normal">${rich(gt(f))}</div></div></div>`).join("")}</div>` : ""}
+        <nav class="g-pager">
+          ${prev ? `<button type="button" class="btn btn-secondary" data-gs="${prev.s.id}">${ic("chev-right", "flip ic-sm")}<span class="truncate">${esc(gt(prev.s.title))}</span></button>` : "<span></span>"}
+          ${next ? `<button type="button" class="btn btn-secondary" data-gs="${next.s.id}"><span class="truncate">${esc(gt(next.s.title))}</span>${ic("chev-left", "flip ic-sm")}</button>` : "<span></span>"}
+        </nav>
+      </article>`;
+  } else if (chapter) {
+    html = `${crumbs([])}${pageHead(esc(gt(chapter.title)), esc(gt(chapter.intro)))}
+      <div class="group">${chapter.sections.map((s) => sectionRow({ c: chapter, s })).join("")}</div>`;
+  } else {
+    const quick = [...GD().quick.all, ...(isAdmin() ? GD().quick.admin : [])].map(guideFind).filter(Boolean);
+    html = `${pageHead(L("راهنمای کیوسک", "Kiosk guide"), L("هر کار، قدم به قدم و با مثال. در هر صفحه دکمه ؟ بالای صفحه راهنمای همان صفحه را باز می‌کند.", "Every task step by step, with examples. On any screen, the ? button at the top opens the guide for that screen."))}
+      <div class="g-search">${searchField("g-q", L("جستجو در راهنما، مثلاً فرمت، رمز یا قرنطینه", "Search the guide, e.g. format, password or quarantine"), g.q)}</div>
+      <div id="g-results"></div>
+      <div id="g-home">
+        <div class="section-title">${L("چطور…", "How do I…")}</div>
+        <div class="group">${quick.map(sectionRow).join("")}</div>
+        <div class="section-title">${L("فصل‌ها", "Chapters")}</div>
+        <div class="g-chapters">${guideChapters().map((c) => `<div class="card g-chap">
+          <button type="button" class="g-chap-head" data-gs="${c.id}"><span class="item-icon" style="background:${c.color}">${ic(c.icon, "ic-sm")}</span>
+            <span class="grow"><span class="g-chap-t">${esc(gt(c.title))}</span><span class="item-sub" style="display:block">${esc(gt(c.intro))}</span></span></button>
+          <ul>${c.sections.map((s) => `<li><a href="#" data-gs="${s.id}">${esc(gt(s.title))}</a></li>`).join("")}</ul></div>`).join("")}
+          <div class="card g-chap"><button type="button" class="g-chap-head" data-gs="words"><span class="item-icon neutral">${ic("file-text", "ic-sm")}</span>
+            <span class="grow"><span class="g-chap-t">${L("واژه‌نامه", "Words used on the screens")}</span><span class="item-sub" style="display:block">${L("نقش، قرنطینه، SHA-256، CDR و…", "Role, quarantine, SHA-256, CDR…")}</span></span></button></div>
+        </div>
+      </div>`;
+  }
+  main.innerHTML = `<div class="page guide">${html}</div>`;
+  main.addEventListener("click", guideClicks);
+  if ($("#g-q", main)) {
+    const draw = (v) => {
+      S.guide.q = v;
+      const res = guideSearch(v); const box = $("#g-results", main);
+      $("#g-home", main).classList.toggle("hidden", Boolean(fold(v)));
+      box.innerHTML = !fold(v) ? "" : res.length
+        ? `<div class="section-title">${L(`${num(res.length)} بخش پیدا شد`, `${res.length} section${res.length === 1 ? "" : "s"} found`)}</div><div class="group">${res.map(sectionRow).join("")}</div>`
+        : emptyState("search", L("چیزی پیدا نشد", "Nothing found"), L("کلمه ساده‌تری امتحان کنید، مثلاً «حافظه» یا «نقش».", "Try a simpler word, for example “drive” or “role”."));
+    };
+    bindSearchField(main, "g-q", draw);
+    if (g.q) draw(g.q);
+  }
+}
+function guideClicks(e) {
+  const a = e.target.closest("[data-gs], [data-ggo]");
+  if (!a || S.view !== "guide") return;
+  e.preventDefault();
+  if (a.dataset.ggo) { guideGo(a.dataset.ggo); return; }
+  S.guide = { id: a.dataset.gs || null, q: a.dataset.gs ? S.guide.q : S.guide.q };
+  render();
+  window.scrollTo(0, 0);
+}
+
+/* ==================================================================================== admin search
+ * One field for everything (/ or Ctrl+K): pages, tabs and settings (static index below, with the spot each one
+ * lights up), live records (users, roles, formats, destinations, engines, transfers) and guide sections.
+ * A new admin page, tab or setting is added to SEARCH_INDEX in the same change. */
+const SEARCH_INDEX = () => {
+  const P = Object.fromEntries(NAV().flatMap((g) => g.items.map(([id, icon, label]) => [id, { label, icon, group: g.title }])));
+  const at = (page, tab) => P[page].label + (tab ? " › " + tab : "");
+  const set = (title, page, tab, tabLabel, spot, kw = "") => ({ kind: "setting", title, sub: at(page, tabLabel), icon: P[page].icon, kw, go: { page, tab, spot } });
+  const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
+  const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
+  const tabsList = [
+    ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
+    ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
+    ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
+  ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
+  const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
+  const G = L("عمومی", "General");
+  const settings = [
+    { ...set(L("وقتی بدافزار پیدا شد", "When malware is found"), "policy", null, null, '[data-choice="malware_action"]', "malware virus infected stop quarantine بدافزار ویروس"), sub: POL(L("تهدیدها", "Threats")) },
+    { ...set(L("وقتی فایل جعلی پیدا شد", "When a disguised file is found"), "policy", null, null, '[data-choice="spoof_action"]', "disguised spoof fake جعلی"), sub: POL(L("تهدیدها", "Threats")) },
+    { ...set(L("فایل‌هایی که نقش کاربر اجازه نمی‌دهد", "Files the user's role does not allow"), "policy", null, null, '[data-choice="unsupported_action"]', "not allowed format غیرمجاز فرمت"), sub: POL(L("تهدیدها", "Threats")) },
+    { ...set(L("کمترین تعداد موتور سالم", "Fewest healthy engines"), "policy", null, null, "#pol-min", "engines minimum healthy موتور"), sub: POL(E) },
+    { ...set(L("کمترین رأی «سالم» برای هر فایل", "Fewest “clean” verdicts per file"), "policy", null, null, "#pol-votes", "votes verdicts clean رای"), sub: POL(E) },
+    { ...set(L("خطای آنتی‌ویروس یعنی رد فایل", "An engine error rejects the file"), "policy", null, null, "#pol-fc-err", "fail closed error"), sub: POL(PR) },
+    { ...set(L("دیتابیس قدیمی یعنی توقف", "An old database stops transfers"), "policy", null, null, "#pol-fc-db", "database old stale signatures"), sub: POL(PR) },
+    { ...set(L("بررسی ساختار ویدیو (ffprobe)", "Check video structure (ffprobe)"), "policy", null, null, "#pol-ffprobe", "ffprobe video deep"), sub: POL(PR) },
+    { ...set(L("بدون بررسی عمیق، فایل رد شود", "Reject when the deep check cannot run"), "policy", null, null, "#pol-deep", "deep check"), sub: POL(PR) },
+    { ...set(L("رد فایل با داده اضافه در انتها", "Reject data appended after the file"), "policy", null, null, "#pol-trailing", "polyglot trailing appended"), sub: POL(PR) },
+    { ...set(L("کنترل SHA-256 از ابتدا تا مقصد", "End-to-end SHA-256 check"), "policy", null, null, "#pol-sha", "sha256 hash verify"), sub: POL(PR) },
+    { ...set(L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), "policy", null, null, "#pol-cdr", "cdr rebuild metadata"), sub: POL(PR) },
+    { ...set(L("فایل‌های سیستمی که نادیده گرفته می‌شوند", "System files that are ignored"), "policy", null, null, "#pol-junk", "junk ds_store thumbs.db"), sub: POL(A) },
+    { ...set(L("انتقال هم‌زمان", "Transfers at the same time"), "policy", null, null, "#pol-workers", "workers concurrent parallel"), sub: POL(A) },
+    { ...set(L("سقف پر شدن فضای موقت", "Scratch space limit"), "policy", null, null, "#pol-scratch", "scratch disk space"), sub: POL(A) },
+    { ...set(L("نگه‌داری قرنطینه", "Keep quarantine for"), "policy", null, null, "#pol-qdays", "quarantine retention days قرنطینه"), sub: POL(A) },
+    { ...set(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), "policy", null, null, "#pol-tdays", "retention records history days"), sub: POL(A) },
+    set(L("ورود با حساب محلی", "Local accounts"), "auth", "general", G, "#au-local", "local accounts"),
+    set(L("بیشترین طول نشست", "Longest session"), "auth", "general", G, "#au-ttl", "session ttl length"),
+    set(L("خروج خودکار پس از بی‌کاری", "Sign out after idle"), "auth", "general", G, "#au-idle", "idle timeout بیکاری"),
+    set(L("ورود با LDAP روشن باشد", "LDAP sign-in on"), "auth", "ldap", "LDAP", "#ld-on", "ldap active directory"),
+    set(L("نشانی سرور LDAP", "LDAP server URL"), "auth", "ldap", "LDAP", "#ld-url", "ldaps url server"),
+    set("Base DN / Bind DN", "auth", "ldap", "LDAP", "#ld-base", "base bind dn"),
+    set(L("گروه به نقش (LDAP)", "Group to role (LDAP)"), "auth", "ldap", "LDAP", "#ld-map", "group role mapping"),
+    set(L("ورود با SSO روشن باشد", "SSO sign-in on"), "auth", "oidc", "SSO", "#oi-on", "sso oidc"),
+    set(L("نام روی دکمه ورود", "Name on the sign-in button"), "auth", "oidc", "SSO", "#oi-name", "button label sso"),
+    set("Issuer URL / Client ID", "auth", "oidc", "SSO", "#oi-issuer", "issuer client secret oidc"),
+    set(L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
+    set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
+    set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
+    set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
+    set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
+    set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
+    set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
+    set(L("نقش تازه", "New role"), "roles", null, null, "#add-role", "new role create"),
+    set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
+    set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
+    set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
+    set(L("کلید عمومی امضای مانیفست", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
+  ];
+  return [...pages, ...tabsList, ...settings];
+};
+
+async function searchRecords() {
+  const c = S.cache.search;
+  if (c && Date.now() - c.at < 60000) return c;
+  const safe = (p) => p.catch(() => []);
+  const [users, roles, formats, dests, engines, transfers] = await Promise.all([
+    safe(api("/api/auth/users")), safe(api("/api/admin/roles")), api("/api/admin/formats").catch(() => ({ formats: [] })),
+    safe(api("/api/destinations")), safe(api("/api/scanners")), safe(api("/api/transfers?limit=200")),
+  ]);
+  S.cache.search = { at: Date.now(), users, roles, formats: formats.formats || [], dests, engines, transfers };
+  return S.cache.search;
+}
+function searchAll(q, rec) {
+  const fq = fold(q);
+  const words = fq.split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const hit = (...texts) => { const h = fold(texts.filter(Boolean).join(" ")); return words.every((w) => h.includes(w)); };
+  const out = [];
+  const add = (group, items) => { if (items.length) out.push({ group, items }); };
+  add(L("صفحه‌ها و تنظیمات", "Pages and settings"), SEARCH_INDEX().filter((x) => hit(x.title, x.sub, x.kw)).slice(0, 10));
+  if (rec) {
+    add(L("کاربران", "Users"), rec.users.filter((u) => hit(u.username, u.display_name, u.role, u.email)).slice(0, 6).map((u) => ({
+      title: u.display_name || u.username, sub: [u.username, u.role, u.is_active ? "" : L("غیرفعال", "Inactive")].filter(Boolean).join(" · "), icon: "user",
+      go: { page: "users", tab: "users", text: u.username } })));
+    add(L("نقش‌ها", "Roles"), rec.roles.filter((r) => hit(r.name, r.display_name, r.description)).slice(0, 6).map((r) => ({
+      title: r.display_name, sub: L(`${num((r.allowed_extensions || []).length)} فرمت`, `${(r.allowed_extensions || []).length} formats`) + " · " + r.name, icon: "key",
+      go: { page: "roles", text: r.display_name } })));
+    const ext = fq.replace(/^\./, "");
+    if (ext && /^[a-z0-9]{1,8}$/.test(ext)) {
+      add(L("فرمت‌ها", "Formats"), rec.formats.filter((f) => f.ext.startsWith(ext)).slice(0, 8).map((f) => {
+        const by = rec.roles.filter((r) => (r.allowed_extensions || []).includes(f.ext)).map((r) => r.display_name);
+        return { title: "." + f.ext, sub: by.length ? L(`مجاز برای: ${by.join("، ")}`, `Allowed for: ${by.join(", ")}`) : L("برای هیچ نقشی مجاز نیست", "Not allowed for any role"),
+          icon: "file-type", mono: true, go: { page: "roles", text: by[0] || "" } };
+      }));
+    }
+    add(L("مقصدها", "Destinations"), rec.dests.filter((d) => hit(d.name, d.driver, d.path_template)).slice(0, 5).map((d) => ({
+      title: d.name, sub: [String(d.driver || "").toUpperCase(), d.is_default ? L("پیش‌فرض", "Default") : "", d.enabled ? "" : L("خاموش", "Off")].filter(Boolean).join(" · "), icon: "server",
+      go: { page: "destinations", text: d.name } })));
+    add(L("آنتی‌ویروس‌ها", "Antivirus engines"), rec.engines.filter((e) => hit(e.name, e.engine_type)).slice(0, 5).map((e) => ({
+      title: e.name, sub: [e.engine_type, healthLabel(e.last_health_status)].join(" · "), icon: "bug", go: { page: "engines", text: e.name } })));
+    add(L("انتقال‌ها", "Transfers"), rec.transfers.filter((t) => hit(t.project_name, t.username, t.destination_name, t.id)).slice(0, 6).map((t) => ({
+      title: t.project_name || t.id, sub: [t.username, when(t.started_at), statusInfo(t.status, t)[1]].filter(Boolean).join(" · "), icon: "history", run: () => showTransfer(t.id) })));
+  }
+  add(L("راهنما", "Guide"), guideSearch(q).slice(0, 5).map((x) => ({ title: gt(x.s.title), sub: gt(x.c.title), icon: "book", run: () => openGuide(x.s.id) })));
+  return out;
+}
+function searchGo(it) {
+  if (it.run) { it.run(); return; }
+  const g = it.go;
+  S.view = "admin"; S.admin = g.page; if (g.tab) S.adminTab[g.page] = g.tab;
+  render();
+  window.scrollTo(0, 0);
+  if (g.spot) spotlight(g.spot);
+  else if (g.text) spotlight(spotText(g.text));
+}
+function openSearch() {
+  if (!isAdmin() || $("#gs-q")) return;
+  const s = sheet({
+    title: L("جستجو در همه‌چیز", "Search everything"), wide: true,
+    body: `${searchField("gs-q", L("صفحه، تنظیم، کاربر، نقش، فرمت، مقصد، انتقال…", "Page, setting, user, role, format, destination, transfer…"))}
+      <div class="gs-res" id="gs-res" role="listbox"></div>
+      <div class="gs-hint muted small">${L("با ↑ ↓ حرکت کنید و Enter بزنید. میانبر: / یا Ctrl+K", "Move with ↑ ↓ and press Enter. Shortcut: / or Ctrl+K")}</div>`,
+  });
+  s.el.classList.add("gs-sheet");
+  const box = $("#gs-res", s.el);
+  let rec = null; let flat = []; let cur = 0; let q = "";
+  const draw = () => {
+    const groups = q.trim() ? searchAll(q, rec)
+      : [{ group: L("بخش‌های مدیریت", "Admin sections"), items: SEARCH_INDEX().filter((x) => x.kind === "page" && !x.go.tab) }];
+    flat = groups.flatMap((g) => g.items);
+    cur = Math.min(cur, Math.max(0, flat.length - 1));
+    let n = -1;
+    box.innerHTML = !flat.length
+      ? emptyState("search", L("چیزی پیدا نشد", "Nothing found"), rec ? L("کلمه دیگری امتحان کنید یا راهنما را ببینید.", "Try another word or look in the guide.") : "")
+      : groups.map((g) => `<div class="gs-group">${esc(g.group)}</div><div class="group">${g.items.map((it) => { n++; return `<button type="button" class="item" role="option" data-gi="${n}" aria-selected="${n === cur}">
+          <span class="item-icon neutral">${ic(it.icon || "search", "ic-sm")}</span>
+          <span class="grow" style="min-width:0"><span class="item-title truncate ${it.mono ? "mono" : ""}" style="display:block">${esc(it.title)}</span>${it.sub ? `<span class="item-sub truncate" style="display:block">${esc(it.sub)}</span>` : ""}</span>
+          ${ic("chev-left", "flip faint")}</button>`; }).join("")}</div>`).join("")
+      + (q.trim() && !rec ? `<div class="gs-loading">${orb("searching", 20)}<span class="muted small">${L("در حال جستجو در کاربران، نقش‌ها و انتقال‌ها…", "Searching users, roles and transfers…")}</span></div>` : "");
+    startOrbs(box);
+  };
+  const pick = (i) => { const it = flat[i]; if (!it) return; s.close(); searchGo(it); };
+  box.addEventListener("click", (e) => { const b = e.target.closest("[data-gi]"); if (b) pick(Number(b.dataset.gi)); });
+  const inp = bindSearchField(s.el, "gs-q", (v) => { q = v; cur = 0; draw(); });
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      cur = (cur + (e.key === "ArrowDown" ? 1 : -1) + flat.length) % Math.max(1, flat.length);
+      $$("[data-gi]", box).forEach((b) => b.setAttribute("aria-selected", String(Number(b.dataset.gi) === cur)));
+      const sel = $(`[data-gi="${cur}"]`, box); if (sel) sel.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") { e.preventDefault(); pick(cur); }
+  });
+  draw();
+  setTimeout(() => inp.focus(), 80);
+  searchRecords().then((r) => { rec = r; if ($("#gs-q")) draw(); });
+}
+document.addEventListener("keydown", (e) => {
+  if (!S.user || !isAdmin() || sheetStack.length) return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") || document.activeElement?.isContentEditable;
+  if ((e.key === "/" && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) { e.preventDefault(); openSearch(); }
+});
+
 async function boot() {
   try {
     const p = await api("/api/auth/providers", { allow401: true });
     S.providers = p;
     S.siteName = p.site_name || "Kiosk-MAV";
     S.lang = p.default_language === "en" ? "en" : "fa";
-    if (p.kiosk_mode) document.documentElement.classList.add("kiosk-display");
+    if (p.kiosk_mode) setTouch(true);
   } catch { S.providers = { local_enabled: true }; }
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";

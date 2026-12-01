@@ -54,6 +54,10 @@ tokens and components in `frontend/styles.css`, and update this file in the same
 | Format picker | `.fmt-group` per family with All / None, `.fmt-chip` toggles |
 | Empty state | `emptyState(icon, title, text, action)` |
 | Toast | `toast(msg, kind)`; long work uses `withPending()` (orb capsule) |
+| Search field | `searchField(id, placeholder)` + `bindSearchField()`; matching through `fold()` (case, Persian digits, ی/ک) |
+| Admin search | `openSearch()` (magnifier, `/`, Ctrl+K); a new page, tab or setting goes into `SEARCH_INDEX` |
+| Guide | content in `guide.js` (`docs/GUIDE.md`), view `renderGuide()`, `openGuide(id)`, "?" = `guideContext()` |
+| Light up a spot | `spotlight(selector)` (guide "Go to this screen", search results); "Back to the guide" capsule |
 
 Icons are Lucide (ISC), inlined as an SVG sprite in `index.html` (`ic("name")`). Add a symbol there when a
 new icon is needed; do not load icon fonts.
@@ -77,9 +81,10 @@ offscreen and in hidden tabs.
 
 ## Touch mode (the kiosk screen)
 
-The kiosk's own touch screen uses the same screens, not a second UI (Saeed, 2026-12-01). Touch mode is on
-when `ui.kiosk_mode` is set (Settings › General) or the page is opened with `?kiosk=1`; `?osk=1` adds the
-on-screen keyboard (`kiosk.js`). Rules in `styles.css` under `html.kiosk-display`:
+The kiosk's own touch screen uses the same screens, not a second UI (Saeed, 2026-12-01). Anyone switches it for
+the session with the hand button in the top bar (`KMTouch.set()` in `kiosk.js`, nothing stored); it starts on
+when "Start in touch mode" (`ui.kiosk_mode`, Settings › General) is set or the page is opened with `?kiosk=1`
+or `?osk=1`. Touch mode always brings the on-screen keyboard; `?kiosk=1` also locks browser shortcuts. Rules in `styles.css` under `html.kiosk-display`:
 
 - Bigger text (17 px base) and targets: buttons 56 px (large 64 px), list rows 64 px, fields 56 px, ticks
   32 px, format chips 44 px, switches 1.2×.
@@ -91,6 +96,12 @@ on-screen keyboard (`kiosk.js`). Rules in `styles.css` under `html.kiosk-display
 
 A change to a screen is made once and works in both modes; check it at 1280×800 with `?kiosk=1&osk=1`.
 
+## Guide and search
+
+Every screen has a guide section (`frontend/guide.js`) reached with "?" in the top bar, and every admin page,
+tab and setting is in the admin search (`SEARCH_INDEX` in `app.js`). A new screen, setting or renamed button
+updates both in the same PR (`docs/GUIDE.md`).
+
 ## Checklist before merging a UI change
 
 - Persian and English, RTL and LTR, light and dark, 390 px phone, 1280 px desktop and touch mode look right.
@@ -98,4 +109,5 @@ A change to a screen is made once and works in both modes; check it at 1280×800
 - One primary button per view; destructive actions confirmed in a sheet.
 - Every wait has an orb and a sentence; every error says what to do next.
 - No browser dialogs, no web storage for session data, no external asset.
+- The guide section and the admin search entry of the changed screen are up to date.
 - Admin forms send only what changed (or the full loaded object, never defaults for unseen fields).

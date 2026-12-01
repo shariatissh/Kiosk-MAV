@@ -20,8 +20,19 @@
   settings (general, SIEM with TLS, central management).
 - Waiting states use the thinking-orbs engine (MIT, vendored); Vazirmatn (OFL) and Lucide icons (ISC) are
   bundled, so the kiosk stays fully offline. Light and dark, phone to desktop.
-- Touch mode for the kiosk screen (`ui.kiosk_mode` or `?kiosk=1`): bigger text and targets, no sticky
-  hover, pages and sheets stay above the on-screen keyboard, ↵ moves to the next empty field.
+- Touch mode for the kiosk screen: a hand button in the top bar switches it for the session; "Start in
+  touch mode" (`ui.kiosk_mode`) or `?kiosk=1` / `?osk=1` make it the start state. Bigger text and targets,
+  no sticky hover, the on-screen keyboard, pages and sheets stay above it, ↵ moves to the next empty field.
+- Guide (`frontend/guide.js`, `docs/GUIDE.md`): about 40 sections in Persian and English, each with
+  numbered steps, an example, "if something goes wrong" and keywords; chapters for operators (getting
+  started, the transfer step by step, results, receipts), admins (daily work, roles and formats, users,
+  sign-in methods, destinations, policy, settings), problems and a dictionary. "?" in the top bar opens the
+  section of the current screen; "Go to this screen" opens it and lights up the spot. Operators see only
+  their chapters; the sign-in screen has the guide too.
+- Admin search (magnifier, `/` or Ctrl+K): pages, tabs and every setting (opens the page and lights up the
+  field), users, roles, formats (which roles allow them), destinations, engines, transfers and the guide.
+- Format search in the role sheet (extension or family name, "Ticked" filter, tick/untick all matches) and
+  "Is my format allowed?" on the operator's files step.
 - Disabled destinations are no longer offered to admins in the operator flow; the new-user password hint
   matches the server rule.
 
