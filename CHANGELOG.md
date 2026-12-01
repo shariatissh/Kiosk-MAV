@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.2.0 (unreleased)
+
+**Any file type, not only media**
+- New format families with full content validators: PDF, RTF, Office (docx/xlsx/pptx/vsdx and the legacy
+  OLE2 doc/xls/ppt/vsd/msg), OpenDocument (odt/ods/odp/odg), plain text, CSV/TSV and JSON. Each one checks
+  the real structure (an installer renamed to .doc or a JAR renamed to .docx is a disguised file).
+- Active content in documents: VBA/XLM macros, ActiveX, embedded executables/OLE objects, remote templates,
+  DDE, PDF JavaScript/Launch/embedded files (also inside compressed object streams and hex-escaped names),
+  CSV formula injection and password-protected documents. Each role decides: block (default) or allow and
+  log (findings go to the audit log and the manifest). Small documents are already checked on the review step.
+- Custom formats (Roles & formats › Custom formats): an admin defines an extension with a leading byte
+  signature or "plain text" for a customer's own file type; roles then tick it like any format.
+  Executables, scripts, installers, disk images and HTML can never be defined.
+- Camera card index files (AVCHD .bdm/.mpl/.cpi) and GoPro/DJI .lrv proxies are verifiable formats, so a
+  normal camera card no longer stops a strict transfer.
+- Upgrade: migration `0004_v22` (role `active_content_action`, `custom_formats` table).
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

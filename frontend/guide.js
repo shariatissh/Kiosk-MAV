@@ -26,12 +26,12 @@
           pages: [],
           steps: [
             T("حافظه USB یا هارد بیرونی را به کیوسک وصل می‌کنید.", "You plug a USB stick or external disk into the kiosk."),
-            T("کیوسک نوع واقعی هر فایل را می‌خواند؛ فایلی که اسمش عکس است ولی محتوایش چیز دیگری است «جعلی» شناخته می‌شود.", "The kiosk reads what each file really is; a file named like a photo that contains something else is “disguised”."),
+            T("کیوسک نوع واقعی هر فایل را می‌خواند؛ فایلی که اسمش عکس یا سند است ولی محتوایش چیز دیگری است «جعلی» شناخته می‌شود. در سندها (Word، Excel، PDF…) ماکرو و اسکریپت هم بررسی می‌شود.", "The kiosk reads what each file really is; a file named like a photo or document that contains something else is “disguised”. Documents (Word, Excel, PDF…) are also checked for macros and scripts."),
             T("هر فایل با همه آنتی‌ویروس‌های روشن بررسی می‌شود.", "Every file is checked by every active antivirus engine."),
             T("فایل‌های سالم بیت به بیت در مقصد کپی و با SHA-256 کنترل می‌شوند. فایل آلوده رمزنگاری‌شده در قرنطینه می‌ماند.", "Clean files are copied bit for bit to the destination and verified with SHA-256. Infected files stay encrypted in quarantine."),
             T("برای هر انتقال یک رسید با نتیجه تک‌تک فایل‌ها ثبت می‌شود.", "Every transfer gets a receipt with the result for each file."),
           ],
-          tips: [T("نقش هر کاربر تعیین می‌کند چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل کند.", "Each user's role decides which formats, how much and to which destination.")],
+          tips: [T("نقش هر کاربر تعیین می‌کند چه فرمت‌هایی (عکس و ویدیو، اسناد اداری، متن و داده یا فرمت‌های اختصاصی سازمان)، چه حجمی و به کدام مقصد منتقل کند.", "Each user's role decides which formats (photos and video, office documents, text and data or the organisation's own formats), how much and to which destination.")],
           example: T("سارا احمدی، خبرنگار، بعد از مصاحبه کارت حافظه دوربین را با کارت‌خوان USB به کیوسک می‌زند. هشت دقیقه بعد ۲۴۰ فایل ویدیو و عکس در پوشه «مصاحبه وزیر» آرشیو است و سارا رسیدش را در «انتقال‌های من» می‌بیند.",
             "Sara Ahmadi, a reporter, plugs her camera card into the kiosk with a USB reader after an interview. Eight minutes later 240 video and photo files are in the archive folder “Minister interview”, and Sara sees the receipt in “My transfers”."),
           keywords: T("معرفی کیوسک آنتی ویروس اسکن usb آرشیو", "about intro antivirus scan usb archive kiosk"),
@@ -194,7 +194,7 @@
           summary: T("یا همه فایل‌های مجاز حافظه را بفرستید، یا خودتان پوشه‌ها و فایل‌ها را تیک بزنید.", "Either send every allowed file on the drive, or tick folders and files yourself."),
           pages: ["kiosk:2"], where: { view: "kiosk" },
           steps: [
-            T("**همه فایل‌های مجاز** ساده‌ترین راه است: همه عکس‌ها و فیلم‌هایی که نقش شما اجازه می‌دهد.", "**All allowed files** is the simplest: every photo and video your role allows."),
+            T("**همه فایل‌های مجاز** ساده‌ترین راه است: همه فایل‌هایی که نقش شما اجازه می‌دهد.", "**All allowed files** is the simplest: every file your role allows."),
             T("یا **خودم انتخاب می‌کنم** را بزنید؛ پوشه‌ها باز می‌شوند. روی نام پوشه بزنید تا داخلش بروید و جلوی هر چیزی که می‌خواهید تیک بزنید.", "Or tap **Let me choose**; the folders open. Tap a folder name to go inside it and tick whatever you want."),
             T("**انتخاب همه موارد این پوشه** همه را یک‌جا تیک می‌زند و **برداشتن همه** همه را برمی‌دارد.", "**Select all here** ticks everything at once and **Clear all** unticks it."),
             T("**ادامه** را بزنید.", "Tap **Continue**."),
@@ -247,7 +247,7 @@
           ],
           example: T("کیوسک ۲۴۲ فایل پیدا می‌کند: ۲۴۰ فایل آماده برای «آرشیو خبر» و ۲ فایل سیستمی که نادیده گرفته می‌شوند. سارا یک کلیپ تکراری را برمی‌دارد و ۲۳۹ فایل می‌فرستد.", "The kiosk finds 242 files: 240 ready for “News archive” and 2 system files that are ignored. Sara unticks a duplicate clip and sends 239 files."),
           trouble: [
-            [T("«فایل جعلی پیدا شد»", "“Disguised file(s) found”"), T("فایلی اسم عکس یا فیلم دارد ولی محتوایش چیز دیگری است. [[p-disguised]] را ببینید.", "A file is named like a photo or video but contains something else. See [[p-disguised]].")],
+            [T("«فایل جعلی پیدا شد»", "“Disguised file(s) found”"), T("اسم فایل با محتوای واقعی‌اش نمی‌خواند (مثلاً برنامه‌ای با نام عکس یا سند). [[p-disguised]] را ببینید.", "A file's name does not match its real content (a program named like a photo or document, for example). See [[p-disguised]].")],
             [T("«فایل مجازی برای انتقال پیدا نشد»", "“No file can be transferred”"), T("فایل‌های انتخابی با فرمت‌ها یا سقف‌های نقش شما جور نیستند. [[p-format]] را ببینید.", "The chosen files don't match your role's formats or limits. See [[p-format]].")],
             [T("«نقش شما در هر انتقال … فایل اجازه می‌دهد»", "“Your role allows … files per transfer”"), T("چند فایل را بردارید یا انتقال را در دو بخش انجام دهید.", "Untick some files or split the transfer in two.")],
           ],
@@ -423,10 +423,53 @@
           ],
           example: T("رضا برای تصویربردارها نقش «camera» با نام نمایشی «تصویربردار» می‌سازد: همه فرمت‌های ویدیو و دوربین سینمایی، به‌علاوه wav از صدا؛ بزرگ‌ترین فایل ۶۴۰۰۰ مگابایت، حجم هر انتقال ۵۰۰۰۰۰ مگابایت؛ فقط مقصد «آرشیو ویدیو».", "Reza makes a role “camera” shown as “Camera operator”: every Video and Cinema cameras format, plus wav from Audio; largest file 64000 MB, size per transfer 500000 MB; only the “Video archive” destination."),
           trouble: [
-            [T("فرمتی که لازم دارم در فهرست نیست.", "The format I need is not in the list."), T("کیوسک فقط فرمت‌هایی را می‌پذیرد که نوع واقعی‌شان را تشخیص می‌دهد؛ فرمت تازه باید در نسخه بعدی نرم‌افزار اضافه شود.", "The kiosk accepts only formats whose real type it can recognise; a new format has to be added in a software release.")],
+            [T("فرمتی که لازم دارم در فهرست نیست.", "The format I need is not in the list."), T("اگر فایل اختصاصی یک نرم‌افزار است، آن را در **فرمت‌های سفارشی** تعریف کنید ([[custom-formats]]). فرمت‌های رایج (رسانه، آفیس، PDF، متن، CSV و JSON) از قبل در فهرست هستند.", "If it is one application's own file, define it under **Custom formats** ([[custom-formats]]). Common formats (media, Office, PDF, text, CSV and JSON) are already listed.")],
             [T("کاربر می‌گوید فرمتش رد شد.", "A user says their format was refused."), T("نقش او را ببینید ([[users]]) و فرمت را به همان نقش اضافه کنید.", "Look up their role ([[users]]) and add the format to that role.")],
           ],
-          keywords: T("نقش فرمت پسوند مجاز سقف حجم مقصد دسترسی مدیر mp4 raw mov jpg", "role formats extensions allowed limits size destination admin access mp4 raw mov jpg"),
+          keywords: T("نقش فرمت پسوند مجاز سقف حجم مقصد دسترسی مدیر mp4 raw mov jpg pdf docx آفیس سند", "role formats extensions allowed limits size destination admin access mp4 raw mov jpg pdf docx office document"),
+        },
+        {
+          id: "active-content", who: "admin", title: T("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents"),
+          summary: T("سند Word، Excel یا PDF می‌تواند کد اجرایی داشته باشد. هر نقش تعیین می‌کند چنین سندی مسدود شود (پیش‌فرض) یا با ثبت در گزارش منتقل شود.", "A Word, Excel or PDF document can carry running code. Each role decides whether such a document is blocked (the default) or transferred and logged."),
+          pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
+          steps: [
+            T("در **نقش‌ها و فرمت‌ها** منوی **مدیریت** نقش را باز کنید و **ویرایش نقش و فرمت‌ها** را بزنید.", "In **Roles & formats** open the role's **Manage** menu and tap **Edit role and formats**."),
+            T("پایین فهرست فرمت‌ها، در **ماکرو و محتوای فعال در اسناد** یکی را انتخاب کنید: **مسدود شود (پیشنهادی)** یا **مجاز باشد، ولی ثبت شود**.", "Below the formats, under **Macros and active content in documents**, pick **Block it (recommended)** or **Allow it, but log it**."),
+            T("**ذخیره تغییرات** را بزنید.", "Tap **Save changes**."),
+          ],
+          tips: [
+            T("کیوسک این‌ها را محتوای فعال می‌داند: ماکروی VBA و Excel 4.0، کنترل ActiveX، شیء یا فایل اجرایی جاسازی‌شده، الگوی راه دور، فیلد DDE، JavaScript و دستور Launch در PDF، فایل ضمیمه در PDF، فرمول خطرناک در CSV، و سندی که با رمز قفل شده و محتوایش دیده نمی‌شود.", "The kiosk treats these as active content: VBA and Excel 4.0 macros, ActiveX controls, embedded objects or executables, remote templates, DDE fields, JavaScript and Launch actions in PDF, files attached inside a PDF, dangerous formulas in CSV, and a password-locked document whose content cannot be seen."),
+            T("سندی که محتوای واقعی‌اش با پسوندش نمی‌خواند (مثلاً فایل اجرایی با نام docx) همیشه «جعلی» است، هر تنظیمی که نقش داشته باشد.", "A document whose real content does not match its extension (an executable named docx, for example) is always “disguised”, whatever the role says."),
+            T("وقتی مجاز باشد، نام یافته‌ها در **رویدادهای سیستم** و در مانیفست انتقال ثبت می‌شود.", "When allowed, the findings are written to **System events** and the transfer manifest."),
+          ],
+          example: T("نقش «حسابداری» فایل‌های xlsx و pdf دارد و مسدود می‌ماند. نقش «فناوری اطلاعات» برای ماکروهای داخلی سازمان «مجاز باشد، ولی ثبت شود» را دارد.", "The “accounting” role has xlsx and pdf and stays on block. The “IT” role uses “Allow it, but log it” for the company's own macros."),
+          trouble: [
+            [T("یک PDF عادی مسدود شد.", "An ordinary PDF was blocked."), T("دلیل در قدم بررسی نوشته شده است. فرم‌های PDF گاهی JavaScript دارند. اگر آن فایل لازم است، نسخه چاپی PDF (Print to PDF) معمولاً بدون اسکریپت است.", "The reason is on the review step. PDF forms sometimes carry JavaScript. If the file is needed, a printed copy (Print to PDF) usually has no script.")],
+          ],
+          keywords: T("ماکرو vba محتوای فعال اسکریپت javascript pdf word excel dde activex رمزدار", "macro vba active content script javascript pdf word excel dde activex password"),
+        },
+        {
+          id: "custom-formats", who: "admin", title: T("فرمت‌های سفارشی", "Custom formats"),
+          summary: T("برای فایل‌های اختصاصی یک مشتری (خروجی نرم‌افزار خاص) پسوند و امضای ابتدای فایل را تعریف کنید و بعد در نقش‌ها تیکش بزنید.", "For a customer's own file types (one application's export) define the extension and the file's leading signature, then tick it in the roles."),
+          pages: ["admin:roles:custom"], where: { view: "admin", page: "roles", tab: "custom", spot: "#add-cfmt" },
+          steps: [
+            T("**نقش‌ها و فرمت‌ها** را باز کنید و زبانه **فرمت‌های سفارشی** را بزنید.", "Open **Roles & formats** and tap the **Custom formats** tab."),
+            T("**فرمت سفارشی تازه** را بزنید و **پسوند** (بدون نقطه) و **نام نمایشی** را بنویسید.", "Tap **New custom format** and type the **Extension** (without the dot) and **Display name**."),
+            T("در **نوع بررسی**، **امضای ابتدای فایل** را انتخاب کنید و بایت‌هایی را که همیشه در ابتدای این نوع فایل هستند به هگز بنویسید (چند امضا را با | جدا کنید). برای فایل‌های متنی **متن ساده** را انتخاب کنید.", "Under **Check** pick **Leading signature** and type, in hex, the bytes that are always at the start of this kind of file (separate several with |). For text files pick **Plain text**."),
+            T("در صورت نیاز **بزرگ‌ترین فایل** را بنویسید و **ساختن فرمت** را بزنید.", "Optionally set **Largest file**, then tap **Create format**."),
+            T("حالا در [[roles]] فرمت را در نقش‌هایی که لازم دارند تیک بزنید. فرمت سفارشی در خانواده **فرمت‌های سفارشی** دیده می‌شود.", "Now tick the format in the roles that need it ([[roles]]). It appears in the **Custom formats** family."),
+          ],
+          tips: [
+            T("فرمت سفارشی فقط امضای ابتدای فایل و اسکن آنتی‌ویروس را دارد، نه بررسی کامل ساختار. فقط برای فایل‌هایی که واقعاً لازم است تعریفش کنید.", "A custom format gets only the leading-signature check and the antivirus scan, not a full structure check. Define it only when really needed."),
+            T("فایل اجرایی، اسکریپت، نصب‌کننده، فایل دیسک و HTML هرگز قابل تعریف نیستند، و فایلی که محتوایش اجرایی است همیشه رد می‌شود.", "Executables, scripts, installers, disk images and HTML can never be defined, and a file whose content is executable is always refused."),
+            T("امضای یک فرمت را از مستندات نرم‌افزار، یا با باز کردن یک فایل نمونه در یک ویرایشگر هگز پیدا کنید.", "Find a format's signature in the application's documentation, or by opening a sample file in a hex editor."),
+          ],
+          example: T("نرم‌افزار نقشه‌برداری یک مشتری فایل «.svy» می‌سازد که همیشه با «SURV» شروع می‌شود. ادمین فرمت svy را با امضای 53 55 52 56 تعریف می‌کند و در نقش «نقشه‌بردار» تیک می‌زند.", "A customer's survey software writes “.svy” files that always start with “SURV”. The admin defines svy with the signature 53 55 52 56 and ticks it in the “surveyor” role."),
+          trouble: [
+            [T("«از قبل در فهرست هست».", "“Already in the list”."), T("این فرمت از قبل اعتبارسنج کامل دارد؛ فقط در نقش تیکش بزنید.", "That format already has a full validator; just tick it in the role.")],
+            [T("فایل درست هم «جعلی» نشان داده می‌شود.", "A genuine file shows as “disguised”."), T("امضا یا فاصله از ابتدا درست نیست. با یک فایل نمونه دوباره بررسی کنید و فرمت را حذف و دوباره تعریف کنید.", "The signature or offset is wrong. Check again with a sample file, then delete and define the format again.")],
+          ],
+          keywords: T("فرمت سفارشی امضا هگز magic پسوند جدید اختصاصی", "custom format signature hex magic new extension proprietary"),
         },
         {
           id: "users", who: "admin", title: T("کاربران", "Users"),
@@ -650,11 +693,14 @@
             T("اگر به آن فرمت نیاز دارید، از مدیر بخواهید به نقش شما اضافه‌اش کند ([[roles]]).", "If you need that format, ask your administrator to add it to your role ([[roles]])."),
           ],
           example: T("سارا فایل «notes.docx» را هم انتخاب کرده بود. نقش خبرنگار فقط عکس، ویدیو و صدا دارد، پس این فایل «منتقل نمی‌شود» نشان داده شد.", "Sara had picked “notes.docx” too. The reporter role allows only photos, video and audio, so that file was shown as “won't transfer”."),
-          keywords: T("فرمت غیرمجاز منتقل نشد کنار گذاشته شد سقف حجم", "format not allowed left out skipped limit size"),
+          trouble: [
+            [T("دلیل نوشته «محتوای فعال در سند».", "The reason says “active content in the document”."), T("سند ماکرو، اسکریپت یا شیء جاسازی‌شده دارد و نقش شما آن را مجاز نمی‌داند. نسخه بدون ماکرو را ذخیره کنید (مثلاً docx به‌جای docm، یا Print to PDF) یا از مدیر بپرسید ([[active-content]]).", "The document has macros, scripts or an embedded object and your role does not allow them. Save a copy without macros (docx instead of docm, or Print to PDF) or ask your administrator ([[active-content]]).")],
+          ],
+          keywords: T("فرمت غیرمجاز منتقل نشد کنار گذاشته شد سقف حجم ماکرو محتوای فعال", "format not allowed left out skipped limit size macro active content"),
         },
         {
           id: "p-disguised", title: T("«فایل جعلی پیدا شد»", "“A disguised file was found”"),
-          summary: T("فایلی اسم عکس یا فیلم دارد ولی محتوایش چیز دیگری است؛ این نشانه حمله است.", "A file is named like a photo or video but contains something else; this is a sign of attack."),
+          summary: T("اسم فایل با محتوای واقعی‌اش نمی‌خواند (مثلاً برنامه‌ای با نام عکس یا سند)؛ این نشانه حمله است.", "A file's name does not match its real content (a program named like a photo or document); this is a sign of attack."),
           pages: [],
           steps: [
             T("فایل را باز نکنید و حافظه را روی رایانه دیگری هم نزنید.", "Don't open the file and don't plug the drive into another computer."),
@@ -745,7 +791,9 @@
   const WORDS = [
     [T("نقش", "Role"), T("گروهی از قوانین برای کاربران: فرمت‌های مجاز، سقف‌ها و مقصدها. هر کاربر یک نقش دارد.", "A set of rules for users: allowed formats, limits and destinations. Every user has one role.")],
     [T("فرمت", "Format"), T("نوع فایل، از روی پسوند و محتوای واقعی‌اش، مثل mp4 یا jpg.", "The kind of file, by its extension and real content, such as mp4 or jpg.")],
-    [T("فایل جعلی", "Disguised file"), T("فایلی که اسمش عکس یا فیلم است ولی محتوایش چیز دیگری است.", "A file named like a photo or video that contains something else.")],
+    [T("محتوای فعال", "Active content"), T("کدی که داخل یک سند اجرا می‌شود: ماکرو، JavaScript، شیء جاسازی‌شده، DDE یا الگوی راه دور.", "Code that runs inside a document: macros, JavaScript, embedded objects, DDE or a remote template.")],
+    [T("فرمت سفارشی", "Custom format"), T("فرمتی که مدیر برای فایل اختصاصی یک مشتری با پسوند و امضای ابتدای فایل تعریف می‌کند.", "A format the administrator defines for a customer's own file, by extension and leading signature.")],
+    [T("فایل جعلی", "Disguised file"), T("فایلی که اسم و پسوندش با محتوای واقعی‌اش نمی‌خواند، مثلاً برنامه‌ای با نام عکس یا سند.", "A file whose name and extension do not match its real content, such as a program named like a photo or document.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
     [T("الزامی / مشورتی", "Required / Advisory"), T("اگر موتور الزامی سالم نباشد انتقال‌ها متوقف می‌شوند؛ موتور مشورتی فقط نظر می‌دهد.", "If a required engine is not healthy transfers stop; an advisory engine only gives an opinion.")],

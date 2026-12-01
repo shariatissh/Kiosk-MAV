@@ -737,7 +737,7 @@ function stepFiles() {
     <div class="choices" role="radiogroup">
       <button type="button" class="choice" role="radio" data-mode="all" aria-checked="${f.mode === "all"}">
         <span class="c-icon">${ic("drive")}</span><span><span class="c-title">${L("همه فایل‌های مجاز", "All allowed files")}</span>
-        <span class="c-text" style="display:block">${L("همه عکس‌ها و فیلم‌هایی که نقش شما مجاز است. ساده‌ترین راه.", "Every photo and video your role may transfer. The simplest way.")}</span></span></button>
+        <span class="c-text" style="display:block">${L("همه فایل‌هایی که نقش شما مجاز است. ساده‌ترین راه.", "Every file your role may transfer. The simplest way.")}</span></span></button>
       <button type="button" class="choice" role="radio" data-mode="pick" aria-checked="${f.mode === "pick"}">
         <span class="c-icon">${ic("folder")}</span><span><span class="c-title">${L("خودم انتخاب می‌کنم", "Let me choose")}</span>
         <span class="c-text" style="display:block">${L("پوشه‌ها یا فایل‌های مشخص را از هر جای حافظه انتخاب کنید.", "Pick folders or files from anywhere on the drive.")}</span></span></button>
@@ -784,7 +784,8 @@ function browserHtml() {
     const off = !e.is_dir && e.allowed === false;
     const icon = e.is_dir ? "folder" : /^(jpe?g|png|heic|heif|tiff?|webp|gif|bmp|dng|cr2|cr3|nef|nrw|arw|raf|orf|rw2|pef|srf|sr2|iiq|psd|psb)$/.test(e.extension) ? "image"
       : /^(mp4|mov|mxf|mkv|avi|mts|m2ts|ts|webm|wmv|mpg|mpeg|r3d|braw|ari|crm|cine|dv|vob|m4v|3gp)$/.test(e.extension) ? "video"
-      : /^(wav|aif|aiff|mp3|flac|aac|m4a|ogg)$/.test(e.extension) ? "music" : "file";
+      : /^(wav|aif|aiff|mp3|flac|aac|m4a|ogg)$/.test(e.extension) ? "music"
+      : /^(pdf|rtf|docx?|docm|dotx|xlsx?|xlsm|xltx|pptx?|pptm|ppsx|odt|ods|odp|odg|txt|log|md|csv|tsv|json|xml|srt|vtt)$/.test(e.extension) ? "file-text" : "file";
     return `<div class="entry ${off ? "off" : ""}">
       <input type="checkbox" class="tick" data-pick="${esc(e.relative_path)}" ${f.picked.has(e.relative_path) ? "checked" : ""} ${off ? "disabled" : ""} aria-label="${esc(e.name)}" />
       ${e.is_dir ? `<button type="button" class="e-open" data-cd="${esc(e.relative_path)}">` : `<div class="e-open" style="cursor:default">`}
@@ -915,8 +916,8 @@ function stepReview() {
   if (r.spoofed_count > 0) {
     banners.push(`<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L(`${num(r.spoofed_count)} فایل جعلی پیدا شد`, `${r.spoofed_count} disguised file(s) found`)}</div>
       <div class="b-text">${spoofBlocks
-        ? L("این فایل‌ها پسوند عکس یا فیلم دارند ولی محتوایشان چیز دیگری است. طبق سیاست امنیتی، این حافظه منتقل نمی‌شود. آن را به واحد فناوری اطلاعات تحویل دهید.", "These files are named like photos or videos but contain something else. By security policy this drive cannot be transferred. Hand it to IT.")
-        : L("این فایل‌ها پسوند عکس یا فیلم دارند ولی محتوایشان چیز دیگری است و منتقل نمی‌شوند.", "These files are named like photos or videos but contain something else. They will not be transferred.")}</div></div></div>`);
+        ? L("پسوند این فایل‌ها با محتوای واقعی‌شان نمی‌خواند (مثلاً فایل اجرایی با نام عکس یا سند). طبق سیاست امنیتی، این حافظه منتقل نمی‌شود. آن را به واحد فناوری اطلاعات تحویل دهید.", "These files' names do not match their real content (an executable named like a photo or document, for example). By security policy this drive cannot be transferred. Hand it to IT.")
+        : L("پسوند این فایل‌ها با محتوای واقعی‌شان نمی‌خواند و منتقل نمی‌شوند.", "These files' names do not match their real content. They will not be transferred.")}</div></div></div>`);
   }
   if (!r.valid_count && !r.spoofed_count) {
     banners.push(`<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("فایل مجازی برای انتقال پیدا نشد", "No file can be transferred")}</div><div class="b-text">${L("فایل‌های انتخاب‌شده با فرمت‌ها یا محدودیت‌های نقش شما جور نیستند.", "The chosen files do not match your role's formats or limits.")}</div></div></div>`);
@@ -1521,7 +1522,7 @@ PAGES.policy = async (box) => {
         <div class="choices">${choice("malware_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("هیچ فایلی از آن حافظه به آرشیو نمی‌رسد. پیشنهادی.", "No file from that drive reaches the archive. Recommended."), p.malware_action)}
           ${choice("malware_action", "per_file_quarantine", L("فقط همان فایل قرنطینه شود", "Quarantine only that file"), L("فایل‌های سالم دیگر منتقل می‌شوند.", "The other clean files are transferred."), p.malware_action)}</div></div>
       <div><div class="section-title">${L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")}</div>
-        <div class="choices">${choice("spoof_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("فایلی که خود را عکس یا فیلم جا زده نشانه حمله است. پیشنهادی.", "A file pretending to be a photo or video is a sign of attack. Recommended."), p.spoof_action)}
+        <div class="choices">${choice("spoof_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("فایلی که خود را چیز دیگری جا زده (مثلاً برنامه با نام عکس یا سند) نشانه حمله است. پیشنهادی.", "A file pretending to be something else (a program named like a photo or document) is a sign of attack. Recommended."), p.spoof_action)}
           ${choice("spoof_action", "per_file_quarantine", L("فقط همان فایل قرنطینه شود", "Quarantine only that file"), L("فایل‌های سالم دیگر منتقل می‌شوند.", "The other clean files are transferred."), p.spoof_action)}</div></div>
       <div><div class="section-title">${L("فایل‌هایی که نقش کاربر اجازه نمی‌دهد", "Files the user's role does not allow")}</div>
         <div class="choices">${choice("unsupported_action", "block_preflight", L("پیش از اسکن کنار گذاشته شوند", "Leave them out before the scan"), L("کاربر در صفحه بررسی می‌بیند کدام فایل‌ها منتقل نمی‌شوند. پیشنهادی.", "The user sees on the review screen which files stay behind. Recommended."), p.unsupported_action)}
@@ -1589,14 +1590,21 @@ PAGES.policy = async (box) => {
 const FMT_GROUPS = () => ({
   photo: [L("عکس", "Photos"), "image"], raw: [L("خام دوربین (RAW)", "Camera RAW"), "image"], video: [L("ویدیو", "Video"), "video"],
   cinema: [L("دوربین سینمایی", "Cinema cameras"), "video"], audio: [L("صدا", "Audio"), "music"], sidecar: [L("فایل‌های همراه (زیرنویس، XMP، LUT…)", "Sidecar files (subtitles, XMP, LUT…)"), "file-text"],
+  camera: [L("فایل‌های فهرست کارت دوربین (AVCHD، پیش‌نمایش)", "Camera card index files (AVCHD, proxies)"), "camera"],
+  document: [L("سند (PDF، RTF)", "Documents (PDF, RTF)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، ODF)", "Office (Word, Excel, PowerPoint, ODF)"), "file-text"],
+  text: [L("متن ساده", "Plain text"), "file-text"], data: [L("داده (CSV، JSON)", "Data (CSV, JSON)"), "file-text"],
+  custom: [L("فرمت‌های سفارشی (فقط بررسی امضا)", "Custom formats (signature check only)"), "sliders"],
   other: [L("سایر", "Other"), "file"],
 });
 function mbText(mb) { return mb ? bytes(mb * 1024 * 1024) : L("بدون سقف", "no limit"); }
 PAGES.roles = async (box) => {
+  const t = tabs("roles", [["roles", L("نقش‌ها", "Roles")], ["custom", L("فرمت‌های سفارشی", "Custom formats")]]);
+  if (t.cur === "custom") return drawCustomFormats(box, t.html);
   const [roles, cat, dests] = await Promise.all([api("/api/admin/roles"), api("/api/admin/formats"), api("/api/destinations")]);
   S.cache.formats = cat; S.cache.dests = dests;
   box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("هر کاربر یک نقش دارد و نقش تعیین می‌کند چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل شود. تنظیم فرمت جای دیگری ندارد.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
     `<button type="button" class="btn btn-primary" id="add-role">${ic("plus")}<span>${L("نقش تازه", "New role")}</span></button>`)}
+    ${t.html}
     <div class="group">${roles.map((r) => {
       const exts = r.allowed_extensions || [];
       const destNames = (r.allowed_destination_ids || []).map((id) => (dests.find((d) => d.id === id) || {}).name).filter(Boolean);
@@ -1604,7 +1612,8 @@ PAGES.roles = async (box) => {
         <span class="item-icon ${r.is_admin ? "" : "ok"}">${ic(r.is_admin ? "shield" : "user", "ic-sm")}</span>
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
-            ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}</div>
+            ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی؛ این نقش چیزی منتقل نمی‌کند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -1612,6 +1621,7 @@ PAGES.roles = async (box) => {
         </div>
         <span class="item-end">${manageBtn(`data-role="${r.id}"`)}</span></div>`;
     }).join("")}</div>`;
+  bindTabs(box, "roles");
   $("#add-role").addEventListener("click", () => roleSheet(null));
   $$("[data-role]", box).forEach((b) => b.addEventListener("click", () => {
     const r = roles.find((x) => x.id === Number(b.dataset.role));
@@ -1632,7 +1642,10 @@ function roleSheet(existing) {
   const destPicked = new Set(existing ? existing.allowed_destination_ids : []);
   const G = FMT_GROUPS();
   const groups = {};
-  cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); });
+  const meta = {};
+  cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
+  const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط امضای ابتدای فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
+  const act = existing?.active_content_action || "block";
   const s = sheet({
     title: existing ? L(`نقش «${existing.display_name}»`, `Role “${existing.display_name}”`) : L("نقش تازه", "New role"),
     wide: true,
@@ -1655,8 +1668,13 @@ function roleSheet(existing) {
           <div class="fmt-group" data-group="${g}"><div class="fmt-head"><span class="item-icon neutral" style="width:30px;height:30px">${ic((G[g] || G.other)[1], "ic-sm")}</span>
             <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>
             <button type="button" class="btn btn-plain btn-sm" data-gall="${g}">${L("همه", "All")}</button><button type="button" class="btn btn-plain btn-sm" data-gnone="${g}">${L("هیچ", "None")}</button></div>
-            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip" data-ext="${e}" aria-pressed="${picked.has(e)}">.${e}</button>`).join("")}</div></div>`).join("")}</div>
+            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}</button>`).join("")}</div></div>`).join("")}</div>
       </div>
+      <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
+        <div class="choices" role="radiogroup" id="role-active">
+          <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که ماکرو، JavaScript، شیء جاسازی‌شده، الگوی راه دور یا رمز دارد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند پس از اسکن منتقل می‌شود و یافته‌ها در رویدادها و مانیفست ثبت می‌شوند.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
+        </div></div>
       <div><div class="section-title">${L("سقف‌ها", "Limits")}</div>
         <div class="form-grid">
           ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="role-file" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`)}
@@ -1703,6 +1721,7 @@ function roleSheet(existing) {
   $$("[data-gall]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gall).forEach((e) => picked.add(e)); paint(); }));
   $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gnone).forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); }));
   count();
+  $$("[data-act]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-act]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
     const show = (m) => { err.textContent = m; err.classList.remove("hidden"); };
@@ -1711,6 +1730,7 @@ function roleSheet(existing) {
       display_name: val("role-display").trim(), description: val("role-desc").trim(), is_admin: checked("role-admin"),
       max_file_size_mb: intVal("role-file"), max_session_size_mb: intVal("role-sess"), max_files_per_session: intVal("role-count"),
       allowed_extensions: Array.from(picked), allowed_destination_ids: $$("[data-dest]", s.el).filter((x) => x.checked).map((x) => Number(x.dataset.dest)),
+      active_content_action: ($$("[data-act]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.act || "block",
     };
     try {
       if (existing) await api(`/api/admin/roles/${existing.id}`, { method: "PUT", json: body });
@@ -1723,6 +1743,60 @@ function roleSheet(existing) {
       toast(L("نقش ذخیره شد.", "Role saved."), "ok");
       drawPage();
     } catch (ex) { show(ex.message); }
+  }));
+}
+
+/* custom formats: customer-specific file types (signature or plain text) that roles can then allow */
+async function drawCustomFormats(box, tabsHtml) {
+  const list = await api("/api/admin/custom-formats");
+  box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("برای فایل‌های اختصاصی یک مشتری (خروجی نرم‌افزار خاص، فرمت داخلی) پسوند و امضای ابتدای فایل را تعریف کنید. بعد آن را مثل هر فرمت دیگری در نقش‌ها تیک بزنید.", "For a customer's own file types (an application's export, an in-house format) define the extension and the file's leading signature. Then tick it in the roles like any other format."),
+    `<button type="button" class="btn btn-primary" id="add-cfmt">${ic("plus")}<span>${L("فرمت سفارشی تازه", "New custom format")}</span></button>`)}
+    ${tabsHtml}
+    <div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("فرمت سفارشی فقط امضای ابتدای فایل و اسکن آنتی‌ویروس را دارد، نه بررسی کامل ساختار. فایل اجرایی، اسکریپت و نصب‌کننده هرگز قابل تعریف نیستند و امضای فایل‌های اجرایی همیشه رد می‌شود.", "A custom format gets the leading-signature check and the antivirus scan, not a full structure check. Executables, scripts and installers can never be defined, and executable signatures are always rejected.")}</div></div>
+    ${list.length ? `<div class="group">${list.map((f) => `<div class="item">
+      <span class="item-icon neutral">${ic("sliders", "ic-sm")}</span>
+      <div class="grow" style="min-width:0"><div class="row wrap"><span class="item-title mono">.${esc(f.ext)}</span>${f.label ? `<span class="muted">${esc(f.label)}</span>` : ""}
+        ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}</div>
+        <div class="item-sub mono ltr">${f.kind === "text" ? L("متن ساده بدون داده دودویی", "plain text, no binary data") : esc(f.signatures.map((x) => `@${x.offset}: ${x.hex.match(/../g).join(" ").toUpperCase()}`).join(" | "))}${f.max_size_mb ? " · ≤ " + esc(mbText(f.max_size_mb)) : ""}</div>
+        <div class="item-sub">${f.roles.length ? L("مجاز در: ", "Allowed in: ") + esc(f.roles.join(L("، ", ", "))) : L("هنوز در هیچ نقشی تیک نخورده", "Not ticked in any role yet")}</div></div>
+      <span class="item-end"><button type="button" class="btn btn-plain btn-sm" data-cdel="${f.id}">${ic("trash", "ic-sm")}<span>${L("حذف", "Delete")}</span></button></span></div>`).join("")}</div>`
+      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، متن و داده) از قبل با بررسی کامل در فهرست نقش‌ها هستند.", "Common formats (media, Office, PDF, text and data) are already in the role list with full checks."))}`;
+  bindTabs(box, "roles");
+  $("#add-cfmt").addEventListener("click", customFormatSheet);
+  $$("[data-cdel]", box).forEach((b) => b.addEventListener("click", async () => {
+    const f = list.find((x) => x.id === Number(b.dataset.cdel));
+    if (!(await confirmSheet({ title: L(`فرمت «.${f.ext}» حذف شود؟`, `Delete the format “.${f.ext}”?`), text: L("از همه نقش‌هایی که آن را مجاز کرده‌اند هم برداشته می‌شود.", "It is also removed from every role that allows it."), confirm: L("حذف فرمت", "Delete format"), danger: true }))) return;
+    try { await api(`/api/admin/custom-formats/${f.id}`, { method: "DELETE" }); toast(L("فرمت حذف شد.", "Format deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+}
+function customFormatSheet() {
+  const s = sheet({
+    title: L("فرمت سفارشی تازه", "New custom format"),
+    body: `<div class="form-grid">
+        ${field(L("پسوند", "Extension"), `<input class="input ltr mono" id="cf-ext" placeholder="dwg" />`, L("بدون نقطه. فایل اجرایی و اسکریپت پذیرفته نمی‌شود.", "Without the dot. Executables and scripts are refused."))}
+        ${field(L("نام نمایشی", "Display name"), `<input class="input" id="cf-label" placeholder="${L("نقشه‌های اتوکد", "AutoCAD drawings")}" />`)}
+      </div>
+      ${field(L("نوع بررسی", "Check"), `<div class="seg" role="radiogroup" id="cf-kind"><button type="button" role="radio" data-k="signature" aria-checked="true">${L("امضای ابتدای فایل", "Leading signature")}</button><button type="button" role="radio" data-k="text" aria-checked="false">${L("متن ساده", "Plain text")}</button></div>`)}
+      <div id="cf-sig-box">${field(L("امضا (بایت‌های هگز)", "Signature (hex bytes)"), `<div class="input-row"><input class="input ltr mono" id="cf-off" type="number" min="0" value="0" style="max-width:90px" aria-label="${L("فاصله از ابتدا", "Offset")}" /><input class="input ltr mono" id="cf-hex" placeholder="41 43 31 30" /></div>`, L("فاصله از ابتدای فایل (بایت) و بایت‌هایی که باید آنجا باشند. چند امضا را با «|» جدا کنید، مثلاً 0:41433130 | 0:41433135.", "Offset from the start (bytes) and the bytes that must be there. Separate several with “|”, e.g. 0:41433130 | 0:41433135."))}</div>
+      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="cf-max" value="0" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون سقف.", "0 means no limit."))}
+      <div class="missing-line hidden" id="cf-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="cf-save">${L("ساختن فرمت", "Create format")}</button>`,
+  });
+  let kind = "signature";
+  $$("[data-k]", s.el).forEach((b) => b.addEventListener("click", () => {
+    kind = b.dataset.k; $$("[data-k]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+    $("#cf-sig-box", s.el).classList.toggle("hidden", kind !== "signature");
+  }));
+  $("#cf-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const raw = val("cf-hex").trim();
+    const sigs = kind !== "signature" ? [] : raw.split("|").map((part) => {
+      const m = part.trim().match(/^(\d+)\s*:\s*(.+)$/);
+      return m ? { offset: Number(m[1]), hex: m[2].trim() } : { offset: intVal("cf-off"), hex: part.trim() };
+    }).filter((x) => x.hex);
+    try {
+      await api("/api/admin/custom-formats", { method: "POST", json: { ext: val("cf-ext").trim(), label: val("cf-label").trim(), kind, signatures: sigs, max_size_mb: intVal("cf-max") } });
+      s.close(); toast(L("فرمت ساخته شد. حالا آن را در نقش‌های لازم تیک بزنید.", "Format created. Now tick it in the roles that need it."), "ok"); drawPage();
+    } catch (ex) { const el = $("#cf-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
   }));
 }
 
@@ -2376,6 +2450,7 @@ const SEARCH_INDEX = () => {
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
+    ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
     ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
   ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
@@ -2416,7 +2491,8 @@ const SEARCH_INDEX = () => {
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
     set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
-    set(L("نقش تازه", "New role"), "roles", null, null, "#add-role", "new role create"),
+    set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
+    set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
     set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
     set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),

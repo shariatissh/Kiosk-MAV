@@ -12,6 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from backend.app.config import SecurityPolicyConfig
+from backend.app.scanners import documents
 from backend.app.scanners.formats import FFPROBE_EXTS, HEAD_BYTES, check_header, check_structure
 
 try:
@@ -67,6 +68,22 @@ DANGEROUS_MIMES_PREFIXES = (
 
 VIDEO_CONTAINER_EXTENSIONS = FFPROBE_EXTS
 
+# 2.2: some allowed formats legitimately use a container that is "dangerous" under any other extension
+# (an Office file IS a ZIP, a .doc IS an OLE2 file). Only these pairs are exempt; the deep structure check then
+# proves the container really holds that format (a JAR renamed to .docx has no word/document.xml).
+LEGIT_CONTAINER: dict[str, set[str]] = {}
+for _e in documents.ZIP_CONTAINER_EXTS | {"drp"}:
+    LEGIT_CONTAINER.setdefault(_e, set()).add("ZIP/DOCX/JAR archive")
+for _e in documents.OLE_EXTS:
+    LEGIT_CONTAINER.setdefault(_e, set()).add("Microsoft Office OLE/MSI document")
+LEGIT_CONTAINER.setdefault("pdf", set()).add("PDF document")
+LEGIT_CONTAINER.setdefault("rtf", set()).add("RTF document")
+LEGIT_MIME_PREFIX = {"pdf": "application/pdf"}
+
+# Documents up to this size are inspected already in the review (structure + active content), so a macro
+# document is shown as blocked before the transfer starts. Bigger ones are inspected on the scratch copy.
+PREFLIGHT_DOCUMENT_BYTES = 32 * 1024 * 1024
+
 # C3: names that are dangerous on the destination (SMB/NTFS) or in shell/CLI tooling.
 _WINDOWS_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE)
 _FORBIDDEN_NAME_CHARS = re.compile(r'[\x00-\x1f\x7f\\:*?"<>|;]|[\u202a-\u202e\u2066-\u2069\u200e\u200f]')
@@ -105,6 +122,8 @@ class ValidationResult:
     detected_mime: str = ""
     reason: str = ""
     media_info: dict | None = None
+    # 2.2: active content found in a document (macros, JavaScript, embedded objects...); allowed only by role
+    active_content: list[str] | None = None
 
 
 def is_benign_junk(rel_path: str, junk_patterns: list[str]) -> bool:
@@ -117,6 +136,22 @@ def is_benign_junk(rel_path: str, junk_patterns: list[str]) -> bool:
         if pattern.endswith("/*") and any(fnmatch.fnmatch(part, pattern.rstrip("/*")) for part in parts[:-1]):
             return True
     return False
+
+
+def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, mime: str) -> ValidationResult | None:
+    """Runs the document checks; returns a blocking result, or None (and records allowed findings)."""
+    problem = documents.check_document_structure(ext, path, getattr(policy, "reject_trailing_data", True))
+    if problem:
+        return ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=mime,
+                                reason=f"ساختار سند نامعتبر/مشکوک: {problem}")
+    findings = documents.find_active_content(ext, path)
+    if findings and getattr(policy, "active_content_action", "block") != "allow":
+        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=mime, active_content=findings,
+                                reason="محتوای فعال در سند (برای نقش شما مجاز نیست): " + "، ".join(findings))
+    if findings:
+        return ValidationResult(status=ValidationStatus.VALID, detected_mime=mime, active_content=findings,
+                                reason="Document with allowed active content: " + ", ".join(findings))
+    return None
 
 
 def detect_mime_and_magic(file_path: Path, fast_header_only: bool = False) -> tuple[str, str | None, bytes]:
@@ -185,6 +220,9 @@ def fast_preflight_validate_file(
     allowed = {e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())}
 
     detected_mime, danger_sig, head = detect_mime_and_magic(file_path, fast_header_only=True)
+    if danger_sig and danger_sig.startswith("Dangerous/disallowed MIME") and detected_mime.startswith(
+            LEGIT_MIME_PREFIX.get(ext, "\0")):
+        danger_sig = None
 
     if ext not in allowed:
         return ValidationResult(
@@ -195,7 +233,7 @@ def fast_preflight_validate_file(
 
     # Check dangerous/non-media signatures masquerading under an allowed extension!
     if danger_sig:
-        if ext == "drp" and "ZIP" in danger_sig:
+        if danger_sig in LEGIT_CONTAINER.get(ext, ()):
             pass
         else:
             return ValidationResult(
@@ -225,6 +263,16 @@ def fast_preflight_validate_file(
             detected_mime=detected_mime,
             reason=f"فایل تغییرنام‌یافته/نامعتبر! پسوند '.{ext}' با هدر واقعی فایل ({detected_mime}) مطابقت ندارد ({expected_hint})",
         )
+
+    if ext in documents.ALL_EXTS:
+        try:
+            small = file_path.stat().st_size <= PREFLIGHT_DOCUMENT_BYTES
+        except OSError:
+            small = False
+        if small:
+            doc = _active_content_result(ext, file_path, policy, detected_mime)
+            if doc is not None:
+                return doc
 
     return ValidationResult(
         status=ValidationStatus.VALID,
@@ -305,7 +353,16 @@ def validate_media_file(
 
     ext = file_path.suffix.lstrip(".").lower()
 
-    problem = check_structure(ext, file_path, reject_trailing_data=policy.reject_trailing_data)
+    active: list[str] | None = pre.active_content
+    if ext in documents.ALL_EXTS:
+        # always re-run on the scratch copy (the bytes that are actually released), whatever the preflight saw
+        doc = _active_content_result(ext, file_path, policy, pre.detected_mime)
+        if doc is not None and doc.status != ValidationStatus.VALID:
+            return doc
+        active = doc.active_content if doc is not None else None
+
+    problem = None if ext in documents.ALL_EXTS else check_structure(
+        ext, file_path, reject_trailing_data=policy.reject_trailing_data)
     if problem:
         return ValidationResult(
             status=ValidationStatus.SPOOFED,
@@ -333,9 +390,13 @@ def validate_media_file(
     return ValidationResult(
         status=ValidationStatus.VALID,
         detected_mime=pre.detected_mime,
-        reason="Valid bit-exact media file",
+        reason="Valid bit-exact file" + (" (allowed active content: " + ", ".join(active) + ")" if active else ""),
         media_info=media_info,
+        active_content=active,
     )
+
+
+validate_file = validate_media_file
 
 
 def deep_validation_available() -> tuple[bool, str]:

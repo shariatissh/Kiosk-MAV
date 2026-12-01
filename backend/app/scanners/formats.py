@@ -19,6 +19,8 @@ import zipfile
 from pathlib import Path
 from collections.abc import Callable
 
+from backend.app.scanners import documents
+
 HEAD_BYTES = 1024
 MAX_SIDECAR_BYTES = 16 * 1024 * 1024
 MAX_PROJECT_ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -26,7 +28,7 @@ MAX_PROJECT_ARCHIVE_BYTES = 512 * 1024 * 1024
 # ---------------------------------------------------------------------------------------------
 # Format families
 # ---------------------------------------------------------------------------------------------
-ISO_BMFF_EXTS = {"mp4", "mov", "m4a", "heic", "heif", "cr3", "braw", "crm", "m4v", "3gp"}
+ISO_BMFF_EXTS = {"mp4", "mov", "m4a", "heic", "heif", "cr3", "braw", "crm", "m4v", "3gp", "lrv"}
 TIFF_EXTS = {"tif", "tiff", "dng", "cr2", "nef", "nrw", "arw", "srf", "sr2", "pef", "iiq"}
 TEXT_SIDECAR_EXTS = {"srt", "ass", "ssa", "vtt", "sub", "edl", "cube", "3dl", "lut", "ale"}
 XML_SIDECAR_EXTS = {"xmp", "xml", "fcpxml", "cdl"}
@@ -34,8 +36,14 @@ PROJECT_ARCHIVE_EXTS = {"drp"}
 # Containers/streams that ffprobe must be able to parse completely.
 FFPROBE_EXTS = {
     "mp4", "mov", "m4v", "mxf", "mkv", "avi", "mts", "m2ts", "ts", "webm", "wmv", "mpg", "mpeg", "vob",
-    "dv", "wav", "aif", "aiff", "mp3", "flac", "aac", "m4a", "ogg", "3gp",
+    "dv", "wav", "aif", "aiff", "mp3", "flac", "aac", "m4a", "ogg", "3gp", "lrv",
 }
+
+# Formats whose whole structure is walked on the scratch copy (not only the first bytes).
+DEEP_CHECKED_EXTS = (
+    {"jpg", "jpeg", "png", "gif", "wav", "avi", "webp", "aif", "aiff"} | ISO_BMFF_EXTS | TEXT_SIDECAR_EXTS
+    | XML_SIDECAR_EXTS | PROJECT_ARCHIVE_EXTS | FFPROBE_EXTS | documents.ALL_EXTS
+)
 
 ISO_TOP_LEVEL_BOXES = {
     b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot", b"uuid", b"meta", b"moof", b"mfra",
@@ -134,8 +142,74 @@ _reg(XML_SIDECAR_EXTS, lambda e, h: _xml_header(h))
 _reg(PROJECT_ARCHIVE_EXTS, lambda e, h: (h.startswith(b"PK\x03\x04"), "Expected ZIP-based project archive"))
 
 
-def supported_extensions() -> set[str]:
+_reg(documents.ALL_EXTS, documents.header_ok)
+
+# Camera card metadata (AVCHD/Blu-ray structure written by Sony/Panasonic cameras). Without these a normal
+# camera card was blocked by the strict policy just because of its index files.
+_reg(("bdm",), lambda e, h: (h[:8] in (b"INDX0100", b"INDX0200", b"INDX0300", b"MOBJ0100", b"MOBJ0200", b"MOBJ0300"),
+                             "Expected AVCHD index/movie-object file"))
+_reg(("mpl",), lambda e, h: (h[:4] == b"MPLS" and h[4:6] == b"01" or h[:4] == b"MPLS" and h[4:6] == b"02"
+                             or h[:4] == b"MPLS" and h[4:6] == b"03", "Expected AVCHD playlist (MPLS)"))
+_reg(("cpi",), lambda e, h: (h[:4] == b"HDMV" and h[4:6] in (b"01", b"02", b"03"), "Expected AVCHD clip info (HDMV)"))
+
+
+# ---------------------------------------------------------------------------------------------
+# Custom formats defined by the admin (2.2): extension + byte signature(s), or "text".
+# They only get a signature check (no deep structure check) and the AV scan; the UI says so.
+# ---------------------------------------------------------------------------------------------
+# Never definable as a custom format: executables, scripts and installers stay impossible to allow.
+FORBIDDEN_CUSTOM_EXTS = {
+    "exe", "dll", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "bat", "cmd", "ps1", "psm1", "vbs", "vbe",
+    "js", "jse", "wsf", "wsh", "hta", "jar", "class", "lnk", "url", "reg", "inf", "sys", "drv", "ocx", "sh",
+    "bash", "zsh", "py", "pyc", "pl", "rb", "php", "elf", "so", "dylib", "app", "dmg", "pkg", "deb", "rpm",
+    "apk", "ipa", "appx", "msix", "iso", "img", "vhd", "vhdx", "vmdk", "html", "htm", "xhtml", "svg", "chm",
+    "scf", "library-ms", "settingcontent-ms", "application", "gadget", "xbap", "docm", "xlsm", "pptm",
+}
+
+
+class CustomFormat:
+    __slots__ = ("ext", "label", "kind", "signatures", "max_size_mb")
+
+    def __init__(self, ext: str, label: str, kind: str, signatures: list[dict], max_size_mb: int = 0):
+        self.ext = ext
+        self.label = label
+        self.kind = kind  # "signature" | "text"
+        self.signatures = signatures  # [{"offset": int, "hex": "89504e47"}]
+        self.max_size_mb = max_size_mb
+
+    def header_ok(self, head: bytes) -> tuple[bool, str]:
+        if self.kind == "text":
+            body = _strip_bom(head)
+            if b"\x00" in body and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
+                return False, "Binary data in a text file"
+            return True, ""
+        for sig in self.signatures:
+            want = bytes.fromhex(sig["hex"])
+            off = int(sig.get("offset", 0))
+            if head[off: off + len(want)] == want:
+                return True, ""
+        return False, f"None of the signatures defined for .{self.ext} matched"
+
+
+_CUSTOM: dict[str, CustomFormat] = {}
+
+
+def set_custom_formats(items: list[CustomFormat]) -> None:
+    """Replaces the in-memory custom format table (called at start-up and after every admin change)."""
+    global _CUSTOM
+    _CUSTOM = {c.ext: c for c in items if c.ext not in _HEADER_CHECKS and c.ext not in FORBIDDEN_CUSTOM_EXTS}
+
+
+def custom_format(ext: str) -> CustomFormat | None:
+    return _CUSTOM.get(ext)
+
+
+def builtin_extensions() -> set[str]:
     return set(_HEADER_CHECKS)
+
+
+def supported_extensions() -> set[str]:
+    return set(_HEADER_CHECKS) | set(_CUSTOM)
 
 
 # How the admin panel groups formats when an admin picks a role's allowed formats (display only).
@@ -148,6 +222,12 @@ FORMAT_GROUPS: dict[str, tuple[str, ...]] = {
     "audio": ("wav", "aif", "aiff", "mp3", "flac", "aac", "m4a", "ogg"),
     "sidecar": ("srt", "ass", "ssa", "vtt", "sub", "xmp", "xml", "edl", "fcpxml", "cdl", "ale", "cube", "3dl", "lut",
                 "drp"),
+    "camera": ("bdm", "mpl", "cpi", "lrv"),
+    "document": ("pdf", "rtf"),
+    "office": ("docx", "dotx", "xlsx", "xltx", "pptx", "ppsx", "vsdx", "doc", "xls", "ppt", "vsd", "msg",
+               "odt", "ods", "odp", "odg", "docm", "xlsm", "pptm"),
+    "text": ("txt", "log", "md", "ini", "cfg", "conf", "yaml", "yml", "tex", "nfo"),
+    "data": ("csv", "tsv", "json", "geojson"),
 }
 
 
@@ -155,12 +235,21 @@ def format_catalog() -> list[dict[str, str]]:
     """Every format a role may allow (the validator can verify it), with its display group."""
     group_of = {ext: g for g, exts in FORMAT_GROUPS.items() for ext in exts}
     order = {g: i for i, g in enumerate(FORMAT_GROUPS)}
-    items = [{"ext": e, "group": group_of.get(e, "other")} for e in supported_extensions()]
-    return sorted(items, key=lambda i: (order.get(i["group"], 99), i["ext"]))
+    items = []
+    for e in supported_extensions():
+        c = _CUSTOM.get(e)
+        item = {"ext": e, "group": "custom" if c else group_of.get(e, "other"),
+                "check": "signature" if c else ("deep" if e in DEEP_CHECKED_EXTS else "header")}
+        if c:
+            item["label"] = c.label
+        items.append(item)
+    return sorted(items, key=lambda i: (order.get(i["group"], 98 if i["group"] == "custom" else 99), i["ext"]))
 
 
 def check_header(ext: str, head: bytes) -> tuple[bool, str]:
     fn = _HEADER_CHECKS.get(ext)
+    if fn is None and ext in _CUSTOM:
+        return (_CUSTOM[ext].header_ok(head) if head else (False, "Empty file"))
     if fn is None:
         return False, f"No content validator exists for '.{ext}' (fail-closed)"
     if not head:
@@ -481,6 +570,15 @@ def check_structure(ext: str, path: Path, reject_trailing_data: bool = True) -> 
     size = path.stat().st_size
     if size == 0:
         return "Empty file"
+    custom = _CUSTOM.get(ext)
+    if custom is not None:
+        if custom.max_size_mb and size > custom.max_size_mb * 1024 * 1024:
+            return f"Larger than the {custom.max_size_mb} MB defined for .{ext}"
+        if custom.kind == "text":
+            return documents.check_document_structure("txt", path, reject_trailing_data)
+        return None
+    if ext in documents.ALL_EXTS:
+        return documents.check_document_structure(ext, path, reject_trailing_data)
     try:
         if ext in TEXT_SIDECAR_EXTS:
             return _check_text_sidecar(path, size, ext)

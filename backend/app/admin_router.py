@@ -6,7 +6,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from datetime import datetime, timezone
 
@@ -20,6 +20,7 @@ from backend.app.auth.security import CurrentUser, client_ip, require_admin, rev
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
 from backend.app.db import (
     AuditLog,
+    CustomFormat,
     AuthSession,
     QuarantineRecord,
     RoleProfile,
@@ -440,6 +441,7 @@ class RoleProfileCreate(BaseModel):
     max_files_per_session: int = Field(default=0, ge=0, le=1000000)
     allowed_extensions: list[str] | None = None  # None = the default media formats
     allowed_destination_ids: list[int] = Field(default_factory=list)
+    active_content_action: Literal["block", "allow"] = "block"
 
 
 class RoleProfileUpdate(BaseModel):
@@ -451,6 +453,7 @@ class RoleProfileUpdate(BaseModel):
     max_files_per_session: int | None = Field(default=None, ge=0, le=1000000)
     allowed_extensions: list[str] | None = None
     allowed_destination_ids: list[int] | None = None
+    active_content_action: Literal["block", "allow"] | None = None
 
 
 def _validated_role_extensions(raw: list[str]) -> list[str]:
@@ -480,6 +483,99 @@ def api_format_catalog(_admin: CurrentUser = Depends(require_admin)):
     return {"formats": format_catalog(), "defaults": default_role_extensions()}
 
 
+# ---- 2.2: custom formats (customer-specific file types) ----
+_EXT_RE = r"^[a-z0-9][a-z0-9_+-]{0,30}$"
+
+
+class SignatureIn(BaseModel):
+    offset: int = Field(default=0, ge=0, le=1000)
+    hex: str = Field(..., min_length=2, max_length=64)
+
+
+class CustomFormatIn(BaseModel):
+    ext: str = Field(..., min_length=1, max_length=32)
+    label: str = Field(default="", max_length=128)
+    kind: Literal["signature", "text"] = "signature"
+    signatures: list[SignatureIn] = Field(default_factory=list, max_length=8)
+    max_size_mb: int = Field(default=0, ge=0, le=10485760)
+
+
+def _serialize_custom(r: CustomFormat) -> dict[str, Any]:
+    return {"id": r.id, "ext": r.ext, "label": r.label, "kind": r.kind, "max_size_mb": r.max_size_mb,
+            "signatures": json.loads(r.signatures_json or "[]"), "created_by": r.created_by, "created_at": r.created_at,
+            "roles": []}
+
+
+@router.get("/custom-formats")
+def api_list_custom_formats(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    roles = db.query(RoleProfile).all()
+    out = []
+    for r in db.query(CustomFormat).order_by(CustomFormat.ext.asc()).all():
+        item = _serialize_custom(r)
+        item["roles"] = [x.display_name or x.name for x in roles if r.ext in json.loads(x.allowed_extensions_json or "[]")]
+        out.append(item)
+    return out
+
+
+@router.post("/custom-formats")
+def api_create_custom_format(payload: CustomFormatIn, admin: CurrentUser = Depends(require_admin),
+                             db: Session = Depends(get_db)):
+    import re
+
+    from backend.app.db import load_custom_formats
+    from backend.app.scanners.formats import FORBIDDEN_CUSTOM_EXTS, builtin_extensions
+
+    ext = payload.ext.strip().lower().lstrip(".")
+    if not re.fullmatch(_EXT_RE, ext):
+        raise HTTPException(status_code=400, detail="پسوند فقط حروف کوچک انگلیسی، عدد، - و _ (حداکثر ۳۱ حرف).")
+    if ext in FORBIDDEN_CUSTOM_EXTS:
+        raise HTTPException(status_code=400, detail=f"«.{ext}» فایل اجرایی، اسکریپت یا نصب‌کننده است و هرگز مجاز نمی‌شود.")
+    if ext in builtin_extensions():
+        raise HTTPException(status_code=409, detail=f"«.{ext}» از قبل در فهرست هست و اعتبارسنج کامل دارد.")
+    if db.query(CustomFormat).filter(CustomFormat.ext == ext).first():
+        raise HTTPException(status_code=409, detail=f"«.{ext}» از قبل تعریف شده است.")
+    sigs = []
+    if payload.kind == "signature":
+        for sig in payload.signatures:
+            h = re.sub(r"[\s:]", "", sig.hex).lower()
+            if not re.fullmatch(r"(?:[0-9a-f]{2}){2,32}", h):
+                raise HTTPException(status_code=400, detail="امضا باید دست‌کم ۲ بایت هگز باشد، مثلاً 89 50 4E 47.")
+            if sig.offset + len(h) // 2 > 1024:
+                raise HTTPException(status_code=400, detail="امضا باید در ۱۰۲۴ بایت اول فایل باشد.")
+            sigs.append({"offset": sig.offset, "hex": h})
+        if not sigs:
+            raise HTTPException(status_code=400, detail="دست‌کم یک امضا (بایت‌های اول فایل) لازم است.")
+    row = CustomFormat(ext=ext, label=payload.label.strip(), kind=payload.kind, signatures_json=json.dumps(sigs),
+                       max_size_mb=payload.max_size_mb, created_by=admin.username)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    load_custom_formats()
+    record_audit(action="admin.custom_format_added", actor=admin.username, severity="WARNING",
+                 resource_type="custom_format", resource_id=ext, details=_serialize_custom(row), db=db)
+    return _serialize_custom(row)
+
+
+@router.delete("/custom-formats/{fmt_id}")
+def api_delete_custom_format(fmt_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.db import load_custom_formats
+
+    row = db.query(CustomFormat).filter(CustomFormat.id == fmt_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Custom format not found")
+    ext = row.ext
+    for role in db.query(RoleProfile).all():
+        exts = json.loads(role.allowed_extensions_json or "[]")
+        if ext in exts:
+            role.allowed_extensions_json = json.dumps([e for e in exts if e != ext])
+    db.delete(row)
+    db.commit()
+    load_custom_formats()
+    record_audit(action="admin.custom_format_deleted", actor=admin.username, severity="WARNING",
+                 resource_type="custom_format", resource_id=ext, db=db)
+    return {"ok": True}
+
+
 def _serialize_role(r: RoleProfile) -> dict[str, Any]:
     return {
         "id": r.id,
@@ -493,6 +589,7 @@ def _serialize_role(r: RoleProfile) -> dict[str, Any]:
         "max_files_per_session": r.max_files_per_session,
         "allowed_extensions": json.loads(r.allowed_extensions_json or "[]"),
         "allowed_destination_ids": json.loads(r.allowed_destination_ids_json or "[]"),
+        "active_content_action": r.active_content_action or "block",
     }
 
 
@@ -527,6 +624,7 @@ def api_create_role(
         max_files_per_session=payload.max_files_per_session,
         allowed_extensions_json=json.dumps(exts),
         allowed_destination_ids_json=json.dumps(payload.allowed_destination_ids),
+        active_content_action=payload.active_content_action,
         is_system=False,
     )
     db.add(row)
@@ -571,6 +669,8 @@ def api_update_role(
         row.allowed_extensions_json = json.dumps(_validated_role_extensions(payload.allowed_extensions))
     if payload.allowed_destination_ids is not None:
         row.allowed_destination_ids_json = json.dumps(payload.allowed_destination_ids)
+    if payload.active_content_action is not None:
+        row.active_content_action = payload.active_content_action
     db.commit()
     db.refresh(row)
     record_audit(

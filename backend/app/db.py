@@ -48,8 +48,27 @@ class RoleProfile(Base):
     # Empty JSON list "[]" means all enabled destinations allowed
     allowed_destination_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 2.2: what happens to a genuine document with active content (macros, JavaScript, embedded objects):
+    # "block" (default) or "allow" (released, and the findings are written to the log and the manifest).
+    active_content_action: Mapped[str] = mapped_column(String(16), default="block", server_default="block")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CustomFormat(Base):
+    """2.2: a format the admin defines (extension + byte signature, or plain text) for customer-specific files.
+    It gets a signature check and the AV scan, not a deep structure check; roles must still allow it."""
+
+    __tablename__ = "custom_formats"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ext: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(128), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="signature")  # signature | text
+    signatures_json: Mapped[str] = mapped_column(Text, default="[]")
+    max_size_mb: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class User(Base):
@@ -289,6 +308,7 @@ def init_db(database_url: str | None = None):
 
     upgrade_to_head(_engine)
     seed_default_roles()
+    load_custom_formats()
     _drop_legacy_global_formats()
     return _engine
 
@@ -349,6 +369,27 @@ def seed_default_roles() -> None:
             if not db.query(RoleProfile).filter(RoleProfile.name == item["name"]).first():
                 db.add(RoleProfile(**item))
         db.commit()
+    finally:
+        db.close()
+
+
+def load_custom_formats() -> None:
+    """Pushes the admin-defined formats into the validator's format table."""
+    if _SessionLocal is None:
+        return
+    from backend.app.scanners.formats import CustomFormat as CF
+    from backend.app.scanners.formats import set_custom_formats
+
+    db = _SessionLocal()
+    try:
+        items = []
+        for r in db.query(CustomFormat).all():
+            try:
+                sigs = json.loads(r.signatures_json or "[]")
+            except Exception:
+                sigs = []
+            items.append(CF(r.ext, r.label, r.kind, sigs, int(r.max_size_mb or 0)))
+        set_custom_formats(items)
     finally:
         db.close()
 

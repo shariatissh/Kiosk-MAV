@@ -354,7 +354,7 @@ def run_transfer_pipeline(
                 manifest_files.append({"path": it.rel, "size_bytes": it.size, "status": status, "reason": it.reason})
 
         if not pre.valid:
-            raise ValueError("هیچ فایل مجاز عکس/فیلمی در مسیر انتخاب‌شده وجود ندارد")
+            raise ValueError("هیچ فایل مجازی در مسیر انتخاب‌شده وجود ندارد")
 
         # 3. Atomic staging session
         final_rel_path = render_destination_subpath(
@@ -526,6 +526,12 @@ def run_transfer_pipeline(
                 }
                 if cdr_info:
                     entry["cdr"] = cdr_info
+                if val.active_content:
+                    entry["active_content_allowed"] = val.active_content
+                    record_audit(action="transfer.active_content_allowed", actor=username, severity="WARNING",
+                                 resource_type="transfer_session", resource_id=session_id,
+                                 details={"file": rel_path, "sha256": upload_sha, "findings": val.active_content,
+                                          "role": user_role})
                 manifest_files.append(entry)
                 _sync_row(session_row)
                 _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
@@ -569,6 +575,7 @@ def run_transfer_pipeline(
                 "malware_action": policy.malware_action, "spoof_action": policy.spoof_action,
                 "unsupported_action": policy.unsupported_action,
                 "min_clean_verdicts_per_file": policy.min_clean_verdicts_per_file, "cdr_images": policy.cdr_images,
+                "active_content_action": policy.active_content_action,
             },
             "usb_device": {"device": usb_dev.device_path, "vendor": usb_dev.vendor, "model": usb_dev.model,
                            "serial": usb_dev.serial, "filesystem": usb_dev.filesystem},
