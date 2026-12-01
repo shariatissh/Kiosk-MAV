@@ -96,7 +96,7 @@ a { color: var(--tint-text); }
 .ic { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ic-sm { width: 16px; height: 16px; }
 .ic-lg { width: 28px; height: 28px; }
-[dir="rtl"] .flip { transform: scaleX(-1); }
+[dir="ltr"] .flip { transform: scaleX(-1); } /* chevrons are drawn for RTL (Persian is the default) and mirrored for LTR */
 :focus-visible { outline: 3px solid var(--tint); outline-offset: 2px; border-radius: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
