@@ -291,18 +291,57 @@ def step_antivirus_setup(db) -> None:
                         console.print("[cyan]Running Kaspersky Network Agent postinstall...[/cyan]")
                         run_cmd(["/opt/kaspersky/klnagent64/lib/bin/setup/postinstall.pl"], check=False)
 
-                # KESL setup
+                # Unattended KESL Auto-Install (Zero interactive prompts!)
                 if Path("/opt/kaspersky/kesl/bin/kesl-setup.pl").exists():
-                    if Confirm.ask("Run Kaspersky KESL interactive setup (license key / KSC / updates) now?", default=True):
-                        run_cmd(["/opt/kaspersky/kesl/bin/kesl-setup.pl"], check=False)
+                    console.print("\n[bold cyan]Kaspersky KESL Express Unattended Setup[/bold cyan]")
+                    key_or_code = Prompt.ask(
+                        "Enter Kaspersky Activation Code (serial) or path to .key file (leave blank if activated via KSC)",
+                        default="",
+                    ).strip()
+                    update_source = Prompt.ask(
+                        "Kaspersky update source (KLServers | SCServer | custom mirror URL)",
+                        default="KLServers",
+                    ).strip() or "KLServers"
+                    update_now = Confirm.ask("Download Kaspersky AV databases now?", default=True)
 
-                # Optional direct license key file activation
-                key_path = Prompt.ask(
-                    "Path to Kaspersky .key license file or Activation Code (leave blank if already activated via KSC/setup)",
-                    default="",
-                ).strip()
-                if key_path and Path("/usr/bin/kesl-control").exists():
-                    run_cmd(["/usr/bin/kesl-control", "--install-active-key", key_path], check=False)
+                    auto_lines = [
+                        "EULA_AGREED=yes",
+                        "PRIVACY_POLICY_AGREED=yes",
+                        "USE_KSN=no",
+                        "USE_GUI=no",
+                        "USE_SYSTEMD=yes",
+                        "KERNEL_SRCS_INSTALL=no",
+                        "ADMIN_LOGIN=kiosk-mav",
+                        f"UPDATER_SOURCE={update_source}",
+                        f"UPDATE_EXECUTE={'yes' if update_now else 'no'}",
+                    ]
+                    if key_or_code:
+                        auto_lines.append(f"INSTALL_LICENSE={key_or_code}")
+
+                    import tempfile
+
+                    fd, auto_file = tempfile.mkstemp(prefix="kesl_auto_", suffix=".ini")
+                    try:
+                        os.fchmod(fd, 0o600)
+                        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                            fh.write("\n".join(auto_lines) + "\n")
+                        console.print("[cyan]Running unattended KESL setup (no manual prompts)...[/cyan]")
+                        proc = run_cmd(["/opt/kaspersky/kesl/bin/kesl-setup.pl", f"--autoinstall={auto_file}"], check=False)
+                        if proc.returncode != 0:
+                            console.print(
+                                "[yellow]! Unattended KESL setup returned non-zero; falling back to interactive setup...[/yellow]"
+                            )
+                            run_cmd(["/opt/kaspersky/kesl/bin/kesl-setup.pl"], check=False)
+                    finally:
+                        Path(auto_file).unlink(missing_ok=True)
+
+                    # Ensure kiosk-mav has KESL admin role and license applied cleanly
+                    if Path("/usr/bin/kesl-control").exists():
+                        run_cmd(["/usr/bin/kesl-control", "--grant-role", "admin", "kiosk-mav"], quiet=True)
+                        if key_or_code:
+                            run_cmd(["/usr/bin/kesl-control", "-L", "--install-active-key", key_or_code], quiet=True)
+                        # Stop real-time OAS task (ID 1) so multi-AV scratch/quarantine files aren't deleted mid-pipeline
+                        run_cmd(["/usr/bin/kesl-control", "--stop-task", "1"], quiet=True)
 
                 _upsert_engine(
                     db,

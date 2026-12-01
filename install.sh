@@ -49,9 +49,9 @@ fi
 "${APP_DIR}/.venv/bin/pip" install --upgrade pip -q
 if [[ -d "${APP_DIR}/wheels" && -n "$(ls -A "${APP_DIR}/wheels" 2>/dev/null)" ]]; then
   echo "[INFO] Offline wheelhouse detected in ${APP_DIR}/wheels — installing offline..."
-  "${APP_DIR}/.venv/bin/pip" install --no-index --find-links="${APP_DIR}/wheels" -r "${APP_DIR}/requirements.txt" -q
+  "${APP_DIR}/.venv/bin/pip" install --no-index --find-links="${APP_DIR}/wheels" --prefer-binary -r "${APP_DIR}/requirements.txt"
 else
-  "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt" -q
+  "${APP_DIR}/.venv/bin/pip" install --prefer-binary -r "${APP_DIR}/requirements.txt"
 fi
 
 echo ""
