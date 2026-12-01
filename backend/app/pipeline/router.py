@@ -1,0 +1,181 @@
+"""Transfer Pipeline & Live WebSocket Progress API Router."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from backend.app.auth.security import CurrentUser, decode_access_token, get_current_user
+from backend.app.db import StorageDestination, TransferFile, TransferSession, get_db
+from backend.app.pipeline.engine import (
+    progress_hub,
+    request_cancel_transfer,
+    start_transfer_async,
+)
+
+router = APIRouter(prefix="/api/transfers", tags=["transfers"])
+
+
+class StartTransferRequest(BaseModel):
+    device_id: str = Field(..., min_length=1, max_length=128)
+    destination_id: int | None = None
+    project_name: str = Field(..., min_length=1, max_length=200)
+    selected_paths: list[str] = Field(default_factory=list)
+
+
+def _serialize_session(row: TransferSession) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "username": row.username,
+        "auth_provider": row.auth_provider,
+        "project_name": row.project_name,
+        "destination_id": row.destination_id,
+        "destination_name": row.destination_name,
+        "destination_path": row.destination_path,
+        "usb_device": row.usb_device,
+        "usb_vendor": row.usb_vendor,
+        "usb_model": row.usb_model,
+        "usb_serial": row.usb_serial,
+        "policy_mode": row.policy_mode,
+        "status": row.status,
+        "status_message": row.status_message,
+        "total_files": row.total_files,
+        "processed_files": row.processed_files,
+        "clean_files": row.clean_files,
+        "skipped_junk_files": row.skipped_junk_files,
+        "blocked_policy_files": row.blocked_policy_files,
+        "infected_files": row.infected_files,
+        "total_bytes": row.total_bytes,
+        "transferred_bytes": row.transferred_bytes,
+        "engines_snapshot": json.loads(row.engines_snapshot_json or "[]"),
+        "started_at": row.started_at,
+        "finished_at": row.finished_at,
+    }
+
+
+@router.post("/start")
+def api_start_transfer(
+    payload: StartTransferRequest,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    dest_id = payload.destination_id
+    if dest_id is None:
+        default_dest = (
+            db.query(StorageDestination)
+            .filter(StorageDestination.enabled.is_(True))
+            .order_by(StorageDestination.is_default.desc(), StorageDestination.id.asc())
+            .first()
+        )
+        if not default_dest:
+            raise HTTPException(status_code=400, detail="No active storage destination configured")
+        dest_id = default_dest.id
+
+    row = start_transfer_async(
+        username=user.username,
+        auth_provider=user.provider,
+        device_id=payload.device_id,
+        destination_id=dest_id,
+        project_name=payload.project_name,
+        selected_paths=payload.selected_paths or None,
+    )
+    return _serialize_session(row)
+
+
+@router.post("/{session_id}/cancel")
+def api_cancel_transfer(
+    session_id: str,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Transfer session not found")
+    if user.role != "admin" and row.username != user.username:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    cancelled = request_cancel_transfer(session_id)
+    return {"ok": True, "signalled": cancelled}
+
+
+@router.get("")
+def api_list_transfers(
+    limit: int = 50,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(TransferSession)
+    if user.role != "admin":
+        q = q.filter(TransferSession.username == user.username)
+    rows = q.order_by(TransferSession.started_at.desc()).limit(min(limit, 200)).all()
+    return [_serialize_session(r) for r in rows]
+
+
+@router.get("/{session_id}")
+def api_get_transfer(
+    session_id: str,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Transfer session not found")
+    if user.role != "admin" and row.username != user.username:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    files = (
+        db.query(TransferFile)
+        .filter(TransferFile.session_id == session_id)
+        .order_by(TransferFile.id.asc())
+        .limit(1000)
+        .all()
+    )
+    data = _serialize_session(row)
+    data["files"] = [
+        {
+            "id": f.id,
+            "relative_path": f.relative_path,
+            "size_bytes": f.size_bytes,
+            "sha256": f.sha256,
+            "detected_mime": f.detected_mime,
+            "status": f.status,
+            "reason": f.reason,
+            "scan_results": json.loads(f.scan_results_json or "[]"),
+        }
+        for f in files
+    ]
+    data["manifest"] = json.loads(row.manifest_json) if row.manifest_json else None
+    return data
+
+
+@router.websocket("/ws/{session_id}")
+async def ws_transfer_progress(websocket: WebSocket, session_id: str):
+    token = websocket.query_params.get("token") or websocket.cookies.get("kiosk_mav_token")
+    if not token:
+        await websocket.close(code=4401)
+        return
+    try:
+        decode_access_token(token)
+    except Exception:
+        await websocket.close(code=4401)
+        return
+
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+    queue = progress_hub.subscribe(session_id, loop)
+    try:
+        while True:
+            try:
+                payload = await asyncio.wait_for(queue.get(), timeout=20.0)
+                await websocket.send_json(payload)
+                if payload.get("status") in ("completed", "aborted_malware", "aborted_spoof", "aborted_user", "failed"):
+                    break
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat", "session_id": session_id})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        progress_hub.unsubscribe(session_id, queue)

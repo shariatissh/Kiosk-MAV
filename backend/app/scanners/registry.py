@@ -1,0 +1,275 @@
+"""Dynamic No-Code AV Scanner Registry with Hot-Reload, Fail-Closed Gate, and Live EICAR Self-Test."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from backend.app.config import get_config_manager
+from backend.app.db import ScannerEngine, get_session_factory
+from backend.app.scanners.base import (
+    EICAR_TEST_STRING,
+    BaseScanner,
+    EngineHealth,
+    ScanResult,
+    ScanVerdict,
+)
+from backend.app.scanners.clamav_scanner import ClamAvScanner
+from backend.app.scanners.cli_scanner import CustomCliScanner
+from backend.app.scanners.icap_scanner import IcapScanner
+from backend.app.scanners.kesl_scanner import KeslScanner
+from backend.app.scanners.presets import ENGINE_PRESETS
+from backend.app.scanners.rest_scanner import RestApiScanner
+from backend.app.scanners.yara_scanner import YaraScanner
+
+
+def build_scanner_instance(row: ScannerEngine) -> BaseScanner:
+    """Instantiates the appropriate scanner adapter from a DB row (No-Code)."""
+    try:
+        cfg = json.loads(row.config_json or "{}")
+    except Exception:
+        cfg = {}
+
+    # Merge preset defaults for preset_cli engines so minimal config works out of the box
+    preset = ENGINE_PRESETS.get(row.engine_type)
+    if preset and preset.get("category") == "preset_cli":
+        merged = dict(preset["defaults"].get("config", {}))
+        merged.update(cfg)
+        cfg = merged
+
+    common = dict(
+        engine_id=row.id,
+        name=row.name,
+        engine_type=row.engine_type,
+        config=cfg,
+        required=row.required,
+        max_file_size_mb=row.max_file_size_mb,
+        oversize_policy=row.oversize_policy,
+        timeout_seconds=row.timeout_seconds,
+        max_db_age_hours=row.max_db_age_hours,
+    )
+
+    if row.engine_type == "kesl":
+        return KeslScanner(**common)
+    if row.engine_type == "clamav":
+        return ClamAvScanner(**common)
+    if row.engine_type == "yara":
+        return YaraScanner(**common)
+    if row.engine_type == "icap":
+        return IcapScanner(**common)
+    if row.engine_type == "rest":
+        return RestApiScanner(**common)
+    # mdatp, eset, sophos, bitdefender, custom_cli all run safely via CustomCliScanner
+    return CustomCliScanner(**common)
+
+
+def get_active_scanners(db: Session | None = None) -> list[BaseScanner]:
+    """Loads current enabled scanners dynamically from DB (Hot-Reload for every new transfer)."""
+    own = db is None
+    session = db or get_session_factory()()
+    try:
+        rows = (
+            session.query(ScannerEngine)
+            .filter(ScannerEngine.enabled.is_(True))
+            .order_by(ScannerEngine.priority.asc(), ScannerEngine.id.asc())
+            .all()
+        )
+        return [build_scanner_instance(r) for r in rows]
+    finally:
+        if own:
+            session.close()
+
+
+def refresh_engine_health(engine_id: int, db: Session | None = None) -> EngineHealth:
+    own = db is None
+    session = db or get_session_factory()()
+    try:
+        row = session.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+        if not row:
+            raise ValueError(f"Engine id={engine_id} not found")
+        scanner = build_scanner_instance(row)
+        health = scanner.check_health()
+        row.last_health_status = health.status
+        row.last_health_message = health.message
+        if health.db_version:
+            row.last_db_version = health.db_version
+        if health.db_updated_at:
+            row.last_db_updated_at = health.db_updated_at
+        row.last_tested_at = datetime.now(timezone.utc)
+        session.commit()
+        return health
+    finally:
+        if own:
+            session.close()
+
+
+def run_live_eicar_selftest(engine_id: int, db: Session | None = None) -> dict[str, Any]:
+    """1-Click Admin Self-Test: verifies clean file -> CLEAN and EICAR test file -> INFECTED."""
+    own = db is None
+    session = db or get_session_factory()()
+    try:
+        row = session.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+        if not row:
+            raise ValueError(f"Engine id={engine_id} not found")
+        scanner = build_scanner_instance(row)
+        health = scanner.check_health()
+
+        scratch_dir = Path(get_config_manager().config.paths.scratch_dir)
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+
+        clean_fd, clean_path_str = tempfile.mkstemp(dir=str(scratch_dir), prefix="selftest_clean_", suffix=".txt")
+        eicar_fd, eicar_path_str = tempfile.mkstemp(dir=str(scratch_dir), prefix="selftest_eicar_", suffix=".com")
+        clean_path = Path(clean_path_str)
+        eicar_path = Path(eicar_path_str)
+        try:
+            with os.fdopen(clean_fd, "w", encoding="utf-8") as f:
+                f.write("Kiosk-MAV clean self-test payload.\n")
+            with os.fdopen(eicar_fd, "w", encoding="ascii") as f:
+                f.write(EICAR_TEST_STRING)
+            os.chmod(clean_path, 0o644)
+            os.chmod(eicar_path, 0o644)
+
+            t0 = time.monotonic()
+            clean_res = scanner.scan_file(clean_path)
+            eicar_res = scanner.scan_file(eicar_path)
+            total_ms = int((time.monotonic() - t0) * 1000)
+        finally:
+            clean_path.unlink(missing_ok=True)
+            eicar_path.unlink(missing_ok=True)
+
+        # Note: YARA may not have an EICAR rule unless configured; report clearly
+        clean_ok = clean_res.verdict == ScanVerdict.CLEAN
+        eicar_ok = eicar_res.verdict == ScanVerdict.INFECTED
+        passed = health.healthy and clean_ok and (eicar_ok or row.engine_type == "yara")
+
+        row.last_health_status = "healthy" if passed else ("degraded" if health.healthy else "error")
+        row.last_health_message = (
+            f"EICAR Self-Test PASSED ({eicar_res.threat_name or 'OK'})"
+            if passed
+            else f"Self-Test FAILED: health={health.status}, clean={clean_res.verdict.value}, eicar={eicar_res.verdict.value}"
+        )
+        if health.db_version:
+            row.last_db_version = health.db_version
+        if health.db_updated_at:
+            row.last_db_updated_at = health.db_updated_at
+        row.last_tested_at = datetime.now(timezone.utc)
+        session.commit()
+
+        return {
+            "engine_id": row.id,
+            "engine_name": row.name,
+            "engine_type": row.engine_type,
+            "passed": passed,
+            "total_duration_ms": total_ms,
+            "health": health.to_dict(),
+            "clean_test": clean_res.to_dict(),
+            "eicar_test": eicar_res.to_dict(),
+        }
+    finally:
+        if own:
+            session.close()
+
+
+def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[dict[str, Any]]]:
+    """Pre-transfer enterprise security gate.
+
+    Verifies:
+      1. Active enabled engines >= policy.min_required_engines
+      2. Every required engine is healthy & DB freshness within limit (if fail_closed enabled)
+    """
+    policy = get_config_manager().config.policy
+    own = db is None
+    session = db or get_session_factory()()
+    try:
+        rows = (
+            session.query(ScannerEngine)
+            .filter(ScannerEngine.enabled.is_(True))
+            .order_by(ScannerEngine.priority.asc(), ScannerEngine.id.asc())
+            .all()
+        )
+        if len(rows) < policy.min_required_engines:
+            return (
+                False,
+                f"Fail-Closed: Only {len(rows)} AV engine(s) active; minimum required is {policy.min_required_engines}",
+                [],
+            )
+
+        snapshots: list[dict[str, Any]] = []
+        failures: list[str] = []
+
+        for row in rows:
+            scanner = build_scanner_instance(row)
+            health = scanner.check_health()
+            row.last_health_status = health.status
+            row.last_health_message = health.message
+            if health.db_version:
+                row.last_db_version = health.db_version
+            if health.db_updated_at:
+                row.last_db_updated_at = health.db_updated_at
+            row.last_tested_at = datetime.now(timezone.utc)
+
+            snapshots.append(
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "engine_type": row.engine_type,
+                    "required": row.required,
+                    "healthy": health.healthy,
+                    "status": health.status,
+                    "db_version": health.db_version,
+                    "message": health.message,
+                }
+            )
+
+            if row.required and not health.healthy:
+                if health.status == "degraded" and not policy.fail_closed_on_stale_db:
+                    continue
+                if health.status == "error" and not policy.fail_closed_on_av_error:
+                    continue
+                failures.append(f"{row.name}: {health.message}")
+
+        session.commit()
+
+        if failures:
+            return False, "Fail-Closed Gate Blocked Transfer: " + " ; ".join(failures), snapshots
+        return True, f"All {len(rows)} active AV engine(s) passed health gate", snapshots
+    finally:
+        if own:
+            session.close()
+
+
+def scan_file_multi_engine(file_path: Path, scanners: list[BaseScanner]) -> list[ScanResult]:
+    """Scans a file in parallel across all active snapshot scanners."""
+    if not scanners:
+        return []
+    if len(scanners) == 1:
+        return [scanners[0].scan_with_limits(file_path)]
+
+    results: list[ScanResult] = []
+    with ThreadPoolExecutor(max_workers=min(len(scanners), 6)) as pool:
+        future_map = {pool.submit(s.scan_with_limits, file_path): s for s in scanners}
+        for fut in as_completed(future_map):
+            scanner = future_map[fut]
+            try:
+                results.append(fut.result())
+            except Exception as exc:
+                results.append(
+                    ScanResult(
+                        engine_id=scanner.engine_id,
+                        engine_name=scanner.name,
+                        engine_type=scanner.engine_type,
+                        verdict=ScanVerdict.ERROR,
+                        details=f"Unhandled scanner exception: {exc}",
+                        required=scanner.required,
+                    )
+                )
+    results.sort(key=lambda r: r.engine_id)
+    return results

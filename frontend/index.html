@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiosk-MAV — Enterprise Media Sanitization Kiosk</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">🛡️</div>
+        <div>
+          <div class="brand-title" id="site-title">Kiosk-MAV</div>
+          <div class="brand-sub" data-i18n="subtitle">کیوسک امن اسکن چندموتوره و انتقال رسانه</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs hidden" id="main-nav">
+        <button class="nav-btn active" data-view="kiosk" data-i18n="nav_kiosk">انتقال رسانه (کیوسک)</button>
+        <button class="nav-btn" data-view="history" data-i18n="nav_history">تاریخچه انتقال‌ها</button>
+        <button class="nav-btn hidden" id="nav-admin-btn" data-view="admin" data-i18n="nav_admin">پنل مدیریت (Admin)</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="btn btn-ghost btn-sm" id="lang-toggle">EN / فا</button>
+        <div class="user-pill hidden" id="user-pill">
+          <span id="user-display"></span>
+          <span class="badge badge-info" id="user-role-badge"></span>
+          <button class="btn btn-ghost btn-sm" id="logout-btn" data-i18n="logout">خروج</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- LOGIN VIEW -->
+    <main id="view-login" class="container center-view">
+      <div class="card login-card">
+        <div class="login-header">
+          <div class="shield-big">🛡️</div>
+          <h2 data-i18n="login_title">ورود به کیوسک امن انتقال رسانه</h2>
+          <p class="muted" data-i18n="login_desc">احراز هویت برای اسکن اجباری USB و انتقال ایمن به سرور آرشیو</p>
+        </div>
+
+        <form id="login-form" class="form-stack">
+          <div class="form-group">
+            <label data-i18n="username">نام کاربری</label>
+            <input type="text" id="login-username" required autocomplete="username" placeholder="username" />
+          </div>
+          <div class="form-group">
+            <label data-i18n="password">رمز عبور</label>
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••" />
+          </div>
+          <div class="form-group" id="login-provider-group">
+            <label data-i18n="auth_method">روش احراز هویت</label>
+            <select id="login-provider">
+              <option value="auto" data-i18n="auth_auto">خودکار (Local + Active Directory/LDAP)</option>
+              <option value="local" data-i18n="auth_local">حساب محلی (Local)</option>
+              <option value="ldap">Active Directory / LDAP</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg" data-i18n="login_btn">ورود به سیستم</button>
+        </form>
+
+        <div id="oidc-divider" class="divider hidden"><span data-i18n="or">یا</span></div>
+        <a id="oidc-login-btn" href="/api/auth/oidc/start" class="btn btn-outline btn-lg hidden">
+          🔐 <span id="oidc-btn-label">ورود با SSO سازمانی (OAuth2 / OIDC)</span>
+        </a>
+      </div>
+    </main>
+
+    <!-- KIOSK TRANSFER VIEW -->
+    <main id="view-kiosk" class="container hidden">
+      <!-- Security Gate Status Banner -->
+      <div id="gate-banner" class="gate-banner">
+        <div class="gate-status-text">
+          <span id="gate-icon">⏳</span>
+          <div>
+            <strong id="gate-title" data-i18n="gate_checking">در حال بررسی سلامت موتورهای آنتی‌ویروس...</strong>
+            <div class="muted small" id="gate-detail"></div>
+          </div>
+        </div>
+        <div id="gate-engines-badges" class="engine-badges"></div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Step 1: USB Devices -->
+        <section class="card">
+          <div class="card-header">
+            <h3 data-i18n="step1_usb">۱. انتخاب درایو USB متصل‌شده</h3>
+            <button class="btn btn-ghost btn-sm" id="refresh-usb-btn" data-i18n="refresh">بروزرسانی ↻</button>
+          </div>
+          <div id="usb-list" class="usb-list"></div>
+
+          <!-- Read-Only File Browser -->
+          <div id="usb-browser-box" class="browser-box hidden">
+            <div class="browser-header">
+              <strong data-i18n="select_files">انتخاب فایل‌ها/پوشه‌ها (اختیاری — خالی = کل درایو):</strong>
+              <div class="browser-nav">
+                <button class="btn btn-ghost btn-xs" id="usb-up-btn">⬆ بالا</button>
+                <span class="mono small" id="usb-current-path">/</span>
+              </div>
+            </div>
+            <div id="usb-entries" class="browser-entries"></div>
+            <div class="selected-summary small muted" id="selected-paths-summary"></div>
+          </div>
+        </section>
+
+        <!-- Step 2: Project & Destination -->
+        <section class="card">
+          <div class="card-header">
+            <h3 data-i18n="step2_dest">۲. مشخصات پروژه و مقصد انتقال (Staging)</h3>
+          </div>
+          <form id="transfer-form" class="form-stack">
+            <div class="form-group">
+              <label data-i18n="project_name">نام پروژه / رویداد (جهت پوشه‌بندی در آرشیو)</label>
+              <input type="text" id="tx-project" required placeholder="مثال: News_Report_4K یا Studio_Shoot_01" />
+            </div>
+            <div class="form-group">
+              <label data-i18n="destination">مقصد خروجی (Staging Server)</label>
+              <select id="tx-destination" required></select>
+            </div>
+            <div class="info-box">
+              <div data-i18n="bit_exact_note">
+                ✅ <strong>تضمین کیفیت و متادیتا:</strong> فایل‌های عکس، RAW و ویدیو به صورت ۱۰۰٪ بیت‌به‌بیت (بدون تغییر متادیتا) با تایید SHA-256 منتقل می‌شوند.
+              </div>
+              <div class="muted small" data-i18n="strict_note">
+                🛡️ تمام فایل‌ها پیش از ورود به مسیر موقت آرشیو توسط تمام آنتی‌ویروس‌های فعال و بررسی Magic-Byte/ffprobe پالایش می‌شوند.
+              </div>
+            </div>
+            <button type="submit" id="start-tx-btn" class="btn btn-primary btn-lg" data-i18n="start_scan_transfer">
+              🚀 شروع اسکن اجباری و انتقال امن
+            </button>
+          </form>
+        </section>
+      </div>
+
+      <!-- Step 3: Live Progress Panel -->
+      <section id="live-progress-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <h3 id="live-tx-title">وضعیت زنده اسکن و انتقال</h3>
+            <div class="mono small muted" id="live-tx-id"></div>
+          </div>
+          <div class="row-gap">
+            <span class="badge" id="live-status-badge">RUNNING</span>
+            <button class="btn btn-danger btn-sm" id="cancel-tx-btn" data-i18n="cancel">لغو انتقال</button>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="live-progress-bar" style="width: 0%"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="live-pct">0%</span>
+            <span id="live-speed">0 MB/s</span>
+            <span id="live-eta">ETA: --</span>
+          </div>
+        </div>
+
+        <div class="stats-grid-4">
+          <div class="stat-mini"><div class="muted small" data-i18n="clean_files">فایل‌های سالم</div><strong class="text-ok" id="stat-clean">0</strong></div>
+          <div class="stat-mini"><div class="muted small" data-i18n="skipped_junk">فایل سیستمی ردشده</div><strong id="stat-junk">0</strong></div>
+          <div class="stat-mini"><div class="muted small" data-i18n="blocked_policy">فرمت غیرمجاز</div><strong class="text-warn" id="stat-blocked">0</strong></div>
+          <div class="stat-mini"><div class="muted small" data-i18n="infected_files">بدافزار / جعلی</div><strong class="text-err" id="stat-infected">0</strong></div>
+        </div>
+
+        <div id="live-message" class="status-banner"></div>
+        <div id="live-dest-box" class="dest-receipt hidden"></div>
+        <div class="live-log" id="live-log"></div>
+      </section>
+    </main>
+
+    <!-- HISTORY VIEW -->
+    <main id="view-history" class="container hidden">
+      <div class="card">
+        <div class="card-header">
+          <h3 data-i18n="history_title">تاریخچه انتقال‌ها و گزارش ممیزی فایل‌ها</h3>
+          <button class="btn btn-ghost btn-sm" id="refresh-history-btn" data-i18n="refresh">بروزرسانی ↻</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>شناسه</th>
+                <th>کاربر</th>
+                <th>پروژه</th>
+                <th>مقصد</th>
+                <th>وضعیت</th>
+                <th>سالم / آلوده</th>
+                <th>حجم</th>
+                <th>زمان</th>
+                <th>جزئیات</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- ADMIN PANEL VIEW -->
+    <main id="view-admin" class="container hidden">
+      <div class="admin-layout">
+        <aside class="admin-sidebar card">
+          <button class="side-btn active" data-admin-tab="overview">📊 وضعیت کلی سیستم</button>
+          <button class="side-btn" data-admin-tab="scanners">🦠 موتورهای آنتی‌ویروس (No-Code)</button>
+          <button class="side-btn" data-admin-tab="destinations">🗄️ مقاصد آرشیو (SMB/SFTP/NFS)</button>
+          <button class="side-btn" data-admin-tab="policy">🛡️ سیاست امنیتی و فرمت‌ها</button>
+          <button class="side-btn" data-admin-tab="auth">🔐 احراز هویت (OAuth2/LDAP/Local)</button>
+          <button class="side-btn" data-admin-tab="quarantine">☣️ قرنطینه بدافزارها</button>
+          <button class="side-btn" data-admin-tab="audit">📜 لاگ‌های ممیزی و SIEM</button>
+        </aside>
+
+        <section class="admin-content">
+          <!-- Admin Tab: Overview -->
+          <div class="admin-panel" id="admin-tab-overview">
+            <div class="stats-grid-4" id="overview-kpis"></div>
+            <div class="card" id="overview-details"></div>
+          </div>
+
+          <!-- Admin Tab: Dynamic No-Code AV Engines -->
+          <div class="admin-panel hidden" id="admin-tab-scanners">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>مدیریت پویای موتورهای آنتی‌ویروس (بدون نیاز به کدنویسی)</h3>
+                  <div class="muted small">موتورهای محلی (KESL، ClamAV، YARA، Defender، ESET)، شبکه‌ای (ICAP/REST) یا هر آنتی‌ویروس لینوکسی دیگر را اضافه یا حذف کنید.</div>
+                </div>
+                <button class="btn btn-primary" id="open-add-scanner-btn">+ افزودن آنتی‌ویروس جدید</button>
+              </div>
+              <div id="scanners-list" class="cards-stack"></div>
+            </div>
+          </div>
+
+          <!-- Admin Tab: Storage Destinations -->
+          <div class="admin-panel hidden" id="admin-tab-destinations">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>مقاصد خروجی و سرورهای آرشیو (Staging Destinations)</h3>
+                  <div class="muted small">پشتیبانی هم‌زمان از Windows SMBv3، Linux SFTP/NAS، NFSv4 و مسیر محلی</div>
+                </div>
+                <button class="btn btn-primary" id="open-add-dest-btn">+ افزودن مقصد جدید</button>
+              </div>
+              <div id="destinations-list" class="cards-stack"></div>
+            </div>
+          </div>
+
+          <!-- Admin Tab: Security Policy & Extensions -->
+          <div class="admin-panel hidden" id="admin-tab-policy">
+            <div class="card">
+              <div class="card-header"><h3>سیاست‌های امنیتی، برخورد با تهدید و لیست سفید فرمت‌ها</h3></div>
+              <form id="policy-form" class="form-stack">
+                <div class="grid-2">
+                  <div class="form-group">
+                    <label>سیاست برخورد با بدافزار (Malware Action)</label>
+                    <select id="pol-malware-action">
+                      <option value="strict_abort_rollback">توقف کامل و Rollback اتمیک (استاندارد پیشنهادی)</option>
+                      <option value="per_file_quarantine">قرنطینه همان فایل و ادامه فایل‌های سالم</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>سیاست برخورد با فایل جعلی (Spoofed Magic-Byte)</label>
+                    <select id="pol-spoof-action">
+                      <option value="strict_abort_rollback">توقف کامل و Rollback اتمیک (استاندارد پیشنهادی)</option>
+                      <option value="per_file_quarantine">قرنطینه همان فایل و ادامه</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>حداقل تعداد آنتی‌ویروس فعال (محافظ حذف تصادفی)</label>
+                    <input type="number" id="pol-min-engines" min="0" max="10" />
+                  </div>
+                  <div class="form-group">
+                    <label>سیاست فایل‌های خارج از لیست سفید</label>
+                    <select id="pol-unsupported-action">
+                      <option value="skip_and_log">مسدودسازی فایل و ثبت در گزارش</option>
+                      <option value="strict_abort_rollback">توقف کامل جلسه</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="checkbox-row">
+                  <label><input type="checkbox" id="pol-fail-closed-err" /> Fail-Closed در صورت خطای آنتی‌ویروس</label>
+                  <label><input type="checkbox" id="pol-fail-closed-db" /> Fail-Closed در صورت قدیمی بودن دیتابیس</label>
+                  <label><input type="checkbox" id="pol-ffprobe" /> تایید ساختار ویدیو با ffprobe (بدون تغییر متادیتا)</label>
+                  <label><input type="checkbox" id="pol-sha256" /> تایید End-to-End SHA-256</label>
+                </div>
+                <div class="form-group">
+                  <label>پسوندهای مجاز رسانه و تدوین (با کاما جدا کنید)</label>
+                  <textarea id="pol-extensions" rows="4" class="mono"></textarea>
+                </div>
+                <div class="form-group">
+                  <label>الگوهای فایل‌های سیستمی بی‌ضرر جهت رد شدن خودکار (هر الگو یک خط)</label>
+                  <textarea id="pol-junk" rows="4" class="mono"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary">ذخیره سیاست امنیتی</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Admin Tab: Auth & Users -->
+          <div class="admin-panel hidden" id="admin-tab-auth">
+            <div class="card">
+              <div class="card-header"><h3>پیکربندی احراز هویت (Local + LDAP/AD + OAuth2/OIDC)</h3></div>
+              <form id="auth-config-form" class="form-stack">
+                <div class="checkbox-row">
+                  <label><input type="checkbox" id="auth-local-en" /> فعال بودن کاربران محلی (Local)</label>
+                  <label><input type="checkbox" id="auth-ldap-en" /> فعال بودن LDAP / Active Directory</label>
+                  <label><input type="checkbox" id="auth-oidc-en" /> فعال بودن OAuth2 / OIDC SSO</label>
+                </div>
+
+                <h4 class="section-sub">تنظیمات LDAP / Active Directory</h4>
+                <div class="grid-2">
+                  <div class="form-group"><label>Server URL (مثلاً ldaps://dc.corp.local:636)</label><input id="ldap-url" /></div>
+                  <div class="form-group"><label>Base DN (مثلاً DC=corp,DC=local)</label><input id="ldap-basedn" /></div>
+                  <div class="form-group"><label>Bind DN</label><input id="ldap-binddn" /></div>
+                  <div class="form-group"><label>Bind Password (خالی = بدون تغییر)</label><input type="password" id="ldap-bindpw" /></div>
+                  <div class="form-group"><label>Admin Group DN</label><input id="ldap-admingrp" /></div>
+                  <div class="form-group"><label>User Search Filter</label><input id="ldap-filter" /></div>
+                </div>
+                <div><button type="button" class="btn btn-outline btn-sm" id="test-ldap-btn">تست اتصال زنده LDAP</button></div>
+
+                <h4 class="section-sub">تنظیمات OAuth2 / OIDC</h4>
+                <div class="grid-2">
+                  <div class="form-group"><label>نام دکمه SSO</label><input id="oidc-name" /></div>
+                  <div class="form-group"><label>Issuer URL (مثلاً Keycloak/Authentik)</label><input id="oidc-issuer" /></div>
+                  <div class="form-group"><label>Client ID</label><input id="oidc-clientid" /></div>
+                  <div class="form-group"><label>Client Secret (خالی = بدون تغییر)</label><input type="password" id="oidc-secret" /></div>
+                  <div class="form-group"><label>Redirect URI (اختیاری)</label><input id="oidc-redirect" /></div>
+                  <div class="form-group"><label>گروه‌های ادمین (با کاما)</label><input id="oidc-admingrps" /></div>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="btn btn-outline btn-sm" id="test-oidc-btn">تست زنده OIDC Discovery</button>
+                  <button type="submit" class="btn btn-primary">ذخیره تنظیمات احراز هویت</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>کاربران محلی (Local Users)</h3>
+                <button class="btn btn-primary btn-sm" id="open-add-user-btn">+ کاربر جدید</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>نام کاربری</th><th>نام نمایشی</th><th>نقش</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+                  <tbody id="users-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Admin Tab: Quarantine -->
+          <div class="admin-panel hidden" id="admin-tab-quarantine">
+            <div class="card">
+              <div class="card-header">
+                <h3>مخزن قرنطینه بدافزارها و فایل‌های جعلی (Quarantine Vault)</h3>
+                <button class="btn btn-ghost btn-sm" id="refresh-quarantine-btn">بروزرسانی ↻</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>زمان</th><th>کاربر</th><th>سریال USB</th><th>فایل</th><th>تهدید</th><th>تشخیص توسط</th><th>SHA-256</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+                  <tbody id="quarantine-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Admin Tab: Audit Logs & SIEM -->
+          <div class="admin-panel hidden" id="admin-tab-audit">
+            <div class="card">
+              <div class="card-header"><h3>ارسال لاگ به SIEM / Syslog (RFC 5424)</h3></div>
+              <form id="siem-form" class="grid-4-inline">
+                <label class="checkbox-inline"><input type="checkbox" id="siem-enabled" /> فعال</label>
+                <input id="siem-host" placeholder="SIEM IP / Host" />
+                <input type="number" id="siem-port" value="514" placeholder="514" />
+                <select id="siem-proto"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+                <button type="submit" class="btn btn-primary btn-sm">ذخیره SIEM</button>
+              </form>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <h3>گزارش ممیزی رویدادها (Audit Trail)</h3>
+                <button class="btn btn-ghost btn-sm" id="refresh-audit-btn">بروزرسانی ↻</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>زمان</th><th>سطح</th><th>کاربر</th><th>عملیات</th><th>منبع</th><th>جزئیات</th></tr></thead>
+                  <tbody id="audit-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Generic Modal -->
+    <div id="modal-backdrop" class="modal-backdrop hidden">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3 id="modal-title"></h3>
+          <button class="btn btn-ghost btn-sm" id="modal-close">✕</button>
+        </div>
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

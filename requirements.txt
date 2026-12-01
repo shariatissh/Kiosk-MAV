@@ -1,0 +1,26 @@
+# Core Backend
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.8.0
+sqlalchemy>=2.0.32
+pyyaml>=6.0.2
+httpx>=0.27.2
+python-multipart>=0.0.9
+websockets>=13.0
+
+# Authentication & Cryptography
+pyjwt>=2.9.0
+argon2-cffi>=23.1.0
+ldap3>=2.9.1
+cryptography>=43.0.0
+
+# Storage & File Inspection
+paramiko>=3.5.0
+python-magic>=0.4.27
+
+# Interactive CLI Wizard & TUI
+rich>=13.8.0
+
+# Testing
+pytest>=8.3.0
+pytest-asyncio>=0.24.0

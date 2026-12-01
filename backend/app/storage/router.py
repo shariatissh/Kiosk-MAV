@@ -1,0 +1,214 @@
+"""Storage Destinations Management API Router."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from backend.app.audit import record_audit
+from backend.app.auth.security import CurrentUser, get_current_user, require_admin
+from backend.app.config import get_config_manager
+from backend.app.db import StorageDestination, get_db
+from backend.app.storage.factory import SUPPORTED_DRIVERS, build_driver_from_row
+
+router = APIRouter(prefix="/api/destinations", tags=["destinations"])
+
+
+class DestinationCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=128)
+    driver: Literal["local", "smb", "sftp", "nfs"]
+    enabled: bool = True
+    is_default: bool = False
+    path_template: str = "{date}/{username}/{project}_{transfer_id}"
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class DestinationUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=128)
+    enabled: bool | None = None
+    is_default: bool | None = None
+    path_template: str | None = None
+    config: dict[str, Any] | None = None
+
+
+def _extract_and_store_secrets(config: dict[str, Any], existing_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Moves raw password out of DB config_json into mode-0600 secrets.json."""
+    cm = get_config_manager()
+    clean = dict(config)
+    raw_pw = clean.pop("password", None)
+    if raw_pw:
+        ref = (existing_cfg or {}).get("password_secret_ref") or f"dest_pw_{secrets.token_hex(8)}"
+        cm.set_secret(ref, str(raw_pw))
+        clean["password_secret_ref"] = ref
+    elif existing_cfg and existing_cfg.get("password_secret_ref") and "password_secret_ref" not in clean:
+        clean["password_secret_ref"] = existing_cfg["password_secret_ref"]
+    return clean
+
+
+def _serialize_destination(row: StorageDestination, include_config: bool = False) -> dict[str, Any]:
+    cfg = {}
+    if include_config:
+        try:
+            cfg = json.loads(row.config_json or "{}")
+        except Exception:
+            cfg = {}
+        cfg["has_password"] = bool(cfg.get("password_secret_ref"))
+    return {
+        "id": row.id,
+        "name": row.name,
+        "driver": row.driver,
+        "enabled": row.enabled,
+        "is_default": row.is_default,
+        "path_template": row.path_template,
+        "config": cfg if include_config else None,
+        "last_test_status": row.last_test_status,
+        "last_test_message": row.last_test_message,
+        "last_tested_at": row.last_tested_at,
+    }
+
+
+@router.get("/drivers")
+def api_list_drivers(_admin: CurrentUser = Depends(require_admin)):
+    return list(SUPPORTED_DRIVERS.values())
+
+
+@router.get("")
+def api_list_destinations(
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    is_admin = user.role == "admin"
+    q = db.query(StorageDestination)
+    if not is_admin:
+        q = q.filter(StorageDestination.enabled.is_(True))
+    rows = q.order_by(StorageDestination.is_default.desc(), StorageDestination.id.asc()).all()
+    return [_serialize_destination(r, include_config=is_admin) for r in rows]
+
+
+@router.post("")
+def api_create_destination(
+    payload: DestinationCreate,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if db.query(StorageDestination).filter(StorageDestination.name == payload.name.strip()).first():
+        raise HTTPException(status_code=409, detail="Destination name already exists")
+    if payload.is_default:
+        db.query(StorageDestination).update({StorageDestination.is_default: False})
+    clean_cfg = _extract_and_store_secrets(payload.config)
+    row = StorageDestination(
+        name=payload.name.strip(),
+        driver=payload.driver,
+        enabled=payload.enabled,
+        is_default=payload.is_default,
+        path_template=payload.path_template,
+        config_json=json.dumps(clean_cfg, ensure_ascii=False),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit(
+        action="admin.destination_added",
+        actor=admin.username,
+        resource_type="storage_destination",
+        resource_id=str(row.id),
+        details={"name": row.name, "driver": row.driver},
+        db=db,
+    )
+    return _serialize_destination(row, include_config=True)
+
+
+@router.put("/{dest_id}")
+def api_update_destination(
+    dest_id: int,
+    payload: DestinationUpdate,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Destination not found")
+    if payload.is_default:
+        db.query(StorageDestination).update({StorageDestination.is_default: False})
+    if payload.name is not None:
+        row.name = payload.name.strip()
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
+    if payload.is_default is not None:
+        row.is_default = payload.is_default
+    if payload.path_template is not None:
+        row.path_template = payload.path_template
+    if payload.config is not None:
+        existing_cfg = json.loads(row.config_json or "{}")
+        clean_cfg = _extract_and_store_secrets(payload.config, existing_cfg)
+        row.config_json = json.dumps(clean_cfg, ensure_ascii=False)
+    db.commit()
+    db.refresh(row)
+    record_audit(
+        action="admin.destination_updated",
+        actor=admin.username,
+        resource_type="storage_destination",
+        resource_id=str(row.id),
+        details={"name": row.name, "enabled": row.enabled},
+        db=db,
+    )
+    return _serialize_destination(row, include_config=True)
+
+
+@router.delete("/{dest_id}")
+def api_delete_destination(
+    dest_id: int,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Destination not found")
+    cfg = json.loads(row.config_json or "{}")
+    if cfg.get("password_secret_ref"):
+        get_config_manager().delete_secret(cfg["password_secret_ref"])
+    name = row.name
+    db.delete(row)
+    db.commit()
+    record_audit(
+        action="admin.destination_deleted",
+        actor=admin.username,
+        severity="WARNING",
+        resource_type="storage_destination",
+        resource_id=str(dest_id),
+        details={"name": name},
+        db=db,
+    )
+    return {"ok": True}
+
+
+@router.post("/{dest_id}/test")
+def api_test_destination(
+    dest_id: int,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Destination not found")
+    driver = build_driver_from_row(row)
+    result = driver.test_connection()
+    row.last_test_status = "ok" if result.get("ok") else "error"
+    row.last_test_message = str(result.get("message", ""))
+    row.last_tested_at = datetime.now(timezone.utc)
+    db.commit()
+    record_audit(
+        action="admin.destination_tested",
+        actor=admin.username,
+        resource_type="storage_destination",
+        resource_id=str(dest_id),
+        details=result,
+        db=db,
+    )
+    return result

@@ -1,0 +1,87 @@
+"""Abstract Storage Driver interface supporting atomic .inflight commit and rollback."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def sanitize_segment(value: str, fallback: str = "item") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._\-\u0600-\u06FF]+", "_", (value or "").strip())
+    cleaned = cleaned.strip("._-")
+    return cleaned[:96] or fallback
+
+
+def render_destination_subpath(
+    template: str,
+    username: str,
+    project_name: str,
+    transfer_id: str,
+) -> str:
+    now = datetime.now(timezone.utc)
+    replacements = {
+        "date": now.strftime("%Y-%m-%d"),
+        "datetime": now.strftime("%Y%m%d_%H%M%S"),
+        "year": now.strftime("%Y"),
+        "month": now.strftime("%m"),
+        "username": sanitize_segment(username, "user"),
+        "project": sanitize_segment(project_name, "project"),
+        "transfer_id": sanitize_segment(transfer_id, "tx"),
+    }
+    rendered = template or "{date}/{username}/{project}_{transfer_id}"
+    for key, val in replacements.items():
+        rendered = rendered.replace("{" + key + "}", val)
+    # Prevent path traversal
+    parts = [p for p in rendered.replace("\\", "/").split("/") if p and p not in (".", "..")]
+    return "/".join(parts) or f"{replacements['date']}/{replacements['username']}/{replacements['transfer_id']}"
+
+
+def compute_sha256(file_path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with file_path.open("rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class BaseStorageDriver(ABC):
+    """All storage backends implement atomic staging:
+    1. begin_session(transfer_id, final_rel_path) -> prepares hidden .inflight_<transfer_id>
+    2. upload_file(local_path, rel_file_path, expected_sha256) -> writes bit-exact file + verifies hash
+    3. commit_session(manifest_bytes) -> writes _SCAN_MANIFEST.json + atomically renames .inflight -> final
+    4. abort_session() -> completely deletes .inflight_<transfer_id> (Rollback on malware/error)
+    """
+
+    def __init__(self, name: str, config: dict[str, Any]):
+        self.name = name
+        self.config = config
+        self.transfer_id: str = ""
+        self.final_rel_path: str = ""
+        self.inflight_rel_path: str = ""
+
+    @abstractmethod
+    def test_connection(self) -> dict[str, Any]:
+        ...
+
+    @abstractmethod
+    def begin_session(self, transfer_id: str, final_rel_path: str) -> str:
+        ...
+
+    @abstractmethod
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "") -> str:
+        ...
+
+    @abstractmethod
+    def commit_session(self, manifest_bytes: bytes) -> str:
+        ...
+
+    @abstractmethod
+    def abort_session(self) -> None:
+        ...

@@ -1,0 +1,644 @@
+#!/usr/bin/env python3
+"""Kiosk-MAV Interactive Step-by-Step Ubuntu Enterprise Installer & Reconfigure Wizard."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import pwd
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+APP_ROOT = Path(__file__).resolve().parents[1]
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.prompt import Confirm, IntPrompt, Prompt
+
+from backend.app.auth.ldap_auth import test_ldap_connection
+from backend.app.auth.local_auth import ensure_local_user
+from backend.app.auth.oidc_auth import test_oidc_discovery
+from backend.app.config import LdapConfig, OidcConfig, get_config_manager
+from backend.app.db import ScannerEngine, StorageDestination, get_session_factory, init_db
+from backend.app.scanners.presets import ENGINE_PRESETS
+from backend.app.storage.factory import build_storage_driver
+
+console = Console()
+
+
+def run_cmd(cmd: list[str], check: bool = False, quiet: bool = False) -> subprocess.CompletedProcess:
+    if quiet:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
+    return subprocess.run(cmd, check=check)
+
+
+def header(step: int, total: int, title: str) -> None:
+    console.print()
+    console.print(Panel(f"[bold cyan]Step {step}/{total}:[/bold cyan] [bold white]{title}[/bold white]", expand=False))
+
+
+def get_primary_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def ensure_system_user_and_dirs() -> None:
+    try:
+        pwd.getpwnam("kiosk-mav")
+    except KeyError:
+        run_cmd(["useradd", "--system", "--shell", "/usr/sbin/nologin", "--home-dir", "/var/lib/kiosk-mav", "kiosk-mav"], check=True)
+
+    for d in (
+        "/etc/kiosk-mav",
+        "/etc/kiosk-mav/tls",
+        "/etc/kiosk-mav/yara",
+        "/var/lib/kiosk-mav",
+        "/var/lib/kiosk-mav/scratch",
+        "/var/lib/kiosk-mav/quarantine",
+        "/var/lib/kiosk-mav/staging",
+        "/run/kiosk-mav",
+        "/run/kiosk-mav/mounts",
+    ):
+        Path(d).mkdir(parents=True, exist_ok=True)
+
+
+def install_os_packages() -> None:
+    pkgs = [
+        "ffmpeg",
+        "libimage-exiftool-perl",
+        "libmagic1",
+        "smbclient",
+        "cifs-utils",
+        "nfs-common",
+        "rsync",
+        "nginx",
+        "openssl",
+        "yara",
+        "usbguard",
+        "clamav",
+        "clamav-daemon",
+        "clamav-freshclam",
+        "acl",
+        "udisks2",
+    ]
+    console.print("[cyan]Installing required Ubuntu enterprise packages...[/cyan]")
+    env = os.environ.copy()
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    subprocess.run(["apt-get", "update", "-qq"], env=env, check=False)
+    subprocess.run(["apt-get", "install", "-y", "-qq"] + pkgs, env=env, check=False)
+
+
+def deploy_system_binaries_and_sudoers() -> None:
+    mount_src = APP_ROOT / "system" / "bin" / "kiosk-mav-mount"
+    ctl_src = APP_ROOT / "system" / "bin" / "kiosk-mav-ctl"
+    shutil.copy2(mount_src, "/usr/local/bin/kiosk-mav-mount")
+    shutil.copy2(ctl_src, "/usr/local/bin/kiosk-mav-ctl")
+    os.chmod("/usr/local/bin/kiosk-mav-mount", 0o755)
+    os.chmod("/usr/local/bin/kiosk-mav-ctl", 0o755)
+
+    # Strictly scoped sudoers allowing kiosk-mav user ONLY to run mount helper and kesl-control
+    sudoers_content = (
+        "# Kiosk-MAV strictly scoped privilege separation\n"
+        "Defaults:kiosk-mav !requiretty\n"
+        "kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-mount\n"
+        "kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control\n"
+    )
+    sudoers_path = Path("/etc/sudoers.d/kiosk-mav")
+    sudoers_path.write_text(sudoers_content, encoding="utf-8")
+    os.chmod(sudoers_path, 0o440)
+
+    # Copy default YARA rules
+    default_yar = APP_ROOT / "system" / "yara" / "default_media_threats.yar"
+    if default_yar.exists():
+        shutil.copy2(default_yar, "/etc/kiosk-mav/yara/default_media_threats.yar")
+
+
+def step_usb_hardening() -> None:
+    header(2, 8, "USB Hardening (Disable Desktop Auto-Mount & USBGuard Anti-BadUSB)")
+
+    # 1. Disable desktop auto-mount via udev rule
+    udev_src = APP_ROOT / "system" / "udev" / "99-kiosk-mav-usb.rules"
+    shutil.copy2(udev_src, "/etc/udev/rules.d/99-kiosk-mav-usb.rules")
+    run_cmd(["udevadm", "control", "--reload-rules"], quiet=True)
+    console.print("[green]✓[/green] Installed udev rule to block desktop auto-mount on USB storage drives.")
+
+    # 2. Configure USBGuard safely
+    if shutil.which("usbguard"):
+        if Confirm.ask(
+            "Enable USBGuard (blocks BadUSB keyboards/network adapters; allows ONLY current keyboard/mouse + Mass Storage USB)?",
+            default=True,
+        ):
+            proc = run_cmd(["usbguard", "generate-policy"], quiet=True)
+            policy_lines = [line for line in (proc.stdout or "").splitlines() if line.strip()]
+            policy_lines.append("# Kiosk-MAV: Allow ONLY USB Mass Storage (class 08) on any port")
+            policy_lines.append("allow with-interface one-of { 08:*:* }")
+            policy_lines.append("# Block any new HID (BadUSB keyboard) or USB Ethernet adapters")
+            policy_lines.append("block with-interface one-of { 03:*:* 02:*:* e0:*:* }")
+            Path("/etc/usbguard/rules.conf").write_text("\n".join(policy_lines) + "\n", encoding="utf-8")
+            os.chmod("/etc/usbguard/rules.conf", 0o600)
+            run_cmd(["systemctl", "enable", "--now", "usbguard"], quiet=True)
+            console.print("[green]✓[/green] USBGuard enabled with baseline keyboard/mouse + Mass Storage only rule.")
+        else:
+            console.print("[yellow]![/yellow] Skipped USBGuard activation (you can enable it later).")
+
+    # 3. Optional Full-Screen Kiosk Mode
+    cm = get_config_manager()
+    if Confirm.ask("Configure locked Full-Screen Chromium Kiosk Mode on desktop boot?", default=False):
+        kiosk_script = APP_ROOT / "system" / "kiosk" / "launch-kiosk.sh"
+        shutil.copy2(kiosk_script, "/usr/local/bin/kiosk-mav-ui")
+        os.chmod("/usr/local/bin/kiosk-mav-ui", 0o755)
+        autostart_dir = Path("/etc/xdg/autostart")
+        autostart_dir.mkdir(parents=True, exist_ok=True)
+        (autostart_dir / "kiosk-mav.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Kiosk-MAV Secure Media Station\n"
+            "Exec=/usr/local/bin/kiosk-mav-ui https://127.0.0.1\n"
+            "X-GNOME-Autostart-enabled=true\n",
+            encoding="utf-8",
+        )
+        cm.update_section("ui", {"kiosk_mode": True})
+        console.print("[green]✓[/green] Full-Screen Chromium Kiosk autostart installed.")
+
+
+def _upsert_engine(db, name: str, engine_type: str, config: dict, enabled: bool = True, required: bool = True, max_mb: int = 0, timeout: int = 300, max_db_age: int = 72) -> None:
+    row = db.query(ScannerEngine).filter(ScannerEngine.name == name).first()
+    if row:
+        row.engine_type = engine_type
+        row.config_json = json.dumps(config, ensure_ascii=False)
+        row.enabled = enabled
+        row.required = required
+        row.max_file_size_mb = max_mb
+        row.timeout_seconds = timeout
+        row.max_db_age_hours = max_db_age
+    else:
+        db.add(
+            ScannerEngine(
+                name=name,
+                engine_type=engine_type,
+                enabled=enabled,
+                required=required,
+                max_file_size_mb=max_mb,
+                timeout_seconds=timeout,
+                max_db_age_hours=max_db_age,
+                config_json=json.dumps(config, ensure_ascii=False),
+            )
+        )
+    db.commit()
+
+
+def step_antivirus_setup(db) -> None:
+    header(3, 8, "Antivirus Engines Setup (ClamAV + Kaspersky KESL + YARA)")
+    console.print(
+        "[dim]Note: You can add, edit, test (EICAR), or remove any AV engine later from the Web Admin Panel with ZERO code.[/dim]\n"
+    )
+
+    # --- 1. ClamAV ---
+    if Confirm.ask("Configure & enable ClamAV Daemon (recommended as independent 2nd AV engine)?", default=True):
+        mirror = Prompt.ask(
+            "ClamAV signature source (leave blank for official online mirror, or enter internal cvdupdate URL/IP)",
+            default="",
+        ).strip()
+        if mirror:
+            fc = Path("/etc/clamav/freshclam.conf")
+            if fc.exists():
+                txt = fc.read_text(encoding="utf-8")
+                txt += f"\nPrivateMirror {mirror}\nScriptedUpdates no\n"
+                fc.write_text(txt, encoding="utf-8")
+
+        # Tune clamd.conf for large media files
+        clamd_conf = Path("/etc/clamav/clamd.conf")
+        if clamd_conf.exists():
+            lines = clamd_conf.read_text(encoding="utf-8").splitlines()
+            tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
+            filtered = [l for l in lines if not any(l.strip().startswith(k) for k in tuned_keys)]
+            filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
+            clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+
+        # Allow kiosk-mav user to access clamd socket
+        run_cmd(["usermod", "-aG", "clamav", "kiosk-mav"], quiet=True)
+        run_cmd(["usermod", "-aG", "kiosk-mav", "clamav"], quiet=True)
+
+        if Confirm.ask("Run ClamAV signature update (freshclam) now?", default=True):
+            console.print("[cyan]Updating ClamAV signatures (this may take 1-2 minutes on first run)...[/cyan]")
+            run_cmd(["systemctl", "stop", "clamav-freshclam"], quiet=True)
+            run_cmd(["freshclam"], quiet=False)
+            run_cmd(["systemctl", "enable", "--now", "clamav-freshclam"], quiet=True)
+
+        run_cmd(["systemctl", "enable", "--now", "clamav-daemon"], quiet=True)
+        clam_cfg = dict(ENGINE_PRESETS["clamav"]["defaults"]["config"])
+        _upsert_engine(
+            db,
+            name="ClamAV Daemon",
+            engine_type="clamav",
+            config=clam_cfg,
+            enabled=True,
+            required=True,
+            max_mb=2048,
+            timeout=300,
+            max_db_age=72,
+        )
+        console.print("[green]✓[/green] ClamAV configured (2048MB cap for giant videos) and registered in Kiosk-MAV.")
+
+    # --- 2. Kaspersky Endpoint Security for Linux (KESL) ---
+    console.print()
+    kesl_installed = Path("/usr/bin/kesl-control").exists()
+    if kesl_installed:
+        console.print("[green]✓[/green] Kaspersky Endpoint Security for Linux (kesl-control) is already installed!")
+        if Confirm.ask("Register Kaspersky KESL as Primary Unlimited-Size AV Engine in Kiosk-MAV?", default=True):
+            _upsert_engine(
+                db,
+                name="Kaspersky Endpoint Security (KESL)",
+                engine_type="kesl",
+                config=dict(ENGINE_PRESETS["kesl"]["defaults"]["config"]),
+                enabled=True,
+                required=True,
+                max_mb=0,
+                timeout=600,
+                max_db_age=72,
+            )
+            console.print("[green]✓[/green] Kaspersky KESL registered in Kiosk-MAV.")
+    else:
+        if Confirm.ask("Do you have the Kaspersky KESL .deb installer ready to install now?", default=True):
+            pkg_dir = APP_ROOT / "packages"
+            found_debs = sorted(pkg_dir.glob("kesl*.deb")) if pkg_dir.is_dir() else []
+            default_deb = str(found_debs[0]) if found_debs else ""
+            deb_path = Prompt.ask("Enter full path to Kaspersky KESL .deb package", default=default_deb).strip()
+            if deb_path and Path(deb_path).is_file():
+                console.print(f"[cyan]Installing {deb_path}...[/cyan]")
+                run_cmd(["dpkg", "-i", deb_path], check=False)
+                run_cmd(["apt-get", "-f", "install", "-y", "-qq"], check=False)
+
+                # Optional KSC Network Agent
+                if Confirm.ask("Install Kaspersky Network Agent (klnagent) for KSC management/offline updates?", default=False):
+                    nagent_deb = Prompt.ask("Enter full path to klnagent64 .deb package").strip()
+                    if nagent_deb and Path(nagent_deb).is_file():
+                        run_cmd(["dpkg", "-i", nagent_deb], check=False)
+                        console.print("[cyan]Running Kaspersky Network Agent postinstall...[/cyan]")
+                        run_cmd(["/opt/kaspersky/klnagent64/lib/bin/setup/postinstall.pl"], check=False)
+
+                # KESL setup
+                if Path("/opt/kaspersky/kesl/bin/kesl-setup.pl").exists():
+                    if Confirm.ask("Run Kaspersky KESL interactive setup (license key / KSC / updates) now?", default=True):
+                        run_cmd(["/opt/kaspersky/kesl/bin/kesl-setup.pl"], check=False)
+
+                # Optional direct license key file activation
+                key_path = Prompt.ask(
+                    "Path to Kaspersky .key license file or Activation Code (leave blank if already activated via KSC/setup)",
+                    default="",
+                ).strip()
+                if key_path and Path("/usr/bin/kesl-control").exists():
+                    run_cmd(["/usr/bin/kesl-control", "--install-active-key", key_path], check=False)
+
+                _upsert_engine(
+                    db,
+                    name="Kaspersky Endpoint Security (KESL)",
+                    engine_type="kesl",
+                    config=dict(ENGINE_PRESETS["kesl"]["defaults"]["config"]),
+                    enabled=True,
+                    required=True,
+                    max_mb=0,
+                    timeout=600,
+                    max_db_age=72,
+                )
+                console.print("[green]✓[/green] Kaspersky KESL installed & registered in Kiosk-MAV!")
+            else:
+                console.print("[yellow]![/yellow] KESL .deb file not found. You can install KESL later and add it in Admin Panel with 1 click.")
+        else:
+            console.print("[yellow]![/yellow] Skipped KESL for now. After installing KESL, enable it in Web Admin Panel -> AV Engines (zero code).")
+
+    # --- 3. YARA Engine ---
+    console.print()
+    if shutil.which("yara") and Confirm.ask("Enable built-in YARA Media Threat Rules as an additional layer?", default=True):
+        _upsert_engine(
+            db,
+            name="YARA Media Threat Rules",
+            engine_type="yara",
+            config=dict(ENGINE_PRESETS["yara"]["defaults"]["config"]),
+            enabled=True,
+            required=False,
+            max_mb=0,
+            timeout=120,
+            max_db_age=0,
+        )
+        console.print("[green]✓[/green] YARA rules engine registered (/etc/kiosk-mav/yara).")
+
+
+def step_paths_and_policy() -> None:
+    header(4, 8, "NVMe Scratch Buffer, Quarantine & Security Policy")
+    cm = get_config_manager()
+    cfg = cm.config
+
+    scratch = Prompt.ask("NVMe Scratch temporary scan buffer directory", default=cfg.paths.scratch_dir).strip()
+    quarantine = Prompt.ask("Quarantine evidence vault directory", default=cfg.paths.quarantine_dir).strip()
+    Path(scratch).mkdir(parents=True, exist_ok=True)
+    Path(quarantine).mkdir(parents=True, exist_ok=True)
+
+    console.print("\n[bold]Threat Handling Best Practice:[/bold]")
+    console.print("  [green]1. strict_abort_rollback[/green] (Recommended NIST/Enterprise standard — aborts & wipes staged files if ANY malware/spoof found)")
+    console.print("  [yellow]2. per_file_quarantine[/yellow] (Quarantines infected file only, continues clean files)")
+    choice = Prompt.ask("Select Malware Policy", choices=["strict_abort_rollback", "per_file_quarantine"], default=cfg.policy.malware_action)
+    min_engines = IntPrompt.ask("Minimum required active AV engines (Fail-Closed guard)", default=max(1, cfg.policy.min_required_engines))
+
+    cm.update_section("paths", {"scratch_dir": scratch, "quarantine_dir": quarantine})
+    cm.update_section(
+        "policy",
+        {
+            "malware_action": choice,
+            "spoof_action": choice,
+            "min_required_engines": min_engines,
+        },
+    )
+    console.print("[green]✓[/green] Storage paths and security policy saved.")
+
+
+def step_authentication(db) -> None:
+    header(5, 8, "Unified Authentication (Local Admin + LDAP/AD + OAuth2/OIDC)")
+    cm = get_config_manager()
+
+    # 1. Local Break-Glass Admin
+    console.print("[bold]1. Local Break-Glass Admin Account (always available even offline)[/bold]")
+    admin_user = Prompt.ask("Admin username", default="admin").strip()
+    while True:
+        pw1 = getpass.getpass("Admin password (min 6 chars): ")
+        if len(pw1) < 6:
+            console.print("[red]Password must be at least 6 characters.[/red]")
+            continue
+        pw2 = getpass.getpass("Confirm admin password: ")
+        if pw1 != pw2:
+            console.print("[red]Passwords do not match.[/red]")
+            continue
+        break
+    ensure_local_user(db, username=admin_user, password=pw1, role="admin", display_name="System Administrator")
+    console.print(f"[green]✓[/green] Local Admin '{admin_user}' configured.")
+
+    # 2. LDAP / Active Directory
+    ldap_cfg = cm.config.auth.ldap
+    if Confirm.ask("\nEnable LDAP / Active Directory authentication?", default=ldap_cfg.enabled):
+        ldap_cfg.enabled = True
+        ldap_cfg.server_url = Prompt.ask("LDAP Server URL (e.g. ldaps://dc01.corp.local:636)", default=ldap_cfg.server_url or "ldaps://dc01.corp.local:636").strip()
+        ldap_cfg.use_ssl = ldap_cfg.server_url.lower().startswith("ldaps://")
+        ldap_cfg.base_dn = Prompt.ask("Base DN (e.g. DC=corp,DC=local)", default=ldap_cfg.base_dn or "DC=corp,DC=local").strip()
+        ldap_cfg.bind_dn = Prompt.ask("Service Bind DN (e.g. CN=kiosk-bind,OU=Services,DC=corp,DC=local)", default=ldap_cfg.bind_dn).strip()
+        bind_pw = getpass.getpass("Service Bind Password: ")
+        if bind_pw:
+            cm.set_secret(ldap_cfg.bind_password_secret, bind_pw)
+        ldap_cfg.admin_group_dn = Prompt.ask("Admin Group DN (optional, grants Admin role)", default=ldap_cfg.admin_group_dn).strip()
+        ldap_cfg.verify_tls = Confirm.ask("Verify LDAP TLS certificate?", default=True)
+
+        console.print("[cyan]Testing live LDAP connection...[/cyan]")
+        res = test_ldap_connection(cfg=ldap_cfg, bind_password=bind_pw or None)
+        if res["ok"]:
+            console.print(f"[green]✓ {res['message']}[/green]")
+        else:
+            console.print(f"[yellow]! {res['message']} (settings saved — you can refine in Admin Panel)[/yellow]")
+    else:
+        ldap_cfg.enabled = False
+
+    # 3. OAuth2 / OIDC
+    oidc_cfg = cm.config.auth.oidc
+    if Confirm.ask("\nEnable OAuth2 / OIDC SSO authentication (Keycloak, Authentik, Azure AD, etc.)?", default=oidc_cfg.enabled):
+        oidc_cfg.enabled = True
+        oidc_cfg.provider_name = Prompt.ask("SSO Button Label", default=oidc_cfg.provider_name or "Corporate SSO").strip()
+        oidc_cfg.issuer_url = Prompt.ask("OIDC Issuer URL", default=oidc_cfg.issuer_url).strip()
+        oidc_cfg.client_id = Prompt.ask("Client ID", default=oidc_cfg.client_id).strip()
+        csec = getpass.getpass("Client Secret (leave blank for public PKCE client): ")
+        if csec:
+            cm.set_secret(oidc_cfg.client_secret_ref, csec)
+        ip = get_primary_ip()
+        oidc_cfg.redirect_uri = Prompt.ask("Redirect URI", default=oidc_cfg.redirect_uri or f"https://{ip}/api/auth/oidc/callback").strip()
+        groups_str = Prompt.ask("Admin Group Names (comma separated)", default=",".join(oidc_cfg.admin_groups))
+        oidc_cfg.admin_groups = [g.strip() for g in groups_str.split(",") if g.strip()]
+
+        console.print("[cyan]Testing live OIDC Discovery endpoint...[/cyan]")
+        res = test_oidc_discovery(cfg=oidc_cfg)
+        if res["ok"]:
+            console.print(f"[green]✓ {res['message']} (issuer={res.get('issuer')})[/green]")
+        else:
+            console.print(f"[yellow]! {res['message']} (settings saved — you can refine in Admin Panel)[/yellow]")
+    else:
+        oidc_cfg.enabled = False
+
+    cm.update_section(
+        "auth",
+        {
+            "local_enabled": True,
+            "session_ttl_minutes": cm.config.auth.session_ttl_minutes,
+            "ldap": ldap_cfg.model_dump(),
+            "oidc": oidc_cfg.model_dump(),
+        },
+    )
+
+
+def step_destinations(db) -> None:
+    header(6, 8, "Archive Staging Destinations (Windows SMBv3 / Linux SFTP / NFSv4 / Local)")
+    cm = get_config_manager()
+
+    existing = db.query(StorageDestination).count()
+    if existing > 0:
+        console.print(f"[green]Currently configured destinations: {existing}[/green]")
+        if not Confirm.ask("Add another destination now?", default=False):
+            return
+
+    while True:
+        driver = Prompt.ask(
+            "Choose destination protocol",
+            choices=["smb", "sftp", "nfs", "local"],
+            default="smb",
+        )
+        name = Prompt.ask("Display Name for this destination", default=f"Archive-{driver.upper()}").strip()
+        tpl = Prompt.ask("Folder naming template", default="{date}/{username}/{project}_{transfer_id}").strip()
+        cfg: dict = {}
+
+        if driver == "local":
+            cfg["base_path"] = Prompt.ask("Local Staging Directory Path", default="/var/lib/kiosk-mav/staging").strip()
+        elif driver == "smb":
+            cfg["host"] = Prompt.ask("Windows / NAS Host or IP").strip()
+            cfg["share"] = Prompt.ask("SMB Share Name", default="ArchiveStaging").strip()
+            cfg["base_subpath"] = Prompt.ask("Subfolder inside share (optional)", default="").strip()
+            cfg["domain"] = Prompt.ask("AD Domain (optional)", default="").strip()
+            cfg["username"] = Prompt.ask("Write-Only Service Username").strip()
+            pw = getpass.getpass("Service Password: ")
+            ref = f"dest_pw_{secrets.token_hex(8)}"
+            cm.set_secret(ref, pw)
+            cfg["password_secret_ref"] = ref
+            cfg["min_protocol"] = "SMB3"
+            cfg["encrypt"] = Confirm.ask("Require SMBv3 transport encryption (seal)?", default=True)
+        elif driver == "sftp":
+            cfg["host"] = Prompt.ask("NAS / Linux Archive Host or IP").strip()
+            cfg["port"] = IntPrompt.ask("SSH Port", default=22)
+            cfg["username"] = Prompt.ask("SSH Username", default="kiosk-ingest").strip()
+            cfg["base_path"] = Prompt.ask("Remote Staging Path", default="/archive/staging").strip()
+            cfg["private_key_path"] = Prompt.ask("SSH Private Key Path (leave blank to use password)", default="").strip()
+            if not cfg["private_key_path"]:
+                pw = getpass.getpass("SSH Password: ")
+                ref = f"dest_pw_{secrets.token_hex(8)}"
+                cm.set_secret(ref, pw)
+                cfg["password_secret_ref"] = ref
+        elif driver == "nfs":
+            cfg["mount_point"] = Prompt.ask("Local NFS Mountpoint", default="/mnt/archive-staging").strip()
+            cfg["require_nfs_mount"] = Confirm.ask("Verify path is an active NFS mount?", default=True)
+
+        console.print("[cyan]Running live write + SHA-256 verification test...[/cyan]")
+        drv = build_storage_driver(driver, name, cfg)
+        res = drv.test_connection()
+        if res["ok"]:
+            console.print(f"[green]✓ {res['message']}[/green]")
+        else:
+            console.print(f"[yellow]! {res['message']}[/yellow]")
+
+        is_first = db.query(StorageDestination).count() == 0
+        row = StorageDestination(
+            name=name,
+            driver=driver,
+            enabled=True,
+            is_default=is_first,
+            path_template=tpl,
+            config_json=json.dumps(cfg, ensure_ascii=False),
+            last_test_status="ok" if res["ok"] else "error",
+            last_test_message=str(res.get("message", "")),
+        )
+        db.add(row)
+        db.commit()
+        console.print(f"[green]✓[/green] Destination '{name}' saved.")
+
+        if not Confirm.ask("Add another destination (e.g. second NAS or Local fallback)?", default=False):
+            break
+
+
+def step_services_tls_siem() -> None:
+    header(7, 8, "HTTPS TLS Certificate, SIEM Syslog & Systemd Services")
+    cm = get_config_manager()
+
+    # Optional SIEM Syslog
+    if Confirm.ask("Configure Syslog / SIEM forwarding (Splunk, Elastic, Wazuh, QRadar)?", default=cm.config.siem.enabled):
+        host = Prompt.ask("SIEM Server IP / Hostname", default=cm.config.siem.host).strip()
+        port = IntPrompt.ask("SIEM Port", default=cm.config.siem.port or 514)
+        proto = Prompt.ask("Protocol", choices=["udp", "tcp"], default=cm.config.siem.protocol)
+        cm.update_section("siem", {"enabled": True, "host": host, "port": port, "protocol": proto})
+
+    # TLS Cert
+    crt_path = Path("/etc/kiosk-mav/tls/kiosk-mav.crt")
+    key_path = Path("/etc/kiosk-mav/tls/kiosk-mav.key")
+    if not (crt_path.exists() and key_path.exists()):
+        ip = get_primary_ip()
+        console.print(f"[cyan]Generating 4096-bit self-signed TLS certificate for {ip}...[/cyan]")
+        run_cmd(
+            [
+                "openssl", "req", "-x509", "-nodes", "-days", "3650",
+                "-newkey", "rsa:4096",
+                "-keyout", str(key_path),
+                "-out", str(crt_path),
+                "-subj", f"/CN={socket.gethostname()}/O=Kiosk-MAV",
+                "-addext", f"subjectAltName=IP:{ip},IP:127.0.0.1,DNS:{socket.gethostname()},DNS:localhost",
+            ],
+            quiet=True,
+        )
+        os.chmod(key_path, 0o600)
+        console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
+
+    # Fix permissions for kiosk-mav user
+    run_cmd(["chown", "-R", "kiosk-mav:kiosk-mav", "/var/lib/kiosk-mav", "/etc/kiosk-mav", "/run/kiosk-mav"], quiet=True)
+    # Keep TLS key root-readable for nginx
+    run_cmd(["chown", "root:root", str(key_path), str(crt_path)], quiet=True)
+    os.chmod("/etc/kiosk-mav/secrets.json", 0o600)
+
+    # Deploy Systemd Service
+    shutil.copy2(APP_ROOT / "system" / "systemd" / "kiosk-mav.service", "/etc/systemd/system/kiosk-mav.service")
+    run_cmd(["systemctl", "daemon-reload"], quiet=True)
+    run_cmd(["systemctl", "enable", "--now", "kiosk-mav.service"], quiet=True)
+    run_cmd(["systemctl", "restart", "kiosk-mav.service"], quiet=True)
+
+    # Deploy Nginx Reverse Proxy
+    shutil.copy2(APP_ROOT / "system" / "nginx" / "kiosk-mav.conf", "/etc/nginx/sites-available/kiosk-mav.conf")
+    enabled_link = Path("/etc/nginx/sites-enabled/kiosk-mav.conf")
+    if not enabled_link.exists():
+        enabled_link.symlink_to("/etc/nginx/sites-available/kiosk-mav.conf")
+    default_link = Path("/etc/nginx/sites-enabled/default")
+    if default_link.exists():
+        default_link.unlink()
+    run_cmd(["nginx", "-t"], check=False)
+    run_cmd(["systemctl", "enable", "--now", "nginx"], quiet=True)
+    run_cmd(["systemctl", "reload", "nginx"], quiet=True)
+    console.print("[green]✓[/green] Kiosk-MAV systemd service and HTTPS Nginx proxy are running.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Kiosk-MAV Interactive Ubuntu Installer Wizard")
+    parser.add_argument("--reconfigure", action="store_true", help="Skip apt installation and reconfigure settings")
+    args = parser.parse_args()
+
+    if os.geteuid() != 0:
+        console.print("[bold red]Please run this wizard as root (sudo ./install.sh).[/bold red]")
+        sys.exit(1)
+
+    console.print(
+        Panel.fit(
+            "[bold cyan]Kiosk-MAV — Enterprise Multi-AV Media Sanitization Kiosk[/bold cyan]\n"
+            "[white]Step-by-Step Guided Setup for Ubuntu 22.04 / 24.04 LTS[/white]",
+            border_style="cyan",
+        )
+    )
+
+    header(1, 8, "System Prerequisites, Service User & Privilege Separation")
+    if not args.reconfigure:
+        install_os_packages()
+    ensure_system_user_and_dirs()
+    deploy_system_binaries_and_sudoers()
+    console.print("[green]✓[/green] Base packages, service user, mount helper, and CLI tools installed.")
+
+    # Initialize config & DB in /etc/kiosk-mav
+    os.environ["KIOSK_MAV_CONFIG"] = "/etc/kiosk-mav/config.yaml"
+    os.environ["KIOSK_MAV_SECRETS"] = "/etc/kiosk-mav/secrets.json"
+    cm = get_config_manager(Path("/etc/kiosk-mav/config.yaml"))
+    cm.load()
+    init_db(cm.config.paths.database_url)
+    db = get_session_factory()()
+
+    try:
+        step_usb_hardening()
+        step_antivirus_setup(db)
+        step_paths_and_policy()
+        step_authentication(db)
+        step_destinations(db)
+        step_services_tls_siem()
+    finally:
+        db.close()
+
+    header(8, 8, "Automated 7-Point Post-Install Acceptance Self-Test")
+    import time
+
+    time.sleep(2)
+    from wizard.selftest import run_all_selftests
+
+    run_all_selftests()
+
+    ip = get_primary_ip()
+    console.print(
+        Panel(
+            f"[bold green]Kiosk-MAV Installation Complete![/bold green]\n\n"
+            f"  Web UI & Admin Panel : [bold cyan]https://{ip}[/bold cyan]\n"
+            f"  Management CLI       : [bold]sudo kiosk-mav-ctl status | selftest | reconfigure | logs[/bold]\n"
+            f"  Config File          : /etc/kiosk-mav/config.yaml\n"
+            f"  Add/Remove AV Engines: Admin Panel -> AV Engines (No-Code + Live EICAR Test)\n",
+            border_style="green",
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

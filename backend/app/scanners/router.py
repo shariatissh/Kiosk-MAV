@@ -1,0 +1,277 @@
+"""No-Code Admin API Router for Dynamic Antivirus Engine Management."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from backend.app.audit import record_audit
+from backend.app.auth.security import CurrentUser, get_current_user, require_admin
+from backend.app.config import get_config_manager
+from backend.app.db import ScannerEngine, get_db
+from backend.app.scanners.presets import ENGINE_PRESETS, list_presets
+from backend.app.scanners.registry import (
+    check_fail_closed_gate,
+    refresh_engine_health,
+    run_live_eicar_selftest,
+)
+
+router = APIRouter(prefix="/api/scanners", tags=["scanners"])
+
+
+class ScannerCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=128)
+    engine_type: str = Field(..., min_length=2, max_length=64)
+    enabled: bool = True
+    required: bool = True
+    priority: int = Field(default=10, ge=1, le=1000)
+    max_file_size_mb: int = Field(default=0, ge=0, le=1048576)
+    oversize_policy: Literal["skip_with_log", "block"] = "skip_with_log"
+    timeout_seconds: int = Field(default=300, ge=5, le=7200)
+    max_db_age_hours: int = Field(default=72, ge=0, le=8760)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScannerUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=128)
+    enabled: bool | None = None
+    required: bool | None = None
+    priority: int | None = Field(default=None, ge=1, le=1000)
+    max_file_size_mb: int | None = Field(default=None, ge=0, le=1048576)
+    oversize_policy: Literal["skip_with_log", "block"] | None = None
+    timeout_seconds: int | None = Field(default=None, ge=5, le=7200)
+    max_db_age_hours: int | None = Field(default=None, ge=0, le=8760)
+    config: dict[str, Any] | None = None
+
+
+def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[str, Any]:
+    cfg = {}
+    if include_config:
+        try:
+            cfg = json.loads(row.config_json or "{}")
+        except Exception:
+            cfg = {}
+    return {
+        "id": row.id,
+        "name": row.name,
+        "engine_type": row.engine_type,
+        "enabled": row.enabled,
+        "required": row.required,
+        "priority": row.priority,
+        "max_file_size_mb": row.max_file_size_mb,
+        "oversize_policy": row.oversize_policy,
+        "timeout_seconds": row.timeout_seconds,
+        "max_db_age_hours": row.max_db_age_hours,
+        "config": cfg if include_config else None,
+        "last_health_status": row.last_health_status,
+        "last_health_message": row.last_health_message,
+        "last_db_version": row.last_db_version,
+        "last_db_updated_at": row.last_db_updated_at,
+        "last_tested_at": row.last_tested_at,
+    }
+
+
+@router.get("/presets")
+def api_list_presets(_admin: CurrentUser = Depends(require_admin)):
+    return list_presets()
+
+
+@router.get("")
+def api_list_scanners(
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(ScannerEngine).order_by(ScannerEngine.priority.asc(), ScannerEngine.id.asc()).all()
+    is_admin = user.role == "admin"
+    return [_serialize_engine(r, include_config=is_admin) for r in rows]
+
+
+@router.post("")
+def api_create_scanner(
+    payload: ScannerCreate,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if payload.engine_type not in ENGINE_PRESETS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported engine_type '{payload.engine_type}'. Allowed: {list(ENGINE_PRESETS.keys())}",
+        )
+    existing = db.query(ScannerEngine).filter(ScannerEngine.name == payload.name.strip()).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="An AV engine with this name already exists")
+
+    row = ScannerEngine(
+        name=payload.name.strip(),
+        engine_type=payload.engine_type,
+        enabled=payload.enabled,
+        required=payload.required,
+        priority=payload.priority,
+        max_file_size_mb=payload.max_file_size_mb,
+        oversize_policy=payload.oversize_policy,
+        timeout_seconds=payload.timeout_seconds,
+        max_db_age_hours=payload.max_db_age_hours,
+        config_json=json.dumps(payload.config, ensure_ascii=False),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    # Immediate health probe (non-blocking if offline)
+    try:
+        refresh_engine_health(row.id, db=db)
+        db.refresh(row)
+    except Exception:
+        pass
+
+    record_audit(
+        action="admin.scanner_added",
+        actor=admin.username,
+        resource_type="scanner_engine",
+        resource_id=str(row.id),
+        details={"name": row.name, "engine_type": row.engine_type, "enabled": row.enabled},
+        db=db,
+    )
+    return _serialize_engine(row, include_config=True)
+
+
+@router.put("/{engine_id}")
+def api_update_scanner(
+    engine_id: int,
+    payload: ScannerUpdate,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scanner engine not found")
+
+    # Enforce Min Required Engines Safeguard when disabling
+    if payload.enabled is False and row.enabled:
+        min_req = get_config_manager().config.policy.min_required_engines
+        active_count = db.query(ScannerEngine).filter(ScannerEngine.enabled.is_(True)).count()
+        if active_count - 1 < min_req:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot disable '{row.name}': Security policy requires at least "
+                    f"{min_req} active AV engine(s). Add/enable another engine first or adjust policy."
+                ),
+            )
+
+    if payload.name is not None:
+        row.name = payload.name.strip()
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
+    if payload.required is not None:
+        row.required = payload.required
+    if payload.priority is not None:
+        row.priority = payload.priority
+    if payload.max_file_size_mb is not None:
+        row.max_file_size_mb = payload.max_file_size_mb
+    if payload.oversize_policy is not None:
+        row.oversize_policy = payload.oversize_policy
+    if payload.timeout_seconds is not None:
+        row.timeout_seconds = payload.timeout_seconds
+    if payload.max_db_age_hours is not None:
+        row.max_db_age_hours = payload.max_db_age_hours
+    if payload.config is not None:
+        row.config_json = json.dumps(payload.config, ensure_ascii=False)
+
+    db.commit()
+    db.refresh(row)
+
+    record_audit(
+        action="admin.scanner_updated",
+        actor=admin.username,
+        resource_type="scanner_engine",
+        resource_id=str(row.id),
+        details={"name": row.name, "enabled": row.enabled, "required": row.required},
+        db=db,
+    )
+    return _serialize_engine(row, include_config=True)
+
+
+@router.delete("/{engine_id}")
+def api_delete_scanner(
+    engine_id: int,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scanner engine not found")
+
+    if row.enabled:
+        min_req = get_config_manager().config.policy.min_required_engines
+        active_count = db.query(ScannerEngine).filter(ScannerEngine.enabled.is_(True)).count()
+        if active_count - 1 < min_req:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot delete active engine '{row.name}': Security policy requires at least "
+                    f"{min_req} active AV engine(s)."
+                ),
+            )
+
+    name = row.name
+    db.delete(row)
+    db.commit()
+    record_audit(
+        action="admin.scanner_deleted",
+        actor=admin.username,
+        severity="WARNING",
+        resource_type="scanner_engine",
+        resource_id=str(engine_id),
+        details={"name": name},
+        db=db,
+    )
+    return {"ok": True}
+
+
+@router.post("/{engine_id}/health")
+def api_check_engine_health(
+    engine_id: int,
+    _admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        health = refresh_engine_health(engine_id, db=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return health.to_dict()
+
+
+@router.post("/{engine_id}/selftest")
+def api_eicar_selftest(
+    engine_id: int,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = run_live_eicar_selftest(engine_id, db=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    record_audit(
+        action="admin.scanner_selftest",
+        actor=admin.username,
+        severity="INFO" if result["passed"] else "WARNING",
+        resource_type="scanner_engine",
+        resource_id=str(engine_id),
+        details={"passed": result["passed"], "engine_name": result["engine_name"]},
+        db=db,
+    )
+    return result
+
+
+@router.get("/gate-status")
+def api_gate_status(
+    _user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ok, message, snapshots = check_fail_closed_gate(db=db)
+    return {"ok": ok, "message": message, "engines": snapshots}

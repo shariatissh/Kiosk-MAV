@@ -1,0 +1,217 @@
+"""Database schema and session lifecycle for Kiosk-MAV."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Generator
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    event,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+from backend.app.config import get_config_manager
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(255), default="")
+    email: Mapped[str] = mapped_column(String(255), default="")
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="user")  # "admin" | "user"
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ScannerEngine(Base):
+    __tablename__ = "scanner_engines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    engine_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    # engine_type: kesl | clamav | yara | mdatp | eset | sophos | bitdefender | icap | rest | custom_cli
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    priority: Mapped[int] = mapped_column(Integer, default=10)
+    max_file_size_mb: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
+    oversize_policy: Mapped[str] = mapped_column(String(32), default="skip_with_log")  # skip_with_log | block
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    max_db_age_hours: Mapped[int] = mapped_column(Integer, default=72)
+    config_json: Mapped[str] = mapped_column(Text, default="{}")
+    last_health_status: Mapped[str] = mapped_column(String(32), default="unknown")  # healthy|degraded|error|unknown
+    last_health_message: Mapped[str] = mapped_column(Text, default="")
+    last_db_version: Mapped[str] = mapped_column(String(255), default="")
+    last_db_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class StorageDestination(Base):
+    __tablename__ = "storage_destinations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    driver: Mapped[str] = mapped_column(String(32), nullable=False)  # local | smb | sftp | nfs
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    path_template: Mapped[str] = mapped_column(
+        String(255), default="{date}/{username}/{project}_{transfer_id}"
+    )
+    config_json: Mapped[str] = mapped_column(Text, default="{}")
+    last_test_status: Mapped[str] = mapped_column(String(32), default="unknown")
+    last_test_message: Mapped[str] = mapped_column(Text, default="")
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TransferSession(Base):
+    __tablename__ = "transfer_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    auth_provider: Mapped[str] = mapped_column(String(32), default="local")
+    project_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    destination_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("storage_destinations.id"), nullable=True)
+    destination_name: Mapped[str] = mapped_column(String(128), default="")
+    destination_path: Mapped[str] = mapped_column(Text, default="")
+    usb_device: Mapped[str] = mapped_column(String(128), default="")
+    usb_vendor: Mapped[str] = mapped_column(String(128), default="")
+    usb_model: Mapped[str] = mapped_column(String(128), default="")
+    usb_serial: Mapped[str] = mapped_column(String(255), default="")
+    policy_mode: Mapped[str] = mapped_column(String(64), default="strict_abort_rollback")
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    # pending | running | completed | aborted_malware | aborted_spoof | aborted_user | failed
+    status_message: Mapped[str] = mapped_column(Text, default="")
+    total_files: Mapped[int] = mapped_column(Integer, default=0)
+    processed_files: Mapped[int] = mapped_column(Integer, default=0)
+    clean_files: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_junk_files: Mapped[int] = mapped_column(Integer, default=0)
+    blocked_policy_files: Mapped[int] = mapped_column(Integer, default=0)
+    infected_files: Mapped[int] = mapped_column(Integer, default=0)
+    total_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    transferred_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    engines_snapshot_json: Mapped[str] = mapped_column(Text, default="[]")
+    manifest_json: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    files: Mapped[list[TransferFile]] = relationship("TransferFile", back_populates="session", cascade="all, delete-orphan")
+
+
+class TransferFile(Base):
+    __tablename__ = "transfer_files"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), ForeignKey("transfer_sessions.id"), index=True)
+    relative_path: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    detected_mime: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    # clean | skipped_junk | blocked_policy | spoofed | infected | error
+    reason: Mapped[str] = mapped_column(Text, default="")
+    scan_results_json: Mapped[str] = mapped_column(Text, default="[]")
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    session: Mapped[TransferSession] = relationship("TransferSession", back_populates="files")
+
+
+class QuarantineRecord(Base):
+    __tablename__ = "quarantine_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    username: Mapped[str] = mapped_column(String(128), default="")
+    usb_serial: Mapped[str] = mapped_column(String(255), default="")
+    original_path: Mapped[str] = mapped_column(Text, nullable=False)
+    quarantine_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    threat_type: Mapped[str] = mapped_column(String(32), default="malware")  # malware | spoofed
+    threat_name: Mapped[str] = mapped_column(String(255), default="")
+    detected_by: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(32), default="quarantined")  # quarantined | purged
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    severity: Mapped[str] = mapped_column(String(16), default="INFO")  # INFO | WARNING | CRITICAL
+    actor: Mapped[str] = mapped_column(String(128), default="system", index=True)
+    action: Mapped[str] = mapped_column(String(128), index=True)
+    resource_type: Mapped[str] = mapped_column(String(64), default="")
+    resource_id: Mapped[str] = mapped_column(String(128), default="")
+    source_ip: Mapped[str] = mapped_column(String(64), default="")
+    details_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+_engine = None
+_SessionLocal = None
+
+
+def init_db(database_url: str | None = None):
+    global _engine, _SessionLocal
+    url = database_url or get_config_manager().config.paths.database_url
+    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    _engine = create_engine(url, connect_args=connect_args, future=True)
+
+    if url.startswith("sqlite"):
+        @event.listens_for(_engine, "connect")
+        def _set_sqlite_pragma(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.close()
+
+    _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    Base.metadata.create_all(bind=_engine)
+    return _engine
+
+
+def reset_db_engine() -> None:
+    global _engine, _SessionLocal
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _SessionLocal = None
+
+
+def get_session_factory():
+    global _SessionLocal
+    if _SessionLocal is None:
+        init_db()
+    return _SessionLocal
+
+
+def get_db() -> Generator[Session, None, None]:
+    factory = get_session_factory()
+    db = factory()
+    try:
+        yield db
+    finally:
+        db.close()

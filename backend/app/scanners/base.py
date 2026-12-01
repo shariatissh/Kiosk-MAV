@@ -1,0 +1,147 @@
+"""Base classes and data structures for Kiosk-MAV Scanner Engines."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+# Standard EICAR Anti-Malware Test File string (harmless, universally detected by all AVs)
+# Built via concatenation so source-code scanners do not flag this Python module.
+EICAR_TEST_STRING = (
+    "X5O!P%@AP[4\\PZX54(P^)7CC)7}$"
+    "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+)
+
+
+class ScanVerdict(str, Enum):
+    CLEAN = "clean"
+    INFECTED = "infected"
+    ERROR = "error"
+    SKIPPED_OVERSIZE = "skipped_oversize"
+
+
+@dataclass
+class ScanResult:
+    engine_id: int
+    engine_name: str
+    engine_type: str
+    verdict: ScanVerdict
+    threat_name: str = ""
+    details: str = ""
+    db_version: str = ""
+    duration_ms: int = 0
+    required: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "engine_id": self.engine_id,
+            "engine_name": self.engine_name,
+            "engine_type": self.engine_type,
+            "verdict": self.verdict.value,
+            "threat_name": self.threat_name,
+            "details": self.details,
+            "db_version": self.db_version,
+            "duration_ms": self.duration_ms,
+            "required": self.required,
+        }
+
+
+@dataclass
+class EngineHealth:
+    healthy: bool
+    status: str  # healthy | degraded | error
+    message: str
+    db_version: str = ""
+    db_updated_at: datetime | None = None
+    db_age_hours: float | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "healthy": self.healthy,
+            "status": self.status,
+            "message": self.message,
+            "db_version": self.db_version,
+            "db_updated_at": self.db_updated_at.isoformat() if self.db_updated_at else None,
+            "db_age_hours": round(self.db_age_hours, 2) if self.db_age_hours is not None else None,
+            "extra": self.extra,
+        }
+
+
+class BaseScanner(ABC):
+    """Abstract base for all built-in and user-defined scanner engines."""
+
+    def __init__(
+        self,
+        engine_id: int,
+        name: str,
+        engine_type: str,
+        config: dict[str, Any],
+        required: bool = True,
+        max_file_size_mb: int = 0,
+        oversize_policy: str = "skip_with_log",
+        timeout_seconds: int = 300,
+        max_db_age_hours: int = 72,
+    ):
+        self.engine_id = engine_id
+        self.name = name
+        self.engine_type = engine_type
+        self.config = config
+        self.required = required
+        self.max_file_size_mb = max_file_size_mb
+        self.oversize_policy = oversize_policy
+        self.timeout_seconds = timeout_seconds
+        self.max_db_age_hours = max_db_age_hours
+
+    def scan_with_limits(self, file_path: Path) -> ScanResult:
+        """Enforces per-engine max_file_size_mb before delegating to engine implementation."""
+        try:
+            size_bytes = file_path.stat().st_size
+        except OSError as exc:
+            return ScanResult(
+                engine_id=self.engine_id,
+                engine_name=self.name,
+                engine_type=self.engine_type,
+                verdict=ScanVerdict.ERROR,
+                details=f"Cannot stat file: {exc}",
+                required=self.required,
+            )
+
+        if self.max_file_size_mb > 0 and size_bytes > self.max_file_size_mb * 1024 * 1024:
+            if self.oversize_policy == "block":
+                return ScanResult(
+                    engine_id=self.engine_id,
+                    engine_name=self.name,
+                    engine_type=self.engine_type,
+                    verdict=ScanVerdict.ERROR,
+                    details=(
+                        f"File size ({size_bytes / (1024*1024):.1f} MB) exceeds "
+                        f"engine limit ({self.max_file_size_mb} MB) and oversize_policy=block"
+                    ),
+                    required=self.required,
+                )
+            return ScanResult(
+                engine_id=self.engine_id,
+                engine_name=self.name,
+                engine_type=self.engine_type,
+                verdict=ScanVerdict.SKIPPED_OVERSIZE,
+                details=(
+                    f"Skipped by {self.name}: file size ({size_bytes / (1024*1024):.1f} MB) > "
+                    f"limit ({self.max_file_size_mb} MB); covered by unlimited engines & container inspection"
+                ),
+                required=self.required,
+            )
+
+        return self.scan_file(file_path)
+
+    @abstractmethod
+    def scan_file(self, file_path: Path) -> ScanResult:
+        ...
+
+    @abstractmethod
+    def check_health(self) -> EngineHealth:
+        ...

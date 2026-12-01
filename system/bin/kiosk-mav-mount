@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Kiosk-MAV Privileged Safe Read-Only USB Mount & Eject Helper
+# Installed to /usr/local/bin/kiosk-mav-mount (root:root 0755)
+set -euo pipefail
+
+ACTION="${1:-}"
+DEV_PATH="${2:-}"
+TARGET_DIR="${3:-}"
+MOUNT_ROOT="/run/kiosk-mav/mounts"
+
+if [[ -z "$ACTION" || -z "$DEV_PATH" || -z "$TARGET_DIR" ]]; then
+  echo "Usage: $0 <mount|eject> <dev_path> <target_dir>" >&2
+  exit 2
+fi
+
+# Strictly validate block device path (prevents arbitrary device/file mounts)
+if [[ ! "$DEV_PATH" =~ ^/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]]; then
+  echo "Rejected device path: $DEV_PATH" >&2
+  exit 3
+fi
+
+# Strictly validate mount target under /run/kiosk-mav/mounts/<safe_id>
+if [[ ! "$TARGET_DIR" =~ ^/run/kiosk-mav/mounts/[A-Za-z0-9_-]{2,32}$ ]]; then
+  echo "Rejected mount target: $TARGET_DIR" >&2
+  exit 4
+fi
+
+KIOSK_UID="$(id -u kiosk-mav 2>/dev/null || echo 0)"
+KIOSK_GID="$(id -g kiosk-mav 2>/dev/null || echo 0)"
+
+case "$ACTION" in
+  mount)
+    if [[ ! -b "$DEV_PATH" ]]; then
+      echo "Not a block device: $DEV_PATH" >&2
+      exit 5
+    fi
+    mkdir -p "$MOUNT_ROOT" "$TARGET_DIR"
+    if mountpoint -q "$TARGET_DIR"; then
+      exit 0
+    fi
+    FSTYPE="$(blkid -o value -s TYPE "$DEV_PATH" 2>/dev/null || true)"
+    BASE_OPTS="ro,noexec,nosuid,nodev"
+    case "${FSTYPE,,}" in
+      vfat|fat32|msdos|exfat)
+        OPTS="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},fmask=0133,dmask=0022,iocharset=utf8"
+        ;;
+      ntfs|ntfs3)
+        OPTS="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},umask=0022"
+        ;;
+      *)
+        OPTS="${BASE_OPTS}"
+        ;;
+    esac
+    mount -o "$OPTS" "$DEV_PATH" "$TARGET_DIR"
+    ;;
+  eject)
+    sync || true
+    if mountpoint -q "$TARGET_DIR"; then
+      umount "$TARGET_DIR"
+    fi
+    rmdir "$TARGET_DIR" 2>/dev/null || true
+    # Power off parent USB block device if udisksctl is available
+    PARENT_DEV="$(lsblk -no PKNAME "$DEV_PATH" 2>/dev/null | head -n1 || true)"
+    if [[ -n "$PARENT_DEV" && -b "/dev/$PARENT_DEV" ]] && command -v udisksctl >/dev/null 2>&1; then
+      udisksctl power-off -b "/dev/$PARENT_DEV" 2>/dev/null || true
+    fi
+    ;;
+  *)
+    echo "Unsupported action: $ACTION" >&2
+    exit 6
+    ;;
+esac

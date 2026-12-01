@@ -1,0 +1,4 @@
+# Kiosk-MAV USB Isolation Rule
+# Prevents desktop environments (GNOME/udisks2/gvfs) from auto-mounting USB storage drives.
+# Drives may ONLY be mounted read-only via /usr/local/bin/kiosk-mav-mount!
+SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"

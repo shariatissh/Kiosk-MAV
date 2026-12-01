@@ -1,0 +1,108 @@
+"""Local Filesystem / Mounted Share Staging Storage Driver (Atomic Commit & Rollback)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import secrets
+import shutil
+from pathlib import Path
+from typing import Any
+
+from backend.app.storage.base import BaseStorageDriver, compute_sha256
+
+
+class LocalStorageDriver(BaseStorageDriver):
+    """Writes to a local directory or pre-mounted enterprise filesystem with bit-exact verification."""
+
+    def _base_dir(self) -> Path:
+        base = Path(str(self.config.get("base_path", "/var/lib/kiosk-mav/staging")).strip())
+        return base
+
+    def _safe_join(self, root: Path, rel: str) -> Path:
+        clean_parts = [p for p in rel.replace("\\", "/").split("/") if p and p not in (".", "..")]
+        target = root.joinpath(*clean_parts) if clean_parts else root
+        if root.resolve() not in target.resolve().parents and target.resolve() != root.resolve():
+            raise ValueError(f"Path traversal blocked: {rel}")
+        return target
+
+    def test_connection(self) -> dict[str, Any]:
+        base = self._base_dir()
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            probe = base / f".kiosk_mav_probe_{secrets.token_hex(6)}.tmp"
+            payload = b"Kiosk-MAV storage write verification payload\n"
+            expected = hashlib.sha256(payload).hexdigest()
+            probe.write_bytes(payload)
+            actual = compute_sha256(probe)
+            probe.unlink(missing_ok=True)
+            if actual != expected:
+                return {"ok": False, "message": "Checksum mismatch during write probe"}
+            usage = shutil.disk_usage(base)
+            free_gb = usage.free / (1024**3)
+            return {
+                "ok": True,
+                "message": f"Local staging path writable ({base}) — {free_gb:.1f} GB free",
+                "free_gb": round(free_gb, 2),
+            }
+        except Exception as exc:
+            return {"ok": False, "message": f"Local path test failed ({base}): {exc}"}
+
+    def begin_session(self, transfer_id: str, final_rel_path: str) -> str:
+        base = self._base_dir()
+        base.mkdir(parents=True, exist_ok=True)
+        self.transfer_id = transfer_id
+        self.final_rel_path = final_rel_path.strip("/")
+        self.inflight_rel_path = f".inflight_{transfer_id}"
+        inflight_dir = base / self.inflight_rel_path
+        inflight_dir.mkdir(parents=True, exist_ok=True)
+        return str(base / self.final_rel_path)
+
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "") -> str:
+        base = self._base_dir()
+        inflight_root = base / self.inflight_rel_path
+        dest_file = self._safe_join(inflight_root, rel_file_path)
+        dest_file.parent.mkdir(parents=True, exist_ok=True)
+        part_file = dest_file.with_name(dest_file.name + ".kpart")
+
+        h = hashlib.sha256()
+        with local_path.open("rb") as src, part_file.open("wb") as dst:
+            while True:
+                buf = src.read(4 * 1024 * 1024)
+                if not buf:
+                    break
+                dst.write(buf)
+                h.update(buf)
+            dst.flush()
+            os.fsync(dst.fileno())
+
+        written_hash = h.hexdigest()
+        if expected_sha256 and written_hash != expected_sha256:
+            part_file.unlink(missing_ok=True)
+            raise IOError(f"End-to-end SHA-256 mismatch for {rel_file_path}: expected {expected_sha256}, got {written_hash}")
+
+        # Preserve exact modification/access timestamps (important for media/camera workflows)
+        st = local_path.stat()
+        os.utime(part_file, (st.st_atime, st.st_mtime))
+        os.replace(part_file, dest_file)
+        return str(dest_file)
+
+    def commit_session(self, manifest_bytes: bytes) -> str:
+        base = self._base_dir()
+        inflight_dir = base / self.inflight_rel_path
+        manifest_file = inflight_dir / "_SCAN_MANIFEST.json"
+        manifest_file.write_bytes(manifest_bytes)
+
+        final_dir = self._safe_join(base, self.final_rel_path)
+        final_dir.parent.mkdir(parents=True, exist_ok=True)
+        if final_dir.exists():
+            final_dir = final_dir.with_name(f"{final_dir.name}_{secrets.token_hex(3)}")
+        os.replace(inflight_dir, final_dir)
+        return str(final_dir)
+
+    def abort_session(self) -> None:
+        if not self.inflight_rel_path:
+            return
+        inflight_dir = self._base_dir() / self.inflight_rel_path
+        if inflight_dir.exists():
+            shutil.rmtree(inflight_dir, ignore_errors=True)

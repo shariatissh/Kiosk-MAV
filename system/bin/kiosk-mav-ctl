@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Kiosk-MAV Enterprise Management CLI (/usr/local/bin/kiosk-mav-ctl)
+set -euo pipefail
+
+APP_DIR="/opt/kiosk-mav"
+VENV_PY="${APP_DIR}/.venv/bin/python"
+CMD="${1:-help}"
+
+case "$CMD" in
+  status)
+    echo "=== Kiosk-MAV Service Status ==="
+    systemctl --no-pager status kiosk-mav.service nginx.service clamav-daemon.service usbguard.service 2>/dev/null || true
+    echo "=== Kaspersky KESL Status ==="
+    if command -v kesl-control >/dev/null 2>&1; then
+      kesl-control --app-info 2>/dev/null || true
+    else
+      echo "KESL not installed yet."
+    fi
+    ;;
+  reconfigure)
+    if [[ "$(id -u)" -ne 0 ]]; then
+      echo "Please run with sudo: sudo kiosk-mav-ctl reconfigure" >&2
+      exit 1
+    fi
+    exec "$VENV_PY" "${APP_DIR}/wizard/installer.py" --reconfigure
+    ;;
+  selftest)
+    exec "$VENV_PY" "${APP_DIR}/wizard/selftest.py"
+    ;;
+  logs)
+    exec journalctl -u kiosk-mav.service -n "${2:-100}" -f
+    ;;
+  restart)
+    if [[ "$(id -u)" -ne 0 ]]; then
+      echo "Please run with sudo: sudo kiosk-mav-ctl restart" >&2
+      exit 1
+    fi
+    systemctl restart kiosk-mav.service nginx.service
+    echo "Kiosk-MAV restarted."
+    ;;
+  backup-config)
+    TS="$(date +%Y%m%d_%H%M%S)"
+    OUT="/var/lib/kiosk-mav/backup_config_${TS}.tar.gz"
+    tar -czf "$OUT" /etc/kiosk-mav/config.yaml /var/lib/kiosk-mav/kiosk_mav.db 2>/dev/null || true
+    chmod 600 "$OUT"
+    echo "Backup saved to: $OUT"
+    ;;
+  *)
+    cat <<EOF
+Kiosk-MAV Enterprise Control CLI
+Usage: kiosk-mav-ctl <command>
+
+Commands:
+  status         Show status of Kiosk-MAV, Nginx, ClamAV, USBGuard, and KESL
+  reconfigure    Re-run the interactive setup wizard (add AVs, destinations, auth, etc.)
+  selftest       Run the 7-point Post-Install Security Acceptance Self-Test Suite
+  logs [N]       Follow live Kiosk-MAV service logs
+  restart        Restart Kiosk-MAV and Nginx services
+  backup-config  Create a timestamped backup of configuration and database
+EOF
+    ;;
+esac
