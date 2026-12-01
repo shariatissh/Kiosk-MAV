@@ -526,3 +526,28 @@ def test_frontend_serving_destination_test_and_fail_closed_gate(env_ctx):
     assert ov.status_code == 200
     assert ov.json()["policy_mode"] == "strict_abort_rollback"
 
+
+def test_kesl_12_5_output_parser():
+    from backend.app.scanners.kesl_scanner import KeslScanner
+
+    clean_out = (
+        "Scanned objects                     : 1\n"
+        "Total detected objects              : 0\n"
+        "Infected objects and other objects  : 0\n"
+        "Scan errors                         : 0\n"
+    )
+    verdict, threat, _ = KeslScanner.parse_scan_output(0, clean_out)
+    assert verdict == ScanVerdict.CLEAN
+    assert threat == ""
+
+    infected_out = (
+        "Scanned objects                     : 1\n"
+        "Total detected objects              : 1\n"
+        "Infected objects and other objects  : 1\n"
+        "Scan errors                         : 0\n"
+    )
+    verdict2, threat2, _ = KeslScanner.parse_scan_output(0, infected_out)
+    assert verdict2 == ScanVerdict.INFECTED
+    assert threat2 != ""
+
+

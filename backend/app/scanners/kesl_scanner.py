@@ -1,4 +1,4 @@
-"""Native Kaspersky Endpoint Security for Linux (KESL) Scanner Adapter."""
+"""Native Kaspersky Endpoint Security for Linux (KESL 11/12.x) Scanner Adapter."""
 
 from __future__ import annotations
 
@@ -34,17 +34,75 @@ class KeslScanner(BaseScanner):
     def _parse_db_time(self, raw_val: str) -> datetime | None:
         if not raw_val:
             return None
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%d.%m.%Y %H:%M:%S", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M"):
+        for fmt in (
+            "%Y-%m-%d %H:%M:%S",
+            "%d.%m.%Y %H:%M:%S",
+            "%Y-%m-%dT%H:%M:%SZ",
+            "%Y-%m-%d %H:%M",
+            "%m/%d/%Y %H:%M:%S",
+        ):
             try:
                 return datetime.strptime(raw_val.strip(), fmt).replace(tzinfo=timezone.utc)
             except ValueError:
                 continue
         return None
 
+    @staticmethod
+    def parse_scan_output(returncode: int, combined: str) -> tuple[ScanVerdict, str, str]:
+        """Parses KESL 11/12.5 `kesl-control --scan-file <path>` output into (verdict, threat_name, details)."""
+        # KESL 12.5 format:
+        #   Scanned objects                     : 1
+        #   Total detected objects              : 1
+        #   Infected objects and other objects  : 1
+        #   Scan errors                         : 0
+        count_patterns = [
+            r"Total detected objects\s*:\s*(\d+)",
+            r"Infected objects and other objects\s*:\s*(\d+)",
+            r"Threats found\s*:\s*(\d+)",
+            r"Detected threats\s*:\s*(\d+)",
+            r"Infected objects\s*:\s*(\d+)",
+        ]
+        detected_count = 0
+        for pat in count_patterns:
+            m = re.search(pat, combined, re.IGNORECASE)
+            if m:
+                detected_count = max(detected_count, int(m.group(1)))
+
+        threat_name_match = re.search(
+            r"(?:Threat name|DetectName|Detected)\s*[:=]\s*([^\r\n]+)",
+            combined,
+            re.IGNORECASE,
+        )
+
+        if detected_count > 0 or threat_name_match or "EICAR-Test-File" in combined:
+            threat_name = (
+                threat_name_match.group(1).strip()
+                if threat_name_match
+                else ("EICAR-Test-File" if "EICAR" in combined else f"Kaspersky.Detected({detected_count or 1})")
+            )
+            return ScanVerdict.INFECTED, threat_name[:200], combined[:600]
+
+        scan_err_match = re.search(r"Scan errors\s*:\s*(\d+)", combined, re.IGNORECASE)
+        scan_errors = int(scan_err_match.group(1)) if scan_err_match else 0
+
+        scanned_match = re.search(r"Scanned objects\s*:\s*(\d+)", combined, re.IGNORECASE)
+        scanned_objects = int(scanned_match.group(1)) if scanned_match else -1
+
+        if scan_errors > 0 and scanned_objects == 0:
+            return ScanVerdict.ERROR, "", f"KESL scan error ({scan_errors}): {combined[:400]}"
+
+        if returncode == 0 and (scanned_objects >= 0 or "Scanned objects" in combined):
+            return ScanVerdict.CLEAN, "", "KESL clean (0 detected objects)"
+
+        if returncode == 0:
+            return ScanVerdict.CLEAN, "", "KESL clean"
+
+        return ScanVerdict.ERROR, "", f"KESL returned code {returncode}: {combined[:400]}"
+
     def scan_file(self, file_path: Path) -> ScanResult:
         t0 = time.monotonic()
-        action = self.config.get("scan_action", "Skip")
-        cmd = self._prefix() + ["--scan-file", str(file_path), "--action", action]
+        # KESL 12.x syntax: kesl-control --scan-file <path> (does NOT take --action)
+        cmd = self._prefix() + ["--scan-file", str(file_path)]
         try:
             proc = subprocess.run(
                 cmd,
@@ -76,57 +134,15 @@ class KeslScanner(BaseScanner):
 
         elapsed = int((time.monotonic() - t0) * 1000)
         combined = f"{proc.stdout}\n{proc.stderr}".strip()
-
-        # Parse KESL --scan-file summary output:
-        # "Threats found: 1" or "Detected threats: 1" or "Infected objects: 1"
-        threat_count_match = re.search(
-            r"(?:Threats found|Detected threats|Infected objects)\s*:\s*(\d+)",
-            combined,
-            re.IGNORECASE,
-        )
-        threats_found = int(threat_count_match.group(1)) if threat_count_match else 0
-
-        # Also check explicit threat line patterns in KESL output
-        threat_name_match = re.search(
-            r"(?:Threat name|DetectName|Detected)\s*[:=]\s*([^\r\n]+)",
-            combined,
-            re.IGNORECASE,
-        )
-
-        if threats_found > 0 or threat_name_match or "EICAR-Test-File" in combined:
-            threat_name = (
-                threat_name_match.group(1).strip()
-                if threat_name_match
-                else ("EICAR-Test-File" if "EICAR" in combined else "Kaspersky.Threat.Detected")
-            )
-            return ScanResult(
-                engine_id=self.engine_id,
-                engine_name=self.name,
-                engine_type=self.engine_type,
-                verdict=ScanVerdict.INFECTED,
-                threat_name=threat_name[:200],
-                details=combined[:600],
-                duration_ms=elapsed,
-                required=self.required,
-            )
-
-        if proc.returncode == 0:
-            return ScanResult(
-                engine_id=self.engine_id,
-                engine_name=self.name,
-                engine_type=self.engine_type,
-                verdict=ScanVerdict.CLEAN,
-                details="KESL clean (0 threats found)",
-                duration_ms=elapsed,
-                required=self.required,
-            )
+        verdict, threat_name, details = self.parse_scan_output(proc.returncode, combined)
 
         return ScanResult(
             engine_id=self.engine_id,
             engine_name=self.name,
             engine_type=self.engine_type,
-            verdict=ScanVerdict.ERROR,
-            details=f"KESL returned code {proc.returncode}: {combined[:400]}",
+            verdict=verdict,
+            threat_name=threat_name,
+            details=details,
             duration_ms=elapsed,
             required=self.required,
         )

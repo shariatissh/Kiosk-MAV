@@ -155,24 +155,13 @@ def step_usb_hardening() -> None:
         else:
             console.print("[yellow]![/yellow] Skipped USBGuard activation (you can enable it later).")
 
-    # 3. Optional Full-Screen Kiosk Mode
+    # 3. Optional Full-Screen Kiosk Monitor Mode (works on headless Ubuntu Server too!)
     cm = get_config_manager()
-    if Confirm.ask("Configure locked Full-Screen Chromium Kiosk Mode on desktop boot?", default=False):
-        kiosk_script = APP_ROOT / "system" / "kiosk" / "launch-kiosk.sh"
-        shutil.copy2(kiosk_script, "/usr/local/bin/kiosk-mav-ui")
-        os.chmod("/usr/local/bin/kiosk-mav-ui", 0o755)
-        autostart_dir = Path("/etc/xdg/autostart")
-        autostart_dir.mkdir(parents=True, exist_ok=True)
-        (autostart_dir / "kiosk-mav.desktop").write_text(
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=Kiosk-MAV Secure Media Station\n"
-            "Exec=/usr/local/bin/kiosk-mav-ui https://127.0.0.1\n"
-            "X-GNOME-Autostart-enabled=true\n",
-            encoding="utf-8",
-        )
+    if Confirm.ask("Enable locked Full-Screen Kiosk UI on physical monitor (tty1, SSH remains open)?", default=False):
+        monitor_script = APP_ROOT / "system" / "kiosk" / "enable-kiosk-monitor.sh"
+        run_cmd(["bash", str(monitor_script), "https://127.0.0.1"], check=False)
         cm.update_section("ui", {"kiosk_mode": True})
-        console.print("[green]✓[/green] Full-Screen Chromium Kiosk autostart installed.")
+        console.print("[green]✓[/green] Full-Screen Kiosk Monitor configured on tty1.")
 
 
 def _upsert_engine(db, name: str, engine_type: str, config: dict, enabled: bool = True, required: bool = True, max_mb: int = 0, timeout: int = 300, max_db_age: int = 72) -> None:
@@ -339,9 +328,10 @@ def step_antivirus_setup(db) -> None:
                     if Path("/usr/bin/kesl-control").exists():
                         run_cmd(["/usr/bin/kesl-control", "--grant-role", "admin", "kiosk-mav"], quiet=True)
                         if key_or_code:
-                            run_cmd(["/usr/bin/kesl-control", "-L", "--install-active-key", key_or_code], quiet=True)
-                        # Stop real-time OAS task (ID 1) so multi-AV scratch/quarantine files aren't deleted mid-pipeline
-                        run_cmd(["/usr/bin/kesl-control", "--stop-task", "1"], quiet=True)
+                            run_cmd(["/usr/bin/kesl-control", "-L", "--add-active-key", key_or_code], quiet=True)
+                        # Stop real-time OAS (File_Threat_Protection) so multi-AV scratch/quarantine files aren't blocked mid-pipeline
+                        run_cmd(["/usr/bin/kesl-control", "--stop-task", "File_Threat_Protection"], quiet=True)
+                        run_cmd(["/usr/bin/kesl-control", "--set-settings", "File_Threat_Protection", "StartMode=Manual"], quiet=True)
 
                 _upsert_engine(
                     db,

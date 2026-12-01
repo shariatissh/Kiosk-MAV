@@ -54,6 +54,22 @@ else
   "${APP_DIR}/.venv/bin/pip" install --prefer-binary -r "${APP_DIR}/requirements.txt"
 fi
 
+if [[ "${1:-}" == "--upgrade" ]]; then
+  echo "[INFO] Running fast upgrade (updating binaries, sudoers, and restarting service)..."
+  cp -f "${APP_DIR}/system/bin/kiosk-mav-mount" /usr/local/bin/kiosk-mav-mount
+  cp -f "${APP_DIR}/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
+  chmod 755 /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-ctl
+  cat > /etc/sudoers.d/kiosk-mav <<'EOF'
+# Kiosk-MAV strictly scoped privilege separation
+kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-mount
+kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control
+EOF
+  chmod 440 /etc/sudoers.d/kiosk-mav
+  systemctl restart kiosk-mav.service nginx.service 2>/dev/null || true
+  echo "[OK] Upgrade complete! Running self-test..."
+  exec "${APP_DIR}/.venv/bin/python" "${APP_DIR}/wizard/selftest.py"
+fi
+
 echo ""
 echo "[INFO] Launching Interactive Setup Wizard..."
 exec "${APP_DIR}/.venv/bin/python" "${APP_DIR}/wizard/installer.py" "$@"

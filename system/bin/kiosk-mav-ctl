@@ -9,7 +9,7 @@ CMD="${1:-help}"
 case "$CMD" in
   status)
     echo "=== Kiosk-MAV Service Status ==="
-    systemctl --no-pager status kiosk-mav.service nginx.service clamav-daemon.service usbguard.service 2>/dev/null || true
+    systemctl --no-pager status kiosk-mav.service nginx.service clamav-daemon.service usbguard.service kiosk-mav-display.service 2>/dev/null || true
     echo "=== Kaspersky KESL Status ==="
     if command -v kesl-control >/dev/null 2>&1; then
       kesl-control --app-info 2>/dev/null || true
@@ -26,6 +26,20 @@ case "$CMD" in
     ;;
   selftest)
     exec "$VENV_PY" "${APP_DIR}/wizard/selftest.py"
+    ;;
+  enable-monitor)
+    if [[ "$(id -u)" -ne 0 ]]; then
+      echo "Please run with sudo: sudo kiosk-mav-ctl enable-monitor" >&2
+      exit 1
+    fi
+    exec "${APP_DIR}/system/kiosk/enable-kiosk-monitor.sh" "${2:-https://127.0.0.1}"
+    ;;
+  disable-monitor)
+    if [[ "$(id -u)" -ne 0 ]]; then
+      echo "Please run with sudo: sudo kiosk-mav-ctl disable-monitor" >&2
+      exit 1
+    fi
+    exec "${APP_DIR}/system/kiosk/disable-kiosk-monitor.sh"
     ;;
   logs)
     exec journalctl -u kiosk-mav.service -n "${2:-100}" -f
@@ -51,12 +65,14 @@ Kiosk-MAV Enterprise Control CLI
 Usage: kiosk-mav-ctl <command>
 
 Commands:
-  status         Show status of Kiosk-MAV, Nginx, ClamAV, USBGuard, and KESL
-  reconfigure    Re-run the interactive setup wizard (add AVs, destinations, auth, etc.)
-  selftest       Run the 7-point Post-Install Security Acceptance Self-Test Suite
-  logs [N]       Follow live Kiosk-MAV service logs
-  restart        Restart Kiosk-MAV and Nginx services
-  backup-config  Create a timestamped backup of configuration and database
+  status           Show status of Kiosk-MAV, Nginx, ClamAV, USBGuard, Display, and KESL
+  reconfigure      Re-run the interactive setup wizard (add AVs, destinations, auth, etc.)
+  selftest         Run the Post-Install Security Acceptance Self-Test Suite
+  enable-monitor   Enable locked Full-Screen Kiosk UI on physical monitor (tty1, Ubuntu Server)
+  disable-monitor  Disable Full-Screen Kiosk monitor and restore standard tty1 console
+  logs [N]         Follow live Kiosk-MAV service logs
+  restart          Restart Kiosk-MAV and Nginx services
+  backup-config    Create a timestamped backup of configuration and database
 EOF
     ;;
 esac
