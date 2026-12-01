@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.1
+
+Fixes found while upgrading a real v1 kiosk (Ubuntu 26.04, Python 3.14):
+- Upgrade: when neither cage nor a complete Xorg stack is present, the kiosk display is re-locked with
+  cage and the packages are installed (previously Xorg was chosen with `--no-install` and the display
+  service crash-looped).
+- Upgrade: v1 kiosk leftovers (`kiosk-mav-ui`, `kiosk-mav-display-session` with
+  `--ignore-certificate-errors`, desktop autostart entry) are removed.
+- `kiosk-mav-kiosk` is installed in PATH (`/usr/local/sbin`).
+- Visible progress for the Python dependency and display package steps; `apt-get update` has timeouts
+  so a dead mirror no longer hangs the kiosk setup; a failed dependency install triggers the automatic
+  rollback.
+- No "Permission denied" noise for read-only `consoleblank`.
+
 ## 2.0.0 – first production release
 
 **Security**
