@@ -237,6 +237,11 @@ def safe_eject_usb(device_id: str) -> dict[str, Any]:
 
 def browse_readonly_directory(mount_root: Path, subpath: str = "") -> dict[str, Any]:
     """Safely lists a single directory level inside a mounted USB drive (read-only, traversal-safe)."""
+    from backend.app.scanners.validator import is_benign_junk
+
+    policy = get_config_manager().config.policy
+    allowed_exts = {e.strip().lower().lstrip(".") for e in policy.allowed_extensions}
+
     root_resolved = mount_root.resolve()
     clean_parts = [p for p in subpath.replace("\\", "/").split("/") if p and p not in (".", "..")]
     current = root_resolved.joinpath(*clean_parts) if clean_parts else root_resolved
@@ -255,12 +260,19 @@ def browse_readonly_directory(mount_root: Path, subpath: str = "") -> dict[str, 
         except OSError:
             continue
         rel = str(entry.relative_to(root_resolved)).replace("\\", "/")
+        is_dir = entry.is_dir()
+        ext = "" if is_dir else entry.suffix.lstrip(".").lower()
+        junk = is_benign_junk(rel, policy.junk_patterns)
+        allowed = True if (is_dir or junk) else (ext in allowed_exts)
         entries.append(
             {
                 "name": entry.name,
                 "relative_path": rel,
-                "is_dir": entry.is_dir(),
-                "size_bytes": 0 if entry.is_dir() else st.st_size,
+                "is_dir": is_dir,
+                "extension": ext,
+                "is_junk": junk,
+                "allowed": allowed,
+                "size_bytes": 0 if is_dir else st.st_size,
                 "modified_ts": int(st.st_mtime),
             }
         )

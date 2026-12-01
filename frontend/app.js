@@ -122,7 +122,11 @@ async function api(url, opts = {}) {
   const text = await res.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
-  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(typeof data.detail === "string" ? data.detail : (data.detail?.message || `HTTP ${res.status}`));
+    err.payload = data.detail;
+    throw err;
+  }
   return data;
 }
 
@@ -281,13 +285,22 @@ async function browseUsbPath(path) {
     } else {
       container.innerHTML = data.entries.map((item) => {
         const checked = state.selectedPaths.has(item.relative_path) ? "checked" : "";
+        const disallowed = !item.is_dir && item.allowed === false;
+        const badge = item.is_dir
+          ? ""
+          : item.is_junk
+            ? `<span class="badge badge-info">سیستمی</span>`
+            : disallowed
+              ? `<span class="badge badge-err">⛔ غیرمجاز</span>`
+              : `<span class="badge badge-ok">مجاز</span>`;
         return `
-          <div class="browser-row">
+          <div class="browser-row" style="${disallowed ? "opacity:0.65" : ""}">
             <div class="browser-name">
-              <input type="checkbox" class="path-cb" data-path="${esc(item.relative_path)}" ${checked} />
+              <input type="checkbox" class="path-cb" data-path="${esc(item.relative_path)}" ${checked} ${disallowed ? "disabled" : ""} />
               <span class="${item.is_dir ? "dir-link" : ""}" data-dir="${esc(item.relative_path)}">
                 ${item.is_dir ? "📁" : "📄"} ${esc(item.name)}
               </span>
+              ${badge}
             </div>
             <span class="muted small mono">${item.is_dir ? "DIR" : fmtBytes(item.size_bytes)}</span>
           </div>
@@ -369,7 +382,26 @@ async function startTransfer(e) {
     state.activeTxId = tx.id;
     showLiveProgress(tx.id);
   } catch (err) {
-    toast(err.message, "err");
+    if (err.payload && (err.payload.code === "PREFLIGHT_SPOOFED" || err.payload.code === "PREFLIGHT_BLOCKED")) {
+      const spoofRows = (err.payload.spoofed_files || []).map((f) =>
+        `<tr><td class="mono small">${esc(f.path)}</td><td><span class="badge badge-err">تغییر نام جعلی</span></td><td class="small text-err">${esc(f.reason)}</td></tr>`
+      ).join("");
+      const blockRows = (err.payload.blocked_files || []).map((f) =>
+        `<tr><td class="mono small">${esc(f.path)}</td><td><span class="badge badge-warn">فرمت غیرمجاز</span></td><td class="small">${esc(f.reason)}</td></tr>`
+      ).join("");
+      openModal("⛔ انتقال پیش از اسکن متوقف شد", `
+        <div class="status-banner err">${esc(err.payload.message)}</div>
+        <p class="small muted">بررسی آنی هدر فایل‌ها (پیش از کپی و اسکن آنتی‌ویروس) موارد غیرمجاز زیر را شناسایی کرد. لطفاً از بخش «مرور USB» فقط فایل‌ها یا پوشه‌های مجاز عکس/فیلم را انتخاب کنید:</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>فایل</th><th>نوع خطا</th><th>توضیح</th></tr></thead>
+            <tbody>${spoofRows}${blockRows}</tbody>
+          </table>
+        </div>
+      `);
+    } else {
+      toast(err.message, "err");
+    }
   }
 }
 

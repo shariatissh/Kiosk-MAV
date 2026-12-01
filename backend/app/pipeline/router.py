@@ -10,13 +10,17 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, decode_access_token, get_current_user
+from backend.app.config import get_config_manager
 from backend.app.db import StorageDestination, TransferFile, TransferSession, get_db
 from backend.app.pipeline.engine import (
     progress_hub,
     request_cancel_transfer,
     start_transfer_async,
 )
+from backend.app.scanners.validator import ValidationStatus, fast_preflight_validate_file
+from backend.app.usb.monitor import collect_selected_files, mount_usb_readonly
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
 
@@ -75,6 +79,72 @@ def api_start_transfer(
         if not default_dest:
             raise HTTPException(status_code=400, detail="No active storage destination configured")
         dest_id = default_dest.id
+
+    # Instant Header-Only Pre-Flight Check BEFORE starting scan or making operator wait!
+    policy = get_config_manager().config.policy
+    try:
+        mp = mount_usb_readonly(payload.device_id)
+        files = collect_selected_files(mp, payload.selected_paths or None)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if not files:
+        raise HTTPException(status_code=400, detail="هیچ فایلی در مسیر انتخاب‌شده روی USB یافت نشد.")
+
+    valid_count = 0
+    blocked_files = []
+    spoofed_files = []
+    for fp, rel, sz in files:
+        res = fast_preflight_validate_file(fp, rel, policy)
+        if res.status == ValidationStatus.VALID:
+            valid_count += 1
+        elif res.status == ValidationStatus.BLOCKED_POLICY:
+            blocked_files.append({"path": rel, "reason": res.reason})
+        elif res.status == ValidationStatus.SPOOFED:
+            spoofed_files.append({"path": rel, "reason": res.reason})
+
+    if spoofed_files and policy.spoof_action == "strict_abort_rollback":
+        record_audit(
+            action="security.preflight_spoof_rejected",
+            actor=user.username,
+            severity="CRITICAL",
+            resource_type="usb_device",
+            resource_id=payload.device_id,
+            details={"spoofed_files": spoofed_files[:20]},
+            db=db,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "PREFLIGHT_SPOOFED",
+                "message": "فایل تغییرنام‌یافته/جعلی پیش از شروع اسکن شناسایی و مسدود شد! ادامه انتقال مجاز نیست.",
+                "spoofed_files": spoofed_files[:50],
+                "blocked_files": blocked_files[:50],
+            },
+        )
+
+    if blocked_files and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
+        record_audit(
+            action="transfer.preflight_blocked_policy",
+            actor=user.username,
+            severity="WARNING",
+            resource_type="usb_device",
+            resource_id=payload.device_id,
+            details={"blocked_files": blocked_files[:30]},
+            db=db,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "PREFLIGHT_BLOCKED",
+                "message": "فایل‌های با فرمت غیرمجاز وجود دارند. لطفاً فقط فایل‌های مجاز عکس و فیلم را انتخاب کنید.",
+                "blocked_files": blocked_files[:50],
+                "spoofed_files": [],
+            },
+        )
+
+    if valid_count == 0:
+        raise HTTPException(status_code=400, detail="هیچ فایل مجاز عکس/فیلمی برای انتقال وجود ندارد.")
 
     row = start_transfer_async(
         username=user.username,

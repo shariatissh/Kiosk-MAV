@@ -56,7 +56,7 @@ class SecurityPolicyConfig(BaseModel):
     # Strict Enterprise Best Practice: abort entire transfer & rollback staged files on malware/spoof
     malware_action: Literal["strict_abort_rollback", "per_file_quarantine"] = "strict_abort_rollback"
     spoof_action: Literal["strict_abort_rollback", "per_file_quarantine"] = "strict_abort_rollback"
-    unsupported_action: Literal["skip_and_log", "strict_abort_rollback"] = "skip_and_log"
+    unsupported_action: Literal["block_preflight", "skip_and_log", "strict_abort_rollback"] = "block_preflight"
     fail_closed_on_av_error: bool = True
     fail_closed_on_stale_db: bool = True
     min_required_engines: int = Field(default=1, ge=0, le=10)

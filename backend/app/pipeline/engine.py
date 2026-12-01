@@ -29,7 +29,11 @@ from backend.app.scanners.registry import (
     get_active_scanners,
     scan_file_multi_engine,
 )
-from backend.app.scanners.validator import ValidationStatus, validate_media_file
+from backend.app.scanners.validator import (
+    ValidationStatus,
+    fast_preflight_validate_file,
+    validate_media_file,
+)
 from backend.app.storage.base import render_destination_subpath
 from backend.app.storage.factory import build_driver_from_row
 from backend.app.usb.monitor import (
@@ -246,6 +250,150 @@ def run_transfer_pipeline(
         session_row.total_bytes = total_bytes
         db.commit()
 
+        # 2.5. Phase 0: Instant Header-Only Pre-Flight Check (BEFORE NVMe copy & BEFORE AV scan!)
+        preflight_blocked: list[tuple[str, int, str, str]] = []
+        preflight_spoofed: list[tuple[Path, str, int, str, str]] = []
+        preflight_junk: list[tuple[str, int, str]] = []
+        valid_queue: list[tuple[Path, str, int]] = []
+
+        for src_path, rel_path, size_bytes in file_list:
+            pre = fast_preflight_validate_file(src_path, rel_path, policy)
+            if pre.status == ValidationStatus.SKIPPED_JUNK:
+                preflight_junk.append((rel_path, size_bytes, pre.reason))
+            elif pre.status == ValidationStatus.BLOCKED_POLICY:
+                preflight_blocked.append((rel_path, size_bytes, pre.detected_mime, pre.reason))
+            elif pre.status == ValidationStatus.SPOOFED:
+                preflight_spoofed.append((src_path, rel_path, size_bytes, pre.detected_mime, pre.reason))
+            else:
+                valid_queue.append((src_path, rel_path, size_bytes))
+
+        # Reject spoofed/renamed files (e.g., PDF renamed to .jpg/.mp4) IMMEDIATELY before any copy/AV scan!
+        if preflight_spoofed and policy.spoof_action == "strict_abort_rollback":
+            reasons_list = []
+            for src_path, rel_path, size_bytes, mime, reason in preflight_spoofed:
+                db.add(
+                    TransferFile(
+                        session_id=session_id,
+                        relative_path=rel_path,
+                        size_bytes=size_bytes,
+                        detected_mime=mime,
+                        status="spoofed",
+                        reason=reason,
+                    )
+                )
+                reasons_list.append(f"{rel_path}: {reason}")
+            msg = (
+                f"مسدودسازی فوری پیش از اسکن (تغییر نام جعلی/Spoof): "
+                + " | ".join(reasons_list[:5])
+            )
+            session_row.status = "aborted_spoof"
+            session_row.status_message = msg
+            session_row.infected_files = len(preflight_spoofed)
+            session_row.finished_at = datetime.now(timezone.utc)
+            db.commit()
+            record_audit(
+                action="security.preflight_spoof_rejected",
+                actor=username,
+                severity="CRITICAL",
+                resource_type="transfer_session",
+                resource_id=session_id,
+                details={"usb_serial": usb_dev.serial, "files": reasons_list[:20]},
+                db=db,
+            )
+            _emit(
+                "aborted_spoof",
+                msg,
+                total_files=total_files,
+                processed_files=len(preflight_spoofed),
+                infected_files=len(preflight_spoofed),
+                total_bytes=total_bytes,
+            )
+            return
+
+        # Reject disallowed extensions IMMEDIATELY before any copy/AV scan (when block_preflight or strict)!
+        if preflight_blocked and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
+            blocked_names = []
+            for rel_path, size_bytes, mime, reason in preflight_blocked:
+                db.add(
+                    TransferFile(
+                        session_id=session_id,
+                        relative_path=rel_path,
+                        size_bytes=size_bytes,
+                        detected_mime=mime,
+                        status="blocked_policy",
+                        reason=reason,
+                    )
+                )
+                blocked_names.append(rel_path)
+            msg = (
+                f"انتقال متوقف شد (پیش از اسکن): {len(preflight_blocked)} فایل با فرمت غیرمجاز وجود دارد: "
+                + ", ".join(blocked_names[:10])
+            )
+            session_row.status = "aborted_policy"
+            session_row.status_message = msg
+            session_row.blocked_policy_files = len(preflight_blocked)
+            session_row.finished_at = datetime.now(timezone.utc)
+            db.commit()
+            record_audit(
+                action="transfer.preflight_blocked_policy",
+                actor=username,
+                severity="WARNING",
+                resource_type="transfer_session",
+                resource_id=session_id,
+                details={"usb_serial": usb_dev.serial, "blocked_files": blocked_names[:30]},
+                db=db,
+            )
+            _emit(
+                "aborted_policy",
+                msg,
+                total_files=total_files,
+                processed_files=len(preflight_blocked),
+                blocked_policy=len(preflight_blocked),
+                total_bytes=total_bytes,
+            )
+            return
+
+        # Record benign OS junk & (if skip_and_log) skipped unsupported files WITHOUT copying them to NVMe!
+        processed = 0
+        clean_count = 0
+        skipped_junk = 0
+        blocked_policy = 0
+        infected_count = 0
+        transferred_bytes = 0
+        manifest_files: list[dict[str, Any]] = []
+
+        for rel_path, size_bytes, reason in preflight_junk:
+            skipped_junk += 1
+            processed += 1
+            db.add(
+                TransferFile(
+                    session_id=session_id,
+                    relative_path=rel_path,
+                    size_bytes=size_bytes,
+                    status="skipped_junk",
+                    reason=reason,
+                )
+            )
+            manifest_files.append({"path": rel_path, "status": "skipped_junk", "reason": reason})
+
+        for rel_path, size_bytes, mime, reason in preflight_blocked:
+            blocked_policy += 1
+            processed += 1
+            db.add(
+                TransferFile(
+                    session_id=session_id,
+                    relative_path=rel_path,
+                    size_bytes=size_bytes,
+                    detected_mime=mime,
+                    status="blocked_policy",
+                    reason=reason,
+                )
+            )
+            manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "status": "blocked_policy", "reason": reason})
+
+        if not valid_queue:
+            raise ValueError("هیچ فایل مجاز عکس/فیلمی در مسیر انتخاب‌شده وجود ندارد")
+
         # 3. Begin Atomic Staging Session (.inflight_<session_id>)
         final_rel_path = render_destination_subpath(
             template=dest_row.path_template,
@@ -261,24 +409,20 @@ def run_transfer_pipeline(
         scratch_session_dir.mkdir(parents=True, exist_ok=True)
         _emit(
             "running",
-            f"Scanning {total_files} file(s) with {len(active_scanners)} AV engine(s)...",
+            f"Pre-flight passed! Scanning {len(valid_queue)} valid media file(s) with {len(active_scanners)} AV engine(s)...",
             total_files=total_files,
+            processed_files=processed,
+            skipped_junk=skipped_junk,
+            blocked_policy=blocked_policy,
             total_bytes=total_bytes,
             destination_path=planned_final_path,
         )
 
-        processed = 0
-        clean_count = 0
-        skipped_junk = 0
-        blocked_policy = 0
-        infected_count = 0
-        transferred_bytes = 0
-        manifest_files: list[dict[str, Any]] = []
         abort_status: str | None = None
         abort_reason: str = ""
 
-        # 4. Streaming File-by-File Sanitization Loop
-        for src_path, rel_path, size_bytes in file_list:
+        # 4. Streaming File-by-File Sanitization Loop (ONLY pre-flight validated media files reach NVMe & AV!)
+        for src_path, rel_path, size_bytes in valid_queue:
             if cancel_ev.is_set():
                 abort_status = "aborted_user"
                 abort_reason = "Transfer cancelled by operator"

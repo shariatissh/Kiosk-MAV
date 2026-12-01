@@ -273,7 +273,8 @@ def test_pipeline_clean_transfer_bit_exact_and_manifest(env_ctx):
     )
     assert r.status_code == 200
 
-    # Populate simulated USB with clean photo + real MP4 + benign OS junk + unsupported txt
+    # Populate simulated USB with clean photo + real MP4 + benign OS junk + unsupported txt (using skip_and_log mode)
+    env_ctx["cm"].update_section("policy", {"unsupported_action": "skip_and_log"})
     dcim = mock_usb / "DCIM"
     dcim.mkdir()
     photo_bytes = _generate_valid_jpeg_bytes()
@@ -549,5 +550,55 @@ def test_kesl_12_5_output_parser():
     verdict2, threat2, _ = KeslScanner.parse_scan_output(0, infected_out)
     assert verdict2 == ScanVerdict.INFECTED
     assert threat2 != ""
+
+
+def test_instant_preflight_blocks_disallowed_and_renamed_pdf_before_scan(env_ctx):
+    client: TestClient = env_ctx["client"]
+    mock_usb: Path = env_ctx["mock_usb"]
+    staging_dir: Path = env_ctx["staging_dir"]
+    dest_id: int = env_ctx["dest_id"]
+    user_hdr = _login(client, "operator", "OperPass123!")
+
+    # Case 1: Disallowed .pdf file on USB -> MUST be rejected instantly in /api/transfers/start BEFORE scan!
+    (mock_usb / "IMG_01.jpg").write_bytes(_generate_valid_jpeg_bytes())
+    (mock_usb / "secret.pdf").write_bytes(b"%PDF-1.7\nConfidential document")
+
+    r1 = client.post(
+        "/api/transfers/start",
+        headers=user_hdr,
+        json={"device_id": "mock_usb0", "destination_id": dest_id, "project_name": "TestBlocked"},
+    )
+    assert r1.status_code == 400
+    assert r1.json()["detail"]["code"] == "PREFLIGHT_BLOCKED"
+    assert r1.json()["detail"]["blocked_files"][0]["path"] == "secret.pdf"
+    assert list(staging_dir.rglob("*")) == []  # Nothing touched in staging!
+
+    # Case 2: User renames secret.pdf -> renamed_photo.jpg! MUST be caught instantly by 64-byte Magic-Byte pre-flight!
+    (mock_usb / "secret.pdf").unlink()
+    (mock_usb / "renamed_photo.jpg").write_bytes(b"%PDF-1.7\nDisguised PDF pretending to be JPEG")
+
+    r2 = client.post(
+        "/api/transfers/start",
+        headers=user_hdr,
+        json={"device_id": "mock_usb0", "destination_id": dest_id, "project_name": "TestSpoofedPDF"},
+    )
+    assert r2.status_code == 400
+    assert r2.json()["detail"]["code"] == "PREFLIGHT_SPOOFED"
+    assert r2.json()["detail"]["spoofed_files"][0]["path"] == "renamed_photo.jpg"
+    assert "PDF" in r2.json()["detail"]["spoofed_files"][0]["reason"]
+
+    # Case 3: User renames plain text file -> fake_video.mp4! Caught by positive media magic-byte check!
+    (mock_usb / "renamed_photo.jpg").unlink()
+    (mock_usb / "fake_video.mp4").write_bytes(b"Hello this is just plain text renamed to mp4!")
+
+    r3 = client.post(
+        "/api/transfers/start",
+        headers=user_hdr,
+        json={"device_id": "mock_usb0", "destination_id": dest_id, "project_name": "TestSpoofedText"},
+    )
+    assert r3.status_code == 400
+    assert r3.json()["detail"]["code"] == "PREFLIGHT_SPOOFED"
+    assert r3.json()["detail"]["spoofed_files"][0]["path"] == "fake_video.mp4"
+
 
 
