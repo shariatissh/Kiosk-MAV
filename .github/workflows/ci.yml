@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: System tools (ffprobe for deep media validation)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Install (hash-verified)
         run: |
           pip install --require-hashes -r requirements.lock
