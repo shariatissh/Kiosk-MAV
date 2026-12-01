@@ -29,6 +29,26 @@ class Base(DeclarativeBase):
     pass
 
 
+class RoleProfile(Base):
+    __tablename__ = "role_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    max_file_size_mb: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
+    max_session_size_mb: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
+    max_files_per_session: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
+    # Empty JSON list "[]" means inherit global policy allowed_extensions
+    allowed_extensions_json: Mapped[str] = mapped_column(Text, default="[]")
+    # Empty JSON list "[]" means all enabled destinations allowed
+    allowed_destination_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -190,7 +210,47 @@ def init_db(database_url: str | None = None):
 
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     Base.metadata.create_all(bind=_engine)
+    seed_default_roles()
     return _engine
+
+
+def seed_default_roles() -> None:
+    if _SessionLocal is None:
+        return
+    db = _SessionLocal()
+    try:
+        defaults = [
+            {
+                "name": "admin",
+                "display_name": "مدیر سیستم (Admin)",
+                "description": "دسترسی کامل به پنل مدیریت و انتقال بدون محدودیت حجم",
+                "is_admin": True,
+                "max_file_size_mb": 0,
+                "max_session_size_mb": 0,
+                "max_files_per_session": 0,
+                "allowed_extensions_json": "[]",
+                "allowed_destination_ids_json": "[]",
+                "is_system": True,
+            },
+            {
+                "name": "user",
+                "display_name": "اپراتور رسانه (Standard User)",
+                "description": "انتقال امن فایل‌های رسانه طبق سیاست سراسری",
+                "is_admin": False,
+                "max_file_size_mb": 0,
+                "max_session_size_mb": 0,
+                "max_files_per_session": 0,
+                "allowed_extensions_json": "[]",
+                "allowed_destination_ids_json": "[]",
+                "is_system": True,
+            },
+        ]
+        for item in defaults:
+            if not db.query(RoleProfile).filter(RoleProfile.name == item["name"]).first():
+                db.add(RoleProfile(**item))
+        db.commit()
+    finally:
+        db.close()
 
 
 def reset_db_engine() -> None:

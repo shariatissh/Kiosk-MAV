@@ -133,7 +133,10 @@ class SmbStorageDriver(BaseStorageDriver):
             raise IOError(f"SMB begin_session failed: {(proc.stderr or proc.stdout)[:300]}")
         return f"{self._service_unc()}/{self._full_smb_path(self.final_rel_path).replace(chr(92), '/')}"
 
-    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "") -> str:
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
+        if cancel_event is not None and cancel_event.is_set():
+            from backend.app.storage.base import TransferCancelledError
+            raise TransferCancelledError("Transfer cancelled before SMB upload")
         clean_rel = "/".join(p for p in rel_file_path.replace("\\", "/").split("/") if p and p not in (".", ".."))
         remote_full = self._full_smb_path(f"{self.inflight_rel_path}/{clean_rel}")
         remote_parent = "\\".join(remote_full.split("\\")[:-1])

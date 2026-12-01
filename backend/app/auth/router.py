@@ -40,14 +40,14 @@ class LocalUserCreate(BaseModel):
     password: str = Field(..., min_length=6, max_length=256)
     display_name: str = ""
     email: str = ""
-    role: Literal["admin", "user"] = "user"
+    role: str = Field(default="user", min_length=2, max_length=64)
 
 
 class LocalUserUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=6, max_length=256)
     display_name: str | None = None
     email: str | None = None
-    role: Literal["admin", "user"] | None = None
+    role: str | None = Field(default=None, min_length=2, max_length=64)
     is_active: bool | None = None
 
 
@@ -140,6 +140,7 @@ def login(
             "display_name": user.display_name,
             "email": user.email,
             "role": user.role,
+            "is_admin": user.is_admin,
             "provider": user.provider,
         },
     }
@@ -153,13 +154,18 @@ def logout(response: Response, user: CurrentUser = Depends(get_current_user)):
 
 
 @router.get("/me")
-def me(user: CurrentUser = Depends(get_current_user)):
+def me(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    from backend.app.roles import get_effective_role_policy
+
+    role_policy = get_effective_role_policy(user.role, db=db)
     return {
         "username": user.username,
         "display_name": user.display_name,
         "email": user.email,
         "role": user.role,
+        "is_admin": role_policy.is_admin or user.is_admin,
         "provider": user.provider,
+        "role_policy": role_policy.to_dict(),
     }
 
 

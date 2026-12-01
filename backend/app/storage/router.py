@@ -83,11 +83,18 @@ def api_list_destinations(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    is_admin = user.role == "admin"
+    from backend.app.roles import get_effective_role_policy
+
+    is_admin = user.is_admin or user.role == "admin"
     q = db.query(StorageDestination)
     if not is_admin:
         q = q.filter(StorageDestination.enabled.is_(True))
     rows = q.order_by(StorageDestination.is_default.desc(), StorageDestination.id.asc()).all()
+    if not is_admin:
+        role_pol = get_effective_role_policy(user.role, db=db)
+        if role_pol.allowed_destination_ids:
+            allowed_set = set(role_pol.allowed_destination_ids)
+            rows = [r for r in rows if r.id in allowed_set]
     return [_serialize_destination(r, include_config=is_admin) for r in rows]
 
 

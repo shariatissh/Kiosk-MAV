@@ -111,6 +111,41 @@ def refresh_engine_health(engine_id: int, db: Session | None = None) -> EngineHe
             session.close()
 
 
+def run_engine_db_update(engine_id: int, db: Session | None = None) -> dict[str, Any]:
+    """Triggers manual AV signature DB update and persists updated version & timestamp."""
+    own = db is None
+    session = db or get_session_factory()()
+    try:
+        row = session.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+        if not row:
+            raise ValueError(f"Engine id={engine_id} not found")
+        scanner = build_scanner_instance(row)
+        result = scanner.update_database()
+        health = result.get("health") or {}
+        if health:
+            row.last_health_status = health.get("status", row.last_health_status)
+            row.last_health_message = health.get("message", row.last_health_message)
+            if health.get("db_version"):
+                row.last_db_version = health["db_version"]
+            if health.get("db_updated_at"):
+                try:
+                    row.last_db_updated_at = datetime.fromisoformat(health["db_updated_at"])
+                except Exception:
+                    pass
+        if result.get("ok") and not row.last_db_updated_at:
+            row.last_db_updated_at = datetime.now(timezone.utc)
+        row.last_tested_at = datetime.now(timezone.utc)
+        session.commit()
+        result["engine_id"] = row.id
+        result["engine_name"] = row.name
+        result["last_db_version"] = row.last_db_version
+        result["last_db_updated_at"] = row.last_db_updated_at.isoformat() if row.last_db_updated_at else None
+        return result
+    finally:
+        if own:
+            session.close()
+
+
 def run_live_eicar_selftest(engine_id: int, db: Session | None = None) -> dict[str, Any]:
     """1-Click Admin Self-Test: verifies clean file -> CLEAN and EICAR test file -> INFECTED."""
     own = db is None

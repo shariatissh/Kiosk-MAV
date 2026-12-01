@@ -1,4 +1,4 @@
-/* Kiosk-MAV Offline Enterprise SPA (Bilingual FA/EN + Kiosk + No-Code Admin Panel) */
+/* Kiosk-MAV Offline Enterprise SPA (Bilingual FA/EN + Kiosk + Review Stage + No-Code Admin Panel) */
 
 const state = {
   lang: "fa",
@@ -6,11 +6,15 @@ const state = {
   user: null,
   selectedUsbId: null,
   currentBrowsePath: "",
+  currentBrowseEntries: [],
   selectedPaths: new Set(),
+  reviewData: null,
+  reviewConfirmedFiles: new Set(),
   activeTxId: null,
   ws: null,
   presets: [],
   drivers: [],
+  roles: [],
 };
 
 const I18N = {
@@ -33,10 +37,10 @@ const I18N = {
     step1_usb: "۱. انتخاب درایو USB متصل‌شده",
     step2_dest: "۲. مشخصات پروژه و مقصد انتقال (Staging)",
     refresh: "بروزرسانی ↻",
-    select_files: "انتخاب فایل‌ها/پوشه‌ها (اختیاری — خالی = کل درایو):",
+    select_files: "انتخاب فایل‌ها/پوشه‌ها از مسیرهای مختلف (خالی = کل درایو):",
     project_name: "نام پروژه / رویداد (جهت پوشه‌بندی در آرشیو)",
     destination: "مقصد خروجی (Staging Server)",
-    start_scan_transfer: "🚀 شروع اسکن اجباری و انتقال امن",
+    start_scan_transfer: "🔍 بررسی و پیش‌نمایش فایل‌ها پیش از انتقال",
     cancel: "لغو انتقال",
     clean_files: "فایل‌های سالم",
     skipped_junk: "فایل سیستمی ردشده",
@@ -63,10 +67,10 @@ const I18N = {
     step1_usb: "1. Select Connected USB Drive",
     step2_dest: "2. Project Details & Staging Destination",
     refresh: "Refresh ↻",
-    select_files: "Select Folders/Files (Optional — empty = entire drive):",
+    select_files: "Select Folders/Files across any directories (empty = entire drive):",
     project_name: "Project / Shoot Name",
     destination: "Staging Destination",
-    start_scan_transfer: "🚀 Start Mandatory Multi-AV Scan & Transfer",
+    start_scan_transfer: "🔍 Review & Preview Files Before Transfer",
     cancel: "Cancel Transfer",
     clean_files: "Clean Files",
     skipped_junk: "OS Junk Skipped",
@@ -103,6 +107,11 @@ function fmtBytes(b) {
   let v = Number(b);
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
   return `${v.toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+}
+
+function fmtDate(val) {
+  if (!val) return "ثبت نشده";
+  try { return new Date(val).toLocaleString(); } catch { return String(val); }
 }
 
 function esc(s) {
@@ -184,12 +193,26 @@ async function bootstrapSession() {
 
 function onAuthenticated(user) {
   state.user = user;
+  const isAdmin = Boolean(user.is_admin || user.role === "admin");
   document.getElementById("main-nav").classList.remove("hidden");
   document.getElementById("user-pill").classList.remove("hidden");
   document.getElementById("user-display").textContent = `${user.display_name || user.username} (${user.provider})`;
-  document.getElementById("user-role-badge").textContent = user.role.toUpperCase();
-  document.getElementById("nav-admin-btn").classList.toggle("hidden", user.role !== "admin");
+  document.getElementById("user-role-badge").textContent = (user.role_policy?.display_name || user.role || "").toUpperCase();
+  document.getElementById("nav-admin-btn").classList.toggle("hidden", !isAdmin);
+  renderRoleQuotaBanner(user.role_policy);
   showView("kiosk");
+}
+
+function renderRoleQuotaBanner(rp) {
+  const el = document.getElementById("role-quota-banner");
+  if (!rp) { el.classList.add("hidden"); return; }
+  const parts = [];
+  if (rp.max_file_size_mb > 0) parts.push(`حداکثر حجم تک‌فایل: <strong>${rp.max_file_size_mb} MB</strong>`);
+  if (rp.max_session_size_mb > 0) parts.push(`حداکثر حجم هر انتقال: <strong>${rp.max_session_size_mb} MB</strong>`);
+  if (rp.max_files_per_session > 0) parts.push(`حداکثر تعداد فایل: <strong>${rp.max_files_per_session}</strong>`);
+  if (!parts.length) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  el.innerHTML = `<div>👤 <strong>محدودیت‌های نقش «${esc(rp.display_name)}»:</strong> ${parts.join(" | ")}</div>`;
 }
 
 /* ---------- Kiosk View ---------- */
@@ -237,7 +260,7 @@ async function loadUsbDevices() {
           <div class="muted small mono">${esc(d.vendor)} ${esc(d.model)} | S/N: ${esc(d.serial)} | ${fmtBytes(d.size_bytes)}</div>
         </div>
         <div class="row-gap">
-          <button type="button" class="btn btn-outline btn-xs browse-usb-btn" data-usb-id="${esc(d.id)}">📂 مرور</button>
+          <button type="button" class="btn btn-outline btn-xs browse-usb-btn" data-usb-id="${esc(d.id)}">📂 مرور و انتخاب</button>
           <button type="button" class="btn btn-ghost btn-xs eject-usb-btn" data-usb-id="${esc(d.id)}">⏏ خارج‌سازی امن</button>
         </div>
       </div>
@@ -246,7 +269,7 @@ async function loadUsbDevices() {
     listEl.querySelectorAll(".usb-item").forEach((el) => {
       el.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
-        selectUsb(el.dataset.usbId);
+        selectUsb(el.dataset.usbId, true);
       });
     });
     listEl.querySelectorAll(".browse-usb-btn").forEach((btn) => {
@@ -261,15 +284,20 @@ async function loadUsbDevices() {
 }
 
 async function selectUsb(deviceId, openBrowser = false) {
+  const switchedDevice = state.selectedUsbId !== deviceId;
   state.selectedUsbId = deviceId;
-  state.selectedPaths.clear();
-  state.currentBrowsePath = "";
+  // Only clear selectedPaths when switching to a DIFFERENT USB drive so users can pick across many folders!
+  if (switchedDevice) {
+    state.selectedPaths.clear();
+    state.currentBrowsePath = "";
+    document.getElementById("preflight-review-card").classList.add("hidden");
+  }
   document.querySelectorAll(".usb-item").forEach((el) => {
     el.classList.toggle("selected", el.dataset.usbId === deviceId);
   });
   if (openBrowser) {
     document.getElementById("usb-browser-box").classList.remove("hidden");
-    await browseUsbPath("");
+    await browseUsbPath(state.currentBrowsePath || "");
   }
 }
 
@@ -278,6 +306,7 @@ async function browseUsbPath(path) {
   try {
     const data = await api(`/api/usb/devices/${encodeURIComponent(state.selectedUsbId)}/browse?path=${encodeURIComponent(path)}`);
     state.currentBrowsePath = data.current_path || "";
+    state.currentBrowseEntries = data.entries || [];
     document.getElementById("usb-current-path").textContent = "/" + state.currentBrowsePath;
     const container = document.getElementById("usb-entries");
     if (!data.entries.length) {
@@ -287,20 +316,21 @@ async function browseUsbPath(path) {
         const checked = state.selectedPaths.has(item.relative_path) ? "checked" : "";
         const disallowed = !item.is_dir && item.allowed === false;
         const badge = item.is_dir
-          ? ""
+          ? `<span class="badge badge-info">پوشه</span>`
           : item.is_junk
             ? `<span class="badge badge-info">سیستمی</span>`
             : disallowed
-              ? `<span class="badge badge-err">⛔ غیرمجاز</span>`
+              ? `<span class="badge badge-err" title="${esc(item.deny_reason || "")}">⛔ غیرمجاز</span>`
               : `<span class="badge badge-ok">مجاز</span>`;
         return `
           <div class="browser-row" style="${disallowed ? "opacity:0.65" : ""}">
             <div class="browser-name">
               <input type="checkbox" class="path-cb" data-path="${esc(item.relative_path)}" ${checked} ${disallowed ? "disabled" : ""} />
-              <span class="${item.is_dir ? "dir-link" : ""}" data-dir="${esc(item.relative_path)}">
+              <span class="${item.is_dir ? "dir-link" : ""}" data-dir="${esc(item.relative_path)}" style="${item.is_dir ? "text-decoration:underline;color:#93c5fd" : ""}">
                 ${item.is_dir ? "📁" : "📄"} ${esc(item.name)}
               </span>
               ${badge}
+              ${disallowed && item.deny_reason ? `<span class="small text-err">${esc(item.deny_reason)}</span>` : ""}
             </div>
             <span class="muted small mono">${item.is_dir ? "DIR" : fmtBytes(item.size_bytes)}</span>
           </div>
@@ -325,16 +355,36 @@ async function browseUsbPath(path) {
 
 function updateSelectedSummary() {
   const el = document.getElementById("selected-paths-summary");
-  el.textContent = state.selectedPaths.size
-    ? `موارد انتخاب‌شده (${state.selectedPaths.size}): ${Array.from(state.selectedPaths).join(", ")}`
-    : "همه فایل‌های موجود روی درایو USB اسکن و منتقل می‌شوند.";
+  const chipsEl = document.getElementById("selected-chips");
+  if (!state.selectedPaths.size) {
+    el.textContent = "مورد خاصی انتخاب نشده ← کل درایو USB برای پیش‌نمایش بررسی می‌شود (یا از پوشه‌های مختلف فایل/پوشه انتخاب کنید).";
+    chipsEl.innerHTML = "";
+    return;
+  }
+  el.textContent = `سبد انتخاب از مسیرهای مختلف (${state.selectedPaths.size} مورد):`;
+  chipsEl.innerHTML = Array.from(state.selectedPaths).map((p) => `
+    <span class="chip mono">
+      ${esc(p)}
+      <button type="button" class="rm-chip-btn" data-path="${esc(p)}" title="حذف از سبد">✕</button>
+    </span>
+  `).join("");
+  chipsEl.querySelectorAll(".rm-chip-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selectedPaths.delete(btn.dataset.path);
+      browseUsbPath(state.currentBrowsePath);
+    });
+  });
 }
 
 async function ejectUsb(deviceId) {
   try {
     const res = await api(`/api/usb/devices/${encodeURIComponent(deviceId)}/eject`, { method: "POST" });
     toast(res.message || "USB Ejected", "ok");
-    if (state.selectedUsbId === deviceId) state.selectedUsbId = null;
+    if (state.selectedUsbId === deviceId) {
+      state.selectedUsbId = null;
+      state.selectedPaths.clear();
+      document.getElementById("preflight-review-card").classList.add("hidden");
+    }
     loadUsbDevices();
   } catch (err) {
     toast(err.message, "err");
@@ -346,7 +396,7 @@ async function loadDestinationDropdown() {
   try {
     const dests = await api("/api/destinations");
     if (!dests.length) {
-      sel.innerHTML = `<option value="">-- هیچ مقصدی تعریف نشده (از پنل ادمین اضافه کنید) --</option>`;
+      sel.innerHTML = `<option value="">-- هیچ مقصدی برای نقش شما تعریف نشده --</option>`;
       return;
     }
     sel.innerHTML = dests.map((d) =>
@@ -357,7 +407,8 @@ async function loadDestinationDropdown() {
   }
 }
 
-async function startTransfer(e) {
+/* ---------- Step 2.5: Pre-Transfer Review & Confirmation Stage ---------- */
+async function openPreTransferReview(e) {
   e.preventDefault();
   if (!state.selectedUsbId) {
     toast("لطفاً ابتدا یک درایو USB را انتخاب کنید.", "err");
@@ -369,6 +420,164 @@ async function startTransfer(e) {
     toast("نام پروژه و مقصد الزامی است.", "err");
     return;
   }
+
+  const btn = document.getElementById("start-tx-btn");
+  btn.disabled = true;
+  try {
+    const review = await api(`/api/usb/devices/${encodeURIComponent(state.selectedUsbId)}/preflight`, {
+      method: "POST",
+      body: JSON.stringify({ selected_paths: Array.from(state.selectedPaths) }),
+    });
+    state.reviewData = review;
+    state.reviewConfirmedFiles = new Set((review.valid_files || []).map((f) => f.path));
+    renderPreTransferReview();
+    const card = document.getElementById("preflight-review-card");
+    card.classList.remove("hidden");
+    card.scrollIntoView({ behavior: "smooth" });
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderPreTransferReview() {
+  const r = state.reviewData;
+  if (!r) return;
+
+  // Recalculate selected valid counts & bytes dynamically as user checks/unchecks files
+  const selectedValidList = (r.valid_files || []).filter((f) => state.reviewConfirmedFiles.has(f.path));
+  const selectedCount = selectedValidList.length;
+  const selectedBytes = selectedValidList.reduce((acc, f) => acc + (f.size_bytes || 0), 0);
+
+  const rp = r.role_policy || {};
+  const quotaErrs = [];
+  if (rp.max_files_per_session > 0 && selectedCount > rp.max_files_per_session) {
+    quotaErrs.push(`تعداد فایل‌های انتخاب‌شده (${selectedCount}) بیشتر از سقف نقش شما (${rp.max_files_per_session}) است. لطفاً تعدادی فایل را تیک‌برداری کنید.`);
+  }
+  if (rp.max_session_size_mb > 0 && selectedBytes > rp.max_session_size_mb * 1024 * 1024) {
+    quotaErrs.push(`حجم کل انتخاب‌شده (${fmtBytes(selectedBytes)}) بیشتر از سقف نقش شما (${rp.max_session_size_mb} MB) است. لطفاً تعدادی فایل را کم کنید.`);
+  }
+
+  document.getElementById("review-subtitle").textContent =
+    `بررسی آنی هدر فایل‌ها انجام شد. می‌توانید هر فایلی را پیش از شروع اسکن آنتی‌ویروس از لیست کم کنید و سپس تایید نهایی بزنید.`;
+
+  const alertBox = document.getElementById("review-quota-alert");
+  if (quotaErrs.length) {
+    alertBox.classList.remove("hidden");
+    alertBox.textContent = "⛔ " + quotaErrs.join(" | ");
+  } else if (r.spoofed_count > 0) {
+    alertBox.classList.remove("hidden");
+    alertBox.textContent = `🚨 هشدار امنیتی: ${r.spoofed_count} فایل تغییرنام‌یافته/جعلی (مثل PDF یا EXE با پسوند عکس/فیلم) شناسایی شد و به هیچ وجه منتقل نمی‌شود!`;
+  } else {
+    alertBox.classList.add("hidden");
+  }
+
+  document.getElementById("review-stats").innerHTML = `
+    <div class="stat-mini"><div class="muted small">تاییدشده برای انتقال</div><strong class="text-ok">${selectedCount} فایل</strong><div class="small muted mono">${fmtBytes(selectedBytes)}</div></div>
+    <div class="stat-mini"><div class="muted small">غیرمجاز (منتقل نمی‌شود)</div><strong class="text-warn">${r.blocked_count || 0}</strong></div>
+    <div class="stat-mini"><div class="muted small">تغییرنام‌یافته / جعلی</div><strong class="text-err">${r.spoofed_count || 0}</strong></div>
+    <div class="stat-mini"><div class="muted small">فایل سیستمی نادیده‌گرفته‌شده</div><strong>${r.junk_count || 0}</strong></div>
+  `;
+
+  const dirsEl = document.getElementById("review-directories-container");
+  dirsEl.innerHTML = (r.directories || []).map((dir, idx) => {
+    const validRows = (dir.valid_files || []).map((f) => {
+      const checked = state.reviewConfirmedFiles.has(f.path) ? "checked" : "";
+      return `
+        <div class="review-file-row">
+          <label class="checkbox-inline">
+            <input type="checkbox" class="review-file-cb" data-path="${esc(f.path)}" ${checked} />
+            <span class="mono small">${esc(f.name)}</span>
+            <span class="badge badge-ok">مجاز — منتقل می‌شود</span>
+          </label>
+          <span class="mono small muted">${fmtBytes(f.size_bytes)}</span>
+        </div>
+      `;
+    }).join("");
+
+    const blockedRows = (dir.blocked_files || []).map((f) => `
+      <div class="review-file-row blocked">
+        <div>
+          <span class="mono small">⛔ ${esc(f.name)}</span>
+          <span class="badge badge-warn">منتقل نمی‌شود</span>
+          <span class="small muted"> — ${esc(f.reason)}</span>
+        </div>
+        <span class="mono small muted">${fmtBytes(f.size_bytes)}</span>
+      </div>
+    `).join("");
+
+    const spoofRows = (dir.spoofed_files || []).map((f) => `
+      <div class="review-file-row spoofed">
+        <div>
+          <span class="mono small">🚨 ${esc(f.name)}</span>
+          <span class="badge badge-err">تغییر نام جعلی — مسدود</span>
+          <span class="small text-err"> — ${esc(f.reason)}</span>
+        </div>
+        <span class="mono small muted">${fmtBytes(f.size_bytes)}</span>
+      </div>
+    `).join("");
+
+    const validInDirSelected = (dir.valid_files || []).filter((f) => state.reviewConfirmedFiles.has(f.path)).length;
+    return `
+      <div class="review-dir-card">
+        <div class="review-dir-header">
+          <div>
+            <strong>📁 <span class="mono">${esc(dir.directory)}</span></strong>
+            <span class="small muted"> — ${validInDirSelected}/${dir.valid_files.length} مجاز انتخاب‌شده | ${dir.blocked_files.length} غیرمجاز | ${dir.spoofed_files.length} جعلی${dir.junk_count ? ` | ${dir.junk_count} سیستمی` : ""}</span>
+          </div>
+          ${dir.valid_files.length ? `
+            <div class="row-gap">
+              <button type="button" class="btn btn-outline btn-xs dir-sel-all" data-idx="${idx}">انتخاب همه مجازها</button>
+              <button type="button" class="btn btn-ghost btn-xs dir-unsel-all" data-idx="${idx}">حذف همه این پوشه</button>
+            </div>
+          ` : ""}
+        </div>
+        ${spoofRows}${blockedRows}${validRows}
+      </div>
+    `;
+  }).join("") || `<div class="muted">فایلی یافت نشد.</div>`;
+
+  dirsEl.querySelectorAll(".review-file-cb").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (cb.checked) state.reviewConfirmedFiles.add(cb.dataset.path);
+      else state.reviewConfirmedFiles.delete(cb.dataset.path);
+      renderPreTransferReview();
+    });
+  });
+
+  dirsEl.querySelectorAll(".dir-sel-all").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = r.directories[Number(btn.dataset.idx)];
+      (d.valid_files || []).forEach((f) => state.reviewConfirmedFiles.add(f.path));
+      renderPreTransferReview();
+    });
+  });
+
+  dirsEl.querySelectorAll(".dir-unsel-all").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = r.directories[Number(btn.dataset.idx)];
+      (d.valid_files || []).forEach((f) => state.reviewConfirmedFiles.delete(f.path));
+      renderPreTransferReview();
+    });
+  });
+
+  const confirmBtn = document.getElementById("review-confirm-btn");
+  confirmBtn.textContent = `✅ تایید نهایی و شروع اسکن (${selectedCount} فایل — ${fmtBytes(selectedBytes)})`;
+  confirmBtn.disabled = selectedCount === 0 || quotaErrs.length > 0;
+}
+
+async function confirmAndStartTransfer() {
+  const project = document.getElementById("tx-project").value.trim();
+  const destId = Number(document.getElementById("tx-destination").value);
+  const confirmedList = Array.from(state.reviewConfirmedFiles);
+  if (!confirmedList.length) {
+    toast("حداقل یک فایل مجاز را برای انتقال انتخاب کنید.", "err");
+    return;
+  }
+
+  const confirmBtn = document.getElementById("review-confirm-btn");
+  confirmBtn.disabled = true;
   try {
     const tx = await api("/api/transfers/start", {
       method: "POST",
@@ -376,41 +585,29 @@ async function startTransfer(e) {
         device_id: state.selectedUsbId,
         destination_id: destId,
         project_name: project,
-        selected_paths: Array.from(state.selectedPaths),
+        selected_paths: confirmedList,
       }),
     });
+    document.getElementById("preflight-review-card").classList.add("hidden");
     state.activeTxId = tx.id;
     showLiveProgress(tx.id);
   } catch (err) {
-    if (err.payload && (err.payload.code === "PREFLIGHT_SPOOFED" || err.payload.code === "PREFLIGHT_BLOCKED")) {
-      const spoofRows = (err.payload.spoofed_files || []).map((f) =>
-        `<tr><td class="mono small">${esc(f.path)}</td><td><span class="badge badge-err">تغییر نام جعلی</span></td><td class="small text-err">${esc(f.reason)}</td></tr>`
-      ).join("");
-      const blockRows = (err.payload.blocked_files || []).map((f) =>
-        `<tr><td class="mono small">${esc(f.path)}</td><td><span class="badge badge-warn">فرمت غیرمجاز</span></td><td class="small">${esc(f.reason)}</td></tr>`
-      ).join("");
-      openModal("⛔ انتقال پیش از اسکن متوقف شد", `
-        <div class="status-banner err">${esc(err.payload.message)}</div>
-        <p class="small muted">بررسی آنی هدر فایل‌ها (پیش از کپی و اسکن آنتی‌ویروس) موارد غیرمجاز زیر را شناسایی کرد. لطفاً از بخش «مرور USB» فقط فایل‌ها یا پوشه‌های مجاز عکس/فیلم را انتخاب کنید:</p>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>فایل</th><th>نوع خطا</th><th>توضیح</th></tr></thead>
-            <tbody>${spoofRows}${blockRows}</tbody>
-          </table>
-        </div>
-      `);
-    } else {
-      toast(err.message, "err");
-    }
+    toast(err.message, "err");
+    confirmBtn.disabled = false;
   }
 }
 
+/* ---------- Live Progress & Reliable Cancel ---------- */
 function showLiveProgress(sessionId) {
   const card = document.getElementById("live-progress-card");
   card.classList.remove("hidden");
   document.getElementById("live-tx-id").textContent = sessionId;
   document.getElementById("live-log").innerHTML = "";
   document.getElementById("live-dest-box").classList.add("hidden");
+  const cancelBtn = document.getElementById("cancel-tx-btn");
+  cancelBtn.disabled = false;
+  cancelBtn.classList.remove("hidden");
+  cancelBtn.textContent = I18N[state.lang]?.cancel || "لغو انتقال";
 
   if (state.ws) { try { state.ws.close(); } catch {} }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -424,6 +621,7 @@ function showLiveProgress(sessionId) {
     renderLiveProgress(p);
   };
   ws.onerror = () => { pollTransferFallback(sessionId); };
+  card.scrollIntoView({ behavior: "smooth" });
 }
 
 async function pollTransferFallback(sessionId) {
@@ -445,12 +643,13 @@ async function pollTransferFallback(sessionId) {
       destination_path: tx.destination_path,
     });
     if (tx.status === "pending" || tx.status === "running") {
-      setTimeout(() => pollTransferFallback(sessionId), 1200);
+      setTimeout(() => pollTransferFallback(sessionId), 1000);
     }
   } catch {}
 }
 
 function renderLiveProgress(p) {
+  const isTerminal = ["completed", "aborted_malware", "aborted_spoof", "aborted_policy", "aborted_user", "failed"].includes(p.status);
   const pct = p.total_files > 0 ? Math.min(100, Math.round((p.processed_files / p.total_files) * 100)) : 0;
   document.getElementById("live-progress-bar").style.width = `${p.status === "completed" ? 100 : pct}%`;
   document.getElementById("live-pct").textContent = `${p.status === "completed" ? 100 : pct}% (${p.processed_files}/${p.total_files})`;
@@ -461,6 +660,12 @@ function renderLiveProgress(p) {
   document.getElementById("stat-junk").textContent = p.skipped_junk_files ?? 0;
   document.getElementById("stat-blocked").textContent = p.blocked_policy_files ?? 0;
   document.getElementById("stat-infected").textContent = p.infected_files ?? 0;
+
+  const cancelBtn = document.getElementById("cancel-tx-btn");
+  if (isTerminal) {
+    cancelBtn.disabled = true;
+    cancelBtn.classList.add("hidden");
+  }
 
   const badge = document.getElementById("live-status-badge");
   badge.textContent = (p.status || "").toUpperCase();
@@ -473,7 +678,7 @@ function renderLiveProgress(p) {
   msgEl.textContent = p.message || "";
   msgEl.className = "status-banner " + (
     p.status === "completed" ? "ok"
-      : (p.status === "aborted_malware" || p.status === "aborted_spoof" || p.status === "failed") ? "err" : ""
+      : isTerminal ? "err" : ""
   );
 
   if (p.recent_event) {
@@ -488,6 +693,8 @@ function renderLiveProgress(p) {
     box.classList.remove("hidden");
     box.innerHTML = `<strong>✅ مسیر نهایی فایل‌های تاییدشده (همراه با _SCAN_MANIFEST.json):</strong><div class="mono">${esc(p.destination_path)}</div>`;
     toast("انتقال با موفقیت انجام شد. اکنون می‌توانید USB را به صورت ایمن خارج کنید.", "ok");
+  } else if (p.status === "aborted_user") {
+    toast("انتقال لغو شد و فایل‌های موقت پاکسازی شدند.", "info");
   } else if (p.status === "aborted_malware" || p.status === "aborted_spoof") {
     toast("هشدار امنیتی: بدافزار یا فایل جعلی شناسایی و کل انتقال Rollback شد!", "err");
   }
@@ -509,7 +716,7 @@ async function loadHistory() {
           <td><span class="badge ${cls}">${esc(t.status)}</span></td>
           <td><span class="text-ok">${t.clean_files}</span> / <span class="text-err">${t.infected_files}</span></td>
           <td class="mono">${fmtBytes(t.transferred_bytes)}</td>
-          <td class="small muted">${new Date(t.started_at).toLocaleString()}</td>
+          <td class="small muted">${fmtDate(t.started_at)}</td>
           <td><button class="btn btn-outline btn-xs view-tx-btn" data-id="${esc(t.id)}">رسید</button></td>
         </tr>
       `;
@@ -526,21 +733,24 @@ async function loadHistory() {
 async function showTransferDetail(id) {
   try {
     const tx = await api(`/api/transfers/${encodeURIComponent(id)}`);
-    const rows = (tx.files || []).map((f) => `
-      <tr>
-        <td class="mono small">${esc(f.relative_path)}</td>
-        <td><span class="badge ${f.status === "clean" ? "badge-ok" : f.status === "skipped_junk" ? "badge-info" : "badge-err"}">${esc(f.status)}</span></td>
-        <td class="mono small">${esc((f.sha256 || "").slice(0, 16))}…</td>
-        <td class="small">${esc(f.reason)}</td>
-      </tr>
-    `).join("");
+    const rows = (tx.files || []).map((f) => {
+      const engSummary = (f.scan_results || []).map((r) => `${r.engine_name}: ${r.verdict} (${r.duration_ms}ms)`).join(" | ");
+      return `
+        <tr>
+          <td class="mono small">${esc(f.relative_path)}</td>
+          <td><span class="badge ${f.status === "clean" ? "badge-ok" : f.status === "skipped_junk" ? "badge-info" : "badge-err"}">${esc(f.status)}</span></td>
+          <td class="mono small">${esc((f.sha256 || "").slice(0, 16))}…</td>
+          <td class="small">${esc(engSummary || f.reason)}</td>
+        </tr>
+      `;
+    }).join("");
     openModal(`جزئیات انتقال ${tx.id}`, `
       <div class="small" style="margin-bottom:12px">
         <div><strong>مسیر مقصد:</strong> <span class="mono">${esc(tx.destination_path)}</span></div>
         <div><strong>دستگاه USB:</strong> ${esc(tx.usb_vendor)} ${esc(tx.usb_model)} (S/N: ${esc(tx.usb_serial)})</div>
         <div><strong>پیام وضعیت:</strong> ${esc(tx.status_message)}</div>
       </div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>فایل</th><th>وضعیت</th><th>SHA-256</th><th>توضیح</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>فایل</th><th>وضعیت</th><th>SHA-256</th><th>نتیجه اسکن</th></tr></thead><tbody>${rows}</tbody></table></div>
     `);
   } catch (err) {
     toast(err.message, "err");
@@ -578,7 +788,7 @@ async function loadAdminOverview() {
   `;
 }
 
-/* ---- No-Code AV Engines Manager ---- */
+/* ---- No-Code AV Engines Manager + Manual DB Update ---- */
 async function loadAdminScanners() {
   const [presets, engines] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners")]);
   state.presets = presets;
@@ -600,12 +810,16 @@ async function loadAdminScanners() {
             ${e.required ? `<span class="badge badge-err">Fail-Closed</span>` : `<span class="badge badge-info">Advisory</span>`}
           </div>
           <div class="small muted" style="margin-top:6px">
-            سقف حجم: ${e.max_file_size_mb ? e.max_file_size_mb + " MB" : "نامحدود"} | تایم‌اوت: ${e.timeout_seconds}s
-            ${e.last_db_version ? ` | DB: <span class="mono">${esc(e.last_db_version)}</span>` : ""}
+            <strong>نسخه دیتابیس:</strong> <span class="mono">${esc(e.last_db_version || "نامشخص")}</span>
+            &nbsp;|&nbsp;
+            <strong>آخرین آپدیت موفق:</strong> <span class="mono">${esc(fmtDate(e.last_db_updated_at))}</span>
           </div>
-          <div class="small muted">${esc(e.last_health_message || "")}</div>
+          <div class="small muted">
+            سقف حجم: ${e.max_file_size_mb ? e.max_file_size_mb + " MB" : "نامحدود"} | تایم‌اوت: ${e.timeout_seconds}s | وضعیت: ${esc(e.last_health_message || "-")}
+          </div>
         </div>
         <div class="row-gap">
+          <button class="btn btn-primary btn-sm update-db-btn" data-id="${e.id}" data-name="${esc(e.name)}">🔄 آپدیت دیتابیس</button>
           <button class="btn btn-ok btn-sm selftest-engine-btn" data-id="${e.id}">🧪 تست EICAR</button>
           <button class="btn btn-outline btn-sm toggle-engine-btn" data-id="${e.id}" data-enabled="${e.enabled}">${e.enabled ? "غیرفعال‌سازی" : "فعال‌سازی"}</button>
           <button class="btn btn-danger btn-sm del-engine-btn" data-id="${e.id}" data-name="${esc(e.name)}">حذف</button>
@@ -613,6 +827,28 @@ async function loadAdminScanners() {
       </div>
     `;
   }).join("");
+
+  el.querySelectorAll(".update-db-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      const oldTxt = b.textContent;
+      b.textContent = "⏳ در حال آپدیت...";
+      try {
+        const r = await api(`/api/scanners/${b.dataset.id}/update-db`, { method: "POST" });
+        openModal(`نتیجه آپدیت دیتابیس — ${b.dataset.name}`, `
+          <div class="status-banner ${r.ok ? "ok" : "err"}">${esc(r.message)}</div>
+          <div class="small" style="margin-bottom:10px">
+            <div><strong>نسخه دیتابیس فعلی:</strong> <span class="mono">${esc(r.last_db_version || "-")}</span></div>
+            <div><strong>زمان آخرین آپدیت:</strong> <span class="mono">${esc(fmtDate(r.last_db_updated_at))}</span></div>
+          </div>
+          ${r.output ? `<pre class="pre-json">${esc(r.output)}</pre>` : ""}
+        `);
+        loadAdminScanners();
+      } catch (err) { toast(err.message, "err"); }
+      b.textContent = oldTxt;
+      b.disabled = false;
+    });
+  });
 
   el.querySelectorAll(".selftest-engine-btn").forEach((b) => {
     b.addEventListener("click", async () => {
@@ -736,7 +972,7 @@ function openAddScannerModal() {
         }),
       });
       closeModal();
-      toast("آنتی‌ویروس جدید اضافه شد. پیشنهاد می‌شود اکنون «تست EICAR» را اجرا کنید.", "ok");
+      toast("آنتی‌ویروس جدید اضافه شد.", "ok");
       loadAdminScanners();
     } catch (err) { toast(err.message, "err"); }
   });
@@ -843,13 +1079,13 @@ function openAddDestModal() {
         }),
       });
       closeModal();
-      toast("مقصد ذخیره شد. می‌توانید با دکمه «تست نوشتن» آن را بررسی کنید.", "ok");
+      toast("مقصد ذخیره شد.", "ok");
       loadAdminDestinations();
     } catch (err) { toast(err.message, "err"); }
   });
 }
 
-/* ---- Policy, Auth, Quarantine, Audit ---- */
+/* ---- Policy, Auth, Roles & Quotas, Quarantine, Detailed Scan Logs & Audit ---- */
 async function loadAdminPolicy() {
   const data = await api("/api/admin/policy");
   const p = data.policy;
@@ -866,7 +1102,13 @@ async function loadAdminPolicy() {
 }
 
 async function loadAdminAuth() {
-  const [cfg, users] = await Promise.all([api("/api/auth/config"), api("/api/auth/users")]);
+  const [cfg, users, roles] = await Promise.all([
+    api("/api/auth/config"),
+    api("/api/auth/users"),
+    api("/api/admin/roles"),
+  ]);
+  state.roles = roles;
+
   document.getElementById("auth-local-en").checked = cfg.local_enabled;
   document.getElementById("auth-ldap-en").checked = cfg.ldap.enabled;
   document.getElementById("ldap-url").value = cfg.ldap.server_url || "";
@@ -882,21 +1124,133 @@ async function loadAdminAuth() {
   document.getElementById("oidc-redirect").value = cfg.oidc.redirect_uri || "";
   document.getElementById("oidc-admingrps").value = (cfg.oidc.admin_groups || []).join(", ");
 
+  // Render Role Profiles
+  const rolesEl = document.getElementById("roles-list");
+  rolesEl.innerHTML = roles.map((r) => `
+    <div class="item-card">
+      <div>
+        <div class="row-gap">
+          <strong>🏷️ ${esc(r.display_name)}</strong>
+          <span class="badge badge-info mono">${esc(r.name)}</span>
+          ${r.is_admin ? `<span class="badge badge-err">دسترسی ادمین</span>` : `<span class="badge badge-ok">اپراتور</span>`}
+        </div>
+        <div class="small muted" style="margin-top:4px">
+          سقف تک‌فایل: <strong>${r.max_file_size_mb ? r.max_file_size_mb + " MB" : "نامحدود"}</strong> |
+          سقف کل جلسه: <strong>${r.max_session_size_mb ? r.max_session_size_mb + " MB" : "نامحدود"}</strong> |
+          سقف تعداد فایل: <strong>${r.max_files_per_session || "نامحدود"}</strong>
+        </div>
+        <div class="small muted mono">
+          فرمت‌های مجاز: ${r.allowed_extensions?.length ? esc(r.allowed_extensions.join(", ")) : "ارث‌بری از لیست سفید سراسری"}
+        </div>
+      </div>
+      <div class="row-gap">
+        <button class="btn btn-outline btn-sm edit-role-btn" data-id="${r.id}">✏️ ویرایش محدودیت</button>
+        ${!r.is_system ? `<button class="btn btn-danger btn-sm del-role-btn" data-id="${r.id}" data-name="${esc(r.name)}">حذف</button>` : ""}
+      </div>
+    </div>
+  `).join("");
+
+  rolesEl.querySelectorAll(".edit-role-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const role = state.roles.find((x) => x.id === Number(b.dataset.id));
+      if (role) openRoleModal(role);
+    });
+  });
+
+  rolesEl.querySelectorAll(".del-role-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      if (!confirm(`نقش "${b.dataset.name}" حذف شود؟`)) return;
+      try { await api(`/api/admin/roles/${b.dataset.id}`, { method: "DELETE" }); toast("نقش حذف شد", "ok"); loadAdminAuth(); }
+      catch (err) { toast(err.message, "err"); }
+    });
+  });
+
+  // Render Users
   document.getElementById("users-tbody").innerHTML = users.map((u) => `
     <tr>
       <td class="mono">${esc(u.username)}</td>
       <td>${esc(u.display_name)}</td>
       <td><span class="badge ${u.role === "admin" ? "badge-err" : "badge-info"}">${esc(u.role)}</span></td>
       <td>${u.is_active ? "فعال" : "غیرفعال"}</td>
-      <td><button class="btn btn-danger btn-xs del-user-btn" data-id="${u.id}" data-name="${esc(u.username)}">حذف</button></td>
+      <td class="row-gap">
+        <button class="btn btn-outline btn-xs edit-user-role-btn" data-id="${u.id}" data-user="${esc(u.username)}" data-role="${esc(u.role)}">تغییر نقش</button>
+        <button class="btn btn-danger btn-xs del-user-btn" data-id="${u.id}" data-name="${esc(u.username)}">حذف</button>
+      </td>
     </tr>
   `).join("");
+
+  document.querySelectorAll(".edit-user-role-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const opts = state.roles.map((r) => `<option value="${esc(r.name)}" ${r.name === b.dataset.role ? "selected" : ""}>${esc(r.display_name)} (${esc(r.name)})</option>`).join("");
+      openModal(`تغییر نقش کاربر ${b.dataset.user}`, `
+        <form id="chg-role-form" class="form-stack">
+          <div class="form-group"><label>انتخاب نقش</label><select id="chg-role-sel">${opts}</select></div>
+          <button type="submit" class="btn btn-primary">ذخیره نقش</button>
+        </form>
+      `);
+      document.getElementById("chg-role-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        try {
+          await api(`/api/auth/users/${b.dataset.id}`, { method: "PUT", body: JSON.stringify({ role: document.getElementById("chg-role-sel").value }) });
+          closeModal();
+          toast("نقش کاربر تغییر یافت", "ok");
+          loadAdminAuth();
+        } catch (err) { toast(err.message, "err"); }
+      });
+    });
+  });
+
   document.querySelectorAll(".del-user-btn").forEach((b) => {
     b.addEventListener("click", async () => {
       if (!confirm(`کاربر ${b.dataset.name} حذف شود؟`)) return;
       try { await api(`/api/auth/users/${b.dataset.id}`, { method: "DELETE" }); toast("حذف شد", "ok"); loadAdminAuth(); }
       catch (err) { toast(err.message, "err"); }
     });
+  });
+}
+
+function openRoleModal(existing = null) {
+  const isEdit = Boolean(existing);
+  openModal(isEdit ? `ویرایش نقش و محدودیت‌ها — ${existing.display_name}` : "ایجاد نقش جدید با محدودیت فایل/حجم", `
+    <form id="role-form" class="form-stack">
+      <div class="grid-2">
+        <div class="form-group"><label>شناسه انگلیسی نقش (مثلاً photographer)</label><input id="rl-name" required value="${esc(existing?.name || "")}" ${isEdit ? "disabled" : ""} /></div>
+        <div class="form-group"><label>نام نمایشی</label><input id="rl-display" required value="${esc(existing?.display_name || "")}" placeholder="مثلاً عکاس خبری" /></div>
+        <div class="form-group"><label>حداکثر حجم تک‌فایل (MB — صفر = نامحدود)</label><input type="number" id="rl-maxfile" min="0" value="${existing?.max_file_size_mb ?? 0}" /></div>
+        <div class="form-group"><label>حداکثر حجم کل هر انتقال (MB — صفر = نامحدود)</label><input type="number" id="rl-maxsess" min="0" value="${existing?.max_session_size_mb ?? 0}" /></div>
+        <div class="form-group"><label>حداکثر تعداد فایل در هر انتقال (صفر = نامحدود)</label><input type="number" id="rl-maxcnt" min="0" value="${existing?.max_files_per_session ?? 0}" /></div>
+      </div>
+      <div class="form-group">
+        <label>پسوندهای مجاز اختصاصی این نقش (با کاما جدا کنید — خالی = استفاده از لیست سفید سراسری)</label>
+        <textarea id="rl-exts" rows="3" class="mono" placeholder="مثال برای عکاس: jpg, jpeg, png, cr3, arw, dng, xmp">${esc((existing?.allowed_extensions || []).join(", "))}</textarea>
+      </div>
+      <label class="checkbox-inline"><input type="checkbox" id="rl-admin" ${existing?.is_admin ? "checked" : ""} ${existing?.name === "admin" ? "disabled" : ""} /> دارای دسترسی پنل ادمین باشد</label>
+      <button type="submit" class="btn btn-primary">${isEdit ? "ذخیره تغییرات نقش" : "ایجاد نقش"}</button>
+    </form>
+  `);
+
+  document.getElementById("role-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const exts = document.getElementById("rl-exts").value.split(/[,\s]+/).map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
+    const body = {
+      display_name: document.getElementById("rl-display").value.trim(),
+      is_admin: document.getElementById("rl-admin").checked,
+      max_file_size_mb: Number(document.getElementById("rl-maxfile").value),
+      max_session_size_mb: Number(document.getElementById("rl-maxsess").value),
+      max_files_per_session: Number(document.getElementById("rl-maxcnt").value),
+      allowed_extensions: exts,
+    };
+    try {
+      if (isEdit) {
+        await api(`/api/admin/roles/${existing.id}`, { method: "PUT", body: JSON.stringify(body) });
+      } else {
+        body.name = document.getElementById("rl-name").value.trim().toLowerCase();
+        await api("/api/admin/roles", { method: "POST", body: JSON.stringify(body) });
+      }
+      closeModal();
+      toast("تنظیمات نقش ذخیره شد", "ok");
+      loadAdminAuth();
+    } catch (err) { toast(err.message, "err"); }
   });
 }
 
@@ -932,7 +1286,7 @@ async function loadAdminQuarantine() {
   const list = await api("/api/admin/quarantine");
   document.getElementById("quarantine-tbody").innerHTML = list.map((q) => `
     <tr>
-      <td class="small">${new Date(q.created_at).toLocaleString()}</td>
+      <td class="small">${fmtDate(q.created_at)}</td>
       <td>${esc(q.username)}</td>
       <td class="mono small">${esc(q.usb_serial)}</td>
       <td class="mono small">${esc(q.original_path)}</td>
@@ -953,26 +1307,98 @@ async function loadAdminQuarantine() {
   });
 }
 
-async function loadAdminAudit() {
-  const [pol, logs] = await Promise.all([api("/api/admin/policy"), api("/api/admin/audit-logs?limit=150")]);
-  document.getElementById("siem-enabled").checked = pol.siem.enabled;
-  document.getElementById("siem-host").value = pol.siem.host || "";
-  document.getElementById("siem-port").value = pol.siem.port || 514;
-  document.getElementById("siem-proto").value = pol.siem.protocol || "udp";
+async function loadDetailedScanLogs() {
+  const status = document.getElementById("scanlog-status-filter")?.value || "";
+  const search = document.getElementById("scanlog-search")?.value?.trim() || "";
+  const params = new URLSearchParams({ limit: "200" });
+  if (status) params.set("status", status);
+  if (search) params.set("search", search);
 
-  document.getElementById("audit-tbody").innerHTML = logs.map((l) => {
+  const logs = await api(`/api/admin/scan-logs?${params.toString()}`);
+  const tbody = document.getElementById("scanlogs-tbody");
+  tbody.innerHTML = logs.map((f, idx) => {
+    const cls = f.status === "clean" ? "badge-ok" : f.status === "skipped_junk" ? "badge-info" : f.status === "blocked_policy" ? "badge-warn" : "badge-err";
+    const enginesHtml = (f.scan_results || []).map((r) => {
+      const rCls = r.verdict === "clean" ? "badge-ok" : r.verdict === "skipped_oversize" ? "badge-info" : "badge-err";
+      return `<span class="badge ${rCls}">${esc(r.engine_name)}: ${esc(r.verdict)}${r.threat_name ? ` (${esc(r.threat_name)})` : ""} [${r.duration_ms}ms]</span>`;
+    }).join(" ") || `<span class="small muted">${esc(f.reason)}</span>`;
+
+    return `
+      <tr>
+        <td class="small">${fmtDate(f.processed_at)}</td>
+        <td class="small"><strong>${esc(f.username)}</strong><div class="muted">${esc(f.project_name)}</div></td>
+        <td class="mono small">${esc(f.relative_path)}</td>
+        <td class="mono small">${fmtBytes(f.size_bytes)}<div class="muted">${esc(f.detected_mime || "-")}</div></td>
+        <td><span class="badge ${cls}">${esc(f.status)}</span></td>
+        <td>${enginesHtml}</td>
+        <td><button class="btn btn-outline btn-xs view-scanlog-btn" data-idx="${idx}">جزئیات</button></td>
+      </tr>
+    `;
+  }).join("") || `<tr><td colspan="7" class="muted">گزارش اسکنی ثبت نشده است.</td></tr>`;
+
+  tbody.querySelectorAll(".view-scanlog-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const f = logs[Number(b.dataset.idx)];
+      openModal(`جزئیات اسکن فایل — ${f.relative_path}`, `
+        <div class="small" style="margin-bottom:10px">
+          <div><strong>شناسه انتقال:</strong> <span class="mono">${esc(f.session_id)}</span> (${esc(f.session_status)})</div>
+          <div><strong>اپراتور:</strong> ${esc(f.username)} | <strong>پروژه:</strong> ${esc(f.project_name)} | <strong>مقصد:</strong> ${esc(f.destination_name)}</div>
+          <div><strong>سریال USB:</strong> <span class="mono">${esc(f.usb_serial || "-")}</span></div>
+          <div><strong>SHA-256:</strong> <span class="mono">${esc(f.sha256 || "-")}</span></div>
+          <div><strong>MIME واقعی:</strong> <span class="mono">${esc(f.detected_mime || "-")}</span> | <strong>دلیل:</strong> ${esc(f.reason)}</div>
+        </div>
+        <h4>نتایج کامل موتورهای آنتی‌ویروس:</h4>
+        <pre class="pre-json">${esc(JSON.stringify(f.scan_results || [], null, 2))}</pre>
+      `);
+    });
+  });
+}
+
+async function loadAuditTrailTable() {
+  const sev = document.getElementById("audit-sev-filter")?.value || "";
+  const search = document.getElementById("audit-search")?.value?.trim() || "";
+  const params = new URLSearchParams({ limit: "150" });
+  if (sev) params.set("severity", sev);
+  if (search) params.set("search", search);
+
+  const logs = await api(`/api/admin/audit-logs?${params.toString()}`);
+  const tbody = document.getElementById("audit-tbody");
+  tbody.innerHTML = logs.map((l, idx) => {
     const cls = l.severity === "CRITICAL" ? "badge-err" : l.severity === "WARNING" ? "badge-warn" : "badge-info";
     return `
       <tr>
-        <td class="small">${new Date(l.timestamp).toLocaleString()}</td>
+        <td class="small">${fmtDate(l.timestamp)}</td>
         <td><span class="badge ${cls}">${esc(l.severity)}</span></td>
         <td class="mono small">${esc(l.actor)}</td>
         <td class="mono small">${esc(l.action)}</td>
         <td class="small">${esc(l.resource_type)} ${esc(l.resource_id)}</td>
-        <td class="mono small">${esc(JSON.stringify(l.details).slice(0, 140))}</td>
+        <td><button class="btn btn-outline btn-xs view-audit-btn" data-idx="${idx}">مشاهده جزئیات</button></td>
       </tr>
     `;
-  }).join("");
+  }).join("") || `<tr><td colspan="6" class="muted">رویدادی یافت نشد.</td></tr>`;
+
+  tbody.querySelectorAll(".view-audit-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const l = logs[Number(b.dataset.idx)];
+      openModal(`جزئیات رویداد ممیزی — ${l.action}`, `
+        <div class="small" style="margin-bottom:10px">
+          <div><strong>زمان:</strong> ${fmtDate(l.timestamp)} | <strong>سطح:</strong> ${esc(l.severity)}</div>
+          <div><strong>کاربر:</strong> ${esc(l.actor)} | <strong>IP:</strong> <span class="mono">${esc(l.source_ip || "-")}</span></div>
+          <div><strong>منبع:</strong> ${esc(l.resource_type)} (${esc(l.resource_id)})</div>
+        </div>
+        <pre class="pre-json">${esc(JSON.stringify(l.details || {}, null, 2))}</pre>
+      `);
+    });
+  });
+}
+
+async function loadAdminAudit() {
+  const pol = await api("/api/admin/policy");
+  document.getElementById("siem-enabled").checked = pol.siem.enabled;
+  document.getElementById("siem-host").value = pol.siem.host || "";
+  document.getElementById("siem-port").value = pol.siem.port || 514;
+  document.getElementById("siem-proto").value = pol.siem.protocol || "udp";
+  await Promise.all([loadDetailedScanLogs(), loadAuditTrailTable()]);
 }
 
 /* ---------- Event Listeners ---------- */
@@ -999,7 +1425,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!res.ok) throw new Error(data.detail || "Login failed");
       state.token = data.access_token;
       localStorage.setItem("kiosk_mav_token", state.token);
-      onAuthenticated(data.user);
+      const me = await api("/api/auth/me");
+      onAuthenticated(me);
     } catch (err) { toast(err.message, "err"); }
   });
 
@@ -1016,16 +1443,41 @@ document.addEventListener("DOMContentLoaded", () => {
     parts.pop();
     browseUsbPath(parts.join("/"));
   });
-  document.getElementById("transfer-form").addEventListener("submit", startTransfer);
+  document.getElementById("usb-select-dir-valid-btn").addEventListener("click", () => {
+    (state.currentBrowseEntries || []).forEach((item) => {
+      if (!item.is_dir && item.allowed && !item.is_junk) state.selectedPaths.add(item.relative_path);
+    });
+    browseUsbPath(state.currentBrowsePath);
+  });
+  document.getElementById("usb-clear-sel-btn").addEventListener("click", () => {
+    state.selectedPaths.clear();
+    browseUsbPath(state.currentBrowsePath);
+  });
+
+  document.getElementById("transfer-form").addEventListener("submit", openPreTransferReview);
+  document.getElementById("review-back-btn").addEventListener("click", () => {
+    document.getElementById("preflight-review-card").classList.add("hidden");
+  });
+  document.getElementById("review-confirm-btn").addEventListener("click", confirmAndStartTransfer);
+
   document.getElementById("cancel-tx-btn").addEventListener("click", async () => {
     if (!state.activeTxId) return;
-    await api(`/api/transfers/${encodeURIComponent(state.activeTxId)}/cancel`, { method: "POST" });
-    toast("درخواست لغو ارسال شد", "info");
+    const btn = document.getElementById("cancel-tx-btn");
+    btn.disabled = true;
+    btn.textContent = "⏳ در حال لغو و پاکسازی...";
+    try {
+      await api(`/api/transfers/${encodeURIComponent(state.activeTxId)}/cancel`, { method: "POST" });
+      toast("درخواست لغو فوری و Rollback ارسال شد", "info");
+    } catch (err) {
+      toast(err.message, "err");
+      btn.disabled = false;
+    }
   });
-  document.getElementById("refresh-history-btn").addEventListener("click", loadHistory);
 
+  document.getElementById("refresh-history-btn").addEventListener("click", loadHistory);
   document.getElementById("open-add-scanner-btn").addEventListener("click", openAddScannerModal);
   document.getElementById("open-add-dest-btn").addEventListener("click", openAddDestModal);
+  document.getElementById("open-add-role-btn").addEventListener("click", () => openRoleModal(null));
 
   document.getElementById("policy-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1074,12 +1526,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("open-add-user-btn").addEventListener("click", () => {
+    const roleOpts = (state.roles || [{ name: "user", display_name: "اپراتور" }, { name: "admin", display_name: "ادمین" }])
+      .map((r) => `<option value="${esc(r.name)}">${esc(r.display_name)} (${esc(r.name)})</option>`).join("");
     openModal("ایجاد کاربر محلی جدید", `
       <form id="add-user-form" class="form-stack">
         <div class="form-group"><label>نام کاربری</label><input id="nu-user" required /></div>
         <div class="form-group"><label>نام نمایشی</label><input id="nu-name" /></div>
         <div class="form-group"><label>رمز عبور (حداقل ۶ کاراکتر)</label><input type="password" id="nu-pass" required minlength="6" /></div>
-        <div class="form-group"><label>نقش</label><select id="nu-role"><option value="user">اپراتور (User)</option><option value="admin">مدیر سیستم (Admin)</option></select></div>
+        <div class="form-group"><label>نقش (همراه با محدودیت‌های حجم/فایل آن نقش)</label><select id="nu-role">${roleOpts}</select></div>
         <button type="submit" class="btn btn-primary">ایجاد کاربر</button>
       </form>
     `);
@@ -1119,7 +1573,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("refresh-quarantine-btn").addEventListener("click", loadAdminQuarantine);
-  document.getElementById("refresh-audit-btn").addEventListener("click", loadAdminAudit);
+  document.getElementById("refresh-scanlogs-btn").addEventListener("click", loadDetailedScanLogs);
+  document.getElementById("scanlog-apply-btn").addEventListener("click", loadDetailedScanLogs);
+  document.getElementById("refresh-audit-btn").addEventListener("click", loadAuditTrailTable);
+  document.getElementById("audit-apply-btn").addEventListener("click", loadAuditTrailTable);
 
   bootstrapSession();
 });

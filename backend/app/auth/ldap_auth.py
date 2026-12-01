@@ -158,6 +158,7 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
             email=_get_first(cfg.email_attribute, ""),
             role=role,
             provider="ldap",
+            is_admin=(role == "admin"),
         )
     except Exception:
         return None

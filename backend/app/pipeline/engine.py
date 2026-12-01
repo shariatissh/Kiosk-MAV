@@ -23,6 +23,7 @@ from backend.app.db import (
     TransferSession,
     get_session_factory,
 )
+from backend.app.roles import apply_role_to_policy, check_file_size_quota, check_session_quotas
 from backend.app.scanners.base import ScanVerdict
 from backend.app.scanners.registry import (
     check_fail_closed_gate,
@@ -34,7 +35,7 @@ from backend.app.scanners.validator import (
     fast_preflight_validate_file,
     validate_media_file,
 )
-from backend.app.storage.base import render_destination_subpath
+from backend.app.storage.base import TransferCancelledError, render_destination_subpath
 from backend.app.storage.factory import build_driver_from_row
 from backend.app.usb.monitor import (
     collect_selected_files,
@@ -89,18 +90,52 @@ _cancel_flags: dict[str, threading.Event] = {}
 
 def request_cancel_transfer(session_id: str) -> bool:
     ev = _cancel_flags.get(session_id)
-    if ev:
+    if ev is not None:
         ev.set()
         return True
+    # Fallback: if session is still pending/running in DB without an active flag (e.g. crashed/queued), mark aborted
+    db = get_session_factory()()
+    try:
+        row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
+        if row and row.status in ("pending", "running"):
+            row.status = "aborted_user"
+            row.status_message = "انتقال توسط کاربر لغو شد"
+            row.finished_at = datetime.now(timezone.utc)
+            db.commit()
+            progress_hub.publish(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "status": "aborted_user",
+                    "message": row.status_message,
+                    "total_files": row.total_files,
+                    "processed_files": row.processed_files,
+                    "clean_files": 0,
+                    "skipped_junk_files": row.skipped_junk_files,
+                    "blocked_policy_files": row.blocked_policy_files,
+                    "infected_files": row.infected_files,
+                    "total_bytes": row.total_bytes,
+                    "transferred_bytes": 0,
+                    "speed_mbps": 0,
+                    "eta_seconds": 0,
+                },
+            )
+            return True
+    finally:
+        db.close()
     return False
 
 
-def _copy_to_scratch_with_sha256(src: Path, dst: Path) -> str:
+def _copy_to_scratch_with_sha256(src: Path, dst: Path, cancel_event: threading.Event | None = None) -> str:
     """Streams bytes from read-only USB to NVMe scratch while calculating SHA-256 and preserving timestamps."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     h = hashlib.sha256()
     with src.open("rb") as fin, dst.open("wb") as fout:
         while True:
+            if cancel_event is not None and cancel_event.is_set():
+                fout.close()
+                dst.unlink(missing_ok=True)
+                raise TransferCancelledError("Transfer cancelled while reading from USB")
             chunk = fin.read(4 * 1024 * 1024)
             if not chunk:
                 break
@@ -136,14 +171,15 @@ def run_transfer_pipeline(
     destination_id: int,
     project_name: str,
     selected_paths: list[str] | None = None,
+    user_role: str = "user",
 ) -> None:
     """Executes the full sanitization pipeline synchronously (invoked inside a worker thread)."""
     cm = get_config_manager()
     cfg = cm.config
-    policy = cfg.policy
     cancel_ev = _cancel_flags.setdefault(session_id, threading.Event())
     factory = get_session_factory()
     db = factory()
+    policy, role_pol = apply_role_to_policy(user_role, global_policy=cfg.policy, db=db)
 
     scratch_session_dir = Path(cfg.paths.scratch_dir) / session_id
     quarantine_root = Path(cfg.paths.quarantine_dir)
@@ -265,7 +301,17 @@ def run_transfer_pipeline(
             elif pre.status == ValidationStatus.SPOOFED:
                 preflight_spoofed.append((src_path, rel_path, size_bytes, pre.detected_mime, pre.reason))
             else:
-                valid_queue.append((src_path, rel_path, size_bytes))
+                sz_ok, sz_msg = check_file_size_quota(size_bytes, role_pol)
+                if not sz_ok:
+                    preflight_blocked.append((rel_path, size_bytes, pre.detected_mime, sz_msg))
+                else:
+                    valid_queue.append((src_path, rel_path, size_bytes))
+
+        # Check Role Session Quotas (max files & max total session size)
+        valid_bytes_total = sum(sz for _, _, sz in valid_queue)
+        quota_errs = check_session_quotas(len(valid_queue), valid_bytes_total, role_pol)
+        if quota_errs:
+            raise ValueError(" | ".join(quota_errs))
 
         # Reject spoofed/renamed files (e.g., PDF renamed to .jpg/.mp4) IMMEDIATELY before any copy/AV scan!
         if preflight_spoofed and policy.spoof_action == "strict_abort_rollback":
@@ -458,7 +504,10 @@ def run_transfer_pipeline(
             scratch_file = scratch_session_dir / f"f_{processed}_{Path(rel_path).name}"
             file_sha256 = ""
             try:
-                file_sha256 = _copy_to_scratch_with_sha256(src_path, scratch_file)
+                file_sha256 = _copy_to_scratch_with_sha256(src_path, scratch_file, cancel_event=cancel_ev)
+
+                if cancel_ev.is_set():
+                    raise TransferCancelledError("Transfer cancelled before media validation")
 
                 # Tier 1/2/3 Validation (Junk / Policy / Magic-Byte Spoof / ffprobe)
                 val = validate_media_file(scratch_file, rel_path, policy)
@@ -552,8 +601,13 @@ def run_transfer_pipeline(
                         break
                     continue
 
+                if cancel_ev.is_set():
+                    raise TransferCancelledError("Transfer cancelled before AV scan")
+
                 # Parallel Multi-AV Scan
                 scan_results = scan_file_multi_engine(scratch_file, active_scanners)
+                if cancel_ev.is_set():
+                    raise TransferCancelledError("Transfer cancelled after AV scan")
                 scan_dicts = [r.to_dict() for r in scan_results]
 
                 infected_hits = [r for r in scan_results if r.verdict == ScanVerdict.INFECTED]
@@ -624,6 +678,7 @@ def run_transfer_pipeline(
                     local_path=scratch_file,
                     rel_file_path=rel_path,
                     expected_sha256=file_sha256 if policy.verify_end_to_end_sha256 else "",
+                    cancel_event=cancel_ev,
                 )
                 clean_count += 1
                 processed += 1
@@ -678,6 +733,10 @@ def run_transfer_pipeline(
                     destination_path=planned_final_path,
                     recent_event={"path": rel_path, "status": "clean", "size_bytes": size_bytes},
                 )
+            except TransferCancelledError:
+                abort_status = "aborted_user"
+                abort_reason = "انتقال توسط کاربر لغو شد و فایل‌های موقت پاکسازی (Rollback) شدند."
+                break
             finally:
                 # Immediately reclaim NVMe scratch space after each file!
                 scratch_file.unlink(missing_ok=True)
@@ -829,10 +888,13 @@ def start_transfer_async(
     destination_id: int,
     project_name: str,
     selected_paths: list[str] | None = None,
+    user_role: str = "user",
 ) -> TransferSession:
     """Creates a TransferSession record and launches the background streaming pipeline thread."""
     session_id = f"TX-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3).upper()}"
     policy = get_config_manager().config.policy
+    # Pre-create cancel Event BEFORE launching worker thread so immediate Cancel never races!
+    _cancel_flags[session_id] = threading.Event()
     db = get_session_factory()()
     try:
         row = TransferSession(
@@ -861,6 +923,7 @@ def start_transfer_async(
             "destination_id": destination_id,
             "project_name": project_name.strip(),
             "selected_paths": selected_paths,
+            "user_role": user_role,
         },
         daemon=True,
         name=f"kiosk-worker-{session_id}",

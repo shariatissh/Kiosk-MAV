@@ -163,4 +163,5 @@ def complete_oidc_callback(code: str, state: str) -> CurrentUser:
         email=str(email),
         role=role,
         provider="oidc",
+        is_admin=(role == "admin"),
     )

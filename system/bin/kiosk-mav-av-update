@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Kiosk-MAV Privileged Antivirus Database Update Helper (/usr/local/bin/kiosk-mav-av-update)
+set -euo pipefail
+
+ENGINE="${1:-}"
+case "$ENGINE" in
+  clamav)
+    systemctl stop clamav-freshclam 2>/dev/null || true
+    freshclam --stdout || true
+    systemctl start clamav-freshclam 2>/dev/null || true
+    # Notify clamd to reload updated signatures immediately
+    if command -v clamdscan >/dev/null 2>&1; then
+      clamdscan --reload 2>/dev/null || systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon 2>/dev/null || true
+    fi
+    ;;
+  kesl)
+    if [[ ! -x /usr/bin/kesl-control ]]; then
+      echo "kesl-control not found" >&2
+      exit 2
+    fi
+    # Start built-in Update task (ID 6 / Update) and wait for completion
+    /usr/bin/kesl-control --start-task 6 -W || /usr/bin/kesl-control --start-task Update -W
+    ;;
+  *)
+    echo "Usage: $0 <clamav|kesl>" >&2
+    exit 1
+    ;;
+esac

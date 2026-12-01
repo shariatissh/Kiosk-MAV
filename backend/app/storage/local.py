@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from backend.app.storage.base import BaseStorageDriver, compute_sha256
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, compute_sha256
 
 
 class LocalStorageDriver(BaseStorageDriver):
@@ -58,7 +58,7 @@ class LocalStorageDriver(BaseStorageDriver):
         inflight_dir.mkdir(parents=True, exist_ok=True)
         return str(base / self.final_rel_path)
 
-    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "") -> str:
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
         base = self._base_dir()
         inflight_root = base / self.inflight_rel_path
         dest_file = self._safe_join(inflight_root, rel_file_path)
@@ -68,6 +68,10 @@ class LocalStorageDriver(BaseStorageDriver):
         h = hashlib.sha256()
         with local_path.open("rb") as src, part_file.open("wb") as dst:
             while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    dst.close()
+                    part_file.unlink(missing_ok=True)
+                    raise TransferCancelledError("Transfer cancelled during staging upload")
                 buf = src.read(4 * 1024 * 1024)
                 if not buf:
                     break

@@ -12,7 +12,7 @@ from typing import Any
 import paramiko
 
 from backend.app.config import get_config_manager
-from backend.app.storage.base import BaseStorageDriver
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError
 
 
 class SftpStorageDriver(BaseStorageDriver):
@@ -122,7 +122,7 @@ class SftpStorageDriver(BaseStorageDriver):
             sftp.close()
             ssh.close()
 
-    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "") -> str:
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
         clean_rel = "/".join(p for p in rel_file_path.replace("\\", "/").split("/") if p and p not in (".", ".."))
         remote_target = posixpath.join(self._base_path(), self.inflight_rel_path, clean_rel)
         remote_part = remote_target + ".kpart"
@@ -133,6 +133,13 @@ class SftpStorageDriver(BaseStorageDriver):
             with local_path.open("rb") as src, sftp.open(remote_part, "wb") as dst:
                 dst.set_pipelined(True)
                 while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        dst.close()
+                        try:
+                            sftp.remove(remote_part)
+                        except Exception:
+                            pass
+                        raise TransferCancelledError("Transfer cancelled during SFTP upload")
                     chunk = src.read(1024 * 1024)
                     if not chunk:
                         break

@@ -58,10 +58,12 @@ if [[ "${1:-}" == "--upgrade" ]]; then
   echo "[INFO] Running fast upgrade (updating binaries, sudoers, and restarting service)..."
   cp -f "${APP_DIR}/system/bin/kiosk-mav-mount" /usr/local/bin/kiosk-mav-mount
   cp -f "${APP_DIR}/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
-  chmod 755 /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-ctl
+  cp -f "${APP_DIR}/system/bin/kiosk-mav-av-update" /usr/local/bin/kiosk-mav-av-update
+  chmod 755 /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-ctl /usr/local/bin/kiosk-mav-av-update
   cat > /etc/sudoers.d/kiosk-mav <<'EOF'
 # Kiosk-MAV strictly scoped privilege separation
 kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-mount
+kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-av-update
 kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control
 EOF
   chmod 440 /etc/sudoers.d/kiosk-mav

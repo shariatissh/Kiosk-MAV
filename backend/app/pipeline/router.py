@@ -12,13 +12,13 @@ from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, decode_access_token, get_current_user
-from backend.app.config import get_config_manager
 from backend.app.db import StorageDestination, TransferFile, TransferSession, get_db
 from backend.app.pipeline.engine import (
     progress_hub,
     request_cancel_transfer,
     start_transfer_async,
 )
+from backend.app.roles import apply_role_to_policy, check_file_size_quota, check_session_quotas
 from backend.app.scanners.validator import ValidationStatus, fast_preflight_validate_file
 from backend.app.usb.monitor import collect_selected_files, mount_usb_readonly
 
@@ -80,8 +80,15 @@ def api_start_transfer(
             raise HTTPException(status_code=400, detail="No active storage destination configured")
         dest_id = default_dest.id
 
-    # Instant Header-Only Pre-Flight Check BEFORE starting scan or making operator wait!
-    policy = get_config_manager().config.policy
+    # Instant Header-Only Pre-Flight Check with User's Role Quotas BEFORE starting scan!
+    policy, role_pol = apply_role_to_policy(user.role, db=db)
+
+    if role_pol.allowed_destination_ids and dest_id not in role_pol.allowed_destination_ids and not (user.is_admin or user.role == "admin"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.",
+        )
+
     try:
         mp = mount_usb_readonly(payload.device_id)
         files = collect_selected_files(mp, payload.selected_paths or None)
@@ -92,12 +99,18 @@ def api_start_transfer(
         raise HTTPException(status_code=400, detail="هیچ فایلی در مسیر انتخاب‌شده روی USB یافت نشد.")
 
     valid_count = 0
+    valid_bytes = 0
     blocked_files = []
     spoofed_files = []
     for fp, rel, sz in files:
         res = fast_preflight_validate_file(fp, rel, policy)
         if res.status == ValidationStatus.VALID:
-            valid_count += 1
+            sz_ok, sz_msg = check_file_size_quota(sz, role_pol)
+            if not sz_ok:
+                blocked_files.append({"path": rel, "reason": sz_msg})
+            else:
+                valid_count += 1
+                valid_bytes += sz
         elif res.status == ValidationStatus.BLOCKED_POLICY:
             blocked_files.append({"path": rel, "reason": res.reason})
         elif res.status == ValidationStatus.SPOOFED:
@@ -137,8 +150,20 @@ def api_start_transfer(
             status_code=400,
             detail={
                 "code": "PREFLIGHT_BLOCKED",
-                "message": "فایل‌های با فرمت غیرمجاز وجود دارند. لطفاً فقط فایل‌های مجاز عکس و فیلم را انتخاب کنید.",
+                "message": "فایل‌های غیرمجاز یا خارج از محدودیت نقش شما در لیست انتخاب‌شده وجود دارند.",
                 "blocked_files": blocked_files[:50],
+                "spoofed_files": [],
+            },
+        )
+
+    quota_violations = check_session_quotas(valid_count, valid_bytes, role_pol)
+    if quota_violations:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "PREFLIGHT_QUOTA",
+                "message": " | ".join(quota_violations),
+                "blocked_files": [],
                 "spoofed_files": [],
             },
         )
@@ -153,6 +178,7 @@ def api_start_transfer(
         destination_id=dest_id,
         project_name=payload.project_name,
         selected_paths=payload.selected_paths or None,
+        user_role=user.role,
     )
     return _serialize_session(row)
 
@@ -166,9 +192,18 @@ def api_cancel_transfer(
     row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Transfer session not found")
-    if user.role != "admin" and row.username != user.username:
+    if not (user.is_admin or user.role == "admin") and row.username != user.username:
         raise HTTPException(status_code=403, detail="Forbidden")
     cancelled = request_cancel_transfer(session_id)
+    record_audit(
+        action="transfer.cancel_requested",
+        actor=user.username,
+        severity="WARNING",
+        resource_type="transfer_session",
+        resource_id=session_id,
+        details={"signalled": cancelled},
+        db=db,
+    )
     return {"ok": True, "signalled": cancelled}
 
 
@@ -179,7 +214,7 @@ def api_list_transfers(
     db: Session = Depends(get_db),
 ):
     q = db.query(TransferSession)
-    if user.role != "admin":
+    if not (user.is_admin or user.role == "admin"):
         q = q.filter(TransferSession.username == user.username)
     rows = q.order_by(TransferSession.started_at.desc()).limit(min(limit, 200)).all()
     return [_serialize_session(r) for r in rows]
@@ -194,7 +229,7 @@ def api_get_transfer(
     row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Transfer session not found")
-    if user.role != "admin" and row.username != user.username:
+    if not (user.is_admin or user.role == "admin") and row.username != user.username:
         raise HTTPException(status_code=403, detail="Forbidden")
     files = (
         db.query(TransferFile)

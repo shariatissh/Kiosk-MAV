@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from backend.app.auth.security import CurrentUser, hash_password, verify_password
-from backend.app.db import User
+from backend.app.db import RoleProfile, User
 
 
 def authenticate_local(db: Session, username: str, password: str) -> CurrentUser | None:
@@ -18,12 +18,15 @@ def authenticate_local(db: Session, username: str, password: str) -> CurrentUser
         return None
     user.last_login_at = datetime.now(timezone.utc)
     db.commit()
+    rp = db.query(RoleProfile).filter(RoleProfile.name == user.role).first()
+    is_admin = bool(rp.is_admin) if rp else (user.role == "admin")
     return CurrentUser(
         username=user.username,
         display_name=user.display_name or user.username,
         email=user.email or "",
         role=user.role,
         provider="local",
+        is_admin=is_admin,
     )
 
 

@@ -51,6 +51,10 @@ def compute_sha256(file_path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
     return h.hexdigest()
 
 
+class TransferCancelledError(Exception):
+    """Raised immediately when an operator cancels an active transfer."""
+
+
 class BaseStorageDriver(ABC):
     """All storage backends implement atomic staging:
     1. begin_session(transfer_id, final_rel_path) -> prepares hidden .inflight_<transfer_id>
@@ -75,7 +79,7 @@ class BaseStorageDriver(ABC):
         ...
 
     @abstractmethod
-    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "") -> str:
+    def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
         ...
 
     @abstractmethod

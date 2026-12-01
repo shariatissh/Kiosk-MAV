@@ -96,17 +96,20 @@
           </div>
           <div id="usb-list" class="usb-list"></div>
 
-          <!-- Read-Only File Browser -->
+          <!-- Read-Only Multi-Directory File Browser -->
           <div id="usb-browser-box" class="browser-box hidden">
             <div class="browser-header">
-              <strong data-i18n="select_files">انتخاب فایل‌ها/پوشه‌ها (اختیاری — خالی = کل درایو):</strong>
-              <div class="browser-nav">
-                <button class="btn btn-ghost btn-xs" id="usb-up-btn">⬆ بالا</button>
+              <strong data-i18n="select_files">انتخاب فایل‌ها/پوشه‌ها از مسیرهای مختلف (خالی = کل درایو):</strong>
+              <div class="browser-nav row-gap">
+                <button type="button" class="btn btn-ghost btn-xs" id="usb-up-btn">⬆ بالا</button>
+                <button type="button" class="btn btn-outline btn-xs" id="usb-select-dir-valid-btn">☑ انتخاب مجازهای این پوشه</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="usb-clear-sel-btn">✕ پاک کردن انتخاب‌ها</button>
                 <span class="mono small" id="usb-current-path">/</span>
               </div>
             </div>
             <div id="usb-entries" class="browser-entries"></div>
-            <div class="selected-summary small muted" id="selected-paths-summary"></div>
+            <div class="selected-summary small muted" id="selected-paths-summary" style="margin-top:8px"></div>
+            <div id="selected-chips" class="chips-wrap"></div>
           </div>
         </section>
 
@@ -115,6 +118,7 @@
           <div class="card-header">
             <h3 data-i18n="step2_dest">۲. مشخصات پروژه و مقصد انتقال (Staging)</h3>
           </div>
+          <div id="role-quota-banner" class="info-box hidden" style="margin-bottom:12px"></div>
           <form id="transfer-form" class="form-stack">
             <div class="form-group">
               <label data-i18n="project_name">نام پروژه / رویداد (جهت پوشه‌بندی در آرشیو)</label>
@@ -129,15 +133,32 @@
                 ✅ <strong>تضمین کیفیت و متادیتا:</strong> فایل‌های عکس، RAW و ویدیو به صورت ۱۰۰٪ بیت‌به‌بیت (بدون تغییر متادیتا) با تایید SHA-256 منتقل می‌شوند.
               </div>
               <div class="muted small" data-i18n="strict_note">
-                🛡️ تمام فایل‌ها پیش از ورود به مسیر موقت آرشیو توسط تمام آنتی‌ویروس‌های فعال و بررسی Magic-Byte/ffprobe پالایش می‌شوند.
+                🛡️ پیش از شروع اسکن، لیست فایل‌ها به تفکیک پوشه بررسی و نمایش داده می‌شود تا فایل‌های مجاز/غیرمجاز را ببینید، کم یا تایید کنید.
               </div>
             </div>
             <button type="submit" id="start-tx-btn" class="btn btn-primary btn-lg" data-i18n="start_scan_transfer">
-              🚀 شروع اسکن اجباری و انتقال امن
+              🔍 بررسی و پیش‌نمایش فایل‌ها پیش از انتقال
             </button>
           </form>
         </section>
       </div>
+
+      <!-- Step 2.5: Pre-Transfer Review & Confirmation Stage -->
+      <section id="preflight-review-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <h3>۳. بررسی و تایید نهایی فایل‌ها پیش از اسکن و انتقال</h3>
+            <div class="small muted" id="review-subtitle"></div>
+          </div>
+          <div class="row-gap">
+            <button type="button" class="btn btn-ghost btn-sm" id="review-back-btn">↩ بازگشت / تغییر انتخاب</button>
+            <button type="button" class="btn btn-ok" id="review-confirm-btn">✅ تایید و شروع اسکن و انتقال</button>
+          </div>
+        </div>
+        <div id="review-quota-alert" class="status-banner err hidden"></div>
+        <div class="stats-grid-4" id="review-stats"></div>
+        <div id="review-directories-container"></div>
+      </section>
 
       <!-- Step 3: Live Progress Panel -->
       <section id="live-progress-card" class="card hidden">
@@ -344,6 +365,17 @@
 
             <div class="card">
               <div class="card-header">
+                <div>
+                  <h3>نقش‌های کاربری و محدودیت‌های فایل / حجم (Per-Role Quotas)</h3>
+                  <div class="muted small">برای هر نقش (مثلاً عکاس، تدوین‌گر، خبرنگار) سقف حجم تک‌فایل، سقف حجم کل جلسه، تعداد فایل و فرمت‌های مجاز اختصاصی تعریف کنید.</div>
+                </div>
+                <button class="btn btn-primary btn-sm" id="open-add-role-btn">+ افزودن نقش جدید</button>
+              </div>
+              <div id="roles-list" class="cards-stack"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
                 <h3>کاربران محلی (Local Users)</h3>
                 <button class="btn btn-primary btn-sm" id="open-add-user-btn">+ کاربر جدید</button>
               </div>
@@ -372,7 +404,7 @@
             </div>
           </div>
 
-          <!-- Admin Tab: Audit Logs & SIEM -->
+          <!-- Admin Tab: Audit Logs, Detailed Scan Logs & SIEM -->
           <div class="admin-panel hidden" id="admin-tab-audit">
             <div class="card">
               <div class="card-header"><h3>ارسال لاگ به SIEM / Syslog (RFC 5424)</h3></div>
@@ -384,10 +416,59 @@
                 <button type="submit" class="btn btn-primary btn-sm">ذخیره SIEM</button>
               </form>
             </div>
+
             <div class="card">
               <div class="card-header">
-                <h3>گزارش ممیزی رویدادها (Audit Trail)</h3>
+                <div>
+                  <h3>گزارش دقیق اسکن تک‌تک فایل‌ها (Detailed File Scan Logs)</h3>
+                  <div class="muted small">نتیجه هر موتور آنتی‌ویروس، مدت‌زمان اسکن، نوع MIME واقعی و SHA-256 هر فایل</div>
+                </div>
+                <button class="btn btn-ghost btn-sm" id="refresh-scanlogs-btn">بروزرسانی ↻</button>
+              </div>
+              <div class="filter-bar">
+                <select id="scanlog-status-filter">
+                  <option value="">همه وضعیت‌ها</option>
+                  <option value="clean">سالم (clean)</option>
+                  <option value="infected">بدافزار (infected)</option>
+                  <option value="spoofed">تغییرنام‌یافته/جعلی (spoofed)</option>
+                  <option value="blocked_policy">غیرمجاز (blocked_policy)</option>
+                  <option value="skipped_junk">سیستمی (skipped_junk)</option>
+                </select>
+                <input id="scanlog-search" placeholder="جستجو: نام فایل، کاربر، پروژه یا SHA-256..." style="min-width:260px" />
+                <button type="button" class="btn btn-outline btn-sm" id="scanlog-apply-btn">فیلتر</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>زمان</th>
+                      <th>کاربر / پروژه</th>
+                      <th>فایل</th>
+                      <th>حجم / MIME</th>
+                      <th>وضعیت</th>
+                      <th>نتیجه موتورهای آنتی‌ویروس</th>
+                      <th>جزئیات</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scanlogs-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>گزارش ممیزی رویدادهای سیستم (Audit Trail)</h3>
                 <button class="btn btn-ghost btn-sm" id="refresh-audit-btn">بروزرسانی ↻</button>
+              </div>
+              <div class="filter-bar">
+                <select id="audit-sev-filter">
+                  <option value="">همه سطوح</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="WARNING">WARNING</option>
+                  <option value="INFO">INFO</option>
+                </select>
+                <input id="audit-search" placeholder="جستجو در رویدادها..." style="min-width:220px" />
+                <button type="button" class="btn btn-outline btn-sm" id="audit-apply-btn">فیلتر</button>
               </div>
               <div class="table-wrap">
                 <table class="data-table">

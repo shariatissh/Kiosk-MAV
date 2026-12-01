@@ -178,3 +178,33 @@ class CustomCliScanner(BaseScanner):
             )
         except Exception as exc:
             return EngineHealth(healthy=False, status="error", message=f"Health check error: {exc}")
+
+    def update_database(self) -> dict[str, Any]:
+        update_args = self.config.get("update_args") or []
+        if isinstance(update_args, str):
+            update_args = [a.strip() for a in update_args.split(",") if a.strip()]
+        if not update_args:
+            return super().update_database()
+        binary = str(self.config.get("binary_path", "")).strip()
+        if not _is_allowed_binary(binary):
+            return {"ok": False, "supported": True, "message": f"Disallowed binary path: {binary}"}
+        cmd = [binary] + [str(a) for a in update_args]
+        if self.config.get("use_sudo"):
+            cmd = ["sudo", "-n"] + cmd
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, shell=False)
+            out = f"{proc.stdout}\n{proc.stderr}".strip()
+            ok = proc.returncode == 0
+        except Exception as exc:
+            out = str(exc)
+            ok = False
+        health = self.check_health()
+        return {
+            "ok": ok and health.healthy,
+            "supported": True,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "message": "دیتابیس موتور بروزرسانی شد" if ok else f"خطا در بروزرسانی: {out[:300]}",
+            "output": out[:1000],
+            "health": health.to_dict(),
+        }

@@ -145,3 +145,13 @@ class BaseScanner(ABC):
     @abstractmethod
     def check_health(self) -> EngineHealth:
         ...
+
+    def update_database(self) -> dict[str, Any]:
+        """Triggers a manual signature/database update if supported by this engine."""
+        health = self.check_health()
+        return {
+            "ok": health.healthy,
+            "supported": False,
+            "message": f"Manual DB update is not applicable for {self.engine_type}; refreshed health status instead.",
+            "health": health.to_dict(),
+        }

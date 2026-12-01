@@ -17,6 +17,7 @@ from backend.app.scanners.presets import ENGINE_PRESETS, list_presets
 from backend.app.scanners.registry import (
     check_fail_closed_gate,
     refresh_engine_health,
+    run_engine_db_update,
     run_live_eicar_selftest,
 )
 
@@ -244,6 +245,33 @@ def api_check_engine_health(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return health.to_dict()
+
+
+@router.post("/{engine_id}/update-db")
+def api_update_engine_db(
+    engine_id: int,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = run_engine_db_update(engine_id, db=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    record_audit(
+        action="admin.scanner_db_updated",
+        actor=admin.username,
+        severity="INFO" if result.get("ok") else "WARNING",
+        resource_type="scanner_engine",
+        resource_id=str(engine_id),
+        details={
+            "engine_name": result.get("engine_name"),
+            "ok": result.get("ok"),
+            "db_version": result.get("last_db_version"),
+            "message": result.get("message"),
+        },
+        db=db,
+    )
+    return result
 
 
 @router.post("/{engine_id}/selftest")

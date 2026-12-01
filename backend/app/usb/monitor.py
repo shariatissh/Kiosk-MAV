@@ -235,12 +235,17 @@ def safe_eject_usb(device_id: str) -> dict[str, Any]:
     return {"ok": False, "message": "Mount helper unavailable for safe eject"}
 
 
-def browse_readonly_directory(mount_root: Path, subpath: str = "") -> dict[str, Any]:
+def browse_readonly_directory(
+    mount_root: Path,
+    subpath: str = "",
+    role_name: str = "user",
+) -> dict[str, Any]:
     """Safely lists a single directory level inside a mounted USB drive (read-only, traversal-safe)."""
+    from backend.app.roles import apply_role_to_policy, check_file_size_quota
     from backend.app.scanners.validator import is_benign_junk
 
-    policy = get_config_manager().config.policy
-    allowed_exts = {e.strip().lower().lstrip(".") for e in policy.allowed_extensions}
+    effective_policy, role_pol = apply_role_to_policy(role_name)
+    allowed_exts = {e.strip().lower().lstrip(".") for e in effective_policy.allowed_extensions}
 
     root_resolved = mount_root.resolve()
     clean_parts = [p for p in subpath.replace("\\", "/").split("/") if p and p not in (".", "..")]
@@ -262,8 +267,18 @@ def browse_readonly_directory(mount_root: Path, subpath: str = "") -> dict[str, 
         rel = str(entry.relative_to(root_resolved)).replace("\\", "/")
         is_dir = entry.is_dir()
         ext = "" if is_dir else entry.suffix.lstrip(".").lower()
-        junk = is_benign_junk(rel, policy.junk_patterns)
-        allowed = True if (is_dir or junk) else (ext in allowed_exts)
+        junk = is_benign_junk(rel, effective_policy.junk_patterns)
+        size_bytes = 0 if is_dir else st.st_size
+        deny_reason = ""
+        if is_dir or junk:
+            allowed = True
+        elif ext not in allowed_exts:
+            allowed = False
+            deny_reason = f"فرمت .{ext or 'نامشخص'} برای نقش شما مجاز نیست"
+        else:
+            sz_ok, sz_msg = check_file_size_quota(size_bytes, role_pol)
+            allowed = sz_ok
+            deny_reason = sz_msg
         entries.append(
             {
                 "name": entry.name,
@@ -272,7 +287,8 @@ def browse_readonly_directory(mount_root: Path, subpath: str = "") -> dict[str, 
                 "extension": ext,
                 "is_junk": junk,
                 "allowed": allowed,
-                "size_bytes": 0 if is_dir else st.st_size,
+                "deny_reason": deny_reason,
+                "size_bytes": size_bytes,
                 "modified_ts": int(st.st_mtime),
             }
         )

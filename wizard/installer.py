@@ -105,16 +105,20 @@ def install_os_packages() -> None:
 def deploy_system_binaries_and_sudoers() -> None:
     mount_src = APP_ROOT / "system" / "bin" / "kiosk-mav-mount"
     ctl_src = APP_ROOT / "system" / "bin" / "kiosk-mav-ctl"
+    av_upd_src = APP_ROOT / "system" / "bin" / "kiosk-mav-av-update"
     shutil.copy2(mount_src, "/usr/local/bin/kiosk-mav-mount")
     shutil.copy2(ctl_src, "/usr/local/bin/kiosk-mav-ctl")
+    shutil.copy2(av_upd_src, "/usr/local/bin/kiosk-mav-av-update")
     os.chmod("/usr/local/bin/kiosk-mav-mount", 0o755)
     os.chmod("/usr/local/bin/kiosk-mav-ctl", 0o755)
+    os.chmod("/usr/local/bin/kiosk-mav-av-update", 0o755)
 
-    # Strictly scoped sudoers allowing kiosk-mav user ONLY to run mount helper and kesl-control
+    # Strictly scoped sudoers allowing kiosk-mav user ONLY to run mount helper, av update helper, and kesl-control
     # Note: omit legacy '!requiretty' for full Ubuntu 26.04 sudo-rs compatibility
     sudoers_content = (
         "# Kiosk-MAV strictly scoped privilege separation\n"
         "kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-mount\n"
+        "kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-av-update\n"
         "kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control\n"
     )
     sudoers_path = Path("/etc/sudoers.d/kiosk-mav")

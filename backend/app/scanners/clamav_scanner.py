@@ -223,3 +223,28 @@ class ClamAvScanner(BaseScanner):
             db_updated_at=dt,
             db_age_hours=age_h,
         )
+
+    def update_database(self) -> dict:
+        t0 = time.monotonic()
+        helper = "/usr/local/bin/kiosk-mav-av-update"
+        if os.path.isfile(helper) and os.access(helper, os.X_OK):
+            cmd = [helper, "clamav"] if os.geteuid() == 0 else ["sudo", "-n", helper, "clamav"]
+        else:
+            cmd = ["/usr/bin/freshclam"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, shell=False)
+            out = (proc.stdout or proc.stderr or "").strip()
+            ok = proc.returncode == 0
+        except Exception as exc:
+            out = f"ClamAV update error: {exc}"
+            ok = False
+
+        health = self.check_health()
+        return {
+            "ok": ok and health.healthy,
+            "supported": True,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "message": "دیتابیس ClamAV با موفقیت بروزرسانی شد" if ok else f"خطا در آپدیت ClamAV: {out[:300]}",
+            "output": out[:1000],
+            "health": health.to_dict(),
+        }

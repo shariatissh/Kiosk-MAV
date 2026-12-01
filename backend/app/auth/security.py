@@ -60,8 +60,9 @@ class CurrentUser:
     username: str
     display_name: str
     email: str
-    role: str  # "admin" | "user"
+    role: str  # RoleProfile.name (e.g. "admin" | "user" | "photographer" | ...)
     provider: str  # "local" | "ldap" | "oidc"
+    is_admin: bool = False
 
 
 def create_access_token(user: CurrentUser) -> str:
@@ -74,6 +75,7 @@ def create_access_token(user: CurrentUser) -> str:
         "name": user.display_name or user.username,
         "email": user.email,
         "role": user.role,
+        "is_admin": bool(user.is_admin or user.role == "admin"),
         "provider": user.provider,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=ttl)).timestamp()),
@@ -85,12 +87,14 @@ def decode_access_token(token: str) -> CurrentUser:
     secret = get_config_manager().get_secret("jwt_secret")
     try:
         payload = jwt.decode(token, secret, algorithms=["HS256"])
+        role = payload.get("role", "user")
         return CurrentUser(
             username=payload["sub"],
             display_name=payload.get("name", payload["sub"]),
             email=payload.get("email", ""),
-            role=payload.get("role", "user"),
+            role=role,
             provider=payload.get("provider", "local"),
+            is_admin=bool(payload.get("is_admin", role == "admin")),
         )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
@@ -119,6 +123,6 @@ def get_current_user(request: Request) -> CurrentUser:
 
 
 def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
-    if user.role != "admin":
+    if not (user.is_admin or user.role == "admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     return user

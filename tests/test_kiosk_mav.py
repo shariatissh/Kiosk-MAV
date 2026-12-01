@@ -601,4 +601,144 @@ def test_instant_preflight_blocks_disallowed_and_renamed_pdf_before_scan(env_ctx
     assert r3.json()["detail"]["spoofed_files"][0]["path"] == "fake_video.mp4"
 
 
+def test_role_quotas_multidir_review_db_update_cancel_and_scan_logs(env_ctx):
+    client: TestClient = env_ctx["client"]
+    mock_av: Path = env_ctx["mock_av"]
+    mock_usb: Path = env_ctx["mock_usb"]
+    dest_id: int = env_ctx["dest_id"]
+    admin_hdr = _login(client, "admin", "AdminPass123!")
+
+    # 1. Add AV engine with update_args & test Manual DB Update endpoint
+    eng = client.post(
+        "/api/scanners",
+        headers=admin_hdr,
+        json={
+            "name": "Updatable AV",
+            "engine_type": "custom_cli",
+            "enabled": True,
+            "required": True,
+            "config": {
+                "binary_path": str(mock_av),
+                "args": ["{file_path}"],
+                "clean_exit_codes": [0],
+                "infected_exit_codes": [1],
+                "health_args": ["--version"],
+                "update_args": ["--version"],
+            },
+        },
+    )
+    assert eng.status_code == 200
+    eng_id = eng.json()["id"]
+
+    upd = client.post(f"/api/scanners/{eng_id}/update-db", headers=admin_hdr)
+    assert upd.status_code == 200, upd.text
+    assert upd.json()["ok"] is True
+    assert "MockEnterpriseAV" in upd.json()["last_db_version"]
+    assert upd.json()["last_db_updated_at"] is not None
+
+    # 2. Create Custom Role 'photographer' with strict extension & 1MB file size quota
+    role_res = client.post(
+        "/api/admin/roles",
+        headers=admin_hdr,
+        json={
+            "name": "photographer",
+            "display_name": "عکاس",
+            "is_admin": False,
+            "max_file_size_mb": 1,
+            "max_session_size_mb": 5,
+            "max_files_per_session": 5,
+            "allowed_extensions": ["jpg", "jpeg"],
+        },
+    )
+    assert role_res.status_code == 200, role_res.text
+
+    # Create user 'ali' assigned to 'photographer'
+    u_res = client.post(
+        "/api/auth/users",
+        headers=admin_hdr,
+        json={"username": "ali", "password": "AliPassword1!", "display_name": "Ali", "role": "photographer"},
+    )
+    assert u_res.status_code == 200, u_res.text
+    ali_hdr = _login(client, "ali", "AliPassword1!")
+
+    # Populate multiple directories on USB
+    (mock_usb / "DCIM").mkdir()
+    (mock_usb / "AUDIO").mkdir()
+    (mock_usb / "DOCS").mkdir()
+
+    (mock_usb / "DCIM" / "small.jpg").write_bytes(_generate_valid_jpeg_bytes())
+    (mock_usb / "DCIM" / "oversize.jpg").write_bytes(_generate_valid_jpeg_bytes() + b"\x00" * (2 * 1024 * 1024))
+    (mock_usb / "AUDIO" / "track.wav").write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 48)
+    (mock_usb / "DOCS" / "disguised.jpg").write_bytes(b"%PDF-1.7\nSpoofed PDF")
+
+    # 3. Directory-Grouped Pre-Transfer Review across multiple selected paths
+    pre = client.post(
+        "/api/usb/devices/mock_usb0/preflight",
+        headers=ali_hdr,
+        json={"selected_paths": ["DCIM", "AUDIO/track.wav", "DOCS/disguised.jpg"]},
+    )
+    assert pre.status_code == 200, pre.text
+    pdata = pre.json()
+    assert pdata["valid_count"] == 1
+    assert pdata["valid_files"][0]["path"] == "DCIM/small.jpg"
+    assert pdata["blocked_count"] == 2  # oversize.jpg (>1MB quota) + track.wav (not in photographer extensions)
+    assert pdata["spoofed_count"] == 1  # disguised.jpg (PDF header)
+    dir_names = {d["directory"] for d in pdata["directories"]}
+    assert {"/DCIM", "/AUDIO", "/DOCS"}.issubset(dir_names)
+
+    # 4. Transfer ONLY the user-confirmed clean file -> succeeds & appears in Detailed File Scan Logs!
+    tx = client.post(
+        "/api/transfers/start",
+        headers=ali_hdr,
+        json={
+            "device_id": "mock_usb0",
+            "destination_id": dest_id,
+            "project_name": "PhotoShoot",
+            "selected_paths": ["DCIM/small.jpg"],
+        },
+    )
+    assert tx.status_code == 200, tx.text
+    tx_id = tx.json()["id"]
+
+    # Wait briefly for background transfer to finish
+    for _ in range(30):
+        st = client.get(f"/api/transfers/{tx_id}", headers=ali_hdr).json()
+        if st["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.2)
+    assert st["status"] == "completed"
+
+    # Detailed File Scan Logs in Admin Panel must contain full per-engine scan breakdown
+    slogs = client.get(f"/api/admin/scan-logs?session_id={tx_id}", headers=admin_hdr)
+    assert slogs.status_code == 200
+    rows = slogs.json()
+    assert len(rows) == 1
+    assert rows[0]["relative_path"] == "DCIM/small.jpg"
+    assert rows[0]["status"] == "clean"
+    assert len(rows[0]["scan_results"]) == 1
+    assert rows[0]["scan_results"][0]["engine_name"] == "Updatable AV"
+
+    # 5. Reliable Cancel test on pending session
+    db = get_session_factory()()
+    db.add(
+        TransferSession(
+            id="TX-CANCEL-TEST",
+            username="ali",
+            auth_provider="local",
+            project_name="CancelMe",
+            destination_id=dest_id,
+            status="running",
+        )
+    )
+    db.commit()
+    db.close()
+
+    cres = client.post("/api/transfers/TX-CANCEL-TEST/cancel", headers=ali_hdr)
+    assert cres.status_code == 200
+    assert cres.json()["signalled"] is True
+    after_cancel = client.get("/api/transfers/TX-CANCEL-TEST", headers=ali_hdr).json()
+    assert after_cancel["status"] == "aborted_user"
+
+
+
 

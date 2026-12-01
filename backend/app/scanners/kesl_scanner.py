@@ -205,3 +205,31 @@ class KeslScanner(BaseScanner):
             db_updated_at=db_dt,
             db_age_hours=age_h,
         )
+
+    def update_database(self) -> dict:
+        t0 = time.monotonic()
+        helper = "/usr/local/bin/kiosk-mav-av-update"
+        if os.path.isfile(helper) and os.access(helper, os.X_OK):
+            cmd = [helper, "kesl"] if os.geteuid() == 0 else ["sudo", "-n", helper, "kesl"]
+        else:
+            cmd = self._prefix() + ["--start-task", "6", "-W"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, shell=False)
+            out = f"{proc.stdout}\n{proc.stderr}".strip()
+            ok = proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            out = "آپدیت دیتابیس KESL در پس‌زمینه ادامه دارد (Timeout پس از 600 ثانیه)."
+            ok = False
+        except Exception as exc:
+            out = f"KESL update error: {exc}"
+            ok = False
+
+        health = self.check_health()
+        return {
+            "ok": ok and health.healthy,
+            "supported": True,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "message": "دیتابیس Kaspersky KESL با موفقیت بروزرسانی شد" if ok else f"نتیجه آپدیت KESL: {out[:300]}",
+            "output": out[:1000],
+            "health": health.to_dict(),
+        }

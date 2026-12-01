@@ -9,12 +9,23 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, require_admin
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
-from backend.app.db import AuditLog, QuarantineRecord, ScannerEngine, StorageDestination, TransferSession, get_db
+from backend.app.db import (
+    AuditLog,
+    QuarantineRecord,
+    RoleProfile,
+    ScannerEngine,
+    StorageDestination,
+    TransferFile,
+    TransferSession,
+    User,
+    get_db,
+)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -220,12 +231,21 @@ def api_purge_quarantine(
 def api_list_audit_logs(
     limit: int = 150,
     severity: str | None = None,
+    search: str | None = None,
     _admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     q = db.query(AuditLog)
     if severity:
         q = q.filter(AuditLog.severity == severity.upper())
+    if search:
+        pat = f"%{search.strip()}%"
+        q = q.filter(
+            (AuditLog.actor.ilike(pat))
+            | (AuditLog.action.ilike(pat))
+            | (AuditLog.resource_id.ilike(pat))
+            | (AuditLog.details_json.ilike(pat))
+        )
     rows = q.order_by(AuditLog.timestamp.desc()).limit(min(limit, 500)).all()
     return [
         {
@@ -241,3 +261,206 @@ def api_list_audit_logs(
         }
         for r in rows
     ]
+
+
+@router.get("/scan-logs")
+def api_list_file_scan_logs(
+    limit: int = 200,
+    status: str | None = None,
+    search: str | None = None,
+    session_id: str | None = None,
+    _admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Detailed per-file scan log across all sessions with every AV engine's verdict & timing."""
+    q = db.query(TransferFile, TransferSession).join(
+        TransferSession, TransferFile.session_id == TransferSession.id
+    )
+    if status:
+        q = q.filter(TransferFile.status == status)
+    if session_id:
+        q = q.filter(TransferFile.session_id == session_id)
+    if search:
+        pat = f"%{search.strip()}%"
+        q = q.filter(
+            (TransferFile.relative_path.ilike(pat))
+            | (TransferSession.username.ilike(pat))
+            | (TransferSession.project_name.ilike(pat))
+            | (TransferFile.reason.ilike(pat))
+            | (TransferFile.sha256.ilike(pat))
+        )
+    rows = q.order_by(TransferFile.processed_at.desc(), TransferFile.id.desc()).limit(min(limit, 500)).all()
+    out = []
+    for tf, ts in rows:
+        out.append(
+            {
+                "id": tf.id,
+                "processed_at": tf.processed_at,
+                "session_id": tf.session_id,
+                "session_status": ts.status,
+                "username": ts.username,
+                "project_name": ts.project_name,
+                "destination_name": ts.destination_name,
+                "usb_serial": ts.usb_serial,
+                "relative_path": tf.relative_path,
+                "size_bytes": tf.size_bytes,
+                "sha256": tf.sha256,
+                "detected_mime": tf.detected_mime,
+                "status": tf.status,
+                "reason": tf.reason,
+                "scan_results": json.loads(tf.scan_results_json or "[]"),
+            }
+        )
+    return out
+
+
+# ---- Role Profiles (Per-Role File Types & Size Quotas) ----
+class RoleProfileCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+    display_name: str = ""
+    description: str = ""
+    is_admin: bool = False
+    max_file_size_mb: int = Field(default=0, ge=0, le=1048576)
+    max_session_size_mb: int = Field(default=0, ge=0, le=10485760)
+    max_files_per_session: int = Field(default=0, ge=0, le=1000000)
+    allowed_extensions: list[str] = Field(default_factory=list)
+    allowed_destination_ids: list[int] = Field(default_factory=list)
+
+
+class RoleProfileUpdate(BaseModel):
+    display_name: str | None = None
+    description: str | None = None
+    is_admin: bool | None = None
+    max_file_size_mb: int | None = Field(default=None, ge=0, le=1048576)
+    max_session_size_mb: int | None = Field(default=None, ge=0, le=10485760)
+    max_files_per_session: int | None = Field(default=None, ge=0, le=1000000)
+    allowed_extensions: list[str] | None = None
+    allowed_destination_ids: list[int] | None = None
+
+
+def _serialize_role(r: RoleProfile) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "name": r.name,
+        "display_name": r.display_name or r.name,
+        "description": r.description,
+        "is_admin": r.is_admin,
+        "is_system": r.is_system,
+        "max_file_size_mb": r.max_file_size_mb,
+        "max_session_size_mb": r.max_session_size_mb,
+        "max_files_per_session": r.max_files_per_session,
+        "allowed_extensions": json.loads(r.allowed_extensions_json or "[]"),
+        "allowed_destination_ids": json.loads(r.allowed_destination_ids_json or "[]"),
+    }
+
+
+@router.get("/roles")
+def api_list_roles(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    rows = db.query(RoleProfile).order_by(RoleProfile.is_system.desc(), RoleProfile.id.asc()).all()
+    return [_serialize_role(r) for r in rows]
+
+
+@router.post("/roles")
+def api_create_role(
+    payload: RoleProfileCreate,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    name = payload.name.strip().lower()
+    if db.query(RoleProfile).filter(RoleProfile.name == name).first():
+        raise HTTPException(status_code=409, detail="نقش با این نام از قبل وجود دارد")
+    exts = [e.strip().lower().lstrip(".") for e in payload.allowed_extensions if e.strip()]
+    row = RoleProfile(
+        name=name,
+        display_name=payload.display_name.strip() or name,
+        description=payload.description.strip(),
+        is_admin=payload.is_admin,
+        max_file_size_mb=payload.max_file_size_mb,
+        max_session_size_mb=payload.max_session_size_mb,
+        max_files_per_session=payload.max_files_per_session,
+        allowed_extensions_json=json.dumps(exts),
+        allowed_destination_ids_json=json.dumps(payload.allowed_destination_ids),
+        is_system=False,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit(
+        action="admin.role_created",
+        actor=admin.username,
+        resource_type="role_profile",
+        resource_id=row.name,
+        details=_serialize_role(row),
+        db=db,
+    )
+    return _serialize_role(row)
+
+
+@router.put("/roles/{role_id}")
+def api_update_role(
+    role_id: int,
+    payload: RoleProfileUpdate,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(RoleProfile).filter(RoleProfile.id == role_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Role not found")
+    if payload.display_name is not None:
+        row.display_name = payload.display_name.strip()
+    if payload.description is not None:
+        row.description = payload.description.strip()
+    if payload.is_admin is not None:
+        if row.name == "admin" and not payload.is_admin:
+            raise HTTPException(status_code=400, detail="Cannot remove admin privilege from system 'admin' role")
+        row.is_admin = payload.is_admin
+    if payload.max_file_size_mb is not None:
+        row.max_file_size_mb = payload.max_file_size_mb
+    if payload.max_session_size_mb is not None:
+        row.max_session_size_mb = payload.max_session_size_mb
+    if payload.max_files_per_session is not None:
+        row.max_files_per_session = payload.max_files_per_session
+    if payload.allowed_extensions is not None:
+        exts = [e.strip().lower().lstrip(".") for e in payload.allowed_extensions if e.strip()]
+        row.allowed_extensions_json = json.dumps(exts)
+    if payload.allowed_destination_ids is not None:
+        row.allowed_destination_ids_json = json.dumps(payload.allowed_destination_ids)
+    db.commit()
+    db.refresh(row)
+    record_audit(
+        action="admin.role_updated",
+        actor=admin.username,
+        resource_type="role_profile",
+        resource_id=row.name,
+        details=_serialize_role(row),
+        db=db,
+    )
+    return _serialize_role(row)
+
+
+@router.delete("/roles/{role_id}")
+def api_delete_role(
+    role_id: int,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.query(RoleProfile).filter(RoleProfile.id == role_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Role not found")
+    if row.is_system:
+        raise HTTPException(status_code=400, detail="نقش‌های سیستمی (admin / user) قابل حذف نیستند")
+    used = db.query(User).filter(User.role == row.name).count()
+    if used > 0:
+        raise HTTPException(status_code=400, detail=f"این نقش به {used} کاربر اختصاص دارد؛ ابتدا نقش آن‌ها را تغییر دهید.")
+    rname = row.name
+    db.delete(row)
+    db.commit()
+    record_audit(
+        action="admin.role_deleted",
+        actor=admin.username,
+        severity="WARNING",
+        resource_type="role_profile",
+        resource_id=rname,
+        db=db,
+    )
+    return {"ok": True}
