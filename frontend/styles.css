@@ -476,12 +476,36 @@ canvas.orb { display: inline-block; flex: none; }
 .osk-key:active { background: var(--fill); }
 .osk-wide { min-width: 88px; font-size: 16px; }
 .osk-space { flex: 0 1 360px; }
-body.osk-open .flow, body.osk-open .page, body.osk-open .admin-main { padding-bottom: 340px; }
+body.osk-open .flow, body.osk-open .page, body.osk-open .admin-main, body.osk-open .login-wrap { padding-bottom: 340px; }
+body.osk-open .scrim { align-items: flex-start; padding-bottom: 320px; } /* keep sheet fields above the keyboard */
 body.osk-open .actionbar { bottom: 300px; }
 
 html.kiosk-display, html.kiosk-display body { user-select: none; -webkit-user-select: none; }
 html.kiosk-display input, html.kiosk-display textarea { user-select: text; -webkit-user-select: text; }
 html.kiosk-display { cursor: default; }
+/* Touch mode (kiosk display: ui.kiosk_mode or ?kiosk=1). Same screens, sized for a finger on a wall-mounted
+ * touch screen: bigger text and targets, no hover states that stick after a tap. */
+html.kiosk-display body { font-size: 17px; }
+html.kiosk-display .btn { min-height: 56px; padding: 0 22px; font-size: 17px; }
+html.kiosk-display .btn-sm { min-height: 48px; font-size: 15px; }
+html.kiosk-display .btn-lg { min-height: 64px; padding: 0 28px; font-size: 19px; }
+html.kiosk-display .icon-btn { width: 52px; height: 52px; }
+html.kiosk-display .seg button { min-height: 44px; padding: 0 16px; font-size: 15px; }
+html.kiosk-display .group > .item { min-height: 64px; padding: 12px 18px; }
+html.kiosk-display .input, html.kiosk-display .select { min-height: 56px; font-size: 17px; }
+html.kiosk-display .tick { width: 32px; height: 32px; }
+html.kiosk-display .fmt-chip { min-height: 44px; padding: 0 16px; font-size: 15px; }
+html.kiosk-display .menu button { min-height: 56px; font-size: 16px; }
+html.kiosk-display .switch { transform: scale(1.2); transform-origin: center; margin-inline: 6px; }
+html.kiosk-display .btn-primary:hover:not(:disabled) { filter: none; }
+html.kiosk-display .btn-secondary:hover:not(:disabled) { background: var(--surface); }
+html.kiosk-display .icon-btn:hover { background: var(--fill-2); }
+html.kiosk-display .btn-plain:hover:not(:disabled), html.kiosk-display .group > button.item:hover, html.kiosk-display .group > a.item:hover,
+html.kiosk-display .nav-item:hover:not([aria-current]), html.kiosk-display .menu button:hover,
+html.kiosk-display .table tr.clickable:hover td { background: transparent; }
+html.kiosk-display .choice:hover:not([aria-pressed="true"]):not([aria-checked="true"]),
+html.kiosk-display .device:hover:not([aria-pressed="true"]) { border-color: transparent; }
+html.kiosk-display .btn:active:not(:disabled), html.kiosk-display .group > button.item:active, html.kiosk-display .choice:active, html.kiosk-display .device:active { transform: scale(0.98); }
 
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes rise { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }

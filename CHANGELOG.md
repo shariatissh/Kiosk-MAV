@@ -20,6 +20,8 @@
   settings (general, SIEM with TLS, central management).
 - Waiting states use the thinking-orbs engine (MIT, vendored); Vazirmatn (OFL) and Lucide icons (ISC) are
   bundled, so the kiosk stays fully offline. Light and dark, phone to desktop.
+- Touch mode for the kiosk screen (`ui.kiosk_mode` or `?kiosk=1`): bigger text and targets, no sticky
+  hover, pages and sheets stay above the on-screen keyboard, ↵ moves to the next empty field.
 - Disabled destinations are no longer offered to admins in the operator flow; the new-user password hint
   matches the server rule.
 

@@ -75,9 +75,26 @@ One state per kind of wait, so the motion tells what is happening:
 Under "reduce motion" the orbs keep turning slowly (a wait must never look like a frozen page); they pause
 offscreen and in hidden tabs.
 
+## Touch mode (the kiosk screen)
+
+The kiosk's own touch screen uses the same screens, not a second UI (Saeed, 2026-12-01). Touch mode is on
+when `ui.kiosk_mode` is set (Settings › General) or the page is opened with `?kiosk=1`; `?osk=1` adds the
+on-screen keyboard (`kiosk.js`). Rules in `styles.css` under `html.kiosk-display`:
+
+- Bigger text (17 px base) and targets: buttons 56 px (large 64 px), list rows 64 px, fields 56 px, ticks
+  32 px, format chips 44 px, switches 1.2×.
+- No hover states (they stick after a tap); a short press-down scale instead.
+- With the keyboard open, pages and sheets get room at the bottom so the focused field stays above it;
+  ↵ moves to the next empty field (user name → password), then submits.
+- The admin panel stays reachable on the kiosk: by default admins may sign in only from the kiosk itself
+  (`auth.admin_allowed_networks` = loopback).
+
+A change to a screen is made once and works in both modes; check it at 1280×800 with `?kiosk=1&osk=1`.
+
 ## Checklist before merging a UI change
 
-- Persian and English, RTL and LTR, light and dark, 390 px phone and 1280 px desktop look right.
+- Persian and English, RTL and LTR, light and dark, 390 px phone, 1280 px desktop and touch mode look right.
+- Direction icons: chevrons are drawn for RTL and carry `flip` (mirrored in LTR); check marks are never mirrored.
 - One primary button per view; destructive actions confirmed in a sheet.
 - Every wait has an orb and a sentence; every error says what to do next.
 - No browser dialogs, no web storage for session data, no external asset.

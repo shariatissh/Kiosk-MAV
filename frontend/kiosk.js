@@ -116,7 +116,11 @@
       target.dispatchEvent(new Event("input", { bubbles: true }));
     } else if (act === "enter") {
       const form = target.form;
-      if (form) form.requestSubmit(); else target.blur();
+      // Enter moves to the next empty field first (user name -> password), then submits.
+      const fields = form ? Array.from(form.elements).filter((el) => isTextField(el) && !el.disabled && el.offsetParent !== null) : [];
+      const next = fields.slice(fields.indexOf(target) + 1).find((el) => !el.value);
+      if (next) next.focus();
+      else if (form) form.requestSubmit(); else target.blur();
     } else if (act === "shift") { shift = !shift; render(); }
     else if (act === "lang") { lang = lang === "fa" ? "en" : "fa"; render(); }
     else if (act === "hide") { kb.classList.add("hidden"); document.body.classList.remove("osk-open"); }
