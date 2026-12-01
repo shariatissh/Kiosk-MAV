@@ -1,28 +1,51 @@
 [Unit]
-Description=Kiosk-MAV Enterprise Multi-AV Media Sanitization Kiosk
-After=network-online.target clamav-daemon.service
-Wants=network-online.target
+Description=Kiosk-MAV multi-AV media sanitization kiosk (API + UI)
+Documentation=file:///opt/kiosk-mav/current/docs/OPERATIONS.md
+After=network-online.target kiosk-mav-helperd.service clamav-daemon.service
+Wants=network-online.target kiosk-mav-helperd.service
 
 [Service]
 Type=simple
 User=kiosk-mav
 Group=kiosk-mav
-WorkingDirectory=/opt/kiosk-mav
+WorkingDirectory=/opt/kiosk-mav/current
 Environment=KIOSK_MAV_CONFIG=/etc/kiosk-mav/config.yaml
 Environment=KIOSK_MAV_SECRETS=/etc/kiosk-mav/secrets.json
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/kiosk-mav/.venv/bin/uvicorn backend.app.main:app --host 127.0.0.1 --port 8440 --workers 1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Key material never sits in a file the service user can read: systemd hands it over at start.
+LoadCredential=secrets_key:/etc/kiosk-mav/credentials/secrets_key
+LoadCredential=manifest_signing_key:/etc/kiosk-mav/credentials/manifest_signing_key
+# Loopback only. nginx (TLS) is the network entry point and overwrites X-Forwarded-For with $remote_addr.
+ExecStart=/opt/kiosk-mav/current/.venv/bin/uvicorn backend.app.main:app --host 127.0.0.1 --port 8440 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header
 Restart=always
 RestartSec=3
-
-# Service Hardening (while keeping sudo helper functional)
-PrivateTmp=true
-ProtectHome=true
-ProtectSystem=strict
-ReadWritePaths=/var/lib/kiosk-mav /etc/kiosk-mav /run/kiosk-mav
-RuntimeDirectory=kiosk-mav
-RuntimeDirectoryMode=0755
+TimeoutStopSec=30
+LimitNOFILE=65536
 UMask=0027
+
+# --- sandboxing -------------------------------------------------------------------------------------
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kiosk-mav /etc/kiosk-mav
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+# @mount + user namespaces are needed by the bubblewrap sandbox that isolates ffprobe (no RestrictNamespaces).
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

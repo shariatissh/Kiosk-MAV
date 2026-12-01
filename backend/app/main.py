@@ -159,6 +159,11 @@ def collect_health() -> dict[str, Any]:
                          "max_concurrent": cfg.policy.max_concurrent_workers}
     checks["janitor"] = {"last_run": janitor.last_run.isoformat() if janitor.last_run else None,
                          "last_report": janitor.last_report}
+    from backend.app.hostsec import kernel_usb_cve_status
+
+    checks["kernel_usb_cves"] = kernel_usb_cve_status()
+    if not checks["kernel_usb_cves"]["ok"]:
+        problems.append("kernel_usb_cves")
     for name in ("sandbox", "privileged_helper"):
         if not checks[name]["ok"]:
             problems.append(name)

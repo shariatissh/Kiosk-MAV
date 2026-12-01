@@ -62,17 +62,7 @@ def ensure_system_user_and_dirs() -> None:
     except KeyError:
         run_cmd(["useradd", "--system", "--shell", "/usr/sbin/nologin", "--home-dir", "/var/lib/kiosk-mav", "kiosk-mav"], check=True)
 
-    for d in (
-        "/etc/kiosk-mav",
-        "/etc/kiosk-mav/tls",
-        "/etc/kiosk-mav/yara",
-        "/var/lib/kiosk-mav",
-        "/var/lib/kiosk-mav/scratch",
-        "/var/lib/kiosk-mav/quarantine",
-        "/var/lib/kiosk-mav/staging",
-        "/run/kiosk-mav",
-        "/run/kiosk-mav/mounts",
-    ):
+    for d in ("/etc/kiosk-mav", "/etc/kiosk-mav/tls", "/etc/kiosk-mav/yara", "/var/lib/kiosk-mav/staging"):
         Path(d).mkdir(parents=True, exist_ok=True)
 
 
@@ -93,7 +83,9 @@ def install_os_packages() -> None:
         "clamav-daemon",
         "clamav-freshclam",
         "acl",
-        "udisks2",
+        "bubblewrap",
+        "curl",
+        "sqlite3",
     ]
     console.print("[cyan]Installing required Ubuntu enterprise packages...[/cyan]")
     env = os.environ.copy()
@@ -102,30 +94,14 @@ def install_os_packages() -> None:
     subprocess.run(["apt-get", "install", "-y", "-qq"] + pkgs, env=env, check=False)
 
 
-def deploy_system_binaries_and_sudoers() -> None:
-    mount_src = APP_ROOT / "system" / "bin" / "kiosk-mav-mount"
-    ctl_src = APP_ROOT / "system" / "bin" / "kiosk-mav-ctl"
-    av_upd_src = APP_ROOT / "system" / "bin" / "kiosk-mav-av-update"
-    shutil.copy2(mount_src, "/usr/local/bin/kiosk-mav-mount")
-    shutil.copy2(ctl_src, "/usr/local/bin/kiosk-mav-ctl")
-    shutil.copy2(av_upd_src, "/usr/local/bin/kiosk-mav-av-update")
-    os.chmod("/usr/local/bin/kiosk-mav-mount", 0o755)
-    os.chmod("/usr/local/bin/kiosk-mav-ctl", 0o755)
-    os.chmod("/usr/local/bin/kiosk-mav-av-update", 0o755)
-
-    # Strictly scoped sudoers allowing kiosk-mav user ONLY to run mount helper, av update helper, and kesl-control
-    # Note: omit legacy '!requiretty' for full Ubuntu 26.04 sudo-rs compatibility
-    sudoers_content = (
-        "# Kiosk-MAV strictly scoped privilege separation\n"
-        "kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-mount\n"
-        "kiosk-mav ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mav-av-update\n"
-        "kiosk-mav ALL=(root) NOPASSWD: /usr/bin/kesl-control\n"
-    )
-    sudoers_path = Path("/etc/sudoers.d/kiosk-mav")
-    sudoers_path.write_text(sudoers_content, encoding="utf-8")
-    os.chmod(sudoers_path, 0o440)
-
-    # Copy default YARA rules
+def deploy_system_integration() -> None:
+    """v2: one idempotent script installs helpers, helper daemon, hardened units, tmpfiles, nginx and the
+    credentials, and removes the v1 sudoers grant (no sudo rights for the service account at all)."""
+    script = APP_ROOT / "system" / "deploy" / "install-system.sh"
+    proc = run_cmd(["bash", str(script), str(APP_ROOT), "--skip-usbguard"], check=False)
+    if proc.returncode != 0:
+        console.print(f"[bold red]System integration failed:[/bold red]\n{proc.stdout}\n{proc.stderr}")
+        sys.exit(1)
     default_yar = APP_ROOT / "system" / "yara" / "default_media_threats.yar"
     if default_yar.exists():
         shutil.copy2(default_yar, "/etc/kiosk-mav/yara/default_media_threats.yar")
@@ -154,8 +130,12 @@ def step_usb_hardening() -> None:
     # 3. Optional Full-Screen Kiosk Monitor Mode (works on headless Ubuntu Server too!)
     cm = get_config_manager()
     if Confirm.ask("Enable locked Full-Screen Kiosk UI on physical monitor (tty1, SSH remains open)?", default=False):
-        monitor_script = APP_ROOT / "system" / "kiosk" / "enable-kiosk-monitor.sh"
-        run_cmd(["bash", str(monitor_script), "https://127.0.0.1"], check=False)
+        kiosk_cmd = [str(APP_ROOT / "system" / "kiosk" / "kiosk-mav-kiosk"), "enable"]
+        if Confirm.ask("  Is it a touch screen (show the on-screen FA/EN keyboard)?", default=False):
+            kiosk_cmd.append("--touch")
+        rotate = Prompt.ask("  Panel rotation", choices=["normal", "left", "right", "inverted"], default="normal")
+        kiosk_cmd += ["--rotate", rotate]
+        run_cmd(kiosk_cmd, check=False)
         cm.update_section("ui", {"kiosk_mode": True})
         console.print("[green]✓[/green] Full-Screen Kiosk Monitor configured on tty1.")
 
@@ -322,12 +302,14 @@ def step_antivirus_setup(db) -> None:
 
                     # Ensure kiosk-mav has KESL admin role and license applied cleanly
                     if Path("/usr/bin/kesl-control").exists():
-                        run_cmd(["/usr/bin/kesl-control", "--grant-role", "admin", "kiosk-mav"], quiet=True)
                         if key_or_code:
                             run_cmd(["/usr/bin/kesl-control", "-L", "--add-active-key", key_or_code], quiet=True)
-                        # Stop real-time OAS (File_Threat_Protection) so multi-AV scratch/quarantine files aren't blocked mid-pipeline
-                        run_cmd(["/usr/bin/kesl-control", "--stop-task", "File_Threat_Protection"], quiet=True)
-                        run_cmd(["/usr/bin/kesl-control", "--set-settings", "File_Threat_Protection", "StartMode=Manual"], quiet=True)
+                        # v2: keep real-time protection ON for the host; only the scratch area (scanned on demand
+                        # by every engine) is excluded. Quarantine is AES-GCM encrypted and needs no exclusion.
+                        ex = run_cmd(["/usr/bin/kesl-control", "--set-settings", "File_Threat_Protection",
+                                      "--add-exclusion", "/var/lib/kiosk-mav/scratch"], quiet=True)
+                        if ex.returncode != 0:
+                            console.print("[yellow]! Add a KESL real-time exclusion for /var/lib/kiosk-mav/scratch manually.[/yellow]")
 
                 _upsert_engine(
                     db,
@@ -399,9 +381,12 @@ def step_authentication(db) -> None:
     console.print("[bold]1. Local Break-Glass Admin Account (always available even offline)[/bold]")
     admin_user = Prompt.ask("Admin username", default="admin").strip()
     while True:
-        pw1 = getpass.getpass("Admin password (min 6 chars): ")
-        if len(pw1) < 6:
-            console.print("[red]Password must be at least 6 characters.[/red]")
+        pw1 = getpass.getpass("Admin password (min 12 chars, mixed character classes): ")
+        from backend.app.auth.security import password_policy_errors
+
+        errs = password_policy_errors(pw1, admin_user)
+        if errs:
+            console.print("[red]" + " ".join(errs) + "[/red]")
             continue
         pw2 = getpass.getpass("Confirm admin password: ")
         if pw1 != pw2:
@@ -553,7 +538,7 @@ def step_services_tls_siem() -> None:
     if Confirm.ask("Configure Syslog / SIEM forwarding (Splunk, Elastic, Wazuh, QRadar)?", default=cm.config.siem.enabled):
         host = Prompt.ask("SIEM Server IP / Hostname", default=cm.config.siem.host).strip()
         port = IntPrompt.ask("SIEM Port", default=cm.config.siem.port or 514)
-        proto = Prompt.ask("Protocol", choices=["udp", "tcp"], default=cm.config.siem.protocol)
+        proto = Prompt.ask("Protocol (tls recommended: RFC 5425 on 6514)", choices=["tls", "tcp", "udp"], default=cm.config.siem.protocol)
         cm.update_section("siem", {"enabled": True, "host": host, "port": port, "protocol": proto})
 
     # TLS Cert
@@ -576,29 +561,21 @@ def step_services_tls_siem() -> None:
         os.chmod(key_path, 0o600)
         console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
 
-    # Fix permissions for kiosk-mav user
-    run_cmd(["chown", "-R", "kiosk-mav:kiosk-mav", "/var/lib/kiosk-mav", "/etc/kiosk-mav", "/run/kiosk-mav"], quiet=True)
-    # Keep TLS key root-readable for nginx
+    # Ownership: the service may rewrite config/secrets; credentials and TLS keys stay root-only.
+    for f in ("/etc/kiosk-mav/config.yaml", "/etc/kiosk-mav/secrets.json"):
+        if Path(f).exists():
+            run_cmd(["chown", "kiosk-mav:kiosk-mav", f], quiet=True)
+            os.chmod(f, 0o600)
+    run_cmd(["chown", "-R", "kiosk-mav:kiosk-mav", "/var/lib/kiosk-mav"], quiet=True)
     run_cmd(["chown", "root:root", str(key_path), str(crt_path)], quiet=True)
-    os.chmod("/etc/kiosk-mav/secrets.json", 0o600)
+    os.chmod(key_path, 0o600)
 
-    # Deploy Systemd Service
-    shutil.copy2(APP_ROOT / "system" / "systemd" / "kiosk-mav.service", "/etc/systemd/system/kiosk-mav.service")
-    run_cmd(["systemctl", "daemon-reload"], quiet=True)
-    run_cmd(["systemctl", "enable", "--now", "kiosk-mav.service"], quiet=True)
+    # Units and nginx were installed by install-system.sh; (re)start with the final configuration.
+    run_cmd(["systemctl", "restart", "kiosk-mav-helperd.service"], quiet=True)
     run_cmd(["systemctl", "restart", "kiosk-mav.service"], quiet=True)
-
-    # Deploy Nginx Reverse Proxy
-    shutil.copy2(APP_ROOT / "system" / "nginx" / "kiosk-mav.conf", "/etc/nginx/sites-available/kiosk-mav.conf")
-    enabled_link = Path("/etc/nginx/sites-enabled/kiosk-mav.conf")
-    if not enabled_link.exists():
-        enabled_link.symlink_to("/etc/nginx/sites-available/kiosk-mav.conf")
-    default_link = Path("/etc/nginx/sites-enabled/default")
-    if default_link.exists():
-        default_link.unlink()
-    run_cmd(["nginx", "-t"], check=False)
-    run_cmd(["systemctl", "enable", "--now", "nginx"], quiet=True)
-    run_cmd(["systemctl", "reload", "nginx"], quiet=True)
+    if shutil.which("nginx"):
+        run_cmd(["bash", str(APP_ROOT / "system" / "deploy" / "install-system.sh"), str(APP_ROOT), "--only-nginx"], quiet=True)
+        run_cmd(["systemctl", "enable", "--now", "nginx"], quiet=True)
     console.print("[green]✓[/green] Kiosk-MAV systemd service and HTTPS Nginx proxy are running.")
 
 
@@ -623,8 +600,11 @@ def main() -> None:
     if not args.reconfigure:
         install_os_packages()
     ensure_system_user_and_dirs()
-    deploy_system_binaries_and_sudoers()
-    console.print("[green]✓[/green] Base packages, service user, mount helper, and CLI tools installed.")
+    deploy_system_integration()
+    console.print("[green]✓[/green] Base packages, service user, helper daemon, credentials and hardened units installed.")
+    # Secrets written by this wizard are encrypted with the vault key, like the service does.
+    os.environ.setdefault("KIOSK_MAV_SECRETS_KEY_FILE", "/etc/kiosk-mav/credentials/secrets_key")
+    os.environ.setdefault("KIOSK_MAV_MANIFEST_KEY_FILE", "/etc/kiosk-mav/credentials/manifest_signing_key")
 
     # Initialize config & DB in /etc/kiosk-mav
     os.environ["KIOSK_MAV_CONFIG"] = "/etc/kiosk-mav/config.yaml"

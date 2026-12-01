@@ -306,11 +306,7 @@ class ConfigManager:
             self._secrets["jwt_secret"] = secrets.token_urlsafe(48)
             self._save_secrets()
 
-    def _value_fernet(self):
-        """Fernet for field-level encryption (TOTP seeds, quarantine key wrapping)."""
-        fernet = self._fernet()
-        if fernet is not None:
-            return fernet
+    def _derived_field_fernet(self):
         import base64
 
         from cryptography.fernet import Fernet
@@ -321,6 +317,17 @@ class ConfigManager:
             self._secrets["jwt_secret"].encode("utf-8")
         )
         return Fernet(base64.urlsafe_b64encode(material))
+
+    def _value_fernet(self):
+        """Field-level encryption (TOTP seeds, quarantine key wrapping).
+
+        Encrypts with the vault key (systemd credential) when present; decryption also accepts the
+        derived fallback key, so values written before the credential was provisioned stay readable.
+        """
+        from cryptography.fernet import MultiFernet
+
+        keys = [f for f in (self._fernet(), self._derived_field_fernet()) if f is not None]
+        return MultiFernet(keys)
 
     def encrypt_value(self, plaintext: bytes) -> str:
         return self._value_fernet().encrypt(plaintext).decode("ascii")

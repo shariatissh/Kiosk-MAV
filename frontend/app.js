@@ -899,6 +899,7 @@ async function loadAdminOverview() {
   const HEALTH_LABELS = {
     database: "پایگاه داده", engines: "حد نصاب موتورها", scratch_disk: "فضای Scratch", deep_validation: "اعتبارسنجی عمیق (ffprobe)",
     sandbox: "سندباکس bubblewrap", privileged_helper: "سرویس helper روت", secrets_encryption: "رمزنگاری اسرار",
+    kernel_usb_cves: "کرنل (آسیب‌پذیری USB مثل USB2Shell)",
   };
   try {
     const h = await api("/api/admin/health");
@@ -906,6 +907,13 @@ async function loadAdminOverview() {
       .filter(([k, v]) => v && typeof v.ok === "boolean")
       .map(([k, v]) => `<span class="badge ${v.ok ? "badge-ok" : "badge-err"}">${esc(HEALTH_LABELS[k] || k)}: ${v.ok ? "OK" : "مشکل"}</span>`)
       .join("") + `<span class="badge ${h.ready ? "badge-ok" : "badge-err"}">${h.ready ? "آماده پذیرش انتقال" : "انتقال مسدود (Fail-Closed)"}</span>`;
+    const k = h.checks.kernel_usb_cves;
+    if (k && !k.ok) {
+      document.getElementById("overview-health").insertAdjacentHTML("afterend", `<div class="status-banner warn" style="margin-top:10px">
+        ⚠️ کرنل ${esc(k.kernel)} در برابر ${k.findings.filter((f) => f.state !== "patched" && f.state !== "not_affected").map((f) => esc(f.cve + " (" + f.name + ")")).join("، ")} وصله‌شده تشخیص داده نشد.
+        این حمله هنگام اتصال فلش و پیش از هر اسکنی رخ می‌دهد. کرنل را به‌روز و ریبوت کنید و تا آن زمان حالت «فقط فلش‌های مجاز» USBGuard را فعال کنید.
+        ${k.reboot_pending ? "<br>کرنل جدید نصب شده ولی سیستم هنوز ریبوت نشده است." : ""}</div>`);
+    }
   } catch {}
   document.getElementById("audit-verify-btn").addEventListener("click", async () => {
     try {

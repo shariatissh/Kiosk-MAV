@@ -1,80 +1,99 @@
 #!/usr/bin/env bash
-# Kiosk-MAV Enterprise Management CLI (/usr/local/bin/kiosk-mav-ctl)
+# Kiosk-MAV management CLI (/usr/local/bin/kiosk-mav-ctl) – v2
 set -euo pipefail
 
-APP_DIR="/opt/kiosk-mav"
-VENV_PY="${APP_DIR}/.venv/bin/python"
+BASE=/opt/kiosk-mav
+APP_DIR="$BASE/current"
+[ -d "$APP_DIR" ] || APP_DIR="$BASE"          # v1 layout (before migration)
+PY="$APP_DIR/.venv/bin/python"
 CMD="${1:-help}"
+[ $# -gt 0 ] && shift
+
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "Please run with sudo: sudo kiosk-mav-ctl $CMD" >&2; exit 1; }; }
+manage() {
+  (cd "$APP_DIR" && KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
+     KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key "$PY" -m backend.app.manage "$@")
+}
 
 case "$CMD" in
   status)
-    echo "=== Kiosk-MAV Service Status ==="
-    systemctl --no-pager status kiosk-mav.service nginx.service clamav-daemon.service usbguard.service kiosk-mav-display.service 2>/dev/null || true
-    echo "=== Kaspersky KESL Status ==="
-    if command -v kesl-control >/dev/null 2>&1; then
-      kesl-control --app-info 2>/dev/null || true
-    else
-      echo "KESL not installed yet."
-    fi
+    echo "=== Kiosk-MAV $(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$APP_DIR/backend/app/__init__.py") ($(readlink -f "$APP_DIR")) ==="
+    systemctl --no-pager --lines=0 status kiosk-mav.service kiosk-mav-helperd.service nginx.service clamav-daemon.service \
+      usbguard.service kiosk-mav-display.service 2>/dev/null || true
+    curl -fsS --max-time 3 http://127.0.0.1:8440/api/health 2>/dev/null && echo || echo "API not answering"
     ;;
-  reconfigure)
-    if [[ "$(id -u)" -ne 0 ]]; then
-      echo "Please run with sudo: sudo kiosk-mav-ctl reconfigure" >&2
-      exit 1
+  host-check)
+    (cd "$APP_DIR" && "$PY" - <<'PYEOF'
+import json
+from backend.app.hostsec import kernel_usb_cve_status
+print(json.dumps(kernel_usb_cve_status(), indent=2))
+PYEOF
+    ) ;;
+  upgrade)
+    need_root
+    SRC="${1:?usage: kiosk-mav-ctl upgrade <extracted release dir | release .tar.gz>}"; shift
+    if [ -f "$SRC" ]; then
+      [ -f "$SRC.sha256" ] && (cd "$(dirname "$SRC")" && sha256sum -c "$(basename "$SRC").sha256")
+      tmp="$(mktemp -d)"; tar -xzf "$SRC" -C "$tmp"; SRC="$(find "$tmp" -maxdepth 2 -name upgrade.sh -printf '%h\n' | head -1)"
     fi
-    exec "$VENV_PY" "${APP_DIR}/wizard/installer.py" --reconfigure
+    exec bash "$SRC/system/deploy/upgrade.sh" "$@"
     ;;
+  rollback)
+    need_root
+    exec bash "$APP_DIR/system/deploy/upgrade.sh" --rollback "$@"
+    ;;
+  cleanup)
+    need_root
+    for d in "$BASE".v1-*; do [ -d "$d" ] && echo "removing $d" && rm -rf "$d"; done
+    ls -1dt /var/backups/kiosk-mav/2* 2>/dev/null | tail -n +6 | while read -r d; do echo "removing old backup $d"; rm -rf "$d"; done
+    ;;
+  migrate) need_root; manage migrate ;;
+  audit-verify) need_root; manage audit-verify ;;
+  signing-key) need_root; manage signing-key ;;
+  create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
+  usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
+  usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
+  usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
+  reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
-    exec "$VENV_PY" "${APP_DIR}/wizard/selftest.py"
+    "$PY" "$APP_DIR/wizard/selftest.py" || rc=$?
+    [ -e /etc/systemd/system/kiosk-mav-display.service ] && bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" selftest || true
+    exit "${rc:-0}"
     ;;
-  enable-monitor)
-    if [[ "$(id -u)" -ne 0 ]]; then
-      echo "Please run with sudo: sudo kiosk-mav-ctl enable-monitor" >&2
-      exit 1
-    fi
-    shift
-    exec "${APP_DIR}/system/kiosk/kiosk-mav-kiosk" enable "$@"
-    ;;
-  disable-monitor)
-    if [[ "$(id -u)" -ne 0 ]]; then
-      echo "Please run with sudo: sudo kiosk-mav-ctl disable-monitor" >&2
-      exit 1
-    fi
-    shift
-    exec "${APP_DIR}/system/kiosk/kiosk-mav-kiosk" disable "$@"
-    ;;
-  logs)
-    exec journalctl -u kiosk-mav.service -n "${2:-100}" -f
-    ;;
-  restart)
-    if [[ "$(id -u)" -ne 0 ]]; then
-      echo "Please run with sudo: sudo kiosk-mav-ctl restart" >&2
-      exit 1
-    fi
-    systemctl restart kiosk-mav.service nginx.service
-    echo "Kiosk-MAV restarted."
-    ;;
+  enable-monitor) need_root; exec bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" enable "$@" ;;
+  disable-monitor) need_root; exec bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" disable "$@" ;;
+  logs) exec journalctl -u kiosk-mav.service -n "${1:-100}" -f ;;
+  restart) need_root; systemctl restart kiosk-mav-helperd.service kiosk-mav.service nginx.service; echo "Kiosk-MAV restarted." ;;
   backup-config)
-    TS="$(date +%Y%m%d_%H%M%S)"
-    OUT="/var/lib/kiosk-mav/backup_config_${TS}.tar.gz"
-    tar -czf "$OUT" /etc/kiosk-mav/config.yaml /var/lib/kiosk-mav/kiosk_mav.db 2>/dev/null || true
-    chmod 600 "$OUT"
-    echo "Backup saved to: $OUT"
+    need_root
+    TS="$(date +%Y%m%d_%H%M%S)"; OUT="/var/backups/kiosk-mav/config_${TS}.tar.gz"
+    install -d -m 0700 /var/backups/kiosk-mav
+    tmpdb="$(mktemp)"; python3 -c "import sqlite3,sys; s=sqlite3.connect('file:/var/lib/kiosk-mav/kiosk_mav.db?mode=ro',uri=True); d=sqlite3.connect(sys.argv[1]); s.backup(d)" "$tmpdb"
+    tar -czf "$OUT" -C / etc/kiosk-mav --transform "s|^|config/|" -C "$(dirname "$tmpdb")" "$(basename "$tmpdb")"
+    rm -f "$tmpdb"; chmod 600 "$OUT"; echo "Backup saved to: $OUT (contains credentials – store it like a key)"
     ;;
   *)
     cat <<EOF
-Kiosk-MAV Enterprise Control CLI
+Kiosk-MAV control CLI
 Usage: kiosk-mav-ctl <command>
 
-Commands:
-  status           Show status of Kiosk-MAV, Nginx, ClamAV, USBGuard, Display, and KESL
-  reconfigure      Re-run the interactive setup wizard (add AVs, destinations, auth, etc.)
-  selftest         Run the Post-Install Security Acceptance Self-Test Suite
-  enable-monitor   Enable locked Full-Screen Kiosk UI on physical monitor (tty1, Ubuntu Server)
-  disable-monitor  Disable Full-Screen Kiosk monitor and restore standard tty1 console
-  logs [N]         Follow live Kiosk-MAV service logs
-  restart          Restart Kiosk-MAV and Nginx services
-  backup-config    Create a timestamped backup of configuration and database
+  status                 services, version and health
+  selftest               post-install acceptance tests (+ kiosk display lock-down checks)
+  host-check             kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell), USB authorization
+  upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
+  rollback [backup-dir]  return to the previous version (schema downgraded, data kept)
+  cleanup                remove the kept v1 tree and all but the 5 newest backups
+  migrate                apply database schema migrations
+  audit-verify           verify the tamper-evident audit hash chain
+  signing-key            print the manifest-signing public key (pin it in kiosk-mav-verify on the archive)
+  create-admin USER      create/reset a local break-glass admin
+  usb-open-media         USBGuard: any pure mass-storage stick may connect
+  usb-approved-media [F] USBGuard: only sticks listed in F (default /etc/kiosk-mav/approved-media.list)
+  usb-list-present       print "VID:PID SERIAL" of storage devices plugged in now (for the approved list)
+  enable-monitor [opts]  full-screen kiosk on the physical monitor (see: kiosk-mav-kiosk --help)
+  disable-monitor        restore the normal tty1 console
+  reconfigure            re-run the setup wizard
+  logs [N] | restart | backup-config
 EOF
     ;;
 esac

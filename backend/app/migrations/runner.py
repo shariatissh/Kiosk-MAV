@@ -39,3 +39,23 @@ def upgrade_to_head(engine: Engine) -> str | None:
             command.stamp(cfg, V1_BASELINE)
         command.upgrade(cfg, "head")
     return current_revision(engine)
+
+
+def head_revision() -> str:
+    from alembic.script import ScriptDirectory
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    return ScriptDirectory.from_config(cfg).get_current_head() or ""
+
+
+def downgrade_to(engine: Engine, revision: str) -> str | None:
+    """Rollback support. ``revision='v1'`` restores the exact Kiosk-MAV 1.0.0 schema (no alembic table)."""
+    cfg = _config(engine)
+    target = V1_BASELINE if revision == "v1" else revision
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, target)
+        if revision == "v1":
+            conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+    return current_revision(engine) if revision != "v1" else None

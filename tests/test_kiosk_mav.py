@@ -358,6 +358,26 @@ def test_pipeline_clean_transfer_bit_exact_and_manifest(env_ctx):
     assert not list(staging_dir.glob(".inflight_*"))
     db.close()
 
+    # v2: detached Ed25519 signature verifies on the archive side with kiosk-mav-verify; tampering is caught
+    import importlib.machinery
+    import importlib.util
+
+    from backend.app import signing
+
+    assert (final_dir / "_SCAN_MANIFEST.json.sig").exists()
+    pub = env_ctx["tmp_path"] / "kiosk.pem"
+    pub.write_text(signing.public_key_pem())
+    script = Path(__file__).resolve().parents[1] / "system" / "bin" / "kiosk-mav-verify"
+    loader = importlib.machinery.SourceFileLoader("kiosk_mav_verify", str(script))
+    verify = importlib.util.module_from_spec(importlib.util.spec_from_loader("kiosk_mav_verify", loader))
+    loader.exec_module(verify)
+    assert verify.main([str(final_dir), "--pubkey", str(pub)]) == 0
+    staged_photo.write_bytes(staged_photo.read_bytes() + b"x")
+    assert verify.main([str(final_dir), "--pubkey", str(pub)]) == 1
+    staged_photo.write_bytes(photo_bytes)
+    (final_dir / "DCIM" / "planted.jpg").write_bytes(photo_bytes)
+    assert verify.main([str(final_dir), "--pubkey", str(pub)]) == 1
+
 
 def test_pipeline_strict_abort_and_atomic_rollback_on_malware(env_ctx):
     client: TestClient = env_ctx["client"]

@@ -289,6 +289,12 @@ def init_db(database_url: str | None = None):
     return _engine
 
 
+def get_engine():
+    if _engine is None:
+        init_db()
+    return _engine
+
+
 def seed_default_roles() -> None:
     if _SessionLocal is None:
         return
