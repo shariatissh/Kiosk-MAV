@@ -67,6 +67,14 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   with TLS (self-signed P-256 certificate in `/etc/kiosk-mav/remote`, fingerprint shown to the admin) and an
   nftables table that accepts port 5900 only from the admin's address and drops it from loopback and anyone
   else. Without nftables the session is refused.
+- Browser mode (noVNC, the default): the helper gets a fourth argument `web`; the VNC server then listens on
+  127.0.0.1 only, without its own login or TLS, and nftables accepts the port from loopback only. The backend
+  bridges it to the administrator's browser over `/api/admin/remote/ws` (through nginx, HTTPS). The bridge needs
+  the administrator's own session cookie (live admin role, admin network, mandatory 2FA if set), a same-origin
+  request, a running browser-mode session started by that same administrator and the same client address; it
+  closes when the session ends or expires. Residual risk: while a browser-mode session runs, a local process on
+  the kiosk could also reach the loopback port; the display user's Chromium cannot (URL allow-list).
+  noVNC (MPL-2.0) is vendored in `frontend/vendor/novnc`.
 - The kiosk shows a banner for the whole session and the person at the kiosk can end it; start, end, expiry and
   failures are audited.
 

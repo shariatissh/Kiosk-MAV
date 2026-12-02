@@ -114,7 +114,7 @@ def test_remote_session_start_banner_and_end_at_kiosk(env_ctx, tmp_path, monkeyp
     c, admin = _remote_admin(env_ctx)
     assert c.post("/api/admin/remote/start", headers=admin, json={"minutes": 121}).status_code == 422
     assert c.post("/api/admin/remote/start", headers=admin, json={"minutes": 90}).status_code == 400  # > max 60
-    r = c.post("/api/admin/remote/start", headers=admin, json={"minutes": 15})
+    r = c.post("/api/admin/remote/start", headers=admin, json={"minutes": 15, "viewer": "app"})
     assert r.status_code == 200, r.text
     s = r.json()
     assert s["port"] == 5900 and s["fingerprint"] == "AA:BB:CC" and s["view_only"] is True and s["admin_ip"] == "10.20.0.7"
@@ -173,3 +173,81 @@ def test_remote_script_validates_its_arguments():
     for needle in ("RuntimeMaxSec", "--disable-input", "-viewonly", "enable_auth=true", "certificate_file",
                    "saddr", "allow-remote-support", "IFS= read -r password"):
         assert needle in body, needle
+
+
+def test_browser_viewer_bridges_only_for_the_admin_who_started_it(env_ctx, tmp_path, monkeypatch):
+    """noVNC mode: the helper gets "web"; the WebSocket is a byte bridge to the VNC port on loopback, and only
+    the administrator who started the session, from the same address, can use it."""
+    import asyncio
+    import threading
+
+    from starlette.websockets import WebSocketDisconnect
+
+    flag = tmp_path / "allow-remote-support"
+    flag.touch()
+    monkeypatch.setenv("KIOSK_MAV_REMOTE_FLAG", str(flag))
+
+    # a fake VNC server on loopback: sends a banner, echoes what it gets
+    ready = threading.Event()
+    box: dict = {}
+
+    def serve():
+        async def handle(reader, writer):
+            writer.write(b"RFB 003.008\n")
+            await writer.drain()
+            data = await reader.read(100)
+            writer.write(b"echo:" + data)
+            await writer.drain()
+            writer.close()
+
+        async def main():
+            srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+            box["port"] = srv.sockets[0].getsockname()[1]
+            box["loop"], box["srv"] = asyncio.get_running_loop(), srv
+            ready.set()
+            async with srv:
+                await srv.serve_forever()
+
+        try:
+            asyncio.run(main())
+        except asyncio.CancelledError:
+            pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    assert ready.wait(5)
+    calls = []
+
+    def fake(op, args, timeout=60, stdin=None):
+        calls.append((op, list(args)))
+        if op == "remote.start":
+            return HelperResult(0, f"port={box['port']}\nfingerprint=AA\nbackend=wayvnc\nmode=web\n", "")
+        return HelperResult(0, "stopped\n", "")
+
+    monkeypatch.setattr(privileged, "run_privileged", fake)
+    c, admin = _remote_admin(env_ctx)
+    # no session yet: the viewer socket is refused
+    with pytest.raises(WebSocketDisconnect), c.websocket_connect("/api/admin/remote/ws", headers=admin):
+        pass
+    r = c.post("/api/admin/remote/start", headers=admin, json={"minutes": 5})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["viewer"] == "web" and res["password"] == ""
+    assert ("remote.start", ["5", "1", "10.20.0.7", "web"]) in calls
+    assert c.get("/api/admin/support", headers=admin).json()["remote"]["session"]["mine"] is True
+
+    with c.websocket_connect("/api/admin/remote/ws", headers=admin) as ws:
+        assert ws.receive_bytes() == b"RFB 003.008\n"
+        ws.send_bytes(b"hello")
+        assert ws.receive_bytes() == b"echo:hello"
+    assert _audit(c, admin, "remote.viewer_connected")
+
+    # another admin, a foreign Origin, or another address get nothing
+    env_ctx["cm"].update_section("auth", {"admin_allowed_networks": ["127.0.0.0/8", "10.20.0.0/16", "10.30.0.0/16"]})
+    other = TestClient(create_app(), client=("10.30.0.9", 50000))
+    other_admin = _login(other, "admin", "AdminPass123!")
+    with pytest.raises(WebSocketDisconnect), other.websocket_connect("/api/admin/remote/ws", headers=other_admin):
+        pass
+    with pytest.raises(WebSocketDisconnect), c.websocket_connect(
+            "/api/admin/remote/ws", headers={**admin, "Origin": "https://evil.example", "Host": "kiosk"}):
+        pass
+    box["loop"].call_soon_threadsafe(box["srv"].close)
