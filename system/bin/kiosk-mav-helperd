@@ -40,7 +40,7 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "kesl.scan": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"], 1, 1, 3600),
     "kesl.info": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"], 0, 0, 60),
     # 2.2: remote support (minutes, view-only, admin ip; the one-time password comes on stdin)
-    "remote.start": (["/usr/local/bin/kiosk-mav-remote", "start"], 3, 3, 60),
+    "remote.start": (["/usr/local/bin/kiosk-mav-remote", "start"], 3, 4, 60),
     "remote.stop": (["/usr/local/bin/kiosk-mav-remote", "stop"], 0, 0, 30),
     "remote.status": (["/usr/local/bin/kiosk-mav-remote", "status"], 0, 0, 15),
 }
@@ -75,6 +75,8 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
     if op in ARG_RULES and args[0] not in ARG_RULES[op]:
         return "argument not allowed"
     if op in MODE_RULES and len(args) > 1 and args[1] not in MODE_RULES[op]:
+        return "argument not allowed"
+    if op == "remote.start" and len(args) == 4 and args[3] != "web":  # 2.2.6: browser (noVNC) mode
         return "argument not allowed"
     if stdin is not None and (op not in STDIN_OPS or not stdin or len(stdin) > MAX_STDIN
                               or "\x00" in stdin or "\n" in stdin or "\r" in stdin):
