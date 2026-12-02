@@ -8,7 +8,8 @@
 - A held apt/dpkg lock (for example unattended-upgrades) is reported and waited for at most 10 minutes;
   packages that are not in the package sources are skipped at once; a download that takes longer than
   5 minutes skips the package; dpkg is never killed half-way and never asks a question (stdin closed,
-  existing config files kept).
+  existing config files kept, so a "insert the CD-ROM" or any other prompt ends at once instead of waiting); a download
+  that ignores the time limit is killed.
 
 ## 2.2.0
 
