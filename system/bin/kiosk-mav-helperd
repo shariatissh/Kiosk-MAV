@@ -33,6 +33,7 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "usb.mount": (["/usr/local/bin/kiosk-mav-mount", "mount"], 2, 2, 180),
     "usb.unlock": (["/usr/local/bin/kiosk-mav-mount", "unlock"], 2, 2, 180),
     "usb.probe": (["/usr/local/bin/kiosk-mav-mount", "probe"], 2, 2, 30),
+    "usb.mount_rw": (["/usr/local/bin/kiosk-mav-mount", "mount-rw"], 2, 2, 180),
     "usb.unmount": (["/usr/local/bin/kiosk-mav-mount", "umount"], 2, 2, 60),
     "usb.eject": (["/usr/local/bin/kiosk-mav-mount", "eject"], 2, 2, 60),
     "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 3, 1200),

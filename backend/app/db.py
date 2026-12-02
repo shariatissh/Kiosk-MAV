@@ -56,6 +56,41 @@ class RoleProfile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class OrgDrive(Base):
+    """2.2: a company drive registered as a "secure org storage" destination (identified by serial and by a
+    marker file the kiosk signed when it was registered)."""
+
+    __tablename__ = "org_drives"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    serial: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    vendor: Mapped[str] = mapped_column(String(128), default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    filesystem: Mapped[str] = mapped_column(String(32), default="")
+    token: Mapped[str] = mapped_column(String(64), nullable=False)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    registered_by: Mapped[str] = mapped_column(String(128), default="")
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SecureStorageAssignment(Base):
+    """2.2: which secure org storage a user writes to: a registered org drive or a personal server folder."""
+
+    __tablename__ = "secure_storage_assignments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)  # lower case
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # drive | folder
+    org_drive_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    destination_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    folder: Mapped[str] = mapped_column(String(255), default="{username}")
+    updated_by: Mapped[str] = mapped_column(String(128), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class CustomFormat(Base):
     """2.2: a format the admin defines (extension + byte signature, or plain text) for customer-specific files.
     It gets a signature check and the AV scan, not a deep structure check; roles must still allow it."""

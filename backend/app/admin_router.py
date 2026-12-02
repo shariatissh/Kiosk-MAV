@@ -92,7 +92,7 @@ def api_admin_overview(
         "scanners_total": len(engines),
         "scanners_enabled": sum(1 for e in engines if e.enabled),
         "scanners_healthy": sum(1 for e in engines if e.enabled and e.last_health_status == "healthy"),
-        "destinations_enabled": sum(1 for d in destinations if d.enabled),
+        "destinations_enabled": sum(1 for d in destinations if d.enabled and d.driver != "secure_storage"),
         "transfers_total": total_transfers,
         "transfers_completed": completed_transfers,
         "transfers_blocked_threats": aborted_threats,

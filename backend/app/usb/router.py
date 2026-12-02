@@ -71,6 +71,7 @@ def api_preflight_usb(
     db: Session = Depends(get_db),
 ):
     """Header-only pre-transfer review grouped by directory, with role quotas (shared evaluator, Q3)."""
+    _refuse_org_drive(device_id)
     effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
     try:
         mp = mount_usb_readonly(device_id)
@@ -121,12 +122,39 @@ def _device_busy(device_id: str) -> bool:
 
 
 @router.get("/devices")
-def api_list_usb(_user: CurrentUser = Depends(get_current_user)):
-    return [d.to_dict() for d in list_usb_devices()]
+def api_list_usb(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    from backend.app.storage.secure import assignment_for, registered_serials
+
+    org = registered_serials(db)
+    mine = assignment_for(db, user.username)
+    out = []
+    for d in list_usb_devices():
+        row = d.to_dict()
+        if d.serial and d.serial in org:  # 2.2: a registered org drive is a destination only
+            drive = org[d.serial]
+            row["org_drive"] = {"id": drive.id, "label": drive.label,
+                                "mine": bool(mine and mine.kind == "drive" and mine.org_drive_id == drive.id)}
+        out.append(row)
+    return out
+
+
+def _refuse_org_drive(device_id: str) -> None:
+    from backend.app.storage.secure import registered_serials
+
+    dev = find_usb_device(device_id)
+    if dev is None or not dev.serial:
+        return
+    db = get_session_factory()()
+    try:
+        if dev.serial in registered_serials(db):
+            raise HTTPException(status_code=400, detail="این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است، نه مبدأ.")
+    finally:
+        db.close()
 
 
 @router.post("/devices/{device_id}/mount")
 def api_mount_usb(device_id: str, user: CurrentUser = Depends(get_current_user)):
+    _refuse_org_drive(device_id)
     try:
         mp = mount_usb_readonly(device_id)
     except Exception as exc:
@@ -147,6 +175,7 @@ def api_browse_usb(
     path: str = Query(default=""),
     user: CurrentUser = Depends(get_current_user),
 ):
+    _refuse_org_drive(device_id)
     try:
         mp = mount_usb_readonly(device_id)
         return browse_readonly_directory(mp, subpath=path, role_name=user.role, actor=user.username)
@@ -212,7 +241,9 @@ def api_unlock_usb(device_id: str, payload: UnlockRequest, user: CurrentUser = D
 
 @router.post("/devices/{device_id}/eject")
 def api_eject_usb(device_id: str, user: CurrentUser = Depends(get_current_user)):
-    if _device_busy(device_id):
+    from backend.app.storage.secure import IN_USE
+
+    if _device_busy(device_id) or device_id in IN_USE:
         raise HTTPException(status_code=409, detail="این حافظه در حال انتقال است؛ ابتدا انتقال را لغو کنید یا منتظر پایان آن بمانید.")
     res = safe_eject_usb(device_id)
     record_audit(

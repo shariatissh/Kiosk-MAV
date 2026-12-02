@@ -182,6 +182,7 @@
             T("**جدا کردن** کنار هر حافظه، آن را امن جدا می‌کند تا فایل‌ها خراب نشوند.", "**Eject** next to a drive removes it safely so no file is damaged."),
             T("کیوسک حافظه را فقط‌خواندنی باز می‌کند؛ هیچ فایلی روی حافظه شما تغییر نمی‌کند، حتی حافظه‌های مک و ویندوز.", "The kiosk opens the drive read-only; nothing on your drive is changed, Mac and Windows drives included."),
             T("بخشی که کم‌رنگ است و دلیلش زیرش نوشته شده (مثلاً «فایل‌سیستمی پیدا نشد») قابل خواندن نیست. فهرست حافظه‌هایی که کیوسک می‌خواند در [[drives-supported]] است.", "A greyed-out part with a reason under it (for example “No file system found”) cannot be read. The drives the kiosk reads are listed in [[drives-supported]]."),
+            T("حافظه امن سازمانی (با نشان سپر و «فقط مقصد است») هم در فهرست دیده می‌شود ولی انتخاب نمی‌شود؛ فایل‌ها از حافظه خودتان خوانده و در قدم ۳ روی آن نوشته می‌شوند ([[secure-storage]]).", "A secure org drive (with a shield and “It is a destination only”) is listed too but cannot be picked; files are read from your own drive and written to it in step 3 ([[secure-storage]])."),
           ],
           example: T("سارا کارت CFexpress دوربین را در کارت‌خوان می‌گذارد و وصل می‌کند؛ بعد از دو ثانیه «EOS_DIGITAL، کارت حافظه · exFAT · ۱۲۸ گیگابایت» ظاهر می‌شود. رویش می‌زند و ادامه.", "Sara puts the camera's CFexpress card in the reader and plugs it in; after two seconds “EOS_DIGITAL, Memory card · exFAT · 128 GB” appears. She taps it and continues."),
           trouble: [
@@ -288,7 +289,7 @@
           pages: ["kiosk:3"], where: { view: "kiosk", spot: "#tx-project" },
           steps: [
             T("در **نام پروژه یا رویداد** یک نام کوتاه و روشن بنویسید، مثلاً «گزارش خبری امروز».", "Type a short, clear name in **Project or event name**, for example “Today's news report”."),
-            T("در **مقصد** جای فایل‌ها را انتخاب کنید. اگر نقش شما فقط یک مقصد دارد، خودش انتخاب شده است.", "Pick where the files go under **Destination**. If your role has only one destination, it is already chosen."),
+            T("در **مقصد** جای فایل‌ها را انتخاب کنید. اگر نقش شما فقط یک مقصد دارد، خودش انتخاب شده است. اگر مدیر برایتان حافظه امن تعیین کرده، **حافظه امن سازمانی من** هم اینجاست ([[secure-storage]]).", "Pick where the files go under **Destination**. If your role has only one destination, it is already chosen. If the administrator gave you secure storage, **My secure org storage** is here too ([[secure-storage]])."),
             T("**بررسی فایل‌ها** را بزنید.", "Tap **Check files**."),
           ],
           tips: [
@@ -301,6 +302,31 @@
             [T("«مقصدی برای نقش شما تعریف نشده»", "“No destination for your role”"), T("مدیر سیستم باید در «نقش‌ها و فرمت‌ها» یا «مقصدها» مقصدی روشن کند ([[destinations]]).", "Your administrator must enable a destination under “Roles & formats” or “Destinations” ([[destinations]]).")],
           ],
           keywords: T("نام پروژه رویداد مقصد آرشیو پوشه محدودیت سقف", "project event name destination archive folder limits"),
+        },
+        {
+          id: "secure-storage", title: T("حافظه امن سازمانی من", "My secure org storage"),
+          summary: T("اگر مدیر برایتان حافظه امن تعیین کرده، می‌توانید فایل‌ها را پس از بررسی کامل روی حافظه سازمانی خودتان یا در پوشه شخصی‌تان بفرستید.", "If the administrator gave you secure storage, you can send files, after the full check, to your own company drive or your personal folder."),
+          pages: ["kiosk:3"], where: { view: "kiosk" },
+          steps: [
+            T("مثل همیشه حافظه خودتان را در قدم ۱ انتخاب کنید و فایل‌ها را در قدم ۲ بردارید.", "As usual, pick your own drive in step 1 and choose the files in step 2."),
+            T("اگر حافظه امن شما یک **حافظه سازمانی** است، آن را هم به کیوسک وصل کنید. در قدم ۱ با نشان سپر و «حافظه امن سازمانی شما؛ فقط مقصد است» دیده می‌شود.", "If your secure storage is an **org drive**, plug it into the kiosk as well. In step 1 it shows a shield and “Your secure org storage. It is a destination only”."),
+            T("در قدم ۳، در **مقصد**، **حافظه امن سازمانی من** را بزنید. زیرش نوشته فایل‌ها کجا می‌روند: «روی حافظه سازمانی …» یا «در پوشه شخصی شما: …».", "In step 3, under **Destination**, tap **My secure org storage**. Under it you see where the files go: “On the org drive …” or “In your personal folder: …”."),
+            T("ادامه دهید؛ بررسی و انتقال درست مثل هر مقصد دیگری است و نتیجه در **انتقال‌های من** ثبت می‌شود.", "Continue; the check and transfer are exactly like any other destination and the result is kept in **My transfers**."),
+            T("پس از پایان، هر دو حافظه را با **جدا کردن** امن جدا کنید.", "When it is done, remove both drives safely with **Eject**."),
+          ],
+          tips: [
+            T("روی حافظه سازمانی، فایل‌ها در پوشه **Kiosk-MAV** و زیرپوشه همان پروژه قرار می‌گیرند، همراه مانیفست امضاشده.", "On the org drive, files go into the **Kiosk-MAV** folder under the project's folder, with the signed manifest."),
+            T("حافظه سازمانی فقط در طول انتقال برای نوشتن باز می‌شود و کیوسک پیش از آن بررسی می‌کند که همان حافظه ثبت‌شده شما باشد. حافظه خودتان مثل همیشه فقط خوانده می‌شود.", "The org drive is opened for writing only during the transfer, and the kiosk first checks it is the drive registered to you. Your own drive is only read, as always."),
+            T("هیچ کاربر دیگری حافظه امن شما را در فهرست مقصدها نمی‌بیند.", "No other user sees your secure storage among their destinations."),
+          ],
+          example: T("مریم از واحد مالی فایل‌های اکسل یک پیمانکار را روی فلش او می‌آورد. فلش پیمانکار و حافظه سازمانی خودش «مالی ۱» را وصل می‌کند، فایل‌ها را انتخاب می‌کند و در قدم ۳ «حافظه امن سازمانی من» را می‌زند. پس از بررسی، فایل‌ها روی «مالی ۱» در پوشه Kiosk-MAV هستند.", "Maryam from Finance brings a contractor's Excel files on his stick. She plugs in his stick and her own org drive “Finance 01”, picks the files and taps “My secure org storage” in step 3. After the check the files are on “Finance 01” in the Kiosk-MAV folder."),
+          trouble: [
+            [T("«حافظه سازمانی «…» را به کیوسک وصل کنید»", "“Plug the org drive “…” into the kiosk”"), T("حافظه امن شما وصل نیست یا آماده نیست. آن را وصل کنید؛ چند ثانیه بعد گزینه خودش فعال می‌شود. اگر رمزگذاری شده، ابتدا قفلش را باز کنید.", "Your secure drive is not plugged in or not ready. Plug it in; the choice turns on by itself a few seconds later. If it is encrypted, unlock it first.")],
+            [T("«نشانه ثبت روی این حافظه معتبر نیست…»", "“The registration marker on this drive is not valid…”"), T("این همان حافظه ثبت‌شده شما نیست، یا فایل‌های نشانه روی آن پاک یا عوض شده‌اند. چیزی روی آن نوشته نشد؛ به مدیر سیستم خبر دهید.", "This is not the drive registered to you, or its marker files were deleted or changed. Nothing was written to it; tell your administrator.")],
+            [T("«این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است…»", "“This is a registered secure org drive and is a destination only…”"), T("حافظه سازمانی را نمی‌توان به عنوان مبدأ انتخاب کرد. حافظه‌ای را انتخاب کنید که فایل‌هایتان رویش است.", "An org drive cannot be picked as the source. Pick the drive your files are on.")],
+            [T("گزینه **حافظه امن سازمانی من** را نمی‌بینم.", "I don't see **My secure org storage**."), T("مدیر سیستم هنوز برایتان حافظه امن تعیین نکرده است ([[secure-storage-admin]]).", "The administrator has not given you secure storage yet ([[secure-storage-admin]]).")],
+          ],
+          keywords: T("حافظه امن سازمانی فلش سازمانی پوشه شخصی مقصد امن شخصی من", "secure org storage company drive personal folder my own destination"),
         },
         {
           id: "step-review", title: T("قدم ۴: بررسی پیش از انتقال", "Step 4: Review before the transfer"),
@@ -601,7 +627,7 @@
             T("**کاربران** را باز کنید و **کاربر تازه** را بزنید.", "Open **Users** and tap **New user**."),
             T("**نام کاربری**، **نام نمایشی**، **ایمیل** (اختیاری)، **نقش** و **رمز اولیه** را بنویسید. **در اولین ورود رمز را عوض کند** را روشن نگه دارید.", "Fill in **User name**, **Display name**, **Email** (optional), **Role** and **First password**. Keep **Must change it on first sign-in** on."),
             T("**ساختن حساب** را بزنید.", "Tap **Create account**."),
-            T("در منوی **مدیریت** هر کاربر: **تغییر نقش**، **رمز تازه**، **غیرفعال کردن**، **بستن همه نشست‌ها** و (آخر، قرمز) **حذف**.", "In each user's **Manage** menu: **Change role**, **Set a new password**, **Deactivate**, **Sign out everywhere** and (last, red) **Delete**."),
+            T("در منوی **مدیریت** هر کاربر: **تغییر نقش**، **رمز تازه**، **حافظه امن سازمانی…** ([[secure-storage-admin]])، **غیرفعال کردن**، **بستن همه نشست‌ها** و (آخر، قرمز) **حذف**.", "In each user's **Manage** menu: **Change role**, **Set a new password**, **Secure org storage…** ([[secure-storage-admin]]), **Deactivate**, **Sign out everywhere** and (last, red) **Delete**."),
           ],
           tips: [
             T("رمز: دست‌کم ۱۲ حرف، با سه نوع از حروف کوچک، بزرگ، عدد و نماد، و متفاوت با نام کاربری.", "Password: at least 12 characters using three of lower case, upper case, digits and symbols, and not the user name."),
@@ -613,6 +639,36 @@
             [T("ساختن حساب با خطای رمز رد می‌شود.", "Creating the account fails with a password error."), T("قانون رمز را بالا ببینید؛ پیام زیر فرم می‌گوید کدام بخش کم است.", "Check the password rule above; the message under the form says what is missing.")],
           ],
           keywords: T("کاربر حساب ساختن رمز تازه نقش غیرفعال حذف خروج", "user account create new password role deactivate delete sign out"),
+        },
+        {
+          id: "secure-storage-admin", who: "admin", title: T("حافظه امن سازمانی کاربران", "Users' secure org storage"),
+          summary: T("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده (فلش یا هارد) یا پوشه شخصی روی سرور سازمان.", "Give each user their own protected destination: a registered org drive (stick or disk) or a personal folder on a company server."),
+          pages: ["admin:users:secure"], where: { view: "admin", page: "users", tab: "secure", spot: "#reg-drive" },
+          steps: [
+            T("در **کاربران** زبانه **حافظه امن سازمانی** را بزنید.", "In **Users**, tap the **Secure org storage** tab."),
+            T("برای حافظه سازمانی: حافظه را به کیوسک وصل کنید، **ثبت حافظه سازمانی** را بزنید، آن را از فهرست انتخاب کنید، یک **نام حافظه** بنویسید (همان را روی برچسبش هم بنویسید) و **ثبت حافظه** را بزنید.", "For an org drive: plug it into the kiosk, tap **Register an org drive**, pick it from the list, type a **Drive name** (write the same on its sticker) and tap **Register drive**."),
+            T("در **مقصد امن هر کاربر**، کنار کاربر **تعیین** (یا **تغییر**) را بزنید.", "Under **Each user's secure destination**, tap **Assign** (or **Change**) next to the user."),
+            T("یکی را انتخاب کنید: **حافظه سازمانی ثبت‌شده** (و از فهرست، کدام حافظه) یا **پوشه شخصی روی سرور** (سرور و **پوشه شخصی**؛ پیش‌فرض {username}). زیر فرم دقیقاً نوشته می‌شود فایل‌ها کجا می‌روند.", "Pick one: **Registered org drive** (and which drive) or **Personal folder on a server** (the server and the **Personal folder**; {username} by default). Under the form you see exactly where files will go."),
+            T("**ذخیره** را بزنید. با **آزمایش** همان‌جا بررسی می‌شود که کیوسک می‌تواند در آن بنویسد.", "Tap **Save**. **Test** checks right there that the kiosk can write to it."),
+          ],
+          tips: [
+            T("ثبت حافظه دو فایل کوچک نشانه (.kiosk-mav-orgdrive.json و .sig) با امضای کلید همین کیوسک روی آن می‌نویسد و فایل‌های دیگر دست نمی‌خورند. حافظه با شماره سریال و همین نشانه شناخته می‌شود، پس کپی کردن نشانه روی حافظه دیگر کار نمی‌کند.", "Registering writes two small marker files (.kiosk-mav-orgdrive.json and .sig), signed with this kiosk's key, and leaves other files alone. The drive is known by its serial number and that marker, so copying the marker to another drive does not work."),
+            T("حافظه سازمانی باید exFAT، FAT32، NTFS یا ext4 باشد و شماره سریال داشته باشد. هر حافظه فقط به یک کاربر داده می‌شود.", "An org drive must be exFAT, FAT32, NTFS or ext4 and have a serial number. Each drive goes to one user only."),
+            T("پوشه شخصی روی یکی از **مقصدها** ساخته می‌شود (SMB، SFTP، NFS یا پوشه محلی) و همه فایل‌های کاربر زیر <سرور>/<پوشه شخصی>/ و الگوی پوشه همان مقصد قرار می‌گیرند. حداکثر چهار سطح و فقط {username} مجاز است.", "A personal folder lives on one of the **Destinations** (SMB, SFTP, NFS or a local folder) and all the user's files go under <server>/<personal folder>/ and that destination's folder pattern. At most four levels, and only {username} is allowed."),
+            T("حافظه امن به هر کاربر جدا داده می‌شود، پس محدودیت مقصد نقش روی آن اثری ندارد؛ بقیه قوانین نقش (فرمت‌ها و سقف‌ها) مثل همیشه اعمال می‌شوند.", "Secure storage is given per user, so the role's destination limit does not apply to it; the rest of the role's rules (formats and limits) apply as always."),
+            T("کاربر LDAP یا SSO را که هنوز وارد نشده هم می‌توانید با **تعیین با نام کاربری…** تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet with **Assign by user name…**."),
+            T("اگر حافظه‌ای گم یا دزدیده شد، از منوی **مدیریت** آن **کنار گذاشتن حافظه** را بزنید؛ از کاربرش گرفته می‌شود و دیگر هیچ فایلی رویش نوشته نمی‌شود. برای استفاده دوباره همان حافظه را دوباره ثبت کنید.", "If a drive is lost or stolen, tap **Retire drive** in its **Manage** menu; it is taken from its user and nothing is written to it again. To use it again, register it again."),
+            T("همه کارها در رویدادها ثبت می‌شود: admin.org_drive_registered، admin.org_drive_retired، admin.secure_storage_assigned و admin.secure_storage_removed ([[audit]]).", "Everything is logged: admin.org_drive_registered, admin.org_drive_retired, admin.secure_storage_assigned and admin.secure_storage_removed ([[audit]])."),
+          ],
+          example: T("رضا برای واحد مالی سه فلش سازمانی می‌خرد، هر سه را با exFAT فرمت می‌کند و با نام‌های «مالی ۱» تا «مالی ۳» ثبت می‌کند و به سه کارمند می‌دهد. برای مدیرعامل هم پوشه شخصی «people/{username}» روی سرور «آرشیو مرکزی» تعیین می‌کند.", "Reza buys three company sticks for Finance, formats them as exFAT, registers them as “Finance 01” to “Finance 03” and gives one to each of three staff. For the CEO he sets the personal folder “people/{username}” on the “Central archive” server."),
+          trouble: [
+            [T("«حافظه تازه‌ای وصل نیست»", "“No new drive is connected”"), T("حافظه وصل نیست، قفل است یا قبلاً ثبت شده است. اگر رمزگذاری شده، ابتدا در قدم ۱ قفلش را باز کنید.", "The drive is not plugged in, is locked or is already registered. If it is encrypted, unlock it first in step 1.")],
+            [T("«فرمت … برای حافظه سازمانی پشتیبانی نمی‌شود»", "“The format … is not supported for an org drive”"), T("حافظه را با exFAT، FAT32، NTFS یا ext4 فرمت کنید و دوباره ثبت کنید. APFS و HFS+ مک فقط خواندنی‌اند.", "Format the drive as exFAT, FAT32, NTFS or ext4 and register it again. Mac APFS and HFS+ are read-only.")],
+            [T("«این حافظه شماره سریال ندارد…»", "“This drive has no serial number…”"), T("برخی فلش‌های ارزان سریال ندارند و نمی‌توانند حافظه سازمانی باشند. حافظه دیگری انتخاب کنید.", "Some cheap sticks have no serial number and cannot be an org drive. Choose another drive.")],
+            [T("«حافظه «…» قبلاً به کاربر «…» داده شده است»", "“The drive “…” already belongs to “…”"), T("ابتدا آن را از کاربر قبلی بگیرید (گزینه **ندارد**) یا حافظه دیگری ثبت کنید.", "First take it from the other user (choose **None**) or register another drive.")],
+            [T("**آزمایش** «نشانه ثبت … معتبر نیست» می‌گوید.", "**Test** says “The registration marker … is not valid”."), T("فایل‌های نشانه روی حافظه پاک یا عوض شده‌اند. حافظه را کنار بگذارید و دوباره ثبت کنید.", "The marker files on the drive were deleted or changed. Retire the drive and register it again.")],
+          ],
+          keywords: T("حافظه امن سازمانی فلش هارد سازمانی ثبت سریال نشانه پوشه شخصی کاربر تعیین کنار گذاشتن گم دزدیده", "secure org storage company drive register serial marker personal folder assign user retire lost stolen"),
         },
         {
           id: "sessions", who: "admin", title: T("نشست‌های باز", "Signed-in sessions"),
@@ -694,6 +750,7 @@
           tips: [
             T("حساب سرویس مقصد فقط باید اجازه نوشتن داشته باشد، نه خواندن یا پاک کردن.", "The destination's service account should only be able to write, not read or delete."),
             T("با حذف مقصد، فایل‌هایی که قبلاً کپی شده‌اند سر جایشان می‌مانند.", "Deleting a destination leaves the files already copied where they are."),
+            T("حافظه امن سازمانی اینجا فهرست نمی‌شود؛ آن را در **کاربران › حافظه امن سازمانی** برای هر کاربر تعیین کنید. پوشه شخصی کاربران روی یکی از همین مقصدها ساخته می‌شود ([[secure-storage-admin]]).", "Secure org storage is not listed here; set it per user under **Users › Secure org storage**. Users' personal folders live on one of these destinations ([[secure-storage-admin]])."),
           ],
           example: T("رضا مقصد SMB «آرشیو خبر» را روی \\\\nas01\\news با الگوی {date}/{project}_{transfer_id} می‌سازد؛ آزمایش اتصال «اتصال سالم» می‌دهد.", "Reza adds an SMB destination “News archive” on \\\\nas01\\news with the pattern {date}/{project}_{transfer_id}; Test connection says “Connected”."),
           trouble: [[T("«اتصال ناموفق»", "“Connection failed”"), T("[[p-dest]] را ببینید.", "See [[p-dest]].")]],
@@ -938,6 +995,8 @@
     [T("فایل جعلی", "Disguised file"), T("فایلی که اسم و پسوندش با محتوای واقعی‌اش نمی‌خواند، مثلاً برنامه‌ای با نام عکس یا سند.", "A file whose name and extension do not match its real content, such as a program named like a photo or document.")],
     [T("بسته به‌روزرسانی (kmavpack)", "Update package (kmavpack)"), T("فایلی با دیتابیس تازه آنتی‌ویروس که با کلید سازمان امضا شده و برای کیوسک بدون اینترنت به کار می‌رود.", "A file with a fresh antivirus database, signed with the organisation's key, for kiosks without internet.")],
     [T("آینه داخلی", "Company mirror"), T("سروری در شبکه سازمان که نسخه‌ای از دیتابیس آنتی‌ویروس را نگه می‌دارد تا کیوسک‌ها بدون اینترنت به‌روز شوند.", "A server in the company network that keeps a copy of the antivirus database so kiosks update without internet.")],
+    [T("حافظه امن سازمانی", "Secure org storage"), T("مقصدی که مدیر فقط برای یک کاربر تعیین می‌کند: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان.", "A destination the administrator gives to one user only: a registered org drive or a personal folder on a company server.")],
+    [T("نشانه ثبت", "Registration marker"), T("دو فایل کوچک امضاشده که کیوسک هنگام ثبت روی حافظه سازمانی می‌نویسد تا آن را از حافظه‌های دیگر تشخیص دهد.", "Two small signed files the kiosk writes to an org drive when registering it, so it can tell it apart from other drives.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
     [T("الزامی / مشورتی", "Required / Advisory"), T("اگر موتور الزامی سالم نباشد انتقال‌ها متوقف می‌شوند؛ موتور مشورتی فقط نظر می‌دهد.", "If a required engine is not healthy transfers stop; an advisory engine only gives an opinion.")],
@@ -958,8 +1017,8 @@
 
   /* "How do I…" list on the guide's first page (section ids). */
   const QUICK = {
-    all: ["flow", "step-files", "archives", "unlock-drive", "results", "p-format", "history"],
-    admin: ["roles", "users", "engines", "update-sources", "destinations", "policy", "search"],
+    all: ["flow", "step-files", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
+    admin: ["roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "search"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };

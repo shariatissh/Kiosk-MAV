@@ -191,6 +191,7 @@ a { color: var(--tint-text); }
 .chip.warn { background: var(--warn-bg); color: var(--warn); }
 .chip.err { background: var(--err-bg); color: var(--err); }
 .chip.tint { background: var(--tint-10); color: var(--tint-text); }
+.chip.off { background: var(--fill-2); color: var(--label-2); }
 .chip .ic { width: 14px; height: 14px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--label-3); flex: none; }
 .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); }
@@ -252,6 +253,8 @@ a { color: var(--tint-text); }
 .choice .c-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--tint-10); color: var(--tint-text); display: grid; place-items: center; flex: none; }
 .choice .c-title { font-weight: 700; font-size: 17px; }
 .choice .c-text { font-size: 14px; color: var(--label-2); margin-top: 2px; }
+.choice[aria-disabled="true"] { opacity: .62; cursor: not-allowed; }
+.choice[aria-disabled="true"] .c-icon { background: var(--fill); color: var(--label-2); }
 
 /* KPI tiles */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
@@ -282,6 +285,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tabs button[aria-current="page"] { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 
 /* empty state */
+.empty-line { display: flex; align-items: center; gap: 10px; padding: 16px; border-radius: 14px; background: var(--fill-2); color: var(--label-2); }
 .empty { text-align: center; padding: 40px 20px; color: var(--label-2); display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .empty .e-title { font-weight: 700; color: var(--label); font-size: 17px; }
 

@@ -75,6 +75,12 @@ def build_storage_driver(driver_type: str, name: str, config: dict[str, Any]) ->
     raise ValueError(f"Unsupported storage driver: {driver_type}")
 
 
-def build_driver_from_row(row: StorageDestination) -> BaseStorageDriver:
+def build_driver_from_row(row: StorageDestination, username: str | None = None) -> BaseStorageDriver:
+    if row.driver == "secure_storage":  # 2.2: resolves to the signed-in user's own secure org storage
+        from backend.app.storage.secure import SecureStorageError, build_secure_driver
+
+        if not username:
+            raise SecureStorageError("حافظه امن سازمانی فقط برای کاربر واردشده قابل استفاده است.")
+        return build_secure_driver(username)
     cfg = json.loads(row.config_json or "{}")
     return build_storage_driver(row.driver, row.name, cfg)

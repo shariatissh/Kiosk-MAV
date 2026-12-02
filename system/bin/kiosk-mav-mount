@@ -7,6 +7,9 @@
 #   kiosk-mav-mount umount <dev> <target>
 #   kiosk-mav-mount eject  <dev> <target>
 #   kiosk-mav-mount probe  <dev> <target>   (prints KEY=VALUE lines: fstype, encryption, external check)
+#   kiosk-mav-mount mount-rw <dev> <target> (2.2: ONLY for a registered "secure org drive" used as a
+#                                           destination; the service checks the registration and the signed
+#                                           marker on the drive before and after; FAT/exFAT/NTFS/ext4 only)
 #
 # Hardening (C8 + 2.2):
 #   * only external media: USB block devices (flash, SSD/NVMe/HDD in USB enclosures, USB card readers, USB
@@ -35,7 +38,7 @@ NVME_FLAG="/etc/kiosk-mav/allow-external-nvme"
 
 die() { echo "kiosk-mav-mount: $*" >&2; exit "${2:-1}"; }
 
-[[ -n "$ACTION" && -n "$DEV_PATH" && -n "$TARGET_DIR" ]] || die "usage: $0 <mount|unlock|umount|eject|probe> <dev> <target>" 2
+[[ -n "$ACTION" && -n "$DEV_PATH" && -n "$TARGET_DIR" ]] || die "usage: $0 <mount|mount-rw|unlock|umount|eject|probe> <dev> <target>" 2
 [[ "$DEV_PATH" =~ ^/dev/(sd[a-z]{1,2}[0-9]{0,3}|sr[0-9]{1,2}|mmcblk[0-9]{1,2}(p[0-9]{1,3})?|nvme[0-9]{1,2}n[0-9]{1,2}(p[0-9]{1,3})?)$ ]] \
   || die "rejected device path: $DEV_PATH" 3
 [[ "$TARGET_DIR" =~ ^/run/kiosk-mav/mounts/[A-Za-z0-9_-]{2,32}$ ]] || die "rejected mount target: $TARGET_DIR" 4
@@ -288,6 +291,41 @@ do_unlock() {
   echo "unlocked"
 }
 
+# 2.2: a registered company drive used as a DESTINATION ("secure org storage"). Never encrypted volumes, never
+# exotic filesystems, still noexec/nosuid/nodev/nosymfollow; files belong to the service user only.
+do_mount_rw() {
+  assert_external_device
+  [[ -r "$(state_file)" ]] && die "an unlocked encrypted volume cannot be used as a secure org drive" 14
+  mkdir -p "$MOUNT_ROOT"
+  chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
+  if mountpoint -q "$TARGET_DIR"; then
+    if findmnt -no OPTIONS "$TARGET_DIR" | grep -qE '(^|,)rw(,|$)'; then exit 0; fi
+    umount "$TARGET_DIR" || die "cannot remount $DEV_PATH for writing" 13
+  fi
+  mkdir -p "$TARGET_DIR"
+  blockdev --setrw "$(parent_disk)" 2>/dev/null || true
+  blockdev --setrw "$DEV_PATH" || die "cannot switch $DEV_PATH writable" 15
+  local fstype opts="rw,noexec,nosuid,nodev,nosymfollow,noatime"
+  fstype="$(fs_type "$DEV_PATH")"
+  case "${fstype,,}" in
+    vfat|msdos) try_mount vfat "${opts},${OWNER_OPTS},fmask=0137,dmask=0027,iocharset=utf8,shortname=mixed,flush" "$DEV_PATH" ;;
+    exfat)
+      try_mount exfat "${opts},${OWNER_OPTS},fmask=0137,dmask=0027,iocharset=utf8" "$DEV_PATH" \
+        || { command -v mount.exfat-fuse >/dev/null 2>&1 && try_mount exfat-fuse "${opts},${OWNER_OPTS},umask=0027" "$DEV_PATH"; } ;;
+    ntfs|ntfs3)
+      { { grep -qw ntfs3 /proc/filesystems || modprobe -q ntfs3 2>/dev/null; } \
+          && try_mount ntfs3 "${opts},${OWNER_OPTS},umask=0027" "$DEV_PATH"; } \
+        || { command -v ntfs-3g >/dev/null 2>&1 && try_mount ntfs-3g "${opts},${OWNER_OPTS},umask=0027" "$DEV_PATH"; } ;;
+    ext4)
+      try_mount ext4 "$opts" "$DEV_PATH" && { mkdir -p "$TARGET_DIR/Kiosk-MAV"; chown "$KIOSK_UID:$KIOSK_GID" "$TARGET_DIR/Kiosk-MAV"; chmod 0750 "$TARGET_DIR/Kiosk-MAV"; chown "$KIOSK_UID:$KIOSK_GID" "$TARGET_DIR"; } ;;
+    *) blockdev --setro "$DEV_PATH" 2>/dev/null || true
+       die "a secure org drive must be FAT32, exFAT, NTFS or ext4 (this one is ${fstype:-unformatted})" 14 ;;
+  esac
+  mountpoint -q "$TARGET_DIR" || { blockdev --setro "$DEV_PATH" 2>/dev/null || true; die "mounting the org drive for writing failed: $(head -c 200 /tmp/kiosk-mav-mount.$$ 2>/dev/null)" 16; }
+  rm -f /tmp/kiosk-mav-mount.$$
+  echo "mounted-rw"
+}
+
 close_unlocked() {
   local sf kind dev fusedir
   sf="$(state_file)"
@@ -306,6 +344,7 @@ close_unlocked() {
 
 do_umount() {
   if mountpoint -q "$TARGET_DIR"; then
+    sync -f "$TARGET_DIR" 2>/dev/null || sync
     umount "$TARGET_DIR" || umount -l "$TARGET_DIR"
   fi
   rmdir "$TARGET_DIR" 2>/dev/null || true
@@ -315,6 +354,7 @@ do_umount() {
 case "$ACTION" in
   probe)  do_probe ;;
   mount)  do_mount ;;
+  mount-rw) do_mount_rw ;;
   unlock) do_unlock ;;
   umount) do_umount ;;
   eject)

@@ -28,6 +28,7 @@ LEGACY_COMMANDS: dict[str, list[str]] = {
     "usb.unmount": ["/usr/local/bin/kiosk-mav-mount", "umount"],
     "usb.unlock": ["/usr/local/bin/kiosk-mav-mount", "unlock"],
     "usb.probe": ["/usr/local/bin/kiosk-mav-mount", "probe"],
+    "usb.mount_rw": ["/usr/local/bin/kiosk-mav-mount", "mount-rw"],
     "av.update": ["/usr/local/bin/kiosk-mav-av-update"],
     "kesl.scan": ["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"],
     "kesl.info": ["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"],

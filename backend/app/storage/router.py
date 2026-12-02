@@ -16,6 +16,7 @@ from backend.app.auth.security import CurrentUser, get_current_user, require_adm
 from backend.app.config import get_config_manager
 from backend.app.db import StorageDestination, get_db
 from backend.app.storage.factory import SUPPORTED_DRIVERS, build_driver_from_row
+from backend.app.storage.secure import SECURE_DRIVER, user_view
 
 router = APIRouter(prefix="/api/destinations", tags=["destinations"])
 
@@ -90,12 +91,25 @@ def api_list_destinations(
     if not is_admin:
         q = q.filter(StorageDestination.enabled.is_(True))
     rows = q.order_by(StorageDestination.is_default.desc(), StorageDestination.id.asc()).all()
+    secure_rows = [r for r in rows if r.driver == SECURE_DRIVER]
+    rows = [r for r in rows if r.driver != SECURE_DRIVER]  # managed under Users › Secure storage, not here
     if not is_admin:
         role_pol = get_effective_role_policy(user.role, db=db)
         if role_pol.allowed_destination_ids:
             allowed_set = set(role_pol.allowed_destination_ids)
             rows = [r for r in rows if r.id in allowed_set]
-    return [_serialize_destination(r, include_config=is_admin) for r in rows]
+    out = [_serialize_destination(r, include_config=is_admin) for r in rows]
+    # 2.2: the signed-in user's own secure org storage, only when the admin assigned one to them
+    if secure_rows and (view := user_view(db, user.username)) is not None:
+        out.append({**_serialize_destination(secure_rows[0]), "is_default": False, "secure": view})
+    return out
+
+
+def _get_regular(db: Session, dest_id: int) -> StorageDestination:
+    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
+    if not row or row.driver == SECURE_DRIVER:
+        raise HTTPException(status_code=404, detail="Destination not found")
+    return row
 
 
 @router.post("")
@@ -138,9 +152,7 @@ def api_update_destination(
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Destination not found")
+    row = _get_regular(db, dest_id)
     if payload.is_default:
         db.query(StorageDestination).update({StorageDestination.is_default: False})
     if payload.name is not None:
@@ -174,9 +186,7 @@ def api_delete_destination(
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Destination not found")
+    row = _get_regular(db, dest_id)
     cfg = json.loads(row.config_json or "{}")
     if cfg.get("password_secret_ref"):
         get_config_manager().delete_secret(cfg["password_secret_ref"])
@@ -201,9 +211,7 @@ def api_test_destination(
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    row = db.query(StorageDestination).filter(StorageDestination.id == dest_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Destination not found")
+    row = _get_regular(db, dest_id)
     driver = build_driver_from_row(row)
     result = driver.test_connection()
     row.last_test_status = "ok" if result.get("ok") else "error"

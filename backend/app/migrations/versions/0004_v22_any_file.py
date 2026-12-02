@@ -37,9 +37,47 @@ def upgrade() -> None:
     )
     with op.batch_alter_table('custom_formats', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_custom_formats_ext'), ['ext'], unique=True)
+    op.create_table(
+        'org_drives',
+        sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column('label', sa.String(length=128), nullable=False),
+        sa.Column('serial', sa.String(length=255), nullable=False),
+        sa.Column('vendor', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('model', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('size_bytes', sa.BigInteger(), nullable=False, server_default='0'),
+        sa.Column('filesystem', sa.String(length=32), nullable=False, server_default=''),
+        sa.Column('token', sa.String(length=64), nullable=False),
+        sa.Column('retired', sa.Boolean(), nullable=False, server_default='0'),
+        sa.Column('registered_by', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('registered_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('last_used_at', sa.DateTime(timezone=True), nullable=True),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    with op.batch_alter_table('org_drives', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_org_drives_serial'), ['serial'], unique=True)
+    op.create_table(
+        'secure_storage_assignments',
+        sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column('username', sa.String(length=128), nullable=False),
+        sa.Column('kind', sa.String(length=16), nullable=False),
+        sa.Column('org_drive_id', sa.Integer(), nullable=True),
+        sa.Column('destination_id', sa.Integer(), nullable=True),
+        sa.Column('folder', sa.String(length=255), nullable=False, server_default='{username}'),
+        sa.Column('updated_by', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    with op.batch_alter_table('secure_storage_assignments', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_secure_storage_assignments_username'), ['username'], unique=True)
 
 
 def downgrade() -> None:
+    with op.batch_alter_table('secure_storage_assignments', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_secure_storage_assignments_username'))
+    op.drop_table('secure_storage_assignments')
+    with op.batch_alter_table('org_drives', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_org_drives_serial'))
+    op.drop_table('org_drives')
     with op.batch_alter_table('custom_formats', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_custom_formats_ext'))
     op.drop_table('custom_formats')

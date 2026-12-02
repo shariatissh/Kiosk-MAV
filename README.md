@@ -25,6 +25,7 @@
    * شناسایی بدافزار یا فایل اجرایی تغییرنام‌یافته به `.mp4`/`.jpg` (Magic-Byte + `ffprobe`) ← **توقف کل جلسه، پاک‌سازی کامل فایل‌های `.inflight` (Atomic Rollback)، ذخیره مدرک در Quarantine Vault و ارسال هشدار به SIEM**.
 4. **مقاصد خروجی بدون محدودیت (Pluggable Staging Drivers):**
    * پشتیبانی هم‌زمان و چندپروفایله از **Windows Server / NAS (SMBv3 با رمزنگاری)**، **Linux NAS (SFTP/SSH)**، **NFSv4** و **Local Staging**.
+   * (۲.۲) **حافظه امن سازمانی** برای هر کاربر: یک فلش یا هارد سازمانی ثبت‌شده (سریال + نشانه امضاشده با کلید کیوسک؛ فقط در طول انتقال برای نوشتن باز می‌شود) یا پوشه شخصی روی سرور سازمان.
    * تولید خودکار فایل شناسنامه **`_SCAN_MANIFEST.json`** در پوشه خروجی (شامل SHA-256 همه فایل‌ها، سریال سخت‌افزاری USB و نسخه دیتابیس هر آنتی‌ویروس).
 5. **احراز هویت سه‌گانه یکپارچه:**
    * **OAuth2 / OIDC SSO** (Keycloak, Authentik, Azure AD/Entra ID) + **LDAP / LDAPS (Active Directory)** + **Local Users (Break-Glass Admin)**.

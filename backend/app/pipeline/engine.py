@@ -266,7 +266,7 @@ def run_transfer_pipeline(
         ).first()
         if not dest_row:
             raise ValueError("Selected storage destination is unavailable or disabled")
-        storage_driver = build_driver_from_row(dest_row)
+        storage_driver = build_driver_from_row(dest_row, username=username)
 
         usb_dev = find_usb_device(device_id)
         if not usb_dev:
@@ -280,7 +280,7 @@ def run_transfer_pipeline(
         session_row.usb_vendor = usb_dev.vendor
         session_row.usb_model = usb_dev.model
         session_row.usb_serial = usb_dev.serial
-        session_row.destination_name = dest_row.name
+        session_row.destination_name = getattr(storage_driver, "display_name", "") or dest_row.name
         session_row.status = "running"
         session_row.status_message = "Enumerating files on USB drive..."
         session_row.heartbeat_at = datetime.now(timezone.utc)
@@ -584,7 +584,7 @@ def run_transfer_pipeline(
             },
             "usb_device": {"device": usb_dev.device_path, "vendor": usb_dev.vendor, "model": usb_dev.model,
                            "serial": usb_dev.serial, "filesystem": usb_dev.filesystem},
-            "destination": {"name": dest_row.name, "driver": dest_row.driver, "path": planned_final_path},
+            "destination": {"name": session_row.destination_name, "driver": dest_row.driver, "path": planned_final_path},
             "av_engines": engine_snapshots,
             "summary": {"total_files": c.total_files, "clean_files": c.clean, "skipped_junk_files": c.junk,
                         "blocked_policy_files": c.blocked, "infected_files": c.infected,

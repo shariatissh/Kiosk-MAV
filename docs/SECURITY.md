@@ -43,6 +43,18 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - The root helper only takes package folders under `/var/lib/kiosk-mav/av-packs/<engine>` and only http(s)
   mirror URLs of a strict shape.
 
+## Secure org storage (2.2)
+- An org drive is the only device the kiosk ever mounts writable. The root helper's `mount-rw` accepts only
+  vfat/exfat/ntfs/ext4, mounts with `nosuid,nodev,noexec,nosymfollow` under the kiosk mount root, and the
+  service mounts it only for one transfer after the serial, a non-retired registration and the signed marker
+  (`kiosk-mav-orgdrive-v1`, the kiosk's own key; drive id, serial and a random token) all match; on any
+  mismatch it unmounts before writing anything. A copied marker fails on the serial, an edited one on the
+  signature, and a retired drive's token no longer matches.
+- A registered drive can never be the source of a transfer (browse, mount and start refuse it), so the
+  user's source drives stay read-only as before.
+- A personal folder is a sub-path of an existing destination; the folder template allows only letters,
+  digits, space, `-_./` and `{username}` (sanitised, no `..`, at most four levels).
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key

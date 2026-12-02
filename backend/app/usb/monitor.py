@@ -276,6 +276,15 @@ def list_usb_devices() -> list[UsbDeviceInfo]:
                     disk_size_bytes=usage.total,
                 )
             )
+    if is_dev_mode() and ui_cfg.allow_mock_usb and ui_cfg.mock_orgdrive_root:
+        org_path = Path(ui_cfg.mock_orgdrive_root)
+        if org_path.is_dir():
+            usage = shutil.disk_usage(org_path)
+            devices.append(UsbDeviceInfo(
+                id="mock_usb1", device_path="mock://usb1", name=f"Simulated org drive ({org_path.name})",
+                vendor="Kiosk-MAV", model="Virtual Org Drive", serial="MOCK-ORG-0001", filesystem="local-mock",
+                label=org_path.name, size_bytes=usage.total, mountpoint=str(org_path.resolve()), is_mock=True,
+                kind="flash", transport="mock", disk_id="mock_usb1", disk_size_bytes=usage.total))
 
     return devices
 

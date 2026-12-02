@@ -73,6 +73,30 @@
 - Upgrade: migration `0004_v22` adds `scanner_engines.update_json`.
 - Guide: new section "Antivirus update source"; inline `commands` render as code.
 
+**Secure org storage per user** (Users › Secure org storage)
+- The admin gives each user their own protected destination: a registered **org drive** (USB stick or disk)
+  or a **personal folder** on one of the organisation's servers (any SMB/SFTP/NFS/local destination,
+  `<server>/<folder>/…`, `{username}` by default, at most four levels). Only that user sees "My secure org
+  storage" in the Destination step; role destination limits don't apply, formats and quotas do.
+- Org drives: registered from the kiosk (exFAT, FAT32, NTFS or ext4 with a serial number); the kiosk writes
+  `.kiosk-mav-orgdrive.json` + `.sig` signed with its own manifest key (purpose `kiosk-mav-orgdrive-v1`).
+  A transfer mounts the drive writable (new helper action `usb.mount_rw` / `kiosk-mav-mount mount-rw`,
+  `nosuid,nodev,noexec,nosymfollow`) only for that transfer and only after the serial, the registration and
+  the marker match; files go to `Kiosk-MAV/` with the same atomic staging and SHA-256 read-back. One drive
+  belongs to one user; a registered drive is listed in step 1 as destination-only and can never be a source;
+  it cannot be ejected while a transfer writes to it. Retiring a drive unassigns it and invalidates its marker.
+- API: `GET /api/admin/secure-storage`, `POST /api/admin/org-drives`, `PATCH /api/admin/org-drives/{id}`,
+  `POST /api/admin/org-drives/{id}/retire`, `PUT /api/admin/secure-storage/{username}` (kind
+  none|drive|folder), `POST /api/admin/secure-storage/{username}/test`. `/api/destinations` adds the
+  user's own entry with `secure: {kind, label, available, reason}`; `/api/usb/devices` marks `org_drive`.
+- Audit: `admin.org_drive_registered|renamed|retired`, `admin.secure_storage_assigned|removed|tested`.
+- Upgrade: migration `0004_v22` adds `org_drives` and `secure_storage_assignments`; a single system
+  destination row with driver `secure_storage` is created on first use and hidden from Destinations.
+- Dev mode: `ui.mock_orgdrive_root` adds a second simulated drive to try it without hardware.
+- Guide: new sections "My secure org storage" and "Users' secure org storage"; steps 1 and 3, Users and
+  Destinations updated.
+- The "nothing to transfer" message no longer talks about photos and videos only.
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

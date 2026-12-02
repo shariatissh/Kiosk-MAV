@@ -183,6 +183,7 @@ class UiConfig(BaseModel):
     # Honoured ONLY when the process runs with KIOSK_MAV_DEV_MODE=1 (tests / development).
     allow_mock_usb: bool = False
     mock_usb_root: str = ""
+    mock_orgdrive_root: str = ""  # 2.2: a second simulated drive, used to try secure org storage in dev mode
 
 
 class FleetConfig(BaseModel):

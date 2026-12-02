@@ -33,6 +33,7 @@ from backend.app.db import ScannerEngine, TransferSession, get_session_factory, 
 from backend.app.pipeline.router import router as transfers_router
 from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
+from backend.app.storage.secure_router import router as secure_storage_router
 from backend.app.usb.router import router as usb_router
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -232,6 +233,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(scanners_router)
     app.include_router(storage_router)
+    app.include_router(secure_storage_router)
     app.include_router(usb_router)
     app.include_router(transfers_router)
     app.include_router(admin_router)

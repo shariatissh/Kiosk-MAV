@@ -133,7 +133,7 @@ def _abort_remote_inflight(db, row: TransferSession) -> str:
 
     driver = None
     try:
-        driver = build_driver_from_row(dest)
+        driver = build_driver_from_row(dest, username=row.username)
         driver.transfer_id = row.id
         driver.inflight_rel_path = f".inflight_{row.id}"
         driver.abort_session()

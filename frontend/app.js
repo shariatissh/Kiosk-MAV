@@ -634,6 +634,8 @@ async function loadDevices(quiet) {
       return;
     }
     if (!quiet || (f.step === 1 && before !== JSON.stringify(devs.map((d) => d.id)))) rerenderFlow();
+    // plugging the org drive in or out changes whether "secure org storage" can be chosen in step 3
+    if (f.step === 3 && before !== JSON.stringify(devs.map((d) => d.id)) && (f.dests || []).some((d) => d.secure)) loadDests();
   } catch (err) { if (!quiet) toast(err.message, "err"); }
 }
 async function loadDests() {
@@ -641,7 +643,9 @@ async function loadDests() {
   try {
     const all = await api("/api/destinations");
     f.dests = all.filter((d) => d.enabled !== false);
-    if (!f.destId && f.dests.length) f.destId = (f.dests.find((d) => d.is_default) || f.dests[0]).id;
+    const usableDest = (d) => !d.secure || d.secure.available;
+    if (f.destId && !f.dests.some((d) => d.id === f.destId && usableDest(d))) f.destId = null;
+    if (!f.destId && f.dests.length) f.destId = (f.dests.find((d) => d.is_default && usableDest(d)) || f.dests.find(usableDest) || {}).id || null;
     if (f.step === 3) rerenderFlow();
   } catch (err) { f.dests = []; toast(err.message, "err"); }
 }
@@ -691,16 +695,20 @@ const DEVICE_KINDS = () => ({
 function deviceRow(d, f) {
   const kind = DEVICE_KINDS()[d.kind] || DEVICE_KINDS().flash;
   const locked = d.status === "locked";
-  const unsupported = d.status === "unsupported";
+  const org = d.org_drive;
+  const unsupported = d.status === "unsupported" || !!org;
   const meta = [kind.name, d.filesystem_label, bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
   const lockText = d.encryption === "bitlocker" ? L("رمزگذاری‌شده با BitLocker؛ برای باز کردن بزنید", "Encrypted with BitLocker. Tap to unlock")
     : L("رمزگذاری‌شده؛ برای باز کردن بزنید", "Encrypted. Tap to unlock");
-  const status = locked ? `<div class="d-state">${ic("lock", "ic-sm")}<span>${lockText}</span></div>`
+  const status = org ? `<div class="d-state off">${ic("shield", "ic-sm")}<span>${org.mine
+      ? L("حافظه امن سازمانی شما؛ فقط مقصد است. در قدم «مقصد» آن را انتخاب کنید.", "Your secure org storage. It is a destination only: choose it in the Destination step.")
+      : L("حافظه امن سازمانی ثبت‌شده؛ فقط مقصد است، نه مبدأ.", "A registered secure org drive. It is a destination only, not a source.")}</span></div>`
+    : locked ? `<div class="d-state">${ic("lock", "ic-sm")}<span>${lockText}</span></div>`
     : unsupported ? `<div class="d-state off">${ic("info", "ic-sm")}<span>${esc(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."))}</span></div>` : "";
   return `
         <div class="device ${unsupported ? "off" : ""}" ${unsupported ? 'aria-disabled="true"' : 'role="button" tabindex="0"'} data-dev="${esc(d.id)}" aria-pressed="${f.deviceId === d.id}">
-          <div class="d-icon">${ic(locked ? "lock" : kind.icon, "ic-lg")}</div>
-          <div class="grow"><div class="d-name truncate">${esc(d.label || d.name)}</div>
+          <div class="d-icon">${ic(org ? "shield" : locked ? "lock" : kind.icon, "ic-lg")}</div>
+          <div class="grow"><div class="d-name truncate">${esc(org ? org.label : d.label || d.name)}</div>
             <div class="d-meta">${meta}</div>${status}</div>
           <button type="button" class="btn btn-quiet btn-sm" data-eject="${esc(d.id)}">${ic("eject", "ic-sm")}<span>${L("جدا کردن", "Eject")}</span></button>
           ${unsupported ? "" : ic("chev-left", "flip")}
@@ -727,7 +735,7 @@ function stepDrive() {
     if (!g) { g = { key, items: [] }; groups.push(g); }
     g.items.push(d);
   }
-  const usable = f.devices.filter((d) => d.status !== "unsupported");
+  const usable = f.devices.filter((d) => d.status !== "unsupported" && !d.org_drive);
   const one = usable.length === 1;
   const list = groups.map((g) => {
     const rows = g.items.map((d) => deviceRow(d, f)).join("");
@@ -981,14 +989,24 @@ function quotaText(rp) {
   if (rp.max_files_per_session > 0) parts.push(L(`حداکثر ${num(rp.max_files_per_session)} فایل`, `at most ${rp.max_files_per_session} files`));
   return parts.join(L("، ", ", "));
 }
+function secureChoice(d, f) {
+  const v = d.secure;
+  const sub = v.available
+    ? (v.kind === "drive" ? L(`روی حافظه سازمانی «${v.label}»`, `On the org drive “${v.label}”`) : L(`در پوشه شخصی شما: ${v.label}`, `In your personal folder: ${v.label}`))
+    : v.reason;
+  return `
+      <button type="button" class="choice" role="radio" data-dest="${d.id}" aria-checked="${f.destId === d.id}" ${v.available ? "" : 'aria-disabled="true"'}>
+        <span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("حافظه امن سازمانی من", "My secure org storage")}</span>
+        <span class="c-text" style="display:block${v.available ? "" : ";color:var(--warn)"}">${esc(sub)}</span></span></button>`;
+}
 function stepDestination() {
   const f = S.flow;
   const q = quotaText(S.user?.role_policy);
   let destHtml;
   if (f.dests === null) destHtml = `<div class="wait-line">${orb("connecting", 20)}<span>${L("در حال خواندن مقصدها…", "Loading destinations…")}</span></div>`;
   else if (!f.dests.length) destHtml = `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("مقصدی برای نقش شما تعریف نشده", "No destination for your role")}</div><div class="b-text">${L("بدون مقصد نمی‌توان فایلی منتقل کرد. به مدیر سیستم خبر دهید.", "Files cannot be transferred without a destination. Tell your administrator.")}</div></div></div>`;
-  else if (f.dests.length === 1) destHtml = `<div class="group"><div class="item"><span class="item-icon">${ic("server")}</span><div class="grow"><div class="item-title">${esc(f.dests[0].name)}</div><div class="item-sub">${L("فایل‌ها به این مقصد فرستاده می‌شوند", "Files go to this destination")}</div></div></div></div>`;
-  else destHtml = `<div class="choices" role="radiogroup">${f.dests.map((d) => `
+  else if (f.dests.length === 1 && !f.dests[0].secure) destHtml = `<div class="group"><div class="item"><span class="item-icon">${ic("server")}</span><div class="grow"><div class="item-title">${esc(f.dests[0].name)}</div><div class="item-sub">${L("فایل‌ها به این مقصد فرستاده می‌شوند", "Files go to this destination")}</div></div></div></div>`;
+  else destHtml = `<div class="choices" role="radiogroup">${f.dests.map((d) => d.secure ? secureChoice(d, f) : `
       <button type="button" class="choice" role="radio" data-dest="${d.id}" aria-checked="${f.destId === d.id}">
         <span class="c-icon">${ic("server")}</span><span><span class="c-title">${esc(d.name)}</span>${d.is_default ? `<span class="c-text" style="display:block">${L("پیش‌فرض", "Default")}</span>` : ""}</span></button>`).join("")}</div>`;
   return {
@@ -1002,7 +1020,11 @@ function stepDestination() {
     bind(root) {
       const inp = $("#tx-project", root);
       inp.addEventListener("input", () => { f.project = inp.value; });
-      $$("[data-dest]", root).forEach((b) => b.addEventListener("click", () => { f.destId = Number(b.dataset.dest); f.missing = ""; rerenderFlow(); }));
+      $$("[data-dest]", root).forEach((b) => b.addEventListener("click", () => {
+        const d = f.dests.find((x) => x.id === Number(b.dataset.dest));
+        if (d?.secure && !d.secure.available) { toast(d.secure.reason, "warn"); loadDests(); return; }
+        f.destId = Number(b.dataset.dest); f.missing = ""; rerenderFlow();
+      }));
       $("#back-btn").addEventListener("click", () => { f.step = 2; f.missing = ""; rerenderFlow(); });
       $("#next-btn").addEventListener("click", () => {
         f.project = inp.value.trim();
@@ -1128,7 +1150,11 @@ function rerenderKeepOpen() {
   $$("details.fold").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   window.scrollTo(0, y);
 }
-function destName() { const f = S.flow; return (f.dests || []).find((d) => d.id === f.destId)?.name || ""; }
+function destName() {
+  const d = (S.flow.dests || []).find((x) => x.id === S.flow.destId);
+  if (!d) return "";
+  return d.secure ? `${L("حافظه امن سازمانی", "Secure org storage")} (${d.secure.label})` : d.name;
+}
 
 async function startTransfer(btn) {
   const f = S.flow;
@@ -2039,8 +2065,9 @@ function customFormatSheet() {
 
 /* ---------------------------------------------------------------- users & sessions */
 PAGES.users = async (box) => {
-  const t = tabs("users", [["users", L("کاربران", "Users")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
+  const t = tabs("users", [["users", L("کاربران", "Users")], ["secure", L("حافظه امن سازمانی", "Secure org storage")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
   if (t.cur === "sessions") return drawSessions(box, t.html);
+  if (t.cur === "secure") return drawSecureStorage(box, t.html);
   const [users, roles] = await Promise.all([api("/api/auth/users"), api("/api/admin/roles")]);
   S.cache.roles = roles;
   const roleLabel = (n) => (roles.find((r) => r.name === n) || {}).display_name || n;
@@ -2063,6 +2090,9 @@ PAGES.users = async (box) => {
     menu(b, [
       me ? null : { label: L("تغییر نقش", "Change role"), icon: "key", run: () => userRoleSheet(u, roles) },
       { label: L("رمز تازه", "Set a new password"), icon: "lock", run: () => userPasswordSheet(u) },
+      { label: L("حافظه امن سازمانی…", "Secure org storage…"), icon: "shield", run: async () => {
+        try { const ov = await withPending(L("در حال بارگذاری…", "Loading…"), () => api("/api/admin/secure-storage")); assignSecureSheet(ov, u.username); } catch (err) { toast(err.message, "err"); }
+      } },
       me ? null : { label: u.is_active ? L("غیرفعال کردن", "Deactivate") : L("فعال کردن", "Activate"), icon: "power", run: async () => {
         try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/auth/users/${u.id}`, { method: "PUT", json: { is_active: !u.is_active } })); toast(u.is_active ? L("حساب غیرفعال شد و نشست‌هایش بسته شد.", "Account deactivated and signed out.") : L("حساب فعال شد.", "Account activated."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
@@ -2077,6 +2107,168 @@ PAGES.users = async (box) => {
     ]);
   }));
 };
+/* ---- secure org storage (2.2) ---- */
+async function drawSecureStorage(box, tabsHtml) {
+  const ov = await api("/api/admin/secure-storage");
+  const drives = ov.drives.filter((d) => !d.retired);
+  const byUser = Object.fromEntries(ov.assignments.map((a) => [a.username, a]));
+  const people = ov.users.map((u) => ({ username: u.username.toLowerCase(), display: u.display_name || u.username, active: u.is_active }));
+  ov.assignments.forEach((a) => { if (!people.some((p) => p.username === a.username)) people.push({ username: a.username, display: a.username, active: true, external: true }); });
+  const storageText = (a) => !a ? L("ندارد", "None")
+    : a.kind === "drive" ? L(`حافظه سازمانی «${a.label}»`, `Org drive “${a.label}”`) : L(`پوشه شخصی: ${a.label}`, `Personal folder: ${a.label}`);
+  box.innerHTML = `${pageHead(L("کاربران", "Users"), L("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان. فقط همان کاربر آن را در قدم «مقصد» می‌بیند.", "Give each user their own protected destination: a registered org drive or a personal folder on a company server. Only that user sees it in the Destination step."),
+    `<button type="button" class="btn btn-primary" id="reg-drive">${ic("plus")}<span>${L("ثبت حافظه سازمانی", "Register an org drive")}</span></button>`)}
+    ${tabsHtml}
+    <h2 class="section-title">${L("حافظه‌های سازمانی", "Org drives")}</h2>
+    ${drives.length ? `<div class="group">${drives.map((d) => `<div class="item">
+      <span class="item-icon">${ic("shield")}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(d.label)}</span>${d.connected ? stateChip("ok", L("وصل است", "Connected")) : stateChip("off", L("وصل نیست", "Not connected"))}
+          ${d.assigned_to ? stateChip("tint", d.assigned_to) : stateChip("warn", L("به کسی داده نشده", "Not assigned"))}</div>
+        <div class="item-sub">${esc([[d.vendor, d.model].filter(Boolean).join(" "), d.size_bytes ? bytes(d.size_bytes) : "", d.filesystem].filter(Boolean).join(" · "))} · <span class="mono">${esc(d.serial)}</span></div>
+        <div class="item-sub">${L("ثبت ", "Registered ")}${esc(when(d.registered_at))}${d.last_used_at ? L(" · آخرین استفاده ", " · last used ") + esc(when(d.last_used_at)) : ""}</div>
+      </div>
+      <span class="item-end">${manageBtn(`data-drive="${d.id}"`)}</span></div>`).join("")}</div>`
+    : `<div class="empty-line">${ic("shield")}<span>${L("هنوز حافظه‌ای ثبت نشده. حافظه سازمانی را به کیوسک وصل کنید و «ثبت حافظه سازمانی» را بزنید.", "No drive registered yet. Plug the company drive into the kiosk and tap “Register an org drive”.")}</span></div>`}
+    <h2 class="section-title">${L("مقصد امن هر کاربر", "Each user's secure destination")}</h2>
+    <div class="group">${people.map((p) => { const a = byUser[p.username]; return `<div class="item">
+      <span class="avatar" aria-hidden="true">${esc(initials(p.display))}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(p.display)}</span><span class="mono faint small">${esc(p.username)}</span>${p.active ? "" : stateChip("warn", L("غیرفعال", "Inactive"))}${p.external ? stateChip("off", "LDAP/SSO") : ""}</div>
+        <div class="item-sub">${a ? ic(a.kind === "drive" ? "usb" : "folder", "ic-sm") + " " : ""}${esc(storageText(a))}</div>
+      </div>
+      <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-assign="${esc(p.username)}">${a ? L("تغییر", "Change") : L("تعیین", "Assign")}</button></span></div>`; }).join("")}</div>
+    <p class="muted small" style="margin-top:12px">${L("کاربر LDAP یا SSO که هنوز وارد نشده را هم می‌توانید با نام کاربری‌اش تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet, by user name.")}
+      <button type="button" class="btn btn-quiet btn-sm" id="assign-other">${L("تعیین با نام کاربری…", "Assign by user name…")}</button></p>`;
+  bindTabs(box, "users");
+  $("#reg-drive").addEventListener("click", () => registerDriveSheet(ov));
+  $$("[data-assign]", box).forEach((b) => b.addEventListener("click", () => assignSecureSheet(ov, b.dataset.assign)));
+  $("#assign-other").addEventListener("click", () => assignSecureSheet(ov, ""));
+  $$("[data-drive]", box).forEach((b) => b.addEventListener("click", () => {
+    const d = drives.find((x) => x.id === Number(b.dataset.drive));
+    menu(b, [
+      { label: L("تغییر نام", "Rename"), icon: "sliders", run: () => renameDriveSheet(d) },
+      "-",
+      { label: L("کنار گذاشتن حافظه", "Retire drive"), icon: "trash", danger: true, run: async () => {
+        if (!(await confirmSheet({ title: L(`حافظه «${d.label}» کنار گذاشته شود؟`, `Retire the drive “${d.label}”?`),
+          text: L("دیگر هیچ فایلی روی آن نوشته نمی‌شود و اگر به کاربری داده شده، از او گرفته می‌شود. فایل‌هایی که قبلاً روی آن هستند دست نمی‌خورند. اگر گم یا دزدیده شده، همین کار را بکنید.", "Nothing is written to it any more, and it is taken away from its user. Files already on it are not touched. Do this if it was lost or stolen."),
+          confirm: L("کنار گذاشتن", "Retire"), danger: true }))) return;
+        try { const r = await api(`/api/admin/org-drives/${d.id}/retire`, { method: "POST" }); toast(r.unassigned_users.length ? L(`حافظه کنار گذاشته شد و از ${r.unassigned_users.join("، ")} گرفته شد.`, `Drive retired and taken from ${r.unassigned_users.join(", ")}.`) : L("حافظه کنار گذاشته شد.", "Drive retired."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+      } },
+    ]);
+  }));
+}
+function registerDriveSheet(ov) {
+  const c = ov.candidates;
+  const s = sheet({
+    title: L("ثبت حافظه سازمانی", "Register an org drive"),
+    body: c.length ? `<p class="muted">${L("حافظه‌ای را که سازمان برای این کار در نظر گرفته انتخاب کنید. کیوسک یک فایل نشانه امضاشده روی آن می‌نویسد و از این به بعد آن را با شماره سریال و همین نشانه می‌شناسد.", "Choose the drive the company set aside for this. The kiosk writes a signed marker file to it and from now on knows it by its serial number and that marker.")}</p>
+      <div class="choices" role="radiogroup" id="rd-list">${c.map((d, i) => `
+        <button type="button" class="choice" role="radio" data-cand="${esc(d.device_id)}" aria-checked="${i === 0 && d.writable}" ${d.writable ? "" : 'aria-disabled="true"'}>
+          <span class="c-icon">${ic("usb")}</span><span><span class="c-title">${esc([d.vendor, d.model].filter(Boolean).join(" ") || d.name)}</span>
+          <span class="c-text" style="display:block">${esc([bytes(d.size_bytes), d.filesystem].filter(Boolean).join(" · "))} · <span class="mono">${esc(d.serial)}</span></span>
+          ${d.writable ? "" : `<span class="c-text" style="display:block;color:var(--warn)">${L("این فرمت پشتیبانی نمی‌شود؛ آن را با exFAT، FAT32، NTFS یا ext4 فرمت کنید.", "This format is not supported. Format it as exFAT, FAT32, NTFS or ext4.")}</span>`}</span></button>`).join("")}</div>
+      <div style="margin-top:16px">${field(L("نام حافظه", "Drive name"), `<input class="input" id="rd-label" maxlength="64" placeholder="${L("مثلاً: حافظه مالی ۱", "e.g. Finance 01")}" />`, L("نامی که روی برچسب خود حافظه هم می‌نویسید تا کاربر آن را بشناسد.", "The name you also write on the drive's sticker so its user recognises it."))}</div>
+      <div class="banner info" style="margin-top:12px">${ic("info")}<div class="b-body"><div class="b-text">${L("روی حافظه فقط دو فایل کوچک نشانه نوشته می‌شود و فایل‌های قبلی دست نمی‌خورند. حافظه فقط هنگام انتقال و فقط برای نوشتن در پوشه Kiosk-MAV باز می‌شود.", "Only two small marker files are written and existing files are left alone. The drive is opened for writing only during a transfer, and only into the Kiosk-MAV folder.")}</div></div></div>
+      <div class="missing-line hidden" id="rd-err" role="alert"></div>`
+      : `<div class="empty-line">${ic("usb")}<span>${L("حافظه تازه‌ای وصل نیست. حافظه سازمانی را به کیوسک وصل کنید و دوباره امتحان کنید. اگر رمزگذاری شده، ابتدا قفلش را باز کنید.", "No new drive is connected. Plug the company drive into the kiosk and try again. If it is encrypted, unlock it first.")}</span></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>${c.length ? `<button type="button" class="btn btn-primary" id="rd-save">${ic("shield")}<span>${L("ثبت حافظه", "Register drive")}</span></button>` : `<button type="button" class="btn btn-secondary" id="rd-retry">${ic("refresh")}<span>${L("بررسی دوباره", "Check again")}</span></button>`}`,
+  });
+  const retry = $("#rd-retry", s.el);
+  if (retry) retry.addEventListener("click", async () => { s.close(); try { registerDriveSheet(await api("/api/admin/secure-storage")); } catch (err) { toast(err.message, "err"); } });
+  if (!c.length) return;
+  $$("[data-cand]", s.el).forEach((b) => b.addEventListener("click", () => {
+    if (b.getAttribute("aria-disabled") === "true") return;
+    $$("[data-cand]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  }));
+  $("#rd-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال نوشتن نشانه…", "Writing the marker…"), async () => {
+    const pick = $$("[data-cand]", s.el).find((x) => x.getAttribute("aria-checked") === "true");
+    const label = val("rd-label").trim();
+    const err = (m) => { const el = $("#rd-err", s.el); el.textContent = m; el.classList.remove("hidden"); };
+    if (!pick) return err(L("یک حافظه انتخاب کنید.", "Choose a drive."));
+    if (!label) return err(L("برای حافظه یک نام بنویسید.", "Give the drive a name."));
+    try {
+      await api("/api/admin/org-drives", { method: "POST", json: { device_id: pick.dataset.cand, label } });
+      s.close(); toast(L(`حافظه «${label}» ثبت شد. حالا آن را به کاربرش بدهید.`, `“${label}” registered. Now assign it to its user.`), "ok"); drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+}
+function renameDriveSheet(d) {
+  const s = sheet({
+    title: L("تغییر نام حافظه", "Rename drive"),
+    body: `${field(L("نام حافظه", "Drive name"), `<input class="input" id="rn-label" maxlength="64" value="${esc(d.label)}" />`)}<div class="missing-line hidden" id="rn-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="rn-save">${L("ذخیره", "Save")}</button>`,
+  });
+  $("#rn-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/admin/org-drives/${d.id}`, { method: "PATCH", json: { label: val("rn-label").trim() } }); s.close(); toast(L("نام حافظه عوض شد.", "Drive renamed."), "ok"); drawPage(); }
+    catch (ex) { const el = $("#rn-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
+  }));
+}
+function assignSecureSheet(ov, username) {
+  const cur = ov.assignments.find((a) => a.username === username.toLowerCase()) || null;
+  const drives = ov.drives.filter((d) => !d.retired);
+  const servers = ov.servers;
+  const KINDS = [
+    ["none", "x", L("ندارد", "None"), L("این کاربر حافظه امن سازمانی ندارد.", "This user has no secure org storage.")],
+    ["drive", "usb", L("حافظه سازمانی ثبت‌شده", "Registered org drive"), L("یک فلش یا هارد سازمانی که فقط مال این کاربر است. فایل‌ها پس از بررسی کامل روی همان حافظه نوشته می‌شوند.", "A company stick or disk that belongs to this user only. Files are written to it after the full check.")],
+    ["folder", "folder", L("پوشه شخصی روی سرور", "Personal folder on a server"), L("هر چه این کاربر می‌فرستد در پوشه خودش روی یکی از سرورهای سازمان قرار می‌گیرد.", "Everything this user sends lands in their own folder on one of the company servers.")],
+  ];
+  const kind0 = cur ? cur.kind : "none";
+  const s = sheet({
+    title: username ? L(`حافظه امن سازمانی «${username}»`, `Secure org storage for “${username}”`) : L("تعیین حافظه امن با نام کاربری", "Assign secure storage by user name"), wide: true,
+    body: `${username ? "" : field(L("نام کاربری", "User name"), `<input class="input ltr" id="as-user" maxlength="128" autocomplete="off" />`, L("نام کاربری LDAP یا SSO، همان‌طور که هنگام ورود نوشته می‌شود.", "The LDAP or SSO user name, as typed at sign-in."))}
+      <div class="choices" role="radiogroup" id="as-kind">${KINDS.map(([k, icon, t, d]) => `
+        <button type="button" class="choice" role="radio" data-kind="${k}" aria-checked="${kind0 === k}"><span class="c-icon">${ic(icon)}</span>
+          <span><span class="c-title">${esc(t)}</span><span class="c-text" style="display:block">${esc(d)}</span></span></button>`).join("")}</div>
+      <div id="as-drive" style="margin-top:16px">${drives.length ? field(L("کدام حافظه؟", "Which drive?"), `<select class="select" id="as-drive-id">${drives.map((d) => {
+        const taken = d.assigned_to && d.assigned_to !== username.toLowerCase();
+        return `<option value="${d.id}" ${cur?.org_drive_id === d.id ? "selected" : ""} ${taken ? "disabled" : ""}>${esc(d.label)} · ${esc(d.serial)}${taken ? ` (${L("مال", "belongs to")} ${esc(d.assigned_to)})` : ""}</option>`; }).join("")}</select>`,
+        L("هر حافظه فقط به یک کاربر داده می‌شود. کاربر هنگام انتقال آن را به کیوسک وصل می‌کند.", "Each drive goes to one user only. The user plugs it into the kiosk when transferring."))
+        : `<div class="banner warn">${ic("info")}<div class="b-body"><div class="b-text">${L("هنوز حافظه سازمانی ثبت نشده. ابتدا آن را در همین صفحه با «ثبت حافظه سازمانی» ثبت کنید.", "No org drive registered yet. Register one first with “Register an org drive” on this page.")}</div></div></div>`}</div>
+      <div id="as-folder" class="form-grid" style="margin-top:16px">
+        ${field(L("سرور", "Server"), servers.length ? `<select class="select" id="as-dest">${servers.map((d) => `<option value="${d.id}" ${cur?.destination_id === d.id ? "selected" : ""}>${esc(d.name)}${d.enabled ? "" : ` (${L("خاموش", "off")})`}</option>`).join("")}</select>` : `<div class="muted small">${L("ابتدا در «مقصدها» یک سرور تعریف کنید.", "Add a server under Destinations first.")}</div>`)}
+        ${field(L("پوشه شخصی", "Personal folder"), `<input class="input ltr" id="as-folder-t" maxlength="200" value="${esc(cur?.kind === "folder" ? cur.folder : "{username}")}" />`, L("{username} با نام کاربری جایگزین می‌شود. مثلاً people/{username}.", "{username} is replaced with the user name. For example people/{username}."))}
+        <div class="span-2 muted small" id="as-preview"></div>
+      </div>
+      <div class="missing-line hidden" id="as-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+      ${cur ? `<button type="button" class="btn btn-secondary" id="as-test">${ic("flask")}<span>${L("آزمایش", "Test")}</span></button>` : ""}
+      <button type="button" class="btn btn-primary" id="as-save">${L("ذخیره", "Save")}</button>`,
+  });
+  const pick = () => ($$("[data-kind]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.kind || "none";
+  const who = () => (username || val("as-user")).trim().toLowerCase();
+  const preview = () => {
+    const el = $("#as-preview", s.el); const sel = $("#as-dest", s.el);
+    if (!el || !sel) return;
+    const name = sel.options[sel.selectedIndex]?.text || "";
+    el.innerHTML = `${esc(L("فایل‌های این کاربر به اینجا می‌روند: ", "This user's files go to: "))}<bdi class="mono ltr">${esc(`${name} / ${(val("as-folder-t") || "{username}").replaceAll("{username}", who() || "…")}/…`)}</bdi>`;
+  };
+  const sync = () => {
+    const k = pick();
+    $("#as-drive", s.el).classList.toggle("hidden", k !== "drive");
+    $("#as-folder", s.el).classList.toggle("hidden", k !== "folder");
+    preview();
+  };
+  $$("[data-kind]", s.el).forEach((b) => b.addEventListener("click", () => { $$("[data-kind]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); sync(); }));
+  ["as-folder-t", "as-dest", "as-user"].forEach((id) => { const el = $(`#${id}`, s.el); if (el) el.addEventListener("input", preview); });
+  sync();
+  const err = (m) => { const el = $("#as-err", s.el); el.textContent = m; el.classList.toggle("hidden", !m); };
+  $("#as-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const k = pick();
+    if (!who()) return err(L("نام کاربری را بنویسید.", "Type the user name."));
+    const body = { kind: k };
+    if (k === "drive") { if (!$("#as-drive-id", s.el)) return err(L("ابتدا یک حافظه سازمانی ثبت کنید.", "Register an org drive first.")); body.org_drive_id = Number(val("as-drive-id")); }
+    if (k === "folder") { if (!$("#as-dest", s.el)) return err(L("ابتدا یک سرور تعریف کنید.", "Add a server first.")); body.destination_id = Number(val("as-dest")); body.folder = val("as-folder-t").trim() || "{username}"; }
+    try {
+      await api(`/api/admin/secure-storage/${encodeURIComponent(who())}`, { method: "PUT", json: body });
+      s.close(); toast(k === "none" ? L("حافظه امن از این کاربر گرفته شد.", "Secure storage removed for this user.") : L("حافظه امن کاربر ذخیره شد.", "The user's secure storage was saved."), "ok"); drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+  const tb = $("#as-test", s.el);
+  if (tb) tb.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال آزمایش…", "Testing…"), async () => {
+    try { const r = await api(`/api/admin/secure-storage/${encodeURIComponent(who())}/test`, { method: "POST" }); toast(r.message || (r.ok ? "OK" : "Error"), r.ok ? "ok" : "err"); } catch (ex) { err(ex.message); }
+  }));
+}
 function pwErrors(err) {
   const d = err.detail;
   if (d && typeof d === "object" && Array.isArray(d.errors)) return d.errors.join(" ");
@@ -2688,6 +2880,7 @@ const SEARCH_INDEX = () => {
   const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
+    ["users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "secure storage org drive personal folder حافظه امن سازمانی فلش سازمانی پوشه شخصی"],
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
@@ -2735,6 +2928,8 @@ const SEARCH_INDEX = () => {
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
+    set(L("ثبت حافظه سازمانی", "Register an org drive"), "users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
+    set(L("مقصد امن هر کاربر", "Each user's secure destination"), "users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "[data-assign]", "assign secure storage personal folder user تعیین پوشه شخصی کاربر"),
     set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
     set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
     set(L("کلید عمومی امضای مانیفست", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
