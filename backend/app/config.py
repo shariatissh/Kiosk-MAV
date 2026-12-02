@@ -261,11 +261,12 @@ def write_file_safely(path: Path, text: str, default_mode: int = 0o600) -> None:
     write is still never half-visible because the new text is fully built first). A save run by root keeps the
     owner and mode of the file it replaces, so the service can still read it.
     """
+    uid = gid = -1  # -1 = "leave as is" for os.chown
     try:
         st = path.stat()
         mode, uid, gid = st.st_mode & 0o777, st.st_uid, st.st_gid
     except OSError:
-        mode, uid, gid = default_mode, None, None
+        mode = default_mode
     try:
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp_")
     except PermissionError:
@@ -280,7 +281,7 @@ def write_file_safely(path: Path, text: str, default_mode: int = 0o600) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, mode)
-        if uid is not None and hasattr(os, "chown") and os.geteuid() == 0:
+        if uid != -1 and hasattr(os, "chown") and os.geteuid() == 0:
             os.chown(tmp, uid, gid)
         os.replace(tmp, path)
     finally:
