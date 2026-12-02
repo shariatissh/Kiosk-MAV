@@ -101,3 +101,8 @@ def test_config_save_keeps_file_mode(tmp_path):
     os.chmod(path, 0o640)
     mgr.save()
     assert (path.stat().st_mode & 0o777) == 0o640
+
+
+def test_usbguard_policy_allows_bot_plus_uas_disks():
+    body = (ROOT / "system/bin/kiosk-mav-usbguard-policy").read_text()
+    assert body.count("08:06:50 08:06:62") == 2

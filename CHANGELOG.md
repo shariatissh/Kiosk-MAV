@@ -2,6 +2,12 @@
 
 ## 2.2.4
 
+**External hard disks blocked by USBGuard**
+- A USB hard disk usually exposes two storage interfaces (classic 08:06:50 and UAS 08:06:62). The generated rule
+  `allow with-interface equals { 08:*:* }` matched a single interface only, so such disks were blocked while plain
+  sticks worked. Open-media mode and approved-media mode now also allow exactly that pair. After upgrading run
+  `sudo kiosk-mav-ctl usb-open-media` (or `usb-approved-media`) once to regenerate the rules.
+
 **Saving the configuration as root keeps its owner and mode**
 - Saving `config.yaml` from a root tool (the wizard, `kiosk-mav-ctl admin-networks`) created a new root-only file
   (`0600`), so the service could no longer read it and failed to start (nginx 502). The save now keeps the owner
