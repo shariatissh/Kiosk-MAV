@@ -91,6 +91,24 @@ class SecureStorageAssignment(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class SupportRequest(Base):
+    """2.2: a "request support" press on the kiosk; the admin sees it in the panel (and the SIEM gets an event)."""
+
+    __tablename__ = "support_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(128), default="")  # empty when sent from the sign-in screen
+    display_name: Mapped[str] = mapped_column(String(255), default="")
+    kiosk_name: Mapped[str] = mapped_column(String(128), default="")
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    context_json: Mapped[str] = mapped_column(Text, default="{}")  # the screen the user was on
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open | handled | cancelled
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    handled_by: Mapped[str] = mapped_column(String(128), default="")
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class CustomFormat(Base):
     """2.2: a format the admin defines (extension + byte signature, or plain text) for customer-specific files.
     It gets a signature check and the AV scan, not a deep structure check; roles must still allow it."""

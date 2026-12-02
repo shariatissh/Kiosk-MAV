@@ -96,6 +96,7 @@ async function api(url, opts = {}) {
 
 /* ------------------------------------------------------------------------------------- toasts */
 function toast(msg, kind = "info") {
+  if (kind === "err" || kind === "warn") S.lastError = String(msg || "").slice(0, 300);
   const box = $("#toasts");
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
@@ -314,6 +315,7 @@ function renderTop() {
   const touchOn = touchMode();
   const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
   const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
+  const supportBtn = S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
   const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
   if (u && isAdmin()) {
@@ -325,11 +327,12 @@ function renderTop() {
     <div class="brand">
       <div class="brand-mark">${ic("shield")}</div>
       <div class="truncate"><div class="brand-name truncate">${esc(S.siteName)}</div>
-        <div class="brand-sub">${L("انتقال امن رسانه از USB", "Secure media transfer from USB")}</div></div>
+        <div class="brand-sub">${L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")}</div></div>
     </div>
     <div class="top-actions">
       ${switcher}
       ${u && S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${supportBtn}
       ${searchBtn}
       ${helpBtn}
       ${touchBtn}
@@ -343,6 +346,7 @@ function renderTop() {
   $("#theme-btn", t).addEventListener("click", () => setTheme(currentDark() ? "light" : "dark"));
   $("#touch-btn", t).addEventListener("click", () => setTouch(!touchMode(), true));
   $("#help-btn", t).addEventListener("click", () => openGuide(guideContext()));
+  if ($("#support-btn", t)) $("#support-btn", t).addEventListener("click", () => supportSheet());
   if ($("#search-btn", t)) $("#search-btn", t).addEventListener("click", () => openSearch());
   $$("[data-go]", t).forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
   const chip = $("#user-chip", t);
@@ -355,6 +359,76 @@ function renderTop() {
     "-",
     { label: L("خروج", "Sign out"), icon: "logout", danger: true, run: signOut },
   ]));
+}
+
+/* ==================================================================================== support (2.2) */
+function supportContext() {
+  const f = S.flow;
+  const steps = [null, L("حافظه", "Drive"), L("فایل‌ها", "Files"), L("مقصد", "Destination"), L("بررسی", "Review"), L("اسکن و انتقال", "Scan and transfer")];
+  return {
+    view: !S.user ? "login" : S.view, lang: S.lang,
+    step: S.view === "kiosk" && f ? f.step : "", step_name: S.view === "kiosk" && f ? steps[f.step] || "" : "",
+    page: S.view === "admin" ? S.admin : "", device: f?.deviceId || "", error: S.lastError || "",
+  };
+}
+async function supportSheet() {
+  let mine = null;
+  try { mine = await api("/api/support/mine", { allow401: true }); } catch { mine = null; }
+  if (mine && mine.id) {
+    const s = sheet({
+      title: L("درخواست پشتیبانی فرستاده شده", "Support request sent"),
+      body: `<div class="banner info">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`ساعت ${when(mine.created_at)} به مدیر سیستم خبر داده شد.`, `The administrator was told at ${when(mine.created_at)}.`)}</div>
+        <div class="b-text">${L("کسی به زودی به شما سر می‌زند یا از راه دور صفحه کیوسک را می‌بیند. تا آن موقع می‌توانید همین‌جا بمانید یا کار دیگری بکنید.", "Someone will come over soon or look at the kiosk screen remotely. Until then you can wait here or carry on.")}</div></div></div>
+        ${mine.message ? `<p class="muted" style="margin-top:12px">${L("پیام شما", "Your message")}: ${esc(mine.message)}</p>` : ""}`,
+      foot: `<button type="button" class="btn btn-quiet" id="sup-cancel">${L("لغو درخواست", "Cancel request")}</button><button type="button" class="btn btn-primary" data-close>${L("باشه", "OK")}</button>`,
+    });
+    $("#sup-cancel", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
+      try { await api(`/api/support/${mine.id}/cancel`, { method: "POST" }); s.close(); toast(L("درخواست لغو شد.", "Request cancelled."), "ok"); } catch (err) { toast(err.message, "err"); }
+    }));
+    return;
+  }
+  const ctx = supportContext();
+  const s = sheet({
+    title: L("درخواست پشتیبانی", "Request support"),
+    body: `<p class="muted">${L("با فرستادن این درخواست، مدیر سیستم در پنل مدیریت و سامانه رویدادها باخبر می‌شود. این‌ها همراه درخواست فرستاده می‌شوند:", "This tells the administrator in the admin panel and the event system. These go with the request:")}</p>
+      <ul class="plain-list" style="margin:8px 0 14px">
+        <li>${ic("monitor", "ic-sm")} ${L("نام و نشانی این کیوسک", "This kiosk's name and address")}</li>
+        <li>${ic("user", "ic-sm")} ${S.user ? L(`نام شما (${esc(S.user.display_name || S.user.username)})`, `Your name (${esc(S.user.display_name || S.user.username)})`) : L("بدون نام (هنوز وارد نشده‌اید)", "No name (you have not signed in)")}</li>
+        <li>${ic("history", "ic-sm")} ${L("زمان درخواست", "The time")}</li>
+        <li>${ic("dashboard", "ic-sm")} ${L("صفحه‌ای که الان در آن هستید", "The screen you are on now")}${ctx.step_name ? ` (${esc(ctx.step_name)})` : ""}${ctx.error ? L(" و آخرین پیام خطا", " and the last error message") : ""}</li>
+      </ul>
+      ${field(L("پیام (اختیاری)", "Message (optional)"), `<textarea class="input" id="sup-msg" rows="3" maxlength="500" placeholder="${L("مثلاً: فلش من پیدا نمی‌شود", "e.g. My USB stick doesn't appear")}"></textarea>`)}
+      <div class="missing-line hidden" id="sup-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="sup-send">${ic("send")}<span>${L("فرستادن درخواست", "Send request")}</span></button>`,
+  });
+  $("#sup-send", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال فرستادن…", "Sending…"), async () => {
+    try {
+      const r = await api("/api/support/request", { method: "POST", json: { message: val("sup-msg").trim(), context: ctx } });
+      s.close();
+      toast(r.already ? L("درخواست شما قبلاً فرستاده شده و مدیر باخبر است.", "Your request was already sent; the administrator knows.") : L("درخواست فرستاده شد؛ مدیر سیستم باخبر شد.", "Request sent; the administrator has been told."), "ok");
+    } catch (err) { const el = $("#sup-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
+  }));
+}
+async function pollRemote() {
+  const box = $("#remote-banner");
+  if (!box) return;
+  let st = null;
+  try { st = await api("/api/support/remote-status", { allow401: true }); } catch { st = null; }
+  if (!st || !st.active) { box.classList.add("hidden"); box.innerHTML = ""; S.remoteActive = false; return; }
+  const until = new Date(st.expires_at).toLocaleTimeString(S.lang === "fa" ? "fa-IR" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const key = JSON.stringify([st.admin, st.view_only, st.expires_at, S.lang]);
+  if (box.dataset.key === key && !box.classList.contains("hidden")) return;
+  box.dataset.key = key;
+  box.innerHTML = `<span class="rb-text">${ic("lifebuoy")}<span>${st.view_only
+      ? L(`پشتیبانی از راه دور: ${esc(st.admin)} صفحه این کیوسک را می‌بیند (فقط مشاهده) تا ساعت ${until}.`, `Remote support: ${esc(st.admin)} can see this kiosk's screen (view only) until ${until}.`)
+      : L(`پشتیبانی از راه دور: ${esc(st.admin)} صفحه این کیوسک را می‌بیند و می‌تواند با آن کار کند تا ساعت ${until}.`, `Remote support: ${esc(st.admin)} can see and use this kiosk's screen until ${until}.`)}</span></span>
+    <button type="button" class="btn btn-secondary btn-sm" id="rb-stop">${ic("x", "ic-sm")}<span>${L("پایان دادن", "End it")}</span></button>`;
+  box.classList.remove("hidden");
+  if (!S.remoteActive) toast(L("پشتیبانی از راه دور شروع شد؛ نوار بالای صفحه را ببینید.", "Remote support has started; see the bar at the top."), "warn");
+  S.remoteActive = true;
+  $("#rb-stop", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال پایان دادن…", "Ending…"), async () => {
+    try { await api("/api/support/remote/stop", { method: "POST" }); toast(L("پشتیبانی از راه دور تمام شد.", "Remote support ended."), "ok"); pollRemote(); } catch (err) { toast(err.message, "err"); }
+  }));
 }
 
 /* ==================================================================================== routing */
@@ -1413,7 +1487,7 @@ async function showTransfer(id) {
 
 /* ==================================================================================== admin panel */
 const NAV = () => [
-  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")]] },
+  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("پشتیبانی", "Support")]] },
   { title: L("امنیت", "Security"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
   { title: L("دسترسی", "Access"), color: "#059669", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
   { title: L("خروجی", "Output"), color: "#b45309", items: [["destinations", "server", L("مقصدها", "Destinations")]] },
@@ -1480,6 +1554,7 @@ PAGES.overview = async (box) => {
       ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div></div></div>` : ""}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`هسته ${esc(k.kernel)} وصله نشده است`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
         <div class="b-text">${esc((k.findings || []).filter((x) => x.state !== "patched" && x.state !== "not_affected").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
+      ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
       <div class="kpis">
         <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></div>
         <div class="kpi ${o.scratch_disk.used_percent > 85 ? "warn" : ""}"><div class="k-label">${L("فضای آزاد کار موقت", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></div>
@@ -1507,6 +1582,7 @@ PAGES.overview = async (box) => {
       </div>
     </div>`;
   $("#ov-ref").addEventListener("click", drawPage);
+  $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
   $("#ov-audit").addEventListener("click", async () => {
     try {
       const r = await withPending(L("در حال بررسی زنجیره…", "Verifying…"), () => api("/api/admin/audit-verify"));
@@ -2107,6 +2183,93 @@ PAGES.users = async (box) => {
     ]);
   }));
 };
+/* ---------------------------------------------------------------- support & remote sessions (2.2) */
+PAGES.support = async (box) => {
+  const d = await api("/api/admin/support");
+  const r = d.remote;
+  const sess = r.session;
+  const open = d.requests.filter((x) => x.status === "open");
+  const ready = r.enabled && r.servers && r.nft;
+  const ctxText = (c) => [c.view === "login" ? L("صفحه ورود", "Sign-in screen") : c.view === "admin" ? L("پنل مدیریت", "Admin panel") : c.view === "history" ? L("انتقال‌های من", "My transfers") : c.step_name ? L(`قدم ${num(Number(c.step) || 0)}: ${c.step_name}`, `Step ${c.step}: ${c.step_name}`) : "", c.device ? L(`حافظه ${c.device}`, `drive ${c.device}`) : ""].filter(Boolean).join(" · ");
+  const reqRow = (q) => `<div class="item">
+      <span class="item-icon ${q.status === "open" ? "" : "neutral"}">${ic("lifebuoy")}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(q.display_name || q.username || L("بدون نام (صفحه ورود)", "No name (sign-in screen)"))}</span>${q.username ? `<span class="mono faint small">${esc(q.username)}</span>` : ""}
+          ${q.status === "open" ? stateChip("warn", L("منتظر", "Waiting")) : q.status === "handled" ? stateChip("ok", L("رسیدگی شد", "Handled")) : stateChip("off", L("لغو شد", "Cancelled"))}</div>
+        <div class="item-sub">${esc(when(q.created_at))} · ${esc(q.kiosk_name)} · <span class="mono">${esc(q.client_ip)}</span></div>
+        ${ctxText(q.context || {}) ? `<div class="item-sub">${ic("dashboard", "ic-sm")} ${esc(ctxText(q.context))}</div>` : ""}
+        ${q.context?.error ? `<div class="item-sub" style="color:var(--warn)">${esc(q.context.error)}</div>` : ""}
+        ${q.message ? `<div class="item-sub">«${esc(q.message)}»</div>` : ""}
+        ${q.handled_by ? `<div class="item-sub faint">${L("رسیدگی:", "Handled by")} ${esc(q.handled_by)} · ${esc(when(q.handled_at))}</div>` : ""}
+      </div>
+      ${q.status === "open" ? `<span class="item-end row">${ready && !sess ? `<button type="button" class="btn btn-secondary btn-sm" data-remote="${q.id}">${ic("monitor", "ic-sm")}<span>${L("دیدن صفحه", "View screen")}</span></button>` : ""}
+        <button type="button" class="btn btn-quiet btn-sm" data-handle="${q.id}">${ic("check", "ic-sm")}<span>${L("رسیدگی شد", "Done")}</span></button></span>` : ""}</div>`;
+  let remoteCard;
+  if (sess) {
+    remoteCard = `<div class="banner warn" id="rs-active">${ic("monitor")}<div class="b-body"><div class="b-title">${L("جلسه از راه دور در حال اجراست", "A remote session is running")}</div>
+      <div class="b-text">${L(`${esc(sess.admin)} از ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند آن را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}</div>
+      <div style="margin-top:10px"><button type="button" class="btn btn-secondary btn-sm" id="rs-stop">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div></div>`;
+  } else if (!r.enabled) {
+    remoteCard = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور خاموش است", "Remote support is off")}</div>
+      <div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl remote-support on</span></div></div></div>`;
+  } else if (!ready) {
+    remoteCard = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("ابزار جلسه از راه دور کامل نیست", "Remote session tools are missing")}</div>
+      <div class="b-text">${!r.servers ? L("wayvnc (برای نمایش cage) یا x11vnc (برای Xorg) نصب نیست.", "wayvnc (for cage) or x11vnc (for Xorg) is not installed.") : ""} ${!r.nft ? L("nftables نصب نیست؛ بدون آن جلسه به رایانه شما محدود نمی‌شود و شروع نمی‌شود.", "nftables is not installed; without it the session cannot be limited to your computer, so it does not start.") : ""}</div></div></div>`;
+  } else {
+    remoteCard = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور آماده است", "Remote support is ready")}</div>
+      <div class="b-text">${L("جلسه با رمزنگاری TLS و رمز یک‌بارمصرف، فقط برای همین رایانه شما، و با زمان محدود باز می‌شود.", "A session opens with TLS encryption and a one-time password, for this computer of yours only, for a limited time.")}${r.fingerprint ? ` ${L("اثرانگشت گواهی", "Certificate fingerprint")}: <span class="mono ltr small">${esc(r.fingerprint)}</span>` : ""}</div>
+      <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="rs-start">${ic("monitor", "ic-sm")}<span>${L("شروع جلسه از راه دور", "Start a remote session")}</span></button></div></div></div>`;
+  }
+  box.innerHTML = `${pageHead(L("پشتیبانی", "Support"), L(`درخواست‌های کمک از کیوسک <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) و دیدن صفحه کیوسک از راه دور.`, `Help requests from the kiosk <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) and viewing its screen remotely.`))}
+    ${remoteCard}
+    <h2 class="section-title">${L("درخواست‌های پشتیبانی", "Support requests")}${open.length ? ` · ${num(open.length)} ${L("منتظر", "waiting")}` : ""}</h2>
+    ${d.requests.length ? `<div class="group">${d.requests.map(reqRow).join("")}</div>` : `<div class="card">${emptyState("lifebuoy", L("درخواستی نیست", "No requests"), L("وقتی کسی روی کیوسک «درخواست پشتیبانی» را بزند، اینجا و در رویدادها می‌آید.", "When someone taps “Request support” on the kiosk, it appears here and in the events."))}</div>`}`;
+  $$("[data-handle]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/admin/support/${b.dataset.handle}/handle`, { method: "POST" }); drawPage(); } catch (err) { toast(err.message, "err"); }
+  })));
+  $$("[data-remote]", box).forEach((b) => b.addEventListener("click", () => remoteStartSheet(r, Number(b.dataset.remote))));
+  if ($("#rs-start", box)) $("#rs-start", box).addEventListener("click", () => remoteStartSheet(r, null));
+  if ($("#rs-stop", box)) $("#rs-stop", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال پایان دادن…", "Ending…"), async () => {
+    try { await api("/api/admin/remote/stop", { method: "POST" }); toast(L("جلسه تمام شد.", "Session ended."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+};
+function remoteStartSheet(r, requestId) {
+  const mins = [5, 15, 30, 60, 120].filter((m) => m <= r.max_minutes);
+  const s = sheet({
+    title: L("شروع جلسه از راه دور", "Start a remote session"),
+    body: `${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="rs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`, L("پیشنهاد: فقط مشاهده. با کنترل، شما می‌توانید با موس و صفحه‌کلید کیوسک کار کنید.", "Suggested: view only. With control you can use the kiosk's mouse and keyboard."))}
+      ${field(L("مدت", "Duration"), `<select class="select" id="rs-min">${mins.map((m) => `<option value="${m}" ${m === r.default_minutes ? "selected" : ""}>${L(`${num(m)} دقیقه`, `${m} minutes`)}</option>`).join("")}</select>`, L("بعد از این مدت جلسه خودش بسته می‌شود.", "The session closes by itself after this."))}
+      <div class="banner info" style="margin-top:4px">${ic("info")}<div class="b-body"><div class="b-text">${L("فقط رایانه‌ای که الان این صفحه را باز کرده می‌تواند وصل شود. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند جلسه را تمام کند. همه چیز در رویدادها ثبت می‌شود.", "Only the computer that has this page open can connect. The kiosk shows a warning bar and the user can end the session. Everything is logged.")}</div></div></div>
+      <div class="missing-line hidden" id="rs-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="rs-go">${ic("monitor")}<span>${L("شروع", "Start")}</span></button>`,
+  });
+  $$("[data-vo]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-vo]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
+  $("#rs-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال شروع…", "Starting…"), async () => {
+    const viewOnly = ($$("[data-vo]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.vo !== "0";
+    try {
+      const res = await api("/api/admin/remote/start", { method: "POST", json: { minutes: Number(val("rs-min")), view_only: viewOnly, request_id: requestId } });
+      s.close(); remoteDetailsSheet(res); drawPage();
+    } catch (err) { const el = $("#rs-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
+  }));
+}
+function remoteDetailsSheet(res) {
+  const s = sheet({
+    title: L("جلسه از راه دور شروع شد", "Remote session started"),
+    body: `<p class="muted">${L("با یک برنامه VNC که TLS (VeNCrypt) را پشتیبانی می‌کند، مثل TigerVNC یا RealVNC، وصل شوید. رمز فقط همین یک بار نشان داده می‌شود.", "Connect with a VNC app that supports TLS (VeNCrypt), such as TigerVNC or RealVNC. The password is shown only this once.")}</p>
+      <dl class="kv" style="margin-top:12px">
+        <dt>${L("نشانی", "Address")}</dt><dd class="mono ltr">${esc(res.host)}:${num(res.port, { useGrouping: false })}</dd>
+        <dt>${L("نام کاربری", "User name")}</dt><dd class="mono ltr">support</dd>
+        <dt>${L("رمز یک‌بارمصرف", "One-time password")}</dt><dd><span class="mono ltr" id="rs-pw" style="font-size:20px;letter-spacing:2px">${esc(res.password)}</span> <button type="button" class="btn btn-quiet btn-sm" id="rs-copy">${ic("copy", "ic-sm")}<span>${L("کپی", "Copy")}</span></button></dd>
+        <dt>${L("دسترسی", "Access")}</dt><dd>${res.view_only ? L("فقط مشاهده", "View only") : L("مشاهده و کنترل", "View and control")}</dd>
+        <dt>${L("پایان", "Ends")}</dt><dd>${esc(when(res.expires_at))}</dd>
+        ${res.fingerprint ? `<dt>${L("اثرانگشت گواهی", "Certificate fingerprint")}</dt><dd class="mono ltr small" style="word-break:break-all">${esc(res.fingerprint)}</dd>` : ""}
+      </dl>
+      <p class="muted small" style="margin-top:12px">${L("اگر برنامه VNC درباره گواهی پرسید، اثرانگشت آن را با همین مقایسه کنید.", "If the VNC app asks about the certificate, compare its fingerprint with this one.")}</p>`,
+    foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
+  });
+  $("#rs-copy", s.el).addEventListener("click", () => { try { navigator.clipboard.writeText(res.password); toast(L("رمز کپی شد.", "Password copied."), "ok"); } catch { /* clipboard blocked */ } });
+}
+
 /* ---- secure org storage (2.2) ---- */
 async function drawSecureStorage(box, tabsHtml) {
   const ov = await api("/api/admin/secure-storage");
@@ -2923,6 +3086,7 @@ const SEARCH_INDEX = () => {
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
     set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
+    set(L("شروع جلسه از راه دور", "Start a remote session"), "support", null, null, "#rs-start", "remote vnc support screen ریموت راه دور پشتیبانی صفحه"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack آپدیت به روزرسانی آینه بسته آفلاین کنسول"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
@@ -3048,6 +3212,8 @@ async function boot() {
   } catch { S.providers = { local_enabled: true }; }
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
+  pollRemote();
+  setInterval(pollRemote, 10000);
   try {
     const me = await api("/api/auth/me", { allow401: true });
     if (me && me.username) { signedIn(me); return; }

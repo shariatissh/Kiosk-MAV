@@ -69,9 +69,29 @@ def upgrade() -> None:
     )
     with op.batch_alter_table('secure_storage_assignments', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_secure_storage_assignments_username'), ['username'], unique=True)
+    op.create_table(
+        'support_requests',
+        sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column('username', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('display_name', sa.String(length=255), nullable=False, server_default=''),
+        sa.Column('kiosk_name', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('client_ip', sa.String(length=64), nullable=False, server_default=''),
+        sa.Column('message', sa.Text(), nullable=False, server_default=''),
+        sa.Column('context_json', sa.Text(), nullable=False, server_default='{}'),
+        sa.Column('status', sa.String(length=16), nullable=False, server_default='open'),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('handled_by', sa.String(length=128), nullable=False, server_default=''),
+        sa.Column('handled_at', sa.DateTime(timezone=True), nullable=True),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    with op.batch_alter_table('support_requests', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_support_requests_status'), ['status'], unique=False)
 
 
 def downgrade() -> None:
+    with op.batch_alter_table('support_requests', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_support_requests_status'))
+    op.drop_table('support_requests')
     with op.batch_alter_table('secure_storage_assignments', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_secure_storage_assignments_username'))
     op.drop_table('secure_storage_assignments')

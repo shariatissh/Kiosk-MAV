@@ -186,6 +186,14 @@ class UiConfig(BaseModel):
     mock_orgdrive_root: str = ""  # 2.2: a second simulated drive, used to try secure org storage in dev mode
 
 
+class RemoteSupportConfig(BaseModel):
+    """2.2: remote support. The master switch is root's flag file (kiosk-mav-ctl remote-support on), not config."""
+
+    max_minutes: int = Field(default=60, ge=5, le=120)
+    default_minutes: int = Field(default=15, ge=1, le=120)
+    support_requests_per_hour: int = Field(default=6, ge=1, le=60)
+
+
 class FleetConfig(BaseModel):
     """Phase 4: centrally managed, Ed25519-signed policy bundles."""
 
@@ -206,6 +214,7 @@ class AppConfig(BaseModel):
     siem: SiemConfig = Field(default_factory=SiemConfig)
     ui: UiConfig = Field(default_factory=UiConfig)
     fleet: FleetConfig = Field(default_factory=FleetConfig)
+    remote_support: RemoteSupportConfig = Field(default_factory=RemoteSupportConfig)
 
 
 def is_dev_mode() -> bool:

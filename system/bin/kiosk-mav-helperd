@@ -39,13 +39,17 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 3, 1200),
     "kesl.scan": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"], 1, 1, 3600),
     "kesl.info": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"], 0, 0, 60),
+    # 2.2: remote support (minutes, view-only, admin ip; the one-time password comes on stdin)
+    "remote.start": (["/usr/local/bin/kiosk-mav-remote", "start"], 3, 3, 60),
+    "remote.stop": (["/usr/local/bin/kiosk-mav-remote", "stop"], 0, 0, 30),
+    "remote.status": (["/usr/local/bin/kiosk-mav-remote", "status"], 0, 0, 15),
 }
 ARG_RULES = {"av.update": {"clamav", "kesl"}}
 # 2.2: the update source (the helper re-validates the URL / package folder itself)
 MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir"}}
 # 2.2: operations that receive a secret (BitLocker/LUKS/FileVault passphrase) on stdin. The secret is never
 # put on a command line (visible in ps) and never written to syslog.
-STDIN_OPS = {"usb.unlock"}
+STDIN_OPS = {"usb.unlock", "remote.start"}
 MAX_STDIN = 1024
 
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)

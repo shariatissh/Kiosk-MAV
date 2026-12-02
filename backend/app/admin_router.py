@@ -27,6 +27,7 @@ from backend.app.db import (
     RoleProfile,
     ScannerEngine,
     StorageDestination,
+    SupportRequest,
     TransferFile,
     TransferSession,
     User,
@@ -97,6 +98,7 @@ def api_admin_overview(
         "transfers_completed": completed_transfers,
         "transfers_blocked_threats": aborted_threats,
         "quarantine_count": active_quarantine,
+        "support_open": db.query(SupportRequest).filter(SupportRequest.status == "open").count(),
         "policy_mode": cfg.policy.malware_action,
         "media_capabilities": media_capabilities(),
     }

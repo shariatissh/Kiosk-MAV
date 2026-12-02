@@ -97,6 +97,26 @@
   Destinations updated.
 - The "nothing to transfer" message no longer talks about photos and videos only.
 
+**Remote support, phase 1** (Support page; "Request support" on the kiosk)
+- "Request support" in the kiosk top bar (also on the sign-in screen) notifies the administrators with the
+  kiosk name and address, the user, the time, the screen they were on and the last error, plus an optional
+  message: Support page, a banner on Overview and the audit/SIEM event `support.requested` (WARNING). One open
+  request per user; `remote_support.support_requests_per_hour` (default 6) per kiosk address.
+- Remote session: the admin starts it from their own computer (never from the kiosk itself) with view only
+  (default) or view and control, for 5–120 minutes (`remote_support.max_minutes`, default 60). New root helper
+  `kiosk-mav-remote` runs wayvnc (cage) or x11vnc (Xorg) as the display user with TLS, a one-time password
+  (stdin only, shown once, never stored), an nftables rule that admits only the admin's address, and
+  `RuntimeMaxSec` so systemd ends it even without the service. The kiosk shows a yellow bar with who is
+  viewing and until when; the person at the kiosk can end it. Off unless root runs
+  `kiosk-mav-ctl remote-support on`.
+- API: `POST /api/support/request`, `GET /api/support/mine`, `POST /api/support/{id}/cancel`,
+  `GET /api/support/remote-status`, `POST /api/support/remote/stop`, `GET /api/admin/support`,
+  `POST /api/admin/support/{id}/handle`, `POST /api/admin/remote/start|stop`.
+- Audit: `support.requested|cancelled|handled`, `remote.session_started|ended|expired|failed`.
+- Upgrade: migration `0004_v22` adds `support_requests`; installer adds wayvnc, x11vnc, nftables (optional).
+- Guide: new sections "Requesting support" and "Support and remote sessions"; the top bar subtitle now says
+  "Secure file transfer from external drives".
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

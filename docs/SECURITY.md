@@ -55,6 +55,21 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - A personal folder is a sub-path of an existing destination; the folder template allows only letters,
   digits, space, `-_./` and `{username}` (sanitised, no `..`, at most four levels).
 
+## Remote support (2.2)
+- Off unless root creates `/etc/kiosk-mav/allow-remote-support` (`kiosk-mav-ctl remote-support on`); the web
+  UI cannot turn it on. `off` also ends a running session.
+- A session can only be started by an admin (admin networks, TOTP if required) from a computer other than the
+  kiosk. The helper accepts exactly minutes (1–120), view-only (0/1) and an IP address; the one-time password
+  (8 characters, about 46 bits, valid for one session only) arrives on stdin and is written only to a 0600 file
+  under `/run/kiosk-mav-remote`, removed when the session ends. It is shown to the admin once and never stored
+  or logged.
+- The VNC server runs as the unprivileged display user under systemd (`NoNewPrivileges`, `RuntimeMaxSec`),
+  with TLS (self-signed P-256 certificate in `/etc/kiosk-mav/remote`, fingerprint shown to the admin) and an
+  nftables table that accepts port 5900 only from the admin's address and drops it from loopback and anyone
+  else. Without nftables the session is refused.
+- The kiosk shows a banner for the whole session and the person at the kiosk can end it; start, end, expiry and
+  failures are audited.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key

@@ -399,6 +399,26 @@
           example: T("دبیر بخش می‌پرسد عکس‌های دیروز کجا رفتند. سارا در «انتقال‌های من» انتقال «نمایشگاه کتاب» را باز می‌کند: ۱۱۲ فایل سالم به «آرشیو عکس».", "The section editor asks where yesterday's photos went. Sara opens the “Book fair” transfer in “My transfers”: 112 clean files to “Photo archive”."),
           keywords: T("انتقال های من سابقه تاریخچه رسید گزارش شناسه", "my transfers history receipt report id"),
         },
+        {
+          id: "request-support", title: T("درخواست پشتیبانی", "Requesting support"),
+          summary: T("اگر گیر کرده‌اید، با یک دکمه به مدیر سیستم خبر دهید؛ حتی پیش از ورود.", "If you are stuck, tell the administrator with one button, even before signing in."),
+          pages: [], where: { view: "kiosk", spot: "#support-btn" },
+          steps: [
+            T("در نوار بالا **درخواست پشتیبانی** را بزنید (نشان حلقه نجات).", "Tap **Request support** in the top bar (the life-ring icon)."),
+            T("اگر خواستید، در **پیام** بنویسید مشکل چیست، مثلاً «فلش من پیدا نمی‌شود».", "If you like, write the problem under **Message**, for example “My USB stick doesn't appear”."),
+            T("**فرستادن درخواست** را بزنید. مدیر سیستم در پنل مدیریت و سامانه رویدادها باخبر می‌شود.", "Tap **Send request**. The administrator is told in the admin panel and the event system."),
+            T("با زدن دوباره همان دکمه می‌بینید درخواست کی فرستاده شد، و اگر مشکل حل شد می‌توانید **لغو درخواست** را بزنید.", "Tapping the button again shows when the request was sent, and if the problem is solved you can tap **Cancel request**."),
+          ],
+          tips: [
+            T("همراه درخواست این‌ها فرستاده می‌شود: نام و نشانی کیوسک، نام شما (اگر وارد شده‌اید)، زمان، صفحه‌ای که در آن هستید و آخرین پیام خطا. فایل‌ها و رمزها فرستاده نمی‌شوند.", "The request carries the kiosk's name and address, your name (if signed in), the time, the screen you are on and the last error message. No files or passwords are sent."),
+            T("اگر مدیر صفحه کیوسک را از راه دور ببیند، بالای صفحه یک نوار زرد نشان می‌دهد چه کسی و تا کی صفحه را می‌بیند. هر وقت خواستید **پایان دادن** را بزنید.", "If the administrator looks at the kiosk screen remotely, a yellow bar at the top shows who and until when. Tap **End it** whenever you want."),
+          ],
+          example: T("مریم رمز BitLocker فلشش را نمی‌داند. «درخواست پشتیبانی» را می‌زند و می‌نویسد «کلید بازیابی ندارم». رضا در پنل درخواست را با «قدم ۱: حافظه» می‌بیند و کلید را از Active Directory پیدا می‌کند.", "Maryam doesn't know her stick's BitLocker password. She taps “Request support” and writes “I don't have the recovery key”. Reza sees the request with “Step 1: Drive” in the panel and finds the key in Active Directory."),
+          trouble: [
+            [T("«درخواست‌های زیادی از این کیوسک فرستاده شده است…»", "“Too many requests from this kiosk…”"), T("در یک ساعت تعداد درخواست‌ها محدود است. کمی صبر کنید؛ درخواست قبلی شما به مدیر رسیده است.", "Requests per hour are limited. Wait a little; your earlier request has reached the administrator.")],
+          ],
+          keywords: T("درخواست پشتیبانی کمک مدیر گیر کردم تماس ریموت راه دور", "request support help administrator stuck contact remote"),
+        },
       ],
     },
 
@@ -425,6 +445,34 @@
             [T("«هسته … وصله نشده است»", "“Kernel … is not patched”"), T("[[p-kernel]] را ببینید.", "See [[p-kernel]].")],
           ],
           keywords: T("نمای کلی داشبورد سلامت وضعیت مسدود کاشی", "overview dashboard health status blocked tiles"),
+        },
+        {
+          id: "support", who: "admin", title: T("پشتیبانی و جلسه از راه دور", "Support and remote sessions"),
+          summary: T("درخواست‌های کمک کاربران را ببینید و در صورت نیاز صفحه کیوسک را امن و با زمان محدود از راه دور ببینید.", "See users' help requests and, when needed, view the kiosk screen remotely, securely and for a limited time."),
+          pages: ["admin:support"], where: { view: "admin", page: "support" },
+          steps: [
+            T("**پشتیبانی** را در بخش وضعیت باز کنید. درخواست‌های منتظر بالای فهرست‌اند؛ اگر درخواستی منتظر باشد، **نمای کلی** هم بنر زرد نشان می‌دهد.", "Open **Support** under Status. Waiting requests are at the top; when one is waiting, **Overview** shows a yellow banner too."),
+            T("هر درخواست نشان می‌دهد چه کسی، کی، از کدام کیوسک و نشانی، در کدام صفحه و با چه پیام یا خطایی کمک خواسته است.", "Each request shows who asked, when, from which kiosk and address, on which screen and with what message or error."),
+            T("پس از کمک، **رسیدگی شد** را بزنید.", "After helping, tap **Done**."),
+            T("برای دیدن صفحه کیوسک: کنار درخواست **دیدن صفحه** یا بالای صفحه **شروع جلسه از راه دور** را بزنید، **فقط مشاهده** یا **مشاهده و کنترل** و **مدت** را انتخاب کنید و **شروع** را بزنید.", "To see the kiosk screen: tap **View screen** next to the request or **Start a remote session** at the top, choose **View only** or **View and control** and the **Duration**, and tap **Start**."),
+            T("نشانی، نام کاربری support و **رمز یک‌بارمصرف** نشان داده می‌شود. با TigerVNC یا RealVNC (با TLS) وصل شوید و اگر پرسید، **اثرانگشت گواهی** را مقایسه کنید.", "The address, the user name support and the **One-time password** are shown. Connect with TigerVNC or RealVNC (with TLS) and, if asked, compare the **Certificate fingerprint**."),
+            T("کار که تمام شد **پایان جلسه** را بزنید؛ در غیر این صورت جلسه در پایان مدت خودش بسته می‌شود.", "When you are done tap **End session**; otherwise it closes by itself at the end of the duration."),
+          ],
+          tips: [
+            T("برای امنیت، جلسه از راه دور پیش‌فرض خاموش است و فقط با دسترسی root روی خود کیوسک روشن می‌شود: `sudo kiosk-mav-ctl remote-support on` (و با `off` خاموش).", "For security, remote sessions are off by default and only root on the kiosk itself can turn them on: `sudo kiosk-mav-ctl remote-support on` (and `off` again)."),
+            T("فقط رایانه‌ای که جلسه را شروع کرده می‌تواند وصل شود (دیوار آتش nftables)، ارتباط با TLS رمز می‌شود، رمز فقط یک بار نشان داده می‌شود و جایی ذخیره نمی‌شود، و مدت جلسه حداکثر ۶۰ دقیقه است (remote_support.max_minutes).", "Only the computer that started the session can connect (nftables firewall), the connection is TLS-encrypted, the password is shown once and stored nowhere, and a session lasts at most 60 minutes (remote_support.max_minutes)."),
+            T("پنل مدیریت باید از رایانه خودتان باز شده باشد، نه روی خود کیوسک. روی کیوسک نوار زرد نشان می‌دهد چه کسی صفحه را می‌بیند و کاربر می‌تواند جلسه را تمام کند.", "Open the admin panel from your own computer, not on the kiosk. The kiosk shows a yellow bar with who is viewing, and the user can end the session."),
+            T("نیازها: wayvnc (نمایش cage، پیش‌فرض) یا x11vnc (Xorg)، nftables و openssl؛ نصب‌کننده آن‌ها را اضافه می‌کند. درگاه 5900 را در دیوار آتش شبکه فقط از شبکه مدیران باز کنید.", "Needs: wayvnc (cage display, the default) or x11vnc (Xorg), nftables and openssl; the installer adds them. Open port 5900 in the network firewall only from the admins' network."),
+            T("همه چیز ثبت می‌شود: support.requested (هشدار، به SIEM هم می‌رود)، support.handled، remote.session_started، remote.session_ended، remote.session_expired ([[audit]]).", "Everything is logged: support.requested (a warning, also sent to the SIEM), support.handled, remote.session_started, remote.session_ended, remote.session_expired ([[audit]])."),
+          ],
+          example: T("درخواست مریم می‌رسد: «قدم ۲: فایل‌ها · فایل‌ها را نمی‌بینم». رضا از رایانه‌اش جلسه ۱۵ دقیقه‌ای فقط مشاهده را شروع می‌کند، می‌بیند مریم داخل پوشه اشتباه است، تلفنی راهنمایی‌اش می‌کند و «پایان جلسه» و «رسیدگی شد» را می‌زند.", "Maryam's request arrives: “Step 2: Files · I can't see my files”. Reza starts a 15-minute view-only session from his computer, sees she is in the wrong folder, guides her by phone and taps “End session” and “Done”."),
+          trouble: [
+            [T("«پشتیبانی از راه دور روی این کیوسک خاموش است»", "“Remote support is off on this kiosk”"), T("روی کیوسک با root اجرا کنید: sudo kiosk-mav-ctl remote-support on", "On the kiosk, as root, run: sudo kiosk-mav-ctl remote-support on")],
+            [T("«جلسه از راه دور برای وصل شدن از رایانه دیگری است»", "“A remote session is for connecting from another computer”"), T("پنل مدیریت را از رایانه خودتان باز کنید (نشانی آن باید در شبکه‌های مجاز مدیر باشد).", "Open the admin panel from your own computer (its address must be in the admin networks).")],
+            [T("«ابزار جلسه از راه دور کامل نیست»", "“Remote session tools are missing”"), T("wayvnc یا x11vnc و nftables را نصب کنید (sudo apt install wayvnc nftables).", "Install wayvnc or x11vnc and nftables (sudo apt install wayvnc nftables).")],
+            [T("برنامه VNC وصل نمی‌شود.", "The VNC app does not connect."), T("درگاه 5900 در دیوار آتش شبکه بین شما و کیوسک باز باشد، برنامه از TLS (VeNCrypt) پشتیبانی کند و از همان رایانه‌ای وصل شوید که جلسه را شروع کرد.", "Port 5900 must be open in the network firewall between you and the kiosk, the app must support TLS (VeNCrypt), and you must connect from the computer that started the session.")],
+          ],
+          keywords: T("پشتیبانی درخواست کمک ریموت راه دور vnc wayvnc x11vnc صفحه کیوسک دیدن کنترل رمز یکبار مصرف", "support request help remote vnc wayvnc x11vnc kiosk screen view control one-time password"),
         },
         {
           id: "drive-support", who: "admin", title: T("پشتیبانی از حافظه‌ها و قالب‌ها", "Drive and format support"),
@@ -844,7 +892,7 @@
           pages: [],
           steps: [
             T("صبر کنید؛ صفحه هر ۳۰ ثانیه خودش دوباره بررسی می‌کند. **بررسی دوباره** همین الان بررسی می‌کند.", "Wait; the screen checks again every 30 seconds by itself. **Check again** checks right now."),
-            T("**جزئیات برای مدیر سیستم** را باز کنید و آن را به مدیر نشان دهید.", "Open **Details for the administrator** and show it to your administrator."),
+            T("**جزئیات برای مدیر سیستم** را باز کنید و آن را به مدیر نشان دهید، یا **درخواست پشتیبانی** را بزنید ([[request-support]]).", "Open **Details for the administrator** and show it to your administrator, or tap **Request support** ([[request-support]])."),
             T("مدیر: در **نمای کلی** و **آنتی‌ویروس‌ها** موتور ناسالم را پیدا کنید ([[p-engine]]).", "Admin: find the unhealthy engine in **Overview** and **Antivirus engines** ([[p-engine]])."),
           ],
           example: T("صبح بعد از قطعی برق، ClamAV هنوز دیتابیسش را بار نکرده است. سه دقیقه بعد صفحه خودش به «حافظه را به کیوسک وصل کنید» برمی‌گردد.", "In the morning after a power cut, ClamAV hasn't loaded its database yet. Three minutes later the screen returns to “Plug in your drive” by itself."),
@@ -923,7 +971,7 @@
           steps: [
             T("زبان صفحه‌کلید و Caps Lock را بررسی کنید.", "Check the keyboard language and Caps Lock."),
             T("بعد از چند تلاش ناموفق، چند دقیقه صبر کنید.", "After several failed attempts, wait a few minutes."),
-            T("اگر باز هم نشد، از مدیر بخواهید رمز تازه بگذارد یا حسابتان را فعال کند ([[users]]).", "If it still fails, ask your administrator to set a new password or activate your account ([[users]])."),
+            T("اگر باز هم نشد، از مدیر بخواهید رمز تازه بگذارد یا حسابتان را فعال کند ([[users]]). **درخواست پشتیبانی** در نوار بالا بدون ورود هم کار می‌کند ([[request-support]]).", "If it still fails, ask your administrator to set a new password or activate your account ([[users]]). **Request support** in the top bar works without signing in too ([[request-support]])."),
           ],
           example: T("نیما صفحه‌کلید فارسی را روشن گذاشته بود؛ با EN روی صفحه‌کلید روی صفحه، وارد شد.", "Nima had left the keyboard in Persian; with EN on the on-screen keyboard he got in."),
           keywords: T("ورود نمی شود رمز فراموش قفل", "can't sign in forgot password locked"),
@@ -997,6 +1045,7 @@
     [T("آینه داخلی", "Company mirror"), T("سروری در شبکه سازمان که نسخه‌ای از دیتابیس آنتی‌ویروس را نگه می‌دارد تا کیوسک‌ها بدون اینترنت به‌روز شوند.", "A server in the company network that keeps a copy of the antivirus database so kiosks update without internet.")],
     [T("حافظه امن سازمانی", "Secure org storage"), T("مقصدی که مدیر فقط برای یک کاربر تعیین می‌کند: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان.", "A destination the administrator gives to one user only: a registered org drive or a personal folder on a company server.")],
     [T("نشانه ثبت", "Registration marker"), T("دو فایل کوچک امضاشده که کیوسک هنگام ثبت روی حافظه سازمانی می‌نویسد تا آن را از حافظه‌های دیگر تشخیص دهد.", "Two small signed files the kiosk writes to an org drive when registering it, so it can tell it apart from other drives.")],
+    [T("جلسه از راه دور", "Remote session"), T("دیدن (و در صورت اجازه کار با) صفحه کیوسک از رایانه مدیر، با رمز یک‌بارمصرف و زمان محدود؛ روی کیوسک نوار هشدار دیده می‌شود.", "Seeing (and, if allowed, using) the kiosk screen from the admin's computer, with a one-time password and a time limit; the kiosk shows a warning bar.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
     [T("الزامی / مشورتی", "Required / Advisory"), T("اگر موتور الزامی سالم نباشد انتقال‌ها متوقف می‌شوند؛ موتور مشورتی فقط نظر می‌دهد.", "If a required engine is not healthy transfers stop; an advisory engine only gives an opinion.")],
@@ -1018,7 +1067,7 @@
   /* "How do I…" list on the guide's first page (section ids). */
   const QUICK = {
     all: ["flow", "step-files", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
-    admin: ["roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "search"],
+    admin: ["support", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "search"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };
