@@ -18,6 +18,7 @@ from rich.table import Table
 
 from backend.app.config import get_config_manager
 from backend.app.db import ScannerEngine, StorageDestination, get_session_factory, init_db
+from backend.app.roles import EffectiveTransferPolicy
 from backend.app.scanners.registry import run_live_eicar_selftest
 from backend.app.scanners.validator import ValidationStatus, validate_media_file
 from backend.app.storage.factory import build_driver_from_row
@@ -56,7 +57,10 @@ def run_all_selftests() -> bool:
         with tempfile.TemporaryDirectory(prefix="kiosk_selftest_") as td:
             spoof_mp4 = Path(td) / "disguised_malware.mp4"
             spoof_mp4.write_bytes(b"MZ\x90\x00\x03\x00\x00\x00This program cannot be run in DOS mode.")
-            val = validate_media_file(spoof_mp4, "disguised_malware.mp4", cfg.policy)
+            # formats come from a role (2.1): check with a policy that allows mp4, so the result is about the
+            # disguised content and not about whichever role happens to exist
+            probe_policy = EffectiveTransferPolicy(**cfg.policy.model_dump(), allowed_extensions=["mp4"])
+            val = validate_media_file(spoof_mp4, "disguised_malware.mp4", probe_policy)
             results.append(
                 (
                     "Spoofed File Guard (Magic-Byte)",
