@@ -132,7 +132,9 @@ certificate_file=$CERT_DIR/tls.crt
 EOF
     fi
     chown "$DISPLAY_USER:$DISPLAY_USER" "$RUN_DIR/wayvnc.conf"
-    cmd=(wayvnc --config "$RUN_DIR/wayvnc.conf")
+    # --render-cursor: wayvnc does not send the pointer unless it is drawn into the picture (otherwise the
+    # administrator sees no mouse cursor at all)
+    cmd=(wayvnc --render-cursor --config "$RUN_DIR/wayvnc.conf")
     [ "$viewonly" = 1 ] && cmd+=(--disable-input)
     envs=(-E "XDG_RUNTIME_DIR=$RUNTIME" -E "WAYLAND_DISPLAY=$WAYLAND")
   elif command -v x11vnc >/dev/null 2>&1 && [ -S /tmp/.X11-unix/X0 ]; then
