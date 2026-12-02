@@ -128,3 +128,9 @@ def test_mount_helper_accepts_uas_drives_by_usb_path():
     body = (ROOT / "system/bin/kiosk-mav-mount").read_text()
     assert '"$bus" == "scsi"' in body and "*/usb[0-9]*/*" in body
     assert "-usb-" in (ROOT / "system/udev/99-kiosk-mav-usb.rules").read_text()
+
+
+def test_usb_diagnose_is_installed_and_wired():
+    assert "kiosk-mav-usb-diagnose" in (ROOT / "system/deploy/install-system.sh").read_text()
+    assert "usb-diagnose) need_root" in (ROOT / "system/bin/kiosk-mav-ctl").read_text()
+    assert subprocess.run(["bash", "-n", str(ROOT / "system/bin/kiosk-mav-usb-diagnose")]).returncode == 0

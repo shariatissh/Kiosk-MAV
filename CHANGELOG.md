@@ -2,6 +2,13 @@
 
 ## 2.2.4
 
+**Drive recognition hardened for every kind of USB storage**
+- The disk list also accepts drives for which `lsblk` reports a transport of `scsi`/`sata`/empty (UAS, odd bridges)
+  as long as the device sits behind a USB controller in sysfs; internal disks never do.
+- USBGuard rules also allow storage drives with 2 or 3 storage interfaces and hubs with a second interface.
+- New `sudo kiosk-mav-ctl usb-diagnose`: for each USB device and disk it prints the USBGuard verdict, bus,
+  transport, filesystem and whether the kiosk offers it, with the fix for a blocked drive.
+
 **USB hard disks refused as "non-USB block device (ID_BUS=scsi)"**
 - Drives that use the UAS driver (most external hard disks and SSDs) report `ID_BUS=scsi`, so the mount helper
   refused them although they sit behind a USB port. The check now accepts `usb` or `scsi` as long as the device's

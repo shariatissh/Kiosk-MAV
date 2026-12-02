@@ -55,6 +55,8 @@ trap 'rm -f "$TMP"' EXIT
       [[ "$serial" =~ ^[A-Za-z0-9._-]{4,64}$ ]] || { echo "bad/short serial for $idv (need 4-64 chars)" >&2; exit 1; }
       echo "allow id $idv serial \"$serial\" with-interface equals { 08:*:* }"
       echo "allow id $idv serial \"$serial\" with-interface equals { 08:06:50 08:06:62 }"
+      echo "allow id $idv serial \"$serial\" with-interface equals { 08:*:* 08:*:* }"
+      echo "allow id $idv serial \"$serial\" with-interface equals { 08:*:* 08:*:* 08:*:* }"
       n=$((n + 1))
     done < "$APPROVED"
     [ "$n" -gt 0 ] || { echo "no approved devices listed in $APPROVED" >&2; exit 1; }
@@ -64,8 +66,12 @@ trap 'rm -f "$TMP"' EXIT
     # A USB drive that offers both the classic (BOT 08:06:50) and the fast UAS (08:06:62) interface has TWO
     # interfaces; "equals { 08:*:* }" matches one only, so most external hard disks were blocked (2.2.4).
     echo 'allow with-interface equals { 08:06:50 08:06:62 }'
+    # any other drive made only of 2 or 3 storage interfaces (e.g. BOT + UAS + a vendor-protocol variant)
+    echo 'allow with-interface equals { 08:*:* 08:*:* }'
+    echo 'allow with-interface equals { 08:*:* 08:*:* 08:*:* }'
   fi
   echo 'allow with-interface equals { 09:00:* }'
+  echo 'allow with-interface equals { 09:00:* 09:00:* }'   # hubs with a second interface (multi-TT)
 } > "$TMP"
 
 install -m 0600 -o root -g root "$TMP" "$RULES"

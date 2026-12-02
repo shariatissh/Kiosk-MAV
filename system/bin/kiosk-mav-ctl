@@ -68,6 +68,7 @@ PYEOF
       off) rm -f /etc/kiosk-mav/allow-remote-support; /usr/local/bin/kiosk-mav-remote stop >/dev/null 2>&1 || true; echo "Remote support is off and any running session was ended." ;;
       *)   if [ -e /etc/kiosk-mav/allow-remote-support ]; then echo "on"; else echo "off"; fi ;;
     esac ;;
+  usb-diagnose) need_root; exec /usr/local/bin/kiosk-mav-usb-diagnose ;;
   usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
@@ -111,6 +112,7 @@ Usage: kiosk-mav-ctl <command>
   create-admin USER      create/reset a local break-glass admin
   usb-open-media         USBGuard: any pure mass-storage stick may connect
   usb-approved-media [F] USBGuard: only sticks listed in F (default /etc/kiosk-mav/approved-media.list)
+  usb-diagnose           why is my drive not offered/mounted? shows USBGuard verdict, bus, transport
   usb-list-present       print "VID:PID SERIAL" of storage devices plugged in now (for the approved list)
   enable-monitor [opts]  full-screen kiosk on the physical monitor (see: kiosk-mav-kiosk --help)
   disable-monitor        restore the normal tty1 console

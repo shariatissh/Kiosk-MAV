@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Kiosk-MAV: why is my USB drive not offered / not mounted?   sudo kiosk-mav-ctl usb-diagnose
+# Prints, for every USB device and every disk, the facts the kiosk decides on: USBGuard verdict and interfaces,
+# lsblk transport, udev bus, whether the sysfs path runs through a USB controller, filesystem, and the verdict.
+set -uo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "run as root: sudo kiosk-mav-ctl usb-diagnose" >&2; exit 1; }
+echo "== USBGuard =="
+if systemctl is-active --quiet usbguard 2>/dev/null; then
+  usbguard list-devices 2>/dev/null | sed -E 's/ hash .*with-interface/ with-interface/; s/ serial "[^"]{12,}"/ serial "…"/' | cut -c1-200
+  if usbguard list-devices 2>/dev/null | grep -q ': block '; then
+    echo "-> a device above is BLOCKED by USBGuard. For a storage drive: sudo kiosk-mav-ctl usb-open-media"
+  fi
+else
+  echo "not running"
+fi
+echo; echo "== Disks =="
+lsblk -o NAME,SIZE,TYPE,TRAN,RM,FSTYPE,LABEL,MOUNTPOINT 2>/dev/null
+echo; echo "== Verdict per disk =="
+for d in /sys/block/sd* /sys/block/sr* /sys/block/mmcblk* /sys/block/nvme*; do
+  [ -e "$d" ] || continue
+  n="${d##*/}"; real="$(readlink -f "$d")"
+  tran="$(lsblk -ndo TRAN "/dev/$n" 2>/dev/null | head -n1)"
+  bus="$(udevadm info --query=property --name="/dev/$n" 2>/dev/null | sed -n 's/^ID_BUS=//p' | head -n1)"
+  if [[ "$real" == */usb[0-9]*/* ]]; then where="behind a USB controller"; else where="NOT behind a USB controller"; fi
+  case "$n" in
+    sd*|sr*)
+      if [[ "$real" == */usb[0-9]*/* && ( "$bus" == usb || "$bus" == scsi ) ]]; then v="external USB drive: offered"; else v="internal disk: never offered"; fi ;;
+    mmcblk*) v="memory-card slot (offered only if it is an SD card)" ;;
+    nvme*) v="NVMe: offered only for Thunderbolt/USB4 and only after: sudo kiosk-mav-ctl external-nvme on" ;;
+  esac
+  printf '%-10s tran=%-6s ID_BUS=%-6s %-28s -> %s\n' "$n" "${tran:--}" "${bus:--}" "$where" "$v"
+done
+echo; echo "== Recent kernel messages about USB storage =="
+dmesg 2>/dev/null | grep -iE 'usb|uas|sd[a-z]: |scsi' | tail -12 | cut -c1-180

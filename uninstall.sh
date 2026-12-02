@@ -120,7 +120,7 @@ step "Removing files"
 rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-display.service
 rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/90-kiosk-mav.conf \
       /etc/udev/rules.d/99-kiosk-mav-usb.rules /etc/sudoers.d/kiosk-mav /var/log/kiosk-mav-install-apt.log
-for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote; do
+for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote kiosk-mav-usb-diagnose; do
   rm -f "/usr/local/bin/$b"
 done
 rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd
