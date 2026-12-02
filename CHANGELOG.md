@@ -1,5 +1,143 @@
 # Changelog
 
+## 2.2.0
+
+**Any file type, not only media**
+- New format families with full content validators: PDF, RTF, Office (docx/xlsx/pptx/vsdx and the legacy
+  OLE2 doc/xls/ppt/vsd/msg), OpenDocument (odt/ods/odp/odg), plain text, CSV/TSV and JSON. Each one checks
+  the real structure (an installer renamed to .doc or a JAR renamed to .docx is a disguised file).
+- Active content in documents: VBA/XLM macros, ActiveX, embedded executables/OLE objects, remote templates,
+  DDE, PDF JavaScript/Launch/embedded files (also inside compressed object streams and hex-escaped names),
+  CSV formula injection and password-protected documents. Each role decides: block (default) or allow and
+  log (findings go to the audit log and the manifest). Small documents are already checked on the review step.
+- Custom formats (Roles & formats › Custom formats): an admin defines an extension with a leading byte
+  signature or "plain text" for a customer's own file type; roles then tick it like any format.
+  Executables, scripts, installers, disk images and HTML can never be defined.
+- Camera card index files (AVCHD .bdm/.mpl/.cpi) and GoPro/DJI .lrv proxies are verifiable formats, so a
+  normal camera card no longer stops a strict transfer.
+- Upgrade: migration `0004_v22` (role `active_content_action` and `archive_action`, `custom_formats` table).
+
+**Every external drive, Mac and Windows formats, encrypted drives**
+- Device kinds: USB flash, external HDD (old or new), external SSD, NVMe in a USB enclosure, USB card
+  readers (SD/microSD/CFexpress/CFast/XQD/CF), built-in SD readers (`mmcblk`, eMMC stays excluded) and
+  optical data discs. Thunderbolt/USB4 NVMe is a DMA-capable PCIe device and stays off unless root runs
+  `kiosk-mav-ctl external-nvme on`.
+- Filesystems, all strictly read-only (block device set ro, no journal replay, `nosymfollow`): FAT/exFAT
+  (exfat-fuse fallback), NTFS (ntfs3, then ntfs-3g; a hibernated Windows volume opens read-only instead of
+  being "fixed"), HFS+/HFS, APFS (kernel module or apfs-fuse), ext2/3/4, XFS, Btrfs, ISO9660, UDF.
+- Encrypted drives: BitLocker (password or 48-digit recovery key, via `cryptsetup --type bitlk --readonly`
+  with a dislocker fallback), LUKS and APFS FileVault. The secret goes to the root helper on stdin only
+  (never argv, logs or disk); 5 wrong tries per drive serial lock it for 15 minutes; `usb.unlocked_ro` and
+  `usb.unlock_failed` (critical on the last try) are audited. `POST /api/usb/devices/{id}/unlock`; a locked
+  drive answers 423 on browse/review/start.
+- The drive step shows the device kind, friendly format name and size, groups the partitions of one disk,
+  hides EFI/MSR/recovery/Apple boot partitions and empty card slots, shows locked partitions with an unlock
+  sheet and unreadable ones greyed out with the reason.
+- Admin overview: "Drives this kiosk can read" lists each format as ready or with the package to install.
+  `install-system.sh` installs the optional packages one by one (`KIOSK_MAV_NO_APT=1` skips them).
+- More Mac/Windows/camera junk is ignored (.Trashes, .DocumentRevisions-V100, .apdisk, $Recycle.Bin,
+  FOUND.000, Sony/Canon index files…); a config that still has the 2.1 default list gets the new one.
+- Guide: new sections "Which drives can I plug in?", "Opening an encrypted drive", "Drive and format
+  support" (admin) and "The drive appears but won't open"; step 1 and "The drive doesn't appear" updated.
+
+**Archives open like folders**
+- zip, 7z, rar, tar (.tar.gz/.tgz/.tar.bz2/.tar.xz) show a new folder "<name>-extracted" next to the
+  archive. The drive stays read-only: the content is extracted into the kiosk's sandbox
+  (`<scratch>/_archives`), removed on unmount/eject and after 12 hours at the latest.
+- Every file inside goes through the normal pipeline (role formats, preflight, deep check, AV, CDR); the
+  manifest records `source_archive` (path on the drive and SHA-256). "All allowed files" expands archives too;
+  an archive whose content was taken is left out unless the role allows its own format.
+- Fail-closed: absolute paths, `..`, links and device entries, more than 20,000 entries or 8 GB (or the free
+  scratch space minus 2 GB), a compression ratio over 250:1 and nesting deeper than 3 refuse the archive;
+  real written bytes are counted. zip/tar use Python's parsers; 7z, rar and AES zip use 7-Zip inside
+  bubblewrap. Duplicate names get " (2)"; nothing is ever overwritten.
+- Passwords: `POST /api/usb/devices/{id}/archive-unlock`; a wrong password extracts nothing. Audit events
+  `usb.archive_extracted`, `usb.archive_rejected`, `usb.archive_password_failed`.
+- Per role: "Archives" open like folders (default) or stay closed (`role_profiles.archive_action`,
+  migration `0004_v22`).
+- Installer adds bubblewrap and 7zip-rar (optional).
+
+**Antivirus update source per engine** (Antivirus › Manage › Update source…)
+- ClamAV and Kaspersky KESL: vendor servers (as before), company mirror (ClamAV `PrivateMirror`, KESL custom
+  source), Kaspersky Security Center (KESL), signed offline package, or "from central management" (the kiosk
+  pulls the same package from `<policy folder>/avpacks/<engine>.kmavpack`, or `fleet.avpack_url`).
+  Mirror and central sources update automatically every N hours (default 4); with them ClamAV's own
+  freshclam daemon is turned off so it cannot overwrite the organisation's database.
+- Packages: `kiosk-mav-avpack build|verify` (new tool). Ed25519-signed with the organisation key
+  (`fleet.trusted_public_keys`, purpose `kiosk-mav-avpack-v1`); every file hash-checked, no extra files,
+  engine must match, anti-rollback (newer than the last applied), ClamAV files re-checked with `sigtool`.
+  `PUT /api/scanners/{id}/update-settings`, `POST /api/scanners/{id}/update-pack`.
+- Helper: `kiosk-mav-av-update <engine> [--vendor | --mirror URL | --console | --from-dir DIR]`; the helper
+  daemon accepts only these modes and the folder must be under `/var/lib/kiosk-mav/av-packs/<engine>`.
+- Audit: `admin.scanner_update_source`, `scanner.update_pack_applied|rejected|failed`.
+- Upgrade: migration `0004_v22` adds `scanner_engines.update_json`.
+- Guide: new section "Antivirus update source"; inline `commands` render as code.
+
+**Secure org storage per user** (Users › Secure org storage)
+- The admin gives each user their own protected destination: a registered **org drive** (USB stick or disk)
+  or a **personal folder** on one of the organisation's servers (any SMB/SFTP/NFS/local destination,
+  `<server>/<folder>/…`, `{username}` by default, at most four levels). Only that user sees "My secure org
+  storage" in the Destination step; role destination limits don't apply, formats and quotas do.
+- Org drives: registered from the kiosk (exFAT, FAT32, NTFS or ext4 with a serial number); the kiosk writes
+  `.kiosk-mav-orgdrive.json` + `.sig` signed with its own manifest key (purpose `kiosk-mav-orgdrive-v1`).
+  A transfer mounts the drive writable (new helper action `usb.mount_rw` / `kiosk-mav-mount mount-rw`,
+  `nosuid,nodev,noexec,nosymfollow`) only for that transfer and only after the serial, the registration and
+  the marker match; files go to `Kiosk-MAV/` with the same atomic staging and SHA-256 read-back. One drive
+  belongs to one user; a registered drive is listed in step 1 as destination-only and can never be a source;
+  it cannot be ejected while a transfer writes to it. Retiring a drive unassigns it and invalidates its marker.
+- API: `GET /api/admin/secure-storage`, `POST /api/admin/org-drives`, `PATCH /api/admin/org-drives/{id}`,
+  `POST /api/admin/org-drives/{id}/retire`, `PUT /api/admin/secure-storage/{username}` (kind
+  none|drive|folder), `POST /api/admin/secure-storage/{username}/test`. `/api/destinations` adds the
+  user's own entry with `secure: {kind, label, available, reason}`; `/api/usb/devices` marks `org_drive`.
+- Audit: `admin.org_drive_registered|renamed|retired`, `admin.secure_storage_assigned|removed|tested`.
+- Upgrade: migration `0004_v22` adds `org_drives` and `secure_storage_assignments`; a single system
+  destination row with driver `secure_storage` is created on first use and hidden from Destinations.
+- Dev mode: `ui.mock_orgdrive_root` adds a second simulated drive to try it without hardware.
+- Guide: new sections "My secure org storage" and "Users' secure org storage"; steps 1 and 3, Users and
+  Destinations updated.
+- The "nothing to transfer" message no longer talks about photos and videos only.
+
+**Remote support, phase 1** (Support page; "Request support" on the kiosk)
+- "Request support" in the kiosk top bar (also on the sign-in screen) notifies the administrators with the
+  kiosk name and address, the user, the time, the screen they were on and the last error, plus an optional
+  message: Support page, a banner on Overview and the audit/SIEM event `support.requested` (WARNING). One open
+  request per user; `remote_support.support_requests_per_hour` (default 6) per kiosk address.
+- Remote session: the admin starts it from their own computer (never from the kiosk itself) with view only
+  (default) or view and control, for 5–120 minutes (`remote_support.max_minutes`, default 60). New root helper
+  `kiosk-mav-remote` runs wayvnc (cage) or x11vnc (Xorg) as the display user with TLS, a one-time password
+  (stdin only, shown once, never stored), an nftables rule that admits only the admin's address, and
+  `RuntimeMaxSec` so systemd ends it even without the service. The kiosk shows a yellow bar with who is
+  viewing and until when; the person at the kiosk can end it. Off unless root runs
+  `kiosk-mav-ctl remote-support on`.
+- API: `POST /api/support/request`, `GET /api/support/mine`, `POST /api/support/{id}/cancel`,
+  `GET /api/support/remote-status`, `POST /api/support/remote/stop`, `GET /api/admin/support`,
+  `POST /api/admin/support/{id}/handle`, `POST /api/admin/remote/start|stop`.
+- Audit: `support.requested|cancelled|handled`, `remote.session_started|ended|expired|failed`.
+- Upgrade: migration `0004_v22` adds `support_requests`; installer adds wayvnc, x11vnc, nftables (optional).
+- Guide: new sections "Requesting support" and "Support and remote sessions"; the top bar subtitle now says
+  "Secure file transfer from external drives".
+
+**Branding** (Settings › Branding)
+- The organisation's display name (≤40 characters) and tagline (≤80), logo, a logo for dark mode and a sign-in
+  background replace the product name on the public layer only: sign-in, the transfer screens, the guide's
+  top bar and the browser title. There the product name and version are not shown (`/api/health` gives
+  `service`/`version` to the appliance itself only). The admin panel, logs, audit/SIEM events and manifests
+  keep the real name Kiosk-MAV.
+- Organisation colour for buttons, selections and marks, with a live contrast check: red and near-red are
+  refused (red means danger on the kiosk), very light/dark colours and colours close to the green/amber status
+  colours get a warning; light and dark variants and the text colour on buttons are computed to reach 4.5:1.
+- Images are rebuilt, never served as uploaded: SVG through an element/attribute allow-list (no scripts, event
+  handlers, `foreignObject`, `style` elements, external or `data:` links; DTDs refused); PNG/JPEG/WebP
+  re-encoded with Pillow (metadata dropped, size capped). Logo: SVG or transparent PNG, ≥512 px, ≤1 MB; a
+  warning when a raster logo has no transparency. Background: ≥1280 px wide, ≤4 MB, saved as JPEG. Served from
+  `/branding/<slot>` with a `sandbox` CSP and `nosniff`.
+- Live preview of the sign-in screen while editing; "Back to default" resets everything.
+- API: `GET /branding/theme.css`, `GET /branding/{logo|logo_dark|background}`, `GET|PUT /api/admin/branding`,
+  `POST /api/admin/branding/check-accent`, `POST|DELETE /api/admin/branding/{slot}`; `/api/auth/providers`
+  returns `brand`. Audit: `admin.branding_updated`, `admin.branding_image_set`, `admin.branding_image_removed`.
+- Config: new `branding` section (images live in `<data_dir>/branding`). No migration.
+- Guide: new section "Branding: name, logo and colour"; "General settings" updated; two new words.
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

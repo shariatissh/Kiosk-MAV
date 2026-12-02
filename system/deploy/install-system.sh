@@ -78,6 +78,25 @@ done
 chown -R kiosk-mav:kiosk-mav /var/lib/kiosk-mav
 chmod 0750 /var/lib/kiosk-mav
 
+# 2a. media, archive and remote-support tools (2.2) ----------------------------------------------------------
+# Each package is optional and installed on its own (some live in "universe"); a missing one only disables
+# that feature (the admin overview says which). KIOSK_MAV_NO_APT=1 skips this step (offline installs).
+if [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
+  missing=()
+  for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || missing+=("$pkg")
+  done
+  for pkg in "${missing[@]}"; do
+    if timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$pkg" >/dev/null 2>&1; then
+      say "installed $pkg"
+    elif [ "$pkg" = 7zip ] && timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq p7zip-full >/dev/null 2>&1; then
+      say "installed p7zip-full"
+    else
+      echo "  ! optional package $pkg is not available (feature disabled until it is installed)" >&2
+    fi
+  done
+fi
+
 # 2b. kernel exploit-hardening sysctls -------------------------------------------------------------------
 install -m 0644 "$REL/system/sysctl/80-kiosk-mav-hardening.conf" /etc/sysctl.d/80-kiosk-mav-hardening.conf
 sysctl -q -p /etc/sysctl.d/80-kiosk-mav-hardening.conf 2>/dev/null || true
@@ -88,6 +107,8 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-av-update" /usr/local
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bin/kiosk-mav-verify
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-avpack" /usr/local/bin/kiosk-mav-avpack
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-remote" /usr/local/bin/kiosk-mav-remote
 ln -sfn /opt/kiosk-mav/current/system/kiosk/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-kiosk
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd

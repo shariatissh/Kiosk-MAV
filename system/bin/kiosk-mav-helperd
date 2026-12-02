@@ -30,14 +30,27 @@ MAX_PARALLEL = 4
 
 OPS: dict[str, tuple[list[str], int, int, int]] = {
     # op: (argv prefix, min extra args, max extra args, timeout seconds)
-    "usb.mount": (["/usr/local/bin/kiosk-mav-mount", "mount"], 2, 2, 60),
+    "usb.mount": (["/usr/local/bin/kiosk-mav-mount", "mount"], 2, 2, 180),
+    "usb.unlock": (["/usr/local/bin/kiosk-mav-mount", "unlock"], 2, 2, 180),
+    "usb.probe": (["/usr/local/bin/kiosk-mav-mount", "probe"], 2, 2, 30),
+    "usb.mount_rw": (["/usr/local/bin/kiosk-mav-mount", "mount-rw"], 2, 2, 180),
     "usb.unmount": (["/usr/local/bin/kiosk-mav-mount", "umount"], 2, 2, 60),
     "usb.eject": (["/usr/local/bin/kiosk-mav-mount", "eject"], 2, 2, 60),
-    "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 1, 1200),
+    "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 3, 1200),
     "kesl.scan": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"], 1, 1, 3600),
     "kesl.info": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"], 0, 0, 60),
+    # 2.2: remote support (minutes, view-only, admin ip; the one-time password comes on stdin)
+    "remote.start": (["/usr/local/bin/kiosk-mav-remote", "start"], 3, 3, 60),
+    "remote.stop": (["/usr/local/bin/kiosk-mav-remote", "stop"], 0, 0, 30),
+    "remote.status": (["/usr/local/bin/kiosk-mav-remote", "status"], 0, 0, 15),
 }
 ARG_RULES = {"av.update": {"clamav", "kesl"}}
+# 2.2: the update source (the helper re-validates the URL / package folder itself)
+MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir"}}
+# 2.2: operations that receive a secret (BitLocker/LUKS/FileVault passphrase) on stdin. The secret is never
+# put on a command line (visible in ps) and never written to syslog.
+STDIN_OPS = {"usb.unlock", "remote.start"}
+MAX_STDIN = 1024
 
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)
 
@@ -49,6 +62,26 @@ def _allowed_uids() -> set[int]:
     except KeyError:
         pass
     return uids
+
+
+def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
+    """Returns why a request is refused, or None when it may run."""
+    spec = OPS.get(op)
+    if spec is None:
+        return f"unknown op {op}"
+    _prefix, amin, amax, _timeout = spec
+    if not (amin <= len(args) <= amax) or any(("\x00" in a or "\n" in a or len(a) > 4096) for a in args):
+        return "invalid arguments"
+    if op in ARG_RULES and args[0] not in ARG_RULES[op]:
+        return "argument not allowed"
+    if op in MODE_RULES and len(args) > 1 and args[1] not in MODE_RULES[op]:
+        return "argument not allowed"
+    if stdin is not None and (op not in STDIN_OPS or not stdin or len(stdin) > MAX_STDIN
+                              or "\x00" in stdin or "\n" in stdin or "\r" in stdin):
+        return "stdin not allowed for this operation"
+    if op in STDIN_OPS and stdin is None:
+        return "this operation needs its secret on stdin"
+    return None
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -73,27 +106,25 @@ class Handler(socketserver.StreamRequestHandler):
             req = json.loads(line.decode("utf-8"))
             op = str(req["op"])
             args = [str(a) for a in req.get("args", [])]
+            stdin = req.get("stdin")
+            stdin = None if stdin is None else str(stdin)
         except Exception:
             self._reply(64, stderr="malformed request")
             return
-        spec = OPS.get(op)
-        if spec is None:
-            self._reply(64, stderr=f"unknown op {op}")
+        problem = check_request(op, args, stdin)
+        if problem:
+            self._reply(64, stderr=problem)
             return
-        prefix, amin, amax, timeout = spec
-        if not (amin <= len(args) <= amax) or any(("\x00" in a or "\n" in a or len(a) > 4096) for a in args):
-            self._reply(64, stderr="invalid arguments")
-            return
-        if op in ARG_RULES and args[0] not in ARG_RULES[op]:
-            self._reply(64, stderr="argument not allowed")
-            return
+        prefix, _amin, _amax, timeout = OPS[op]
         if not _slots.acquire(timeout=60):
             self._reply(75, stderr="helper busy")
             return
         try:
-            syslog.syslog(syslog.LOG_INFO, f"op={op} uid={uid} pid={pid} args={args!r}")
+            syslog.syslog(syslog.LOG_INFO, f"op={op} uid={uid} pid={pid} args={args!r}"
+                          + (" stdin=<secret>" if stdin is not None else ""))
             proc = subprocess.run(
                 prefix + args, capture_output=True, text=True, timeout=timeout, shell=False,
+                input=(stdin + "\n") if stdin is not None else None,
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
             )
             self._reply(proc.returncode, proc.stdout, proc.stderr)

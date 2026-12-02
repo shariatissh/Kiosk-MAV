@@ -26,9 +26,15 @@ LEGACY_COMMANDS: dict[str, list[str]] = {
     "usb.mount": ["/usr/local/bin/kiosk-mav-mount", "mount"],
     "usb.eject": ["/usr/local/bin/kiosk-mav-mount", "eject"],
     "usb.unmount": ["/usr/local/bin/kiosk-mav-mount", "umount"],
+    "usb.unlock": ["/usr/local/bin/kiosk-mav-mount", "unlock"],
+    "usb.probe": ["/usr/local/bin/kiosk-mav-mount", "probe"],
+    "usb.mount_rw": ["/usr/local/bin/kiosk-mav-mount", "mount-rw"],
     "av.update": ["/usr/local/bin/kiosk-mav-av-update"],
     "kesl.scan": ["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"],
     "kesl.info": ["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"],
+    "remote.start": ["/usr/local/bin/kiosk-mav-remote", "start"],
+    "remote.stop": ["/usr/local/bin/kiosk-mav-remote", "stop"],
+    "remote.status": ["/usr/local/bin/kiosk-mav-remote", "status"],
 }
 
 
@@ -51,11 +57,14 @@ def helper_daemon_available() -> bool:
     return os.path.exists(HELPER_SOCKET)
 
 
-def _call_daemon(op: str, args: list[str], timeout: float) -> HelperResult:
+def _call_daemon(op: str, args: list[str], timeout: float, stdin: str | None = None) -> HelperResult:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
         sock.connect(HELPER_SOCKET)
-        sock.sendall(json.dumps({"op": op, "args": args}).encode("utf-8") + b"\n")
+        req: dict[str, Any] = {"op": op, "args": args}
+        if stdin is not None:
+            req["stdin"] = stdin
+        sock.sendall(json.dumps(req).encode("utf-8") + b"\n")
         chunks: list[bytes] = []
         total = 0
         while True:
@@ -72,7 +81,7 @@ def _call_daemon(op: str, args: list[str], timeout: float) -> HelperResult:
     return HelperResult(int(reply.get("rc", 1)), str(reply.get("stdout", "")), str(reply.get("stderr", "")))
 
 
-def _call_legacy(op: str, args: list[str], timeout: float) -> HelperResult:
+def _call_legacy(op: str, args: list[str], timeout: float, stdin: str | None = None) -> HelperResult:
     base = LEGACY_COMMANDS.get(op)
     if not base:
         raise HelperUnavailable(f"Unknown privileged operation {op}")
@@ -80,15 +89,19 @@ def _call_legacy(op: str, args: list[str], timeout: float) -> HelperResult:
     if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
         raise HelperUnavailable(f"Privileged helper {binary} is not installed")
     cmd = base + args if os.geteuid() == 0 else ["sudo", "-n"] + base + args
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, shell=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, shell=False,
+                          input=(stdin + "\n") if stdin is not None else None)
     return HelperResult(proc.returncode, proc.stdout or "", proc.stderr or "")
 
 
-def run_privileged(op: str, args: list[str], timeout: float = 60) -> HelperResult:
-    """Runs a named privileged operation. Raises HelperUnavailable if no helper is installed."""
+def run_privileged(op: str, args: list[str], timeout: float = 60, stdin: str | None = None) -> HelperResult:
+    """Runs a named privileged operation. Raises HelperUnavailable if no helper is installed.
+    ``stdin`` carries a secret (passphrase) to the helper; it is never part of the command line."""
     for a in args:
         if not isinstance(a, str) or "\x00" in a or "\n" in a:
             raise ValueError("Invalid helper argument")
+    if stdin is not None and ("\x00" in stdin or "\n" in stdin or len(stdin) > 1024):
+        raise ValueError("Invalid helper input")
     if helper_daemon_available():
-        return _call_daemon(op, args, timeout)
-    return _call_legacy(op, args, timeout)
+        return _call_daemon(op, args, timeout, stdin)
+    return _call_legacy(op, args, timeout, stdin)

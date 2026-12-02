@@ -47,6 +47,7 @@ from backend.app.scanners.validator import ValidationStatus, validate_media_file
 from backend.app.scanners.verdict import FileVerdict, evaluate_scan_results
 from backend.app.storage.base import TransferCancelledError, render_destination_subpath
 from backend.app.storage.factory import build_driver_from_row
+from backend.app.usb.archives import archive_origin
 from backend.app.usb.monitor import collect_selected_files, find_usb_device, mount_usb_readonly, unmount_usb
 
 # I5: one authoritative definition of terminal states (v1's WebSocket forgot aborted_policy).
@@ -265,7 +266,7 @@ def run_transfer_pipeline(
         ).first()
         if not dest_row:
             raise ValueError("Selected storage destination is unavailable or disabled")
-        storage_driver = build_driver_from_row(dest_row)
+        storage_driver = build_driver_from_row(dest_row, username=username)
 
         usb_dev = find_usb_device(device_id)
         if not usb_dev:
@@ -279,15 +280,19 @@ def run_transfer_pipeline(
         session_row.usb_vendor = usb_dev.vendor
         session_row.usb_model = usb_dev.model
         session_row.usb_serial = usb_dev.serial
-        session_row.destination_name = dest_row.name
+        session_row.destination_name = getattr(storage_driver, "display_name", "") or dest_row.name
         session_row.status = "running"
         session_row.status_message = "Enumerating files on USB drive..."
         session_row.heartbeat_at = datetime.now(timezone.utc)
         db.commit()
 
-        file_list = collect_selected_files(mount_path, selected_paths)
+        file_list = collect_selected_files(mount_path, selected_paths,
+                                           expand_archives=role_pol.archive_action == "extract",
+                                           allowed_exts=policy.allowed_extensions, actor=username)
         if not file_list:
             raise ValueError("No files found in the selected USB path")
+        # 2.2: files that came out of an archive carry the archive's path and SHA-256 into the manifest
+        archive_origins = {rel: o for src, rel, _ in file_list if (o := archive_origin(src))}
         c.total_files = len(file_list)
         c.total_bytes = sum(sz for _, _, sz in file_list)
         session_row.total_files = c.total_files
@@ -354,7 +359,7 @@ def run_transfer_pipeline(
                 manifest_files.append({"path": it.rel, "size_bytes": it.size, "status": status, "reason": it.reason})
 
         if not pre.valid:
-            raise ValueError("هیچ فایل مجاز عکس/فیلمی در مسیر انتخاب‌شده وجود ندارد")
+            raise ValueError("هیچ فایل مجازی در مسیر انتخاب‌شده وجود ندارد")
 
         # 3. Atomic staging session
         final_rel_path = render_destination_subpath(
@@ -526,6 +531,12 @@ def run_transfer_pipeline(
                 }
                 if cdr_info:
                     entry["cdr"] = cdr_info
+                if val.active_content:
+                    entry["active_content_allowed"] = val.active_content
+                    record_audit(action="transfer.active_content_allowed", actor=username, severity="WARNING",
+                                 resource_type="transfer_session", resource_id=session_id,
+                                 details={"file": rel_path, "sha256": upload_sha, "findings": val.active_content,
+                                          "role": user_role})
                 manifest_files.append(entry)
                 _sync_row(session_row)
                 _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
@@ -569,15 +580,17 @@ def run_transfer_pipeline(
                 "malware_action": policy.malware_action, "spoof_action": policy.spoof_action,
                 "unsupported_action": policy.unsupported_action,
                 "min_clean_verdicts_per_file": policy.min_clean_verdicts_per_file, "cdr_images": policy.cdr_images,
+                "active_content_action": policy.active_content_action,
             },
             "usb_device": {"device": usb_dev.device_path, "vendor": usb_dev.vendor, "model": usb_dev.model,
                            "serial": usb_dev.serial, "filesystem": usb_dev.filesystem},
-            "destination": {"name": dest_row.name, "driver": dest_row.driver, "path": planned_final_path},
+            "destination": {"name": session_row.destination_name, "driver": dest_row.driver, "path": planned_final_path},
             "av_engines": engine_snapshots,
             "summary": {"total_files": c.total_files, "clean_files": c.clean, "skipped_junk_files": c.junk,
                         "blocked_policy_files": c.blocked, "infected_files": c.infected,
                         "transferred_bytes": c.transferred},
-            "files": manifest_files,
+            "files": [dict(f, source_archive=archive_origins[f["path"]]) if f.get("path") in archive_origins else f
+                      for f in manifest_files],
         }
         manifest_bytes = json.dumps(manifest_obj, indent=2, ensure_ascii=False).encode("utf-8")
         from backend.app.signing import SIG_SUFFIX, sign_manifest

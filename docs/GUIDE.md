@@ -30,6 +30,7 @@ guide: short sections written for people who are not technical, each tied to the
     `"history"`, `"admin:<page>"`, `"admin:<page>:<tab>"` (the most specific match wins).
   - `who: "admin"`: shown only to administrators (also hides `[[links]]` to it for operators).
 - `[[section-id]]` in any text becomes a link to that section.
+- `` `command` `` in any text is shown as a left-to-right code span (commands an administrator types).
 - `WORDS` is the dictionary page; `QUICK` the "How do I…" list on the first page.
 
 ## Rules

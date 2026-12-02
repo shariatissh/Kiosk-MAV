@@ -116,7 +116,7 @@ restore_from_backup() {
   local listing p
   listing="$(tar -tzf "$B/system-files.tgz")"
   for p in usr/local/bin/kiosk-mav-mount usr/local/bin/kiosk-mav-ctl usr/local/bin/kiosk-mav-av-update \
-           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-policy usr/local/sbin/kiosk-mav-kiosk usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd \
+           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-policy usr/local/bin/kiosk-mav-avpack usr/local/bin/kiosk-mav-remote usr/local/sbin/kiosk-mav-kiosk usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd \
            usr/local/libexec/kiosk-mav etc/tmpfiles.d/kiosk-mav.conf etc/sysctl.d/80-kiosk-mav-hardening.conf \
            etc/systemd/system/kiosk-mav-helperd.service etc/nginx/sites-available/kiosk-mav etc/nginx/sites-enabled/kiosk-mav; do
     if ! grep -qxE "$p/?" <<<"$listing"; then rm -rf "/${p:?}"; fi
@@ -213,7 +213,7 @@ install -d -m 0700 "$B"
 sqlite_backup "$DBP" "$B/kiosk_mav.db" && info "database copied (sqlite online backup)"
 paths=()
 for p in /etc/kiosk-mav /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf \
-         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd \
+         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack /usr/local/bin/kiosk-mav-remote /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd \
          /usr/local/libexec/kiosk-mav /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-display.service \
          /etc/systemd/system/kiosk-mav-helperd.service /etc/sudoers.d/kiosk-mav /etc/nginx/sites-available/kiosk-mav \
          /etc/nginx/sites-available/kiosk-mav.conf /etc/nginx/sites-enabled/kiosk-mav /etc/nginx/sites-enabled/kiosk-mav.conf \

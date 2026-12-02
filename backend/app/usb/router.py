@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -11,12 +14,18 @@ from backend.app.auth.security import CurrentUser, get_current_user
 from backend.app.db import TransferSession, get_db, get_session_factory
 from backend.app.pipeline.preflight import evaluate_preflight
 from backend.app.roles import apply_role_to_policy
+from backend.app.usb.archives import ArchiveError, ArchivePasswordRequired, ArchiveWrongPassword
 from backend.app.usb.monitor import (
+    DriveLockedError,
+    WrongPassphraseError,
     browse_readonly_directory,
     collect_selected_files,
+    find_usb_device,
     list_usb_devices,
     mount_usb_readonly,
     safe_eject_usb,
+    unlock_archive,
+    unlock_usb,
 )
 
 router = APIRouter(prefix="/api/usb", tags=["usb"])
@@ -24,6 +33,34 @@ router = APIRouter(prefix="/api/usb", tags=["usb"])
 
 class PreflightRequest(BaseModel):
     selected_paths: list[str] = Field(default_factory=list)
+
+
+class UnlockRequest(BaseModel):
+    # BitLocker password or 48-digit recovery key, LUKS passphrase or FileVault (APFS) password
+    secret: str = Field(..., min_length=1, max_length=1024)
+
+
+# 2.2: brute-force protection for encrypted drives: 5 wrong tries per drive serial in 15 minutes.
+UNLOCK_MAX_FAILURES = 5
+UNLOCK_WINDOW_SECONDS = 15 * 60
+_unlock_failures: dict[str, list[float]] = {}
+_unlock_lock = threading.Lock()
+
+
+def _failures(serial: str, now: float) -> list[float]:
+    recent = [t for t in _unlock_failures.get(serial, []) if now - t < UNLOCK_WINDOW_SECONDS]
+    _unlock_failures[serial] = recent
+    return recent
+
+
+def _mount_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, ArchivePasswordRequired):
+        return HTTPException(status_code=423, detail={"code": exc.code, "message": str(exc)})
+    if isinstance(exc, ArchiveError):
+        return HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)})
+    if isinstance(exc, DriveLockedError):
+        return HTTPException(status_code=423, detail=str(exc) or "این حافظه رمزگذاری شده است؛ ابتدا قفل آن را باز کنید.")
+    return HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/devices/{device_id}/preflight")
@@ -34,12 +71,15 @@ def api_preflight_usb(
     db: Session = Depends(get_db),
 ):
     """Header-only pre-transfer review grouped by directory, with role quotas (shared evaluator, Q3)."""
+    _refuse_org_drive(device_id)
     effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
     try:
         mp = mount_usb_readonly(device_id)
-        files = collect_selected_files(mp, payload.selected_paths or None)
+        files = collect_selected_files(mp, payload.selected_paths or None,
+                                       expand_archives=role_pol.archive_action == "extract",
+                                       allowed_exts=effective_policy.allowed_extensions, actor=user.username)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _mount_error(exc)
 
     pf = evaluate_preflight(files, effective_policy, role_pol)
     valid_files = [i.to_dict() for i in pf.valid]
@@ -82,16 +122,43 @@ def _device_busy(device_id: str) -> bool:
 
 
 @router.get("/devices")
-def api_list_usb(_user: CurrentUser = Depends(get_current_user)):
-    return [d.to_dict() for d in list_usb_devices()]
+def api_list_usb(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    from backend.app.storage.secure import assignment_for, registered_serials
+
+    org = registered_serials(db)
+    mine = assignment_for(db, user.username)
+    out = []
+    for d in list_usb_devices():
+        row = d.to_dict()
+        if d.serial and d.serial in org:  # 2.2: a registered org drive is a destination only
+            drive = org[d.serial]
+            row["org_drive"] = {"id": drive.id, "label": drive.label,
+                                "mine": bool(mine and mine.kind == "drive" and mine.org_drive_id == drive.id)}
+        out.append(row)
+    return out
+
+
+def _refuse_org_drive(device_id: str) -> None:
+    from backend.app.storage.secure import registered_serials
+
+    dev = find_usb_device(device_id)
+    if dev is None or not dev.serial:
+        return
+    db = get_session_factory()()
+    try:
+        if dev.serial in registered_serials(db):
+            raise HTTPException(status_code=400, detail="این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است، نه مبدأ.")
+    finally:
+        db.close()
 
 
 @router.post("/devices/{device_id}/mount")
 def api_mount_usb(device_id: str, user: CurrentUser = Depends(get_current_user)):
+    _refuse_org_drive(device_id)
     try:
         mp = mount_usb_readonly(device_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _mount_error(exc)
     record_audit(
         action="usb.mounted_ro",
         actor=user.username,
@@ -108,16 +175,75 @@ def api_browse_usb(
     path: str = Query(default=""),
     user: CurrentUser = Depends(get_current_user),
 ):
+    _refuse_org_drive(device_id)
     try:
         mp = mount_usb_readonly(device_id)
-        return browse_readonly_directory(mp, subpath=path, role_name=user.role)
+        return browse_readonly_directory(mp, subpath=path, role_name=user.role, actor=user.username)
+    except Exception as exc:
+        raise _mount_error(exc)
+
+
+class ArchiveUnlockRequest(BaseModel):
+    path: str = Field(..., min_length=3, max_length=4096)  # the archive folder path, ending with "::"
+    password: str = Field(..., min_length=1, max_length=1024)
+
+
+@router.post("/devices/{device_id}/archive-unlock")
+def api_unlock_archive(device_id: str, payload: ArchiveUnlockRequest, user: CurrentUser = Depends(get_current_user)):
+    """2.2: opens a password-protected zip/7z/rar into the kiosk's sandbox. The password is used once and
+    never stored or logged; a wrong password extracts nothing."""
+    _effective, role_pol = apply_role_to_policy(user.role)
+    if role_pol.archive_action != "extract":
+        raise HTTPException(status_code=403, detail="نقش شما اجازه باز کردن فایل‌های فشرده را ندارد.")
+    try:
+        mp = mount_usb_readonly(device_id)
+        return unlock_archive(mp, payload.path, payload.password, actor=user.username)
+    except ArchiveWrongPassword as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)})
+    except Exception as exc:
+        raise _mount_error(exc)
+
+
+@router.post("/devices/{device_id}/unlock")
+def api_unlock_usb(device_id: str, payload: UnlockRequest, user: CurrentUser = Depends(get_current_user)):
+    """Opens a BitLocker / LUKS / FileVault volume read-only. The secret is passed to the root helper on
+    stdin, never logged and never stored; 5 wrong tries per drive lock it for 15 minutes."""
+    dev = find_usb_device(device_id)
+    if not dev:
+        raise HTTPException(status_code=404, detail="حافظه پیدا نشد یا جدا شده است.")
+    now = time.time()
+    with _unlock_lock:
+        fails = _failures(dev.serial, now)
+        if len(fails) >= UNLOCK_MAX_FAILURES:
+            wait = int(UNLOCK_WINDOW_SECONDS - (now - fails[0])) // 60 + 1
+            raise HTTPException(status_code=429, detail=f"رمز این حافظه چند بار اشتباه وارد شد. {wait} دقیقه دیگر دوباره امتحان کنید.")
+    try:
+        unlock_usb(device_id, payload.secret)
+    except WrongPassphraseError:
+        with _unlock_lock:
+            fails = _failures(dev.serial, time.time())
+            fails.append(time.time())
+            left = UNLOCK_MAX_FAILURES - len(fails)
+        record_audit(action="usb.unlock_failed", actor=user.username, severity="WARNING" if left > 0 else "CRITICAL",
+                     resource_type="usb_device", resource_id=device_id,
+                     details={"serial": dev.serial, "encryption": dev.encryption or dev.filesystem, "tries_left": left})
+        raise HTTPException(status_code=403, detail=(
+            f"رمز یا کلید بازیابی درست نیست. {left} بار دیگر می‌توانید امتحان کنید." if left > 0
+            else "رمز چند بار اشتباه وارد شد؛ این حافظه ۱۵ دقیقه قفل می‌ماند."))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    with _unlock_lock:
+        _unlock_failures.pop(dev.serial, None)
+    record_audit(action="usb.unlocked_ro", actor=user.username, resource_type="usb_device", resource_id=device_id,
+                 details={"serial": dev.serial, "encryption": dev.encryption or dev.filesystem, "model": dev.model})
+    return {"ok": True}
 
 
 @router.post("/devices/{device_id}/eject")
 def api_eject_usb(device_id: str, user: CurrentUser = Depends(get_current_user)):
-    if _device_busy(device_id):
+    from backend.app.storage.secure import IN_USE
+
+    if _device_busy(device_id) or device_id in IN_USE:
         raise HTTPException(status_code=409, detail="این حافظه در حال انتقال است؛ ابتدا انتقال را لغو کنید یا منتظر پایان آن بمانید.")
     res = safe_eject_usb(device_id)
     record_audit(

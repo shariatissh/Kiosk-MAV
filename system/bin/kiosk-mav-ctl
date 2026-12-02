@@ -53,6 +53,20 @@ PYEOF
   create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
   usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
   usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
+  external-nvme)
+    need_root
+    case "${1:-status}" in
+      on)  install -m 0644 /dev/null /etc/kiosk-mav/allow-external-nvme; echo "External NVMe drives (Thunderbolt/USB4) are allowed. Make sure IOMMU/Thunderbolt security is on in the firmware." ;;
+      off) rm -f /etc/kiosk-mav/allow-external-nvme; echo "External NVMe drives (Thunderbolt/USB4) are refused." ;;
+      *)   if [ -e /etc/kiosk-mav/allow-external-nvme ]; then echo "on"; else echo "off"; fi ;;
+    esac ;;
+  remote-support)
+    need_root
+    case "${1:-status}" in
+      on)  install -m 0644 /dev/null /etc/kiosk-mav/allow-remote-support; echo "Remote support is allowed. An administrator can now start a time-limited, view-only-by-default VNC session from the admin panel (Support)." ;;
+      off) rm -f /etc/kiosk-mav/allow-remote-support; /usr/local/bin/kiosk-mav-remote stop >/dev/null 2>&1 || true; echo "Remote support is off and any running session was ended." ;;
+      *)   if [ -e /etc/kiosk-mav/allow-remote-support ]; then echo "on"; else echo "off"; fi ;;
+    esac ;;
   usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
@@ -79,6 +93,8 @@ Usage: kiosk-mav-ctl <command>
 
   status                 services, version and health
   selftest               post-install acceptance tests (+ kiosk display lock-down checks)
+  external-nvme on|off   allow NVMe drives in Thunderbolt/USB4 enclosures (USB enclosures always work)
+  remote-support on|off  allow time-limited remote support (VNC with TLS) started from the admin panel
   host-check             kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell), USB authorization
   upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
   rollback [backup-dir]  return to the previous version (schema downgraded, data kept)

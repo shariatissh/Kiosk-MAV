@@ -1,3 +1,27 @@
+# Upgrading 2.x → 2.2.0
+
+```bash
+tar -xzf kiosk-mav-2.2.0.tar.gz && cd kiosk-mav-2.2.0
+sha256sum -c ../kiosk-mav-2.2.0.tar.gz.sha256
+sudo ./upgrade.sh --check
+sudo ./upgrade.sh
+```
+
+Same steps, backup and health gate as below. What 2.2 adds on the way:
+- **Migration `0004_v22`**: role `active_content_action` and `archive_action`, antivirus engine `update_json`,
+  tables `custom_formats`, `org_drives`, `secure_storage_assignments` and `support_requests`. Rollback
+  downgrades it.
+- **Optional packages** (installed one by one, a missing one only disables its feature): bubblewrap,
+  cryptsetup-bin, dislocker, apfs-fuse, exfat-fuse, ntfs-3g, libarchive-tools, 7zip, 7zip-rar, wayvnc, x11vnc,
+  nftables, openssl.
+  `KIOSK_MAV_NO_APT=1` skips them.
+- **Config**: new sections `branding` and `remote_support` get their defaults; a config that
+  still has the 2.1 default ignore list gets the new one. Nothing else changes.
+- **Off by default, root only**: remote sessions (`kiosk-mav-ctl remote-support on`) and Thunderbolt/USB4
+  NVMe (`kiosk-mav-ctl external-nvme on`).
+- After the upgrade: check Overview › "Drives this kiosk can read" for formats that still need a package, and
+  open each engine's **Update source** once if the kiosk has no internet.
+
 # Upgrading v1.x → v2.0.0
 
 ```bash

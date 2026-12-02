@@ -1,4 +1,10 @@
-# Kiosk-MAV USB Isolation Rule
-# Prevents desktop environments (GNOME/udisks2/gvfs) from auto-mounting USB storage drives.
+# Kiosk-MAV media isolation rules
+# Prevents desktop environments (GNOME/udisks2/gvfs) from auto-mounting external media.
 # Drives may ONLY be mounted read-only via /usr/local/bin/kiosk-mav-mount!
+# USB: flash drives, SSD/NVMe/HDD enclosures, USB card readers, USB DVD drives
 SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"
+# SD cards in a built-in reader (2.2)
+SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ENV{ID_DRIVE_FLASH_SD}=="1", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"
+SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ATTRS{type}=="SD", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"
+# Read-only mappings Kiosk-MAV opens for unlocked BitLocker/LUKS volumes (2.2)
+SUBSYSTEM=="block", ENV{DM_NAME}=="kmav-*", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"

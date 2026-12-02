@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.app import __version__
@@ -33,6 +33,9 @@ from backend.app.db import ScannerEngine, TransferSession, get_session_factory, 
 from backend.app.pipeline.router import router as transfers_router
 from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
+from backend.app.storage.secure_router import router as secure_storage_router
+from backend.app.branding import router as branding_router
+from backend.app.support import router as support_router
 from backend.app.usb.router import router as usb_router
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -96,12 +99,17 @@ async def lifespan(_app: FastAPI):
 
     if get_config_manager().config.fleet.enabled and os.environ.get("KIOSK_MAV_DISABLE_FLEET") != "1":
         fleet_agent.start()
+    from backend.app.scanners.updates import av_update_scheduler
+
+    if os.environ.get("KIOSK_MAV_DISABLE_AV_SCHEDULER") != "1":
+        av_update_scheduler.start()
     log.info("Kiosk-MAV %s started%s", __version__, " (DEV MODE)" if is_dev_mode() else "")
     try:
         yield
     finally:
         janitor.stop()
         fleet_agent.stop()
+        av_update_scheduler.stop()
         shutdown_pool(wait=False)
 
 
@@ -227,14 +235,19 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(scanners_router)
     app.include_router(storage_router)
+    app.include_router(secure_storage_router)
+    app.include_router(support_router)
+    app.include_router(branding_router)
     app.include_router(usb_router)
     app.include_router(transfers_router)
     app.include_router(admin_router)
 
     @app.get("/api/health")
-    def health():
+    def health(request: Request):
         h = collect_health()
-        body = {"status": h["status"], "ready": h["ready"], "service": "kiosk-mav", "version": __version__}
+        body: dict[str, Any] = {"status": h["status"], "ready": h["ready"]}
+        if is_local_kiosk_client(request):  # 2.2: product name and version only for the appliance itself
+            body.update(service="kiosk-mav", version=__version__)
         return JSONResponse(body, status_code=200 if h["checks"]["database"]["ok"] else 503)
 
     @app.get("/api/admin/health")
@@ -253,7 +266,14 @@ def create_app() -> FastAPI:
 
         @app.get("/")
         def index():
-            return FileResponse(str(FRONTEND_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
+            # 2.2: the browser title shows the organisation's public name from the first paint
+            from html import escape
+
+            from backend.app.branding import public_brand
+
+            page = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+            page = page.replace("<title>Kiosk-MAV</title>", f"<title>{escape(public_brand()['name'])}</title>", 1)
+            return Response(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     return app
 

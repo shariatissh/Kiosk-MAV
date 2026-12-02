@@ -48,8 +48,81 @@ class RoleProfile(Base):
     # Empty JSON list "[]" means all enabled destinations allowed
     allowed_destination_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 2.2: what happens to a genuine document with active content (macros, JavaScript, embedded objects):
+    # "block" (default) or "allow" (released, and the findings are written to the log and the manifest).
+    active_content_action: Mapped[str] = mapped_column(String(16), default="block", server_default="block")
+    archive_action: Mapped[str] = mapped_column(String(16), default="extract", server_default="extract")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class OrgDrive(Base):
+    """2.2: a company drive registered as a "secure org storage" destination (identified by serial and by a
+    marker file the kiosk signed when it was registered)."""
+
+    __tablename__ = "org_drives"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    serial: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    vendor: Mapped[str] = mapped_column(String(128), default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    filesystem: Mapped[str] = mapped_column(String(32), default="")
+    token: Mapped[str] = mapped_column(String(64), nullable=False)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    registered_by: Mapped[str] = mapped_column(String(128), default="")
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SecureStorageAssignment(Base):
+    """2.2: which secure org storage a user writes to: a registered org drive or a personal server folder."""
+
+    __tablename__ = "secure_storage_assignments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)  # lower case
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # drive | folder
+    org_drive_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    destination_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    folder: Mapped[str] = mapped_column(String(255), default="{username}")
+    updated_by: Mapped[str] = mapped_column(String(128), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SupportRequest(Base):
+    """2.2: a "request support" press on the kiosk; the admin sees it in the panel (and the SIEM gets an event)."""
+
+    __tablename__ = "support_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(128), default="")  # empty when sent from the sign-in screen
+    display_name: Mapped[str] = mapped_column(String(255), default="")
+    kiosk_name: Mapped[str] = mapped_column(String(128), default="")
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    context_json: Mapped[str] = mapped_column(Text, default="{}")  # the screen the user was on
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open | handled | cancelled
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    handled_by: Mapped[str] = mapped_column(String(128), default="")
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CustomFormat(Base):
+    """2.2: a format the admin defines (extension + byte signature, or plain text) for customer-specific files.
+    It gets a signature check and the AV scan, not a deep structure check; roles must still allow it."""
+
+    __tablename__ = "custom_formats"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ext: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(128), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="signature")  # signature | text
+    signatures_json: Mapped[str] = mapped_column(Text, default="[]")
+    max_size_mb: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class User(Base):
@@ -136,6 +209,8 @@ class ScannerEngine(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=300)
     max_db_age_hours: Mapped[int] = mapped_column(Integer, default=72)
     config_json: Mapped[str] = mapped_column(Text, default="{}")
+    # 2.2: signature update source (vendor | mirror | console | offline | central) and its state
+    update_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     last_health_status: Mapped[str] = mapped_column(String(32), default="unknown")  # healthy|degraded|error|unknown
     last_health_message: Mapped[str] = mapped_column(Text, default="")
     last_db_version: Mapped[str] = mapped_column(String(255), default="")
@@ -289,6 +364,7 @@ def init_db(database_url: str | None = None):
 
     upgrade_to_head(_engine)
     seed_default_roles()
+    load_custom_formats()
     _drop_legacy_global_formats()
     return _engine
 
@@ -349,6 +425,27 @@ def seed_default_roles() -> None:
             if not db.query(RoleProfile).filter(RoleProfile.name == item["name"]).first():
                 db.add(RoleProfile(**item))
         db.commit()
+    finally:
+        db.close()
+
+
+def load_custom_formats() -> None:
+    """Pushes the admin-defined formats into the validator's format table."""
+    if _SessionLocal is None:
+        return
+    from backend.app.scanners.formats import CustomFormat as CF
+    from backend.app.scanners.formats import set_custom_formats
+
+    db = _SessionLocal()
+    try:
+        items = []
+        for r in db.query(CustomFormat).all():
+            try:
+                sigs = json.loads(r.signatures_json or "[]")
+            except Exception:
+                sigs = []
+            items.append(CF(r.ext, r.label, r.kind, sigs, int(r.max_size_mb or 0)))
+        set_custom_formats(items)
     finally:
         db.close()
 

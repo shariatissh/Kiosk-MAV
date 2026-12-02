@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from backend.app.audit import record_audit
 from backend.app.auth.security import SESSION_COOKIE, CurrentUser, get_current_user, resolve_session
 from backend.app.db import RoleProfile, StorageDestination, TransferFile, TransferSession, get_db, get_session_factory
+from backend.app.storage.secure import SECURE_DRIVER, registered_serials, user_view
 from backend.app.pipeline.engine import (
     ACTIVE_STATUSES,
     TERMINAL_STATUSES,
@@ -32,7 +33,7 @@ from backend.app.pipeline.engine import (
 )
 from backend.app.pipeline.preflight import evaluate_preflight
 from backend.app.roles import apply_role_to_policy
-from backend.app.usb.monitor import collect_selected_files, mount_usb_readonly
+from backend.app.usb.monitor import DriveLockedError, collect_selected_files, find_usb_device, mount_usb_readonly
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
 
@@ -99,25 +100,45 @@ def api_start_transfer(
     if dest_id is None:
         default_dest = (
             db.query(StorageDestination)
-            .filter(StorageDestination.enabled.is_(True))
+            .filter(StorageDestination.enabled.is_(True), StorageDestination.driver != SECURE_DRIVER)
             .order_by(StorageDestination.is_default.desc(), StorageDestination.id.asc())
             .first()
         )
         if not default_dest:
             raise HTTPException(status_code=400, detail="No active storage destination configured")
         dest_id = default_dest.id
+        is_secure = False
     else:
         dest = db.get(StorageDestination, dest_id)
         if dest is None or not dest.enabled:
             raise HTTPException(status_code=400, detail="مقصد انتخاب‌شده وجود ندارد یا غیرفعال است.")
+        is_secure = dest.driver == SECURE_DRIVER
+
+    # 2.2: a registered org drive is a destination only, never a source
+    src = find_usb_device(payload.device_id)
+    org_drives = registered_serials(db)
+    if src is not None and src.serial and src.serial in org_drives:
+        raise HTTPException(status_code=400, detail="این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است، نه مبدأ.")
+    if is_secure:
+        view = user_view(db, user.username)
+        if view is None:
+            raise HTTPException(status_code=403, detail="برای شما حافظه امن سازمانی تعیین نشده است.")
+        if not view["available"]:
+            raise HTTPException(status_code=409, detail={"code": "SECURE_UNAVAILABLE", "message": view["reason"]})
 
     policy, role_pol = apply_role_to_policy(user.role, db=db)
-    if role_pol.allowed_destination_ids and dest_id not in role_pol.allowed_destination_ids and not user.is_admin:
+    # the user's own secure storage is assigned by the admin per user, so role destination limits don't apply
+    if (not is_secure and role_pol.allowed_destination_ids and dest_id not in role_pol.allowed_destination_ids
+            and not user.is_admin):
         raise HTTPException(status_code=403, detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.")
 
     try:
         mp = mount_usb_readonly(payload.device_id)
-        files = collect_selected_files(mp, payload.selected_paths or None)
+        files = collect_selected_files(mp, payload.selected_paths or None,
+                                       expand_archives=role_pol.archive_action == "extract",
+                                       allowed_exts=policy.allowed_extensions, actor=user.username)
+    except DriveLockedError as exc:
+        raise HTTPException(status_code=423, detail=str(exc) or "این حافظه رمزگذاری شده است؛ ابتدا قفل آن را باز کنید.")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not files:
@@ -148,7 +169,7 @@ def api_start_transfer(
             "code": "PREFLIGHT_QUOTA", "message": " | ".join(pf.quota_violations), "blocked_files": [], "spoofed_files": [],
         })
     if not pf.valid:
-        raise HTTPException(status_code=400, detail="هیچ فایل مجاز عکس/فیلمی برای انتقال وجود ندارد.")
+        raise HTTPException(status_code=400, detail="هیچ فایل مجازی برای انتقال وجود ندارد؛ همه فایل‌های انتخاب‌شده با سیاست نقش شما رد شدند.")
 
     with _start_lock:  # check + insert must be atomic, otherwise two clicks start two transfers (I9)
         sf = get_session_factory()()

@@ -29,6 +29,12 @@ DEFAULT_ROLE_EXTENSIONS: list[str] = [
     "xmp", "xml", "edl", "fcpxml", "drp", "cube", "3dl", "lut", "ale", "cdl",
 ]
 
+# The list shipped up to 2.1; a config that still has exactly this list gets the 2.2 list on load.
+LEGACY_JUNK_PATTERNS_21: list[str] = [
+    ".DS_Store", "Thumbs.db", "desktop.ini", "._*", "__MACOSX/*", "System Volume Information/*", "$RECYCLE.BIN/*",
+    ".Trash-*/*", ".Spotlight-V100/*", ".fseventsd/*", ".TemporaryItems/*", "*.THM",
+]
+
 DEFAULT_JUNK_PATTERNS: list[str] = [
     ".DS_Store",
     "Thumbs.db",
@@ -42,6 +48,22 @@ DEFAULT_JUNK_PATTERNS: list[str] = [
     ".fseventsd/*",
     ".TemporaryItems/*",
     "*.THM",
+    # 2.2: more of what macOS, Windows and cameras leave on a drive (never user content)
+    ".Trashes/*",
+    ".DocumentRevisions-V100/*",
+    ".PKInstallSandboxManager/*",
+    ".PKInstallSandboxManager-SystemSoftware/*",
+    ".apdisk",
+    ".VolumeIcon.icns",
+    ".com.apple.timemachine.donotpresent",
+    ".localized",
+    "Icon\r",
+    "$Recycle.Bin/*",
+    "RECYCLER/*",
+    "FOUND.000/*",
+    "*.CTG",
+    "SONYCARD.IND",
+    "AVF_INFO/*",
 ]
 
 
@@ -161,6 +183,28 @@ class UiConfig(BaseModel):
     # Honoured ONLY when the process runs with KIOSK_MAV_DEV_MODE=1 (tests / development).
     allow_mock_usb: bool = False
     mock_usb_root: str = ""
+    mock_orgdrive_root: str = ""  # 2.2: a second simulated drive, used to try secure org storage in dev mode
+
+
+class BrandingConfig(BaseModel):
+    """2.2: the organisation's look on the public layer (sign-in and operator screens). Images live in
+    <data_dir>/branding; the admin panel and logs always keep the real product name."""
+
+    public_name: str = ""  # replaces the product name on the public layer ("" = ui.site_name)
+    tagline: str = ""
+    accent: str = ""  # #rrggbb; "" = the default blue. Red is refused.
+    logo: str = ""
+    logo_dark: str = ""
+    background: str = ""
+    version: int = 0  # cache-buster for the images and theme
+
+
+class RemoteSupportConfig(BaseModel):
+    """2.2: remote support. The master switch is root's flag file (kiosk-mav-ctl remote-support on), not config."""
+
+    max_minutes: int = Field(default=60, ge=5, le=120)
+    default_minutes: int = Field(default=15, ge=1, le=120)
+    support_requests_per_hour: int = Field(default=6, ge=1, le=60)
 
 
 class FleetConfig(BaseModel):
@@ -172,6 +216,8 @@ class FleetConfig(BaseModel):
     poll_interval_minutes: int = Field(default=15, ge=1, le=1440)
     heartbeat_url: str = ""
     kiosk_id: str = ""
+    # 2.2: signed AV update packages ("{engine}" = clamav | kesl); empty = <policy_url folder>/avpacks/{engine}.kmavpack
+    avpack_url: str = ""
 
 
 class AppConfig(BaseModel):
@@ -181,6 +227,8 @@ class AppConfig(BaseModel):
     siem: SiemConfig = Field(default_factory=SiemConfig)
     ui: UiConfig = Field(default_factory=UiConfig)
     fleet: FleetConfig = Field(default_factory=FleetConfig)
+    remote_support: RemoteSupportConfig = Field(default_factory=RemoteSupportConfig)
+    branding: BrandingConfig = Field(default_factory=BrandingConfig)
 
 
 def is_dev_mode() -> bool:
@@ -244,6 +292,8 @@ class ConfigManager:
                 legacy = policy_raw.pop("allowed_extensions")
                 self.legacy_allowed_extensions = [str(e) for e in legacy] if isinstance(legacy, list) else []
             self._config = AppConfig.model_validate(raw)
+            if self._config.policy.junk_patterns == LEGACY_JUNK_PATTERNS_21:
+                self._config.policy.junk_patterns = list(DEFAULT_JUNK_PATTERNS)
         else:
             self._config = self._default_local_config()
             self.save()

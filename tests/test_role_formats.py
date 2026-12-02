@@ -93,7 +93,7 @@ def test_role_formats_validation_and_catalog(env_ctx):
     cat = client.get("/api/admin/formats", headers=hdr).json()
     exts = {f["ext"] for f in cat["formats"]}
     assert {"jpg", "mp4", "cr3", "wav", "xmp"} <= exts
-    assert {f["group"] for f in cat["formats"]} <= {"photo", "raw", "video", "cinema", "audio", "sidecar"}
+    assert {f["group"] for f in cat["formats"]} <= {"photo", "raw", "video", "cinema", "audio", "sidecar", "camera", "document", "office", "text", "data"}
 
     bad = client.post("/api/admin/roles", headers=hdr, json={"name": "x1", "allowed_extensions": ["exe"]})
     assert bad.status_code == 400

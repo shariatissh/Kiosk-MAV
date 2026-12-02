@@ -110,9 +110,13 @@ def _user_payload(user: CurrentUser, token: str, csrf: str) -> dict:
 
 @router.get("/providers")
 def list_auth_providers():
+    from backend.app.branding import public_brand
+
     cfg = get_config_manager().config
+    brand = public_brand()
     return {
-        "site_name": cfg.ui.site_name,
+        "site_name": brand["name"],  # 2.2: the organisation's public name when branding sets one
+        "brand": brand,
         "default_language": cfg.ui.default_language,
         "kiosk_mode": cfg.ui.kiosk_mode,
         "local_enabled": cfg.auth.local_enabled,

@@ -1,15 +1,30 @@
 #!/usr/bin/env bash
-# Kiosk-MAV privileged read-only USB mount / unmount / eject helper (v2).
-# Installed to /usr/local/bin/kiosk-mav-mount (root:root 0755). Called by kiosk-mav-helperd (or, on
-# un-migrated hosts, via a sudoers entry that allows ONLY this script).
+# Kiosk-MAV privileged read-only media mount / unlock / unmount / eject helper (v2.2).
+# Installed to /usr/local/bin/kiosk-mav-mount (root:root 0755). Called by kiosk-mav-helperd only.
 #
-# C8 hardening versus v1:
-#   * the device must be a USB-bus block device (udev ID_BUS=usb / sysfs path through a USB host);
-#     internal SATA/NVMe/MMC disks and the disk holding / are refused even if the name matches;
+#   kiosk-mav-mount mount  <dev> <target>
+#   kiosk-mav-mount unlock <dev> <target>   (passphrase / recovery key on stdin, never on the command line)
+#   kiosk-mav-mount umount <dev> <target>
+#   kiosk-mav-mount eject  <dev> <target>
+#   kiosk-mav-mount probe  <dev> <target>   (prints KEY=VALUE lines: fstype, encryption, external check)
+#   kiosk-mav-mount mount-rw <dev> <target> (2.2: ONLY for a registered "secure org drive" used as a
+#                                           destination; the service checks the registration and the signed
+#                                           marker on the drive before and after; FAT/exFAT/NTFS/ext4 only)
+#
+# Hardening (C8 + 2.2):
+#   * only external media: USB block devices (flash, SSD/NVMe/HDD in USB enclosures, USB card readers, USB
+#     DVD drives), SD cards in a built-in reader (mmcblk with device/type=SD, never eMMC) and, only when
+#     /etc/kiosk-mav/allow-external-nvme exists, NVMe drives behind a removable (Thunderbolt/USB4) PCIe port;
+#     the disk holding / and any disk with a partition mounted outside our mount root are refused;
 #   * explicit filesystem whitelist, mounted with an explicit -t (no kernel probing of exotic FS);
-#   * the block devices are switched read-only at the block layer (blockdev --setro) BEFORE mounting;
-#   * journal replay is disabled (ext*: noload, xfs: norecovery) so a crafted journal is never written;
-#   * ro,noexec,nosuid,nodev,nosymfollow; per-device lock against concurrent mount/eject races.
+#   * every block device is switched read-only at the block layer (blockdev --setro) BEFORE mounting, and
+#     encrypted volumes are opened read-only (cryptsetup --readonly, dislocker -r, apfs-fuse is read-only);
+#   * journal replay is disabled (ext*: noload, xfs: norecovery, btrfs: nologreplay);
+#   * ro,noexec,nosuid,nodev(,nosymfollow); per-device lock against concurrent mount/eject races;
+#   * a filesystem driver that refuses the volume is retried with the userspace driver (ntfs3 -> ntfs-3g,
+#     exfat -> exfat-fuse, apfs kernel module -> apfs-fuse) so Windows/Mac drives in odd states still open.
+# Exit codes the service understands: 30 = a passphrase is needed, 31 = wrong passphrase / key,
+# 14 = filesystem not supported, 10/11/12 = refused device.
 set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -18,16 +33,21 @@ ACTION="${1:-}"
 DEV_PATH="${2:-}"
 TARGET_DIR="${3:-}"
 MOUNT_ROOT="/run/kiosk-mav/mounts"
+STATE_DIR="/run/kiosk-mav/unlocked"
+NVME_FLAG="/etc/kiosk-mav/allow-external-nvme"
 
 die() { echo "kiosk-mav-mount: $*" >&2; exit "${2:-1}"; }
 
-[[ -n "$ACTION" && -n "$DEV_PATH" && -n "$TARGET_DIR" ]] || die "usage: $0 <mount|umount|eject> <dev> <target>" 2
-[[ "$DEV_PATH" =~ ^/dev/sd[a-z]{1,2}[0-9]{0,3}$ ]] || die "rejected device path: $DEV_PATH" 3
+[[ -n "$ACTION" && -n "$DEV_PATH" && -n "$TARGET_DIR" ]] || die "usage: $0 <mount|mount-rw|unlock|umount|eject|probe> <dev> <target>" 2
+[[ "$DEV_PATH" =~ ^/dev/(sd[a-z]{1,2}[0-9]{0,3}|sr[0-9]{1,2}|mmcblk[0-9]{1,2}(p[0-9]{1,3})?|nvme[0-9]{1,2}n[0-9]{1,2}(p[0-9]{1,3})?)$ ]] \
+  || die "rejected device path: $DEV_PATH" 3
 [[ "$TARGET_DIR" =~ ^/run/kiosk-mav/mounts/[A-Za-z0-9_-]{2,32}$ ]] || die "rejected mount target: $TARGET_DIR" 4
 
 DEV_NAME="${DEV_PATH#/dev/}"
+MAPPER_NAME="kmav-${DEV_NAME}"
+mkdir -p /run/lock
 exec 9>"/run/lock/kiosk-mav-${DEV_NAME}.lock"
-flock -w 30 9 || die "device busy" 9
+flock -w 60 9 || die "device busy" 9
 
 parent_disk() {
   local pk
@@ -35,13 +55,38 @@ parent_disk() {
   if [[ -n "$pk" ]]; then echo "/dev/$pk"; else echo "$DEV_PATH"; fi
 }
 
-assert_usb_device() {
+# NVMe behind a removable PCIe port (Thunderbolt / USB4 enclosure): some PCI ancestor says "removable".
+nvme_is_external() {
+  local p
+  p="$(readlink -f "/sys/class/block/${DEV_NAME}/device" 2>/dev/null || true)"
+  while [[ -n "$p" && "$p" != "/" && "$p" != "/sys" ]]; do
+    if [[ -r "$p/removable" ]] && [[ "$(cat "$p/removable" 2>/dev/null)" == "removable" ]]; then return 0; fi
+    if [[ "$p" == */thunderbolt/* ]]; then return 0; fi
+    p="$(dirname "$p")"
+  done
+  return 1
+}
+
+assert_external_device() {
   [[ -b "$DEV_PATH" ]] || die "not a block device: $DEV_PATH" 5
-  local bus syspath disk root_src root_disk
-  bus="$(udevadm info --query=property --name="$DEV_PATH" 2>/dev/null | sed -n 's/^ID_BUS=//p' | head -n1)"
-  syspath="$(readlink -f "/sys/class/block/${DEV_NAME}" 2>/dev/null || true)"
-  [[ "$bus" == "usb" && "$syspath" == */usb[0-9]*/* ]] || die "refusing non-USB block device $DEV_PATH (ID_BUS=${bus:-none})" 10
+  local bus syspath disk root_src root_disk disk_name
   disk="$(parent_disk)"
+  disk_name="${disk#/dev/}"
+  syspath="$(readlink -f "/sys/class/block/${DEV_NAME}" 2>/dev/null || true)"
+  case "$DEV_NAME" in
+    sd*|sr*)
+      bus="$(udevadm info --query=property --name="$DEV_PATH" 2>/dev/null | sed -n 's/^ID_BUS=//p' | head -n1)"
+      [[ "$bus" == "usb" && "$syspath" == */usb[0-9]*/* ]] || die "refusing non-USB block device $DEV_PATH (ID_BUS=${bus:-none})" 10
+      ;;
+    mmcblk*)
+      # SD/SDHC/SDXC card in a built-in reader. eMMC (type MMC) is internal storage and always refused.
+      [[ "$(cat "/sys/block/${disk_name}/device/type" 2>/dev/null)" == "SD" ]] || die "refusing internal eMMC/MMC device $DEV_PATH" 10
+      ;;
+    nvme*)
+      [[ -e "$NVME_FLAG" ]] || die "external NVMe (Thunderbolt/USB4) drives are turned off on this kiosk" 10
+      nvme_is_external || die "refusing internal NVMe drive $DEV_PATH" 10
+      ;;
+  esac
   root_src="$(findmnt -no SOURCE / 2>/dev/null || true)"
   if [[ -n "$root_src" && -b "$root_src" ]]; then
     root_disk="$(lsblk -ndo PKNAME "$root_src" 2>/dev/null | head -n1 || true)"
@@ -50,64 +95,282 @@ assert_usb_device() {
   # Any partition of this disk mounted outside our mount root (swap, /boot, desktop automount...)?
   while read -r name mnt; do
     [[ -z "$mnt" ]] && continue
-    [[ "$mnt" == "$MOUNT_ROOT"/* ]] || die "/dev/$name is mounted at $mnt outside $MOUNT_ROOT" 12
+    [[ "$mnt" == "$MOUNT_ROOT"/* || "$mnt" == "/run/kiosk-mav/"* ]] || die "/dev/$name is mounted at $mnt outside $MOUNT_ROOT" 12
   done < <(lsblk -nlo NAME,MOUNTPOINT "$disk" 2>/dev/null)
 }
 
 KIOSK_UID="$(id -u kiosk-mav 2>/dev/null || echo 65534)"
 KIOSK_GID="$(id -g kiosk-mav 2>/dev/null || echo 65534)"
 BASE_OPTS="ro,noexec,nosuid,nodev,nosymfollow,noatime"
+OWNER_OPTS="uid=${KIOSK_UID},gid=${KIOSK_GID}"
 
-do_mount() {
-  assert_usb_device
-  mkdir -p "$MOUNT_ROOT"
-  chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
-  if mountpoint -q "$TARGET_DIR"; then
-    findmnt -no SOURCE "$TARGET_DIR" | grep -qx "$DEV_PATH" || die "target already used by another device" 13
-    exit 0
-  fi
-  mkdir -p "$TARGET_DIR"
-  local fstype opts disk
-  fstype="$(blkid -p -o value -s TYPE "$DEV_PATH" 2>/dev/null || true)"
-  case "${fstype,,}" in
-    vfat|msdos)  opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},fmask=0337,dmask=0227,iocharset=utf8,shortname=mixed"; fstype=vfat ;;
-    exfat)       opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},fmask=0337,dmask=0227,iocharset=utf8" ;;
-    ntfs|ntfs3)  if grep -qw ntfs3 /proc/filesystems || modprobe -q ntfs3; then fstype=ntfs3; else fstype=ntfs; fi
-                 opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},umask=0227" ;;
-    ext2|ext3|ext4) opts="${BASE_OPTS},noload" ;;
-    xfs)         opts="${BASE_OPTS},norecovery,nouuid" ;;
-    hfsplus)     opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID},umask=0227" ;;
-    iso9660|udf) opts="${BASE_OPTS},uid=${KIOSK_UID},gid=${KIOSK_GID}" ;;
-    *) rmdir "$TARGET_DIR" 2>/dev/null || true; die "filesystem '${fstype:-unknown}' is not allowed" 14 ;;
-  esac
+fs_type() { blkid -p -o value -s TYPE "$1" 2>/dev/null || true; }
+
+set_ro() {
+  local disk
   disk="$(parent_disk)"
   blockdev --setro "$disk" 2>/dev/null || true
   blockdev --setro "$DEV_PATH" || die "cannot switch $DEV_PATH read-only at block layer" 15
-  if ! mount -t "$fstype" -o "$opts" "$DEV_PATH" "$TARGET_DIR"; then
-    rmdir "$TARGET_DIR" 2>/dev/null || true
-    die "mount failed" 16
+}
+
+state_file() { echo "$STATE_DIR/${DEV_NAME}"; }
+
+# Which device actually holds the filesystem: the partition itself, or its unlocked (read-only) mapping.
+backing_device() {
+  local sf
+  sf="$(state_file)"
+  if [[ -r "$sf" ]]; then
+    sed -n 's/^DEVICE=//p' "$sf" | head -n1
+  else
+    echo "$DEV_PATH"
   fi
+}
+
+try_mount() {  # try_mount <type> <opts> <dev>
+  mount -t "$1" -o "$2" "$3" "$TARGET_DIR" 2>/tmp/kiosk-mav-mount.$$ && return 0
+  return 1
+}
+
+mount_apfs() {  # mount_apfs <dev> [password-from-stdin]
+  local dev="$1" with_pw="${2:-0}"
+  if [[ "$with_pw" == 0 ]] && { grep -qw apfs /proc/filesystems || modprobe -q apfs 2>/dev/null; }; then
+    try_mount apfs "${BASE_OPTS},${OWNER_OPTS}" "$dev" && return 0
+  fi
+  command -v apfs-fuse >/dev/null 2>&1 || die "APFS (Mac) drives need apfs-fuse: apt install apfs-fuse" 14
+  local out rc=0
+  if [[ "$with_pw" == 1 ]]; then
+    out="$(apfs-fuse -o "ro,noexec,nosuid,nodev,allow_other,${OWNER_OPTS}" "$dev" "$TARGET_DIR" 2>&1)" || rc=$?
+  else
+    out="$(apfs-fuse -o "ro,noexec,nosuid,nodev,allow_other,${OWNER_OPTS}" "$dev" "$TARGET_DIR" 2>&1 </dev/null)" || rc=$?
+  fi
+  if [[ $rc -ne 0 ]] || ! mountpoint -q "$TARGET_DIR"; then
+    if grep -qiE 'password|passphrase|encrypt' <<<"$out"; then
+      if [[ "$with_pw" == 1 ]]; then die "wrong password for the encrypted APFS volume" 31; fi
+      die "this APFS volume is encrypted (FileVault): a password is needed" 30
+    fi
+    die "APFS mount failed: ${out:0:200}" 16
+  fi
+  return 0
+}
+
+mount_fs() {  # mount_fs <dev> <fstype>
+  local dev="$1" fstype="${2,,}"
+  case "$fstype" in
+    vfat|msdos)
+      try_mount vfat "${BASE_OPTS},${OWNER_OPTS},fmask=0337,dmask=0227,iocharset=utf8,shortname=mixed" "$dev" ;;
+    exfat)
+      try_mount exfat "${BASE_OPTS},${OWNER_OPTS},fmask=0337,dmask=0227,iocharset=utf8" "$dev" \
+        || { command -v mount.exfat-fuse >/dev/null 2>&1 && try_mount exfat-fuse "${BASE_OPTS},${OWNER_OPTS},umask=0227" "$dev"; } ;;
+    ntfs|ntfs3)
+      # ntfs3 (kernel) first; a volume Windows left "dirty" or hibernated (Fast Startup) is retried read-only
+      # with ntfs-3g, which can open it safely without replaying anything.
+      { { grep -qw ntfs3 /proc/filesystems || modprobe -q ntfs3 2>/dev/null; } \
+          && try_mount ntfs3 "${BASE_OPTS},${OWNER_OPTS},umask=0227" "$dev"; } \
+        || { command -v ntfs-3g >/dev/null 2>&1 && try_mount ntfs-3g "${BASE_OPTS},${OWNER_OPTS},umask=0227,norecover" "$dev"; } ;;
+    ext2|ext3|ext4)
+      try_mount "$fstype" "${BASE_OPTS},noload" "$dev" ;;
+    xfs)
+      try_mount xfs "${BASE_OPTS},norecovery,nouuid" "$dev" ;;
+    btrfs)
+      try_mount btrfs "${BASE_OPTS},rescue=nologreplay" "$dev" || try_mount btrfs "${BASE_OPTS},nologreplay" "$dev" ;;
+    hfsplus)
+      # Journaled HFS+ (Mac OS Extended) is only ever mounted read-only, which Linux allows.
+      try_mount hfsplus "${BASE_OPTS},${OWNER_OPTS},umask=0227" "$dev" ;;
+    hfs)
+      try_mount hfs "${BASE_OPTS},${OWNER_OPTS},umask=0227" "$dev" ;;
+    apfs)
+      mount_apfs "$dev" 0 ;;
+    iso9660|udf)
+      try_mount "$fstype" "${BASE_OPTS},${OWNER_OPTS}" "$dev" ;;
+    bitlocker|crypto_luks)
+      die "the volume is locked: unlock it first" 30 ;;
+    "")
+      die "no filesystem found (unformatted or damaged partition)" 14 ;;
+    *)
+      die "filesystem '${fstype}' is not allowed" 14 ;;
+  esac
+}
+
+do_probe() {
+  assert_external_device
+  local t
+  t="$(fs_type "$DEV_PATH")"
+  echo "FSTYPE=${t}"
+  if [[ -r "$(state_file)" ]]; then echo "UNLOCKED=1"; echo "INNER_FSTYPE=$(fs_type "$(backing_device)")"; fi
+}
+
+do_mount() {
+  assert_external_device
+  mkdir -p "$MOUNT_ROOT"
+  chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
+  local dev
+  dev="$(backing_device)"
+  if mountpoint -q "$TARGET_DIR"; then
+    local src
+    src="$(findmnt -no SOURCE "$TARGET_DIR")"
+    [[ "$src" == "$DEV_PATH" || "$src" == "$dev" || "$src" == apfs-fuse* || "$src" == /dev/fuse ]] \
+      || die "target already used by another device" 13
+    exit 0
+  fi
+  mkdir -p "$TARGET_DIR"
+  set_ro
+  [[ "$dev" == "$DEV_PATH" ]] || blockdev --setro "$dev" 2>/dev/null || true
+  if ! mount_fs "$dev" "$(fs_type "$dev")"; then
+    local err=""
+    [[ -r /tmp/kiosk-mav-mount.$$ ]] && err="$(head -c 300 /tmp/kiosk-mav-mount.$$)"
+    rm -f /tmp/kiosk-mav-mount.$$
+    rmdir "$TARGET_DIR" 2>/dev/null || true
+    die "mount failed${err:+: $err}" 16
+  fi
+  rm -f /tmp/kiosk-mav-mount.$$
+}
+
+# Opens an encrypted volume read-only with the secret read from stdin (one line, at most 1 KiB).
+do_unlock() {
+  assert_external_device
+  local secret fstype rc
+  IFS= read -r -n 1024 secret || true
+  [[ -n "$secret" ]] || die "no passphrase given" 31
+  fstype="$(fs_type "$DEV_PATH")"
+  mkdir -p "$STATE_DIR"; chmod 0700 "$STATE_DIR"
+  set_ro
+  case "${fstype,,}" in
+    bitlocker)
+      [[ -e "/dev/mapper/${MAPPER_NAME}" ]] && { echo "already unlocked"; exit 0; }
+      rc=0
+      if command -v cryptsetup >/dev/null 2>&1; then
+        printf '%s' "$secret" | cryptsetup open --type bitlk --readonly --key-file=- "$DEV_PATH" "$MAPPER_NAME" 2>/tmp/kiosk-mav-unlock.$$ || rc=$?
+      else
+        rc=127
+      fi
+      if [[ $rc -eq 0 ]]; then
+        printf 'KIND=bitlk\nDEVICE=/dev/mapper/%s\n' "$MAPPER_NAME" > "$(state_file)"
+      elif [[ $rc -eq 2 ]]; then
+        rm -f /tmp/kiosk-mav-unlock.$$
+        die "wrong BitLocker password or recovery key" 31
+      elif command -v dislocker-fuse >/dev/null 2>&1; then
+        # cryptsetup cannot open every BitLocker variant (e.g. BitLocker To Go on FAT): dislocker, read-only.
+        local ddir="/run/kiosk-mav/dislocker/${DEV_NAME}" opt="-u"
+        [[ "$secret" =~ ^[0-9]{6}(-[0-9]{6}){7}$ ]] && opt="-p"
+        mkdir -p "$ddir"; chmod 0700 "$ddir"
+        if ! printf '%s\n' "$secret" | dislocker-fuse -r -V "$DEV_PATH" "$opt" -- "$ddir" >/dev/null 2>&1; then
+          rmdir "$ddir" 2>/dev/null || true
+          rm -f /tmp/kiosk-mav-unlock.$$
+          die "wrong BitLocker password or recovery key" 31
+        fi
+        local loopdev
+        loopdev="$(losetup --find --show --read-only "$ddir/dislocker-file")" || die "cannot attach the unlocked BitLocker volume" 16
+        printf 'KIND=dislocker\nDEVICE=%s\nFUSEDIR=%s\n' "$loopdev" "$ddir" > "$(state_file)"
+      else
+        local err=""
+        [[ -r /tmp/kiosk-mav-unlock.$$ ]] && err="$(head -c 200 /tmp/kiosk-mav-unlock.$$)"
+        rm -f /tmp/kiosk-mav-unlock.$$
+        die "BitLocker volume could not be opened (install cryptsetup and dislocker)${err:+: $err}" 16
+      fi
+      rm -f /tmp/kiosk-mav-unlock.$$
+      ;;
+    crypto_luks)
+      [[ -e "/dev/mapper/${MAPPER_NAME}" ]] && { echo "already unlocked"; exit 0; }
+      command -v cryptsetup >/dev/null 2>&1 || die "LUKS drives need cryptsetup" 16
+      rc=0
+      printf '%s' "$secret" | cryptsetup open --type luks --readonly --key-file=- "$DEV_PATH" "$MAPPER_NAME" >/dev/null 2>&1 || rc=$?
+      [[ $rc -eq 2 ]] && die "wrong LUKS passphrase" 31
+      [[ $rc -eq 0 ]] || die "LUKS volume could not be opened (cryptsetup exit $rc)" 16
+      printf 'KIND=luks\nDEVICE=/dev/mapper/%s\n' "$MAPPER_NAME" > "$(state_file)"
+      ;;
+    apfs)
+      # FileVault-encrypted APFS: apfs-fuse asks for the password on stdin and mounts in one step.
+      mkdir -p "$MOUNT_ROOT" "$TARGET_DIR"
+      printf '%s\n' "$secret" | mount_apfs "$DEV_PATH" 1
+      printf 'KIND=apfs\nDEVICE=%s\n' "$DEV_PATH" > "$(state_file)"
+      ;;
+    *)
+      die "this volume is not encrypted (${fstype:-unknown})" 14 ;;
+  esac
+  secret=""
+  echo "unlocked"
+}
+
+# 2.2: a registered company drive used as a DESTINATION ("secure org storage"). Never encrypted volumes, never
+# exotic filesystems, still noexec/nosuid/nodev/nosymfollow; files belong to the service user only.
+do_mount_rw() {
+  assert_external_device
+  [[ -r "$(state_file)" ]] && die "an unlocked encrypted volume cannot be used as a secure org drive" 14
+  mkdir -p "$MOUNT_ROOT"
+  chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
+  if mountpoint -q "$TARGET_DIR"; then
+    if findmnt -no OPTIONS "$TARGET_DIR" | grep -qE '(^|,)rw(,|$)'; then exit 0; fi
+    umount "$TARGET_DIR" || die "cannot remount $DEV_PATH for writing" 13
+  fi
+  mkdir -p "$TARGET_DIR"
+  blockdev --setrw "$(parent_disk)" 2>/dev/null || true
+  blockdev --setrw "$DEV_PATH" || die "cannot switch $DEV_PATH writable" 15
+  local fstype opts="rw,noexec,nosuid,nodev,nosymfollow,noatime"
+  fstype="$(fs_type "$DEV_PATH")"
+  case "${fstype,,}" in
+    vfat|msdos) try_mount vfat "${opts},${OWNER_OPTS},fmask=0137,dmask=0027,iocharset=utf8,shortname=mixed,flush" "$DEV_PATH" ;;
+    exfat)
+      try_mount exfat "${opts},${OWNER_OPTS},fmask=0137,dmask=0027,iocharset=utf8" "$DEV_PATH" \
+        || { command -v mount.exfat-fuse >/dev/null 2>&1 && try_mount exfat-fuse "${opts},${OWNER_OPTS},umask=0027" "$DEV_PATH"; } ;;
+    ntfs|ntfs3)
+      { { grep -qw ntfs3 /proc/filesystems || modprobe -q ntfs3 2>/dev/null; } \
+          && try_mount ntfs3 "${opts},${OWNER_OPTS},umask=0027" "$DEV_PATH"; } \
+        || { command -v ntfs-3g >/dev/null 2>&1 && try_mount ntfs-3g "${opts},${OWNER_OPTS},umask=0027" "$DEV_PATH"; } ;;
+    ext4)
+      try_mount ext4 "$opts" "$DEV_PATH" && { mkdir -p "$TARGET_DIR/Kiosk-MAV"; chown "$KIOSK_UID:$KIOSK_GID" "$TARGET_DIR/Kiosk-MAV"; chmod 0750 "$TARGET_DIR/Kiosk-MAV"; chown "$KIOSK_UID:$KIOSK_GID" "$TARGET_DIR"; } ;;
+    *) blockdev --setro "$DEV_PATH" 2>/dev/null || true
+       die "a secure org drive must be FAT32, exFAT, NTFS or ext4 (this one is ${fstype:-unformatted})" 14 ;;
+  esac
+  mountpoint -q "$TARGET_DIR" || { blockdev --setro "$DEV_PATH" 2>/dev/null || true; die "mounting the org drive for writing failed: $(head -c 200 /tmp/kiosk-mav-mount.$$ 2>/dev/null)" 16; }
+  rm -f /tmp/kiosk-mav-mount.$$
+  echo "mounted-rw"
+}
+
+close_unlocked() {
+  local sf kind dev fusedir
+  sf="$(state_file)"
+  [[ -r "$sf" ]] || return 0
+  kind="$(sed -n 's/^KIND=//p' "$sf")"
+  dev="$(sed -n 's/^DEVICE=//p' "$sf")"
+  fusedir="$(sed -n 's/^FUSEDIR=//p' "$sf")"
+  case "$kind" in
+    bitlk|luks) cryptsetup close "$MAPPER_NAME" 2>/dev/null || dmsetup remove "$MAPPER_NAME" 2>/dev/null || true ;;
+    dislocker)
+      [[ -n "$dev" ]] && losetup -d "$dev" 2>/dev/null || true
+      [[ -n "$fusedir" ]] && { umount "$fusedir" 2>/dev/null || umount -l "$fusedir" 2>/dev/null || true; rmdir "$fusedir" 2>/dev/null || true; } ;;
+  esac
+  rm -f "$sf"
 }
 
 do_umount() {
   if mountpoint -q "$TARGET_DIR"; then
+    sync -f "$TARGET_DIR" 2>/dev/null || sync
     umount "$TARGET_DIR" || umount -l "$TARGET_DIR"
   fi
   rmdir "$TARGET_DIR" 2>/dev/null || true
+  close_unlocked
 }
 
 case "$ACTION" in
+  probe)  do_probe ;;
   mount)  do_mount ;;
+  mount-rw) do_mount_rw ;;
+  unlock) do_unlock ;;
   umount) do_umount ;;
   eject)
     do_umount
     PARENT="$(parent_disk)"
     if [[ -b "$PARENT" ]]; then
-      if command -v udisksctl >/dev/null 2>&1; then
-        udisksctl power-off -b "$PARENT" --no-user-interaction 2>/dev/null || true
-      elif [[ -w "/sys/block/${PARENT#/dev/}/device/delete" ]]; then
-        echo 1 > "/sys/block/${PARENT#/dev/}/device/delete" || true
-      fi
+      case "$PARENT" in
+        /dev/sr*) eject "$PARENT" 2>/dev/null || true ;;
+        /dev/mmcblk*|/dev/nvme*) : ;;  # built-in reader / PCIe: unmounted is enough, the card can be pulled
+        *)
+          if command -v udisksctl >/dev/null 2>&1; then
+            udisksctl power-off -b "$PARENT" --no-user-interaction 2>/dev/null || true
+          elif [[ -w "/sys/block/${PARENT#/dev/}/device/delete" ]]; then
+            echo 1 > "/sys/block/${PARENT#/dev/}/device/delete" || true
+          fi ;;
+      esac
     fi
     ;;
   *) die "unsupported action: $ACTION" 6 ;;

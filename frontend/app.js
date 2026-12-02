@@ -96,6 +96,7 @@ async function api(url, opts = {}) {
 
 /* ------------------------------------------------------------------------------------- toasts */
 function toast(msg, kind = "info") {
+  if (kind === "err" || kind === "warn") S.lastError = String(msg || "").slice(0, 300);
   const box = $("#toasts");
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
@@ -300,6 +301,20 @@ function setTouch(on, tell = false) {
 }
 document.addEventListener("km-touch", () => { if ($("#topbar")) renderTop(); });
 
+function brandLogo(cls) {
+  const b = S.brand || {};
+  const light = b.logo || b.logo_dark;
+  return `<span class="${b.logo && b.logo_dark ? "has-dark" : ""}" style="display:contents"><img class="${cls} logo-light" src="${esc(light)}" alt="${esc(S.siteName)}" />${b.logo && b.logo_dark ? `<img class="${cls} logo-dark" src="${esc(b.logo_dark)}" alt="${esc(S.siteName)}" />` : ""}</span>`;
+}
+function applyBrand(p) {
+  S.brand = p.brand || {};
+  S.siteName = p.site_name || "Kiosk-MAV";
+  const link = $("#brand-theme");
+  if (link) link.href = `/branding/theme.css?v=${S.brand.version || 0}`;
+}
+async function refreshBrand() {
+  try { applyBrand(await api("/api/auth/providers", { allow401: true })); } catch { /* keep the current look */ }
+}
 function isAdmin() { return Boolean(S.user && (S.user.is_admin || S.user.role === "admin")); }
 function roleName() { return S.user?.role_policy?.display_name || S.user?.role || ""; }
 
@@ -314,6 +329,7 @@ function renderTop() {
   const touchOn = touchMode();
   const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
   const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
+  const supportBtn = S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
   const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
   if (u && isAdmin()) {
@@ -321,15 +337,19 @@ function renderTop() {
       <button type="button" data-go="kiosk" aria-pressed="${S.view === "kiosk" || S.view === "history"}">${L("انتقال", "Transfer")}</button>
       <button type="button" data-go="admin" aria-pressed="${S.view === "admin"}">${L("مدیریت", "Admin")}</button></div>`;
   }
+  const adminView = S.view === "admin";
+  const b = S.brand || {};
+  const mark = !adminView && (b.logo || b.logo_dark) ? brandLogo("brand-logo") : `<div class="brand-mark">${ic("shield")}</div>`;
   t.innerHTML = `
     <div class="brand">
-      <div class="brand-mark">${ic("shield")}</div>
-      <div class="truncate"><div class="brand-name truncate">${esc(S.siteName)}</div>
-        <div class="brand-sub">${L("انتقال امن رسانه از USB", "Secure media transfer from USB")}</div></div>
+      ${mark}
+      <div class="truncate"><div class="brand-name truncate">${esc(adminView ? "Kiosk-MAV" : S.siteName)}</div>
+        <div class="brand-sub">${adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div>
     </div>
     <div class="top-actions">
       ${switcher}
       ${u && S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${supportBtn}
       ${searchBtn}
       ${helpBtn}
       ${touchBtn}
@@ -343,6 +363,7 @@ function renderTop() {
   $("#theme-btn", t).addEventListener("click", () => setTheme(currentDark() ? "light" : "dark"));
   $("#touch-btn", t).addEventListener("click", () => setTouch(!touchMode(), true));
   $("#help-btn", t).addEventListener("click", () => openGuide(guideContext()));
+  if ($("#support-btn", t)) $("#support-btn", t).addEventListener("click", () => supportSheet());
   if ($("#search-btn", t)) $("#search-btn", t).addEventListener("click", () => openSearch());
   $$("[data-go]", t).forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
   const chip = $("#user-chip", t);
@@ -357,6 +378,76 @@ function renderTop() {
   ]));
 }
 
+/* ==================================================================================== support (2.2) */
+function supportContext() {
+  const f = S.flow;
+  const steps = [null, L("حافظه", "Drive"), L("فایل‌ها", "Files"), L("مقصد", "Destination"), L("بررسی", "Review"), L("اسکن و انتقال", "Scan and transfer")];
+  return {
+    view: !S.user ? "login" : S.view, lang: S.lang,
+    step: S.view === "kiosk" && f ? f.step : "", step_name: S.view === "kiosk" && f ? steps[f.step] || "" : "",
+    page: S.view === "admin" ? S.admin : "", device: f?.deviceId || "", error: S.lastError || "",
+  };
+}
+async function supportSheet() {
+  let mine = null;
+  try { mine = await api("/api/support/mine", { allow401: true }); } catch { mine = null; }
+  if (mine && mine.id) {
+    const s = sheet({
+      title: L("درخواست پشتیبانی فرستاده شده", "Support request sent"),
+      body: `<div class="banner info">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`ساعت ${when(mine.created_at)} به مدیر سیستم خبر داده شد.`, `The administrator was told at ${when(mine.created_at)}.`)}</div>
+        <div class="b-text">${L("کسی به زودی به شما سر می‌زند یا از راه دور صفحه کیوسک را می‌بیند. تا آن موقع می‌توانید همین‌جا بمانید یا کار دیگری بکنید.", "Someone will come over soon or look at the kiosk screen remotely. Until then you can wait here or carry on.")}</div></div></div>
+        ${mine.message ? `<p class="muted" style="margin-top:12px">${L("پیام شما", "Your message")}: ${esc(mine.message)}</p>` : ""}`,
+      foot: `<button type="button" class="btn btn-quiet" id="sup-cancel">${L("لغو درخواست", "Cancel request")}</button><button type="button" class="btn btn-primary" data-close>${L("باشه", "OK")}</button>`,
+    });
+    $("#sup-cancel", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
+      try { await api(`/api/support/${mine.id}/cancel`, { method: "POST" }); s.close(); toast(L("درخواست لغو شد.", "Request cancelled."), "ok"); } catch (err) { toast(err.message, "err"); }
+    }));
+    return;
+  }
+  const ctx = supportContext();
+  const s = sheet({
+    title: L("درخواست پشتیبانی", "Request support"),
+    body: `<p class="muted">${L("با فرستادن این درخواست، مدیر سیستم در پنل مدیریت و سامانه رویدادها باخبر می‌شود. این‌ها همراه درخواست فرستاده می‌شوند:", "This tells the administrator in the admin panel and the event system. These go with the request:")}</p>
+      <ul class="plain-list" style="margin:8px 0 14px">
+        <li>${ic("monitor", "ic-sm")} ${L("نام و نشانی این کیوسک", "This kiosk's name and address")}</li>
+        <li>${ic("user", "ic-sm")} ${S.user ? L(`نام شما (${esc(S.user.display_name || S.user.username)})`, `Your name (${esc(S.user.display_name || S.user.username)})`) : L("بدون نام (هنوز وارد نشده‌اید)", "No name (you have not signed in)")}</li>
+        <li>${ic("history", "ic-sm")} ${L("زمان درخواست", "The time")}</li>
+        <li>${ic("dashboard", "ic-sm")} ${L("صفحه‌ای که الان در آن هستید", "The screen you are on now")}${ctx.step_name ? ` (${esc(ctx.step_name)})` : ""}${ctx.error ? L(" و آخرین پیام خطا", " and the last error message") : ""}</li>
+      </ul>
+      ${field(L("پیام (اختیاری)", "Message (optional)"), `<textarea class="input" id="sup-msg" rows="3" maxlength="500" placeholder="${L("مثلاً: فلش من پیدا نمی‌شود", "e.g. My USB stick doesn't appear")}"></textarea>`)}
+      <div class="missing-line hidden" id="sup-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="sup-send">${ic("send")}<span>${L("فرستادن درخواست", "Send request")}</span></button>`,
+  });
+  $("#sup-send", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال فرستادن…", "Sending…"), async () => {
+    try {
+      const r = await api("/api/support/request", { method: "POST", json: { message: val("sup-msg").trim(), context: ctx } });
+      s.close();
+      toast(r.already ? L("درخواست شما قبلاً فرستاده شده و مدیر باخبر است.", "Your request was already sent; the administrator knows.") : L("درخواست فرستاده شد؛ مدیر سیستم باخبر شد.", "Request sent; the administrator has been told."), "ok");
+    } catch (err) { const el = $("#sup-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
+  }));
+}
+async function pollRemote() {
+  const box = $("#remote-banner");
+  if (!box) return;
+  let st = null;
+  try { st = await api("/api/support/remote-status", { allow401: true }); } catch { st = null; }
+  if (!st || !st.active) { box.classList.add("hidden"); box.innerHTML = ""; S.remoteActive = false; return; }
+  const until = new Date(st.expires_at).toLocaleTimeString(S.lang === "fa" ? "fa-IR" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const key = JSON.stringify([st.admin, st.view_only, st.expires_at, S.lang]);
+  if (box.dataset.key === key && !box.classList.contains("hidden")) return;
+  box.dataset.key = key;
+  box.innerHTML = `<span class="rb-text">${ic("lifebuoy")}<span>${st.view_only
+      ? L(`پشتیبانی از راه دور: ${esc(st.admin)} صفحه این کیوسک را می‌بیند (فقط مشاهده) تا ساعت ${until}.`, `Remote support: ${esc(st.admin)} can see this kiosk's screen (view only) until ${until}.`)
+      : L(`پشتیبانی از راه دور: ${esc(st.admin)} صفحه این کیوسک را می‌بیند و می‌تواند با آن کار کند تا ساعت ${until}.`, `Remote support: ${esc(st.admin)} can see and use this kiosk's screen until ${until}.`)}</span></span>
+    <button type="button" class="btn btn-secondary btn-sm" id="rb-stop">${ic("x", "ic-sm")}<span>${L("پایان دادن", "End it")}</span></button>`;
+  box.classList.remove("hidden");
+  if (!S.remoteActive) toast(L("پشتیبانی از راه دور شروع شد؛ نوار بالای صفحه را ببینید.", "Remote support has started; see the bar at the top."), "warn");
+  S.remoteActive = true;
+  $("#rb-stop", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال پایان دادن…", "Ending…"), async () => {
+    try { await api("/api/support/remote/stop", { method: "POST" }); toast(L("پشتیبانی از راه دور تمام شد.", "Remote support ended."), "ok"); pollRemote(); } catch (err) { toast(err.message, "err"); }
+  }));
+}
+
 /* ==================================================================================== routing */
 function stopTimers() { Object.values(S.timers).forEach((t) => clearInterval(t)); S.timers = {}; }
 function go(view) {
@@ -368,7 +459,7 @@ function go(view) {
 }
 function render() {
   $$(".menu").forEach((m) => m.remove());
-  document.title = S.siteName;
+  document.title = S.view === "admin" ? `Kiosk-MAV · ${L("مدیریت", "Admin")}` : S.siteName;
   renderTop();
   const old = $("#main");
   const main = old.cloneNode(false); // drop listeners a previous view added to the container
@@ -385,10 +476,11 @@ function render() {
 /* ==================================================================================== sign-in */
 function renderLogin(main) {
   const p = S.providers || {};
+  const b = S.brand || {};
   main.innerHTML = `
-    <div class="login-wrap">
+    <div class="login-wrap${b.background ? " has-bg" : ""}" ${b.background ? `style="background-image:url('${esc(b.background)}')"` : ""}>
       <form class="login-card" id="login-form" autocomplete="on" novalidate>
-        <div class="l-mark">${ic("shield")}</div>
+        ${b.logo || b.logo_dark ? brandLogo("l-logo") : `<div class="l-mark">${ic("shield")}</div>`}
         <div><h1>${L("ورود به کیوسک", "Sign in to the kiosk")}</h1>
           <p class="muted" style="margin-top:6px">${L("پیش از انتقال، همه فایل‌ها با چند آنتی‌ویروس بررسی می‌شوند.", "Every file is checked by several antivirus engines before it is transferred.")}</p></div>
         ${field(L("نام کاربری", "User name"), `<input class="input input-lg ltr" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />`)}
@@ -634,6 +726,8 @@ async function loadDevices(quiet) {
       return;
     }
     if (!quiet || (f.step === 1 && before !== JSON.stringify(devs.map((d) => d.id)))) rerenderFlow();
+    // plugging the org drive in or out changes whether "secure org storage" can be chosen in step 3
+    if (f.step === 3 && before !== JSON.stringify(devs.map((d) => d.id)) && (f.dests || []).some((d) => d.secure)) loadDests();
   } catch (err) { if (!quiet) toast(err.message, "err"); }
 }
 async function loadDests() {
@@ -641,7 +735,9 @@ async function loadDests() {
   try {
     const all = await api("/api/destinations");
     f.dests = all.filter((d) => d.enabled !== false);
-    if (!f.destId && f.dests.length) f.destId = (f.dests.find((d) => d.is_default) || f.dests[0]).id;
+    const usableDest = (d) => !d.secure || d.secure.available;
+    if (f.destId && !f.dests.some((d) => d.id === f.destId && usableDest(d))) f.destId = null;
+    if (!f.destId && f.dests.length) f.destId = (f.dests.find((d) => d.is_default && usableDest(d)) || f.dests.find(usableDest) || {}).id || null;
     if (f.step === 3) rerenderFlow();
   } catch (err) { f.dests = []; toast(err.message, "err"); }
 }
@@ -667,7 +763,49 @@ function bindGateBlocked() {
   startOrbs();
 }
 
+const MEDIA_CAPS = () => ({
+  fat_exfat: [L("FAT32 و exFAT", "FAT32 and exFAT"), L("بیشتر فلش‌ها و کارت‌های حافظه دوربین", "Most USB sticks and camera cards")],
+  ntfs: ["NTFS", L("هاردها و فلش‌های ویندوزی", "Windows disks and sticks")],
+  hfsplus: ["HFS+ (Mac OS Extended)", L("هاردها و فلش‌های قدیمی مک", "Older Mac disks and sticks")],
+  apfs: ["APFS", L("هاردها و SSDهای مک امروزی، با FileVault", "Today's Mac disks and SSDs, with FileVault")],
+  bitlocker: ["BitLocker", L("حافظه‌های رمزگذاری‌شده ویندوز (رمز یا کلید بازیابی)", "Encrypted Windows drives (password or recovery key)")],
+  luks: ["LUKS", L("حافظه‌های رمزگذاری‌شده لینوکس", "Encrypted Linux drives")],
+  ext_xfs_btrfs: ["ext4, XFS, Btrfs", L("حافظه‌های لینوکسی", "Linux drives")],
+  optical: ["CD / DVD / Blu-ray", L("دیسک‌های داده (ISO9660 و UDF)", "Data discs (ISO9660 and UDF)")],
+  external_nvme: [L("NVMe تاندربولت / USB4", "Thunderbolt / USB4 NVMe"), L("برای امنیت پیش‌فرض خاموش است (این دستگاه‌ها به حافظه کیوسک دسترسی مستقیم دارند). NVMe در قاب USB همیشه کار می‌کند.", "Off by default for security (these devices get direct memory access). NVMe in a USB enclosure always works.")],
+});
 /* ---- step 1: drive ---- */
+const DEVICE_KINDS = () => ({
+  flash: { icon: "usb", name: L("فلش USB", "USB flash drive") },
+  ssd: { icon: "ssd", name: L("SSD اکسترنال", "External SSD") },
+  nvme: { icon: "ssd", name: L("NVMe اکسترنال", "External NVMe") },
+  hdd: { icon: "drive", name: L("هارد اکسترنال", "External hard disk") },
+  card: { icon: "card", name: L("کارت حافظه", "Memory card") },
+  optical: { icon: "disc", name: L("دیسک نوری", "Optical disc") },
+  mock: { icon: "usb", name: L("حافظه آزمایشی", "Test drive") },
+});
+function deviceRow(d, f) {
+  const kind = DEVICE_KINDS()[d.kind] || DEVICE_KINDS().flash;
+  const locked = d.status === "locked";
+  const org = d.org_drive;
+  const unsupported = d.status === "unsupported" || !!org;
+  const meta = [kind.name, d.filesystem_label, bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
+  const lockText = d.encryption === "bitlocker" ? L("رمزگذاری‌شده با BitLocker؛ برای باز کردن بزنید", "Encrypted with BitLocker. Tap to unlock")
+    : L("رمزگذاری‌شده؛ برای باز کردن بزنید", "Encrypted. Tap to unlock");
+  const status = org ? `<div class="d-state off">${ic("shield", "ic-sm")}<span>${org.mine
+      ? L("حافظه امن سازمانی شما؛ فقط مقصد است. در قدم «مقصد» آن را انتخاب کنید.", "Your secure org storage. It is a destination only: choose it in the Destination step.")
+      : L("حافظه امن سازمانی ثبت‌شده؛ فقط مقصد است، نه مبدأ.", "A registered secure org drive. It is a destination only, not a source.")}</span></div>`
+    : locked ? `<div class="d-state">${ic("lock", "ic-sm")}<span>${lockText}</span></div>`
+    : unsupported ? `<div class="d-state off">${ic("info", "ic-sm")}<span>${esc(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."))}</span></div>` : "";
+  return `
+        <div class="device ${unsupported ? "off" : ""}" ${unsupported ? 'aria-disabled="true"' : 'role="button" tabindex="0"'} data-dev="${esc(d.id)}" aria-pressed="${f.deviceId === d.id}">
+          <div class="d-icon">${ic(org ? "shield" : locked ? "lock" : kind.icon, "ic-lg")}</div>
+          <div class="grow"><div class="d-name truncate">${esc(org ? org.label : d.label || d.name)}</div>
+            <div class="d-meta">${meta}</div>${status}</div>
+          <button type="button" class="btn btn-quiet btn-sm" data-eject="${esc(d.id)}">${ic("eject", "ic-sm")}<span>${L("جدا کردن", "Eject")}</span></button>
+          ${unsupported ? "" : ic("chev-left", "flip")}
+        </div>`;
+}
 function stepDrive() {
   const f = S.flow;
   if (f.devices === null) return { html: loadingBlock("searching", L("در حال جستجوی حافظه…", "Looking for drives…")) };
@@ -676,24 +814,34 @@ function stepDrive() {
       html: `<div class="hero-wait">
         <div class="usb-art">${ic("usb")}</div>
         <div class="hw-title">${L("حافظه را به کیوسک وصل کنید", "Plug in your drive")}</div>
-        <div class="hw-text">${L("فلش یا هارد اکسترنال را به یکی از درگاه‌های USB کیوسک وصل کنید. همین‌جا خودکار پیدا می‌شود.", "Connect a USB stick or external disk to one of the kiosk's USB ports. It will appear here by itself.")}</div>
+        <div class="hw-text">${L("فلش، هارد یا SSD اکسترنال، یا کارت حافظه دوربین (با کارت‌خوان) را به کیوسک وصل کنید. همین‌جا خودکار پیدا می‌شود.", "Connect a USB stick, an external hard disk or SSD, or a camera card (in a card reader). It will appear here by itself.")}</div>
         <div class="wait-line">${orb("searching", 20, L("در انتظار حافظه", "Waiting for a drive"))}<span>${L("در انتظار اتصال…", "Waiting for a drive…")}</span></div>
       </div>`,
     };
   }
-  const one = f.devices.length === 1;
+  // partitions of one physical disk are shown together under the disk's name
+  const groups = [];
+  for (const d of f.devices) {
+    const key = d.disk_id || d.id;
+    let g = groups.find((x) => x.key === key);
+    if (!g) { g = { key, items: [] }; groups.push(g); }
+    g.items.push(d);
+  }
+  const usable = f.devices.filter((d) => d.status !== "unsupported" && !d.org_drive);
+  const one = usable.length === 1;
+  const list = groups.map((g) => {
+    const rows = g.items.map((d) => deviceRow(d, f)).join("");
+    if (g.items.length < 2) return rows;
+    const d0 = g.items[0];
+    const title = [d0.vendor, d0.model].filter(Boolean).join(" ") || (DEVICE_KINDS()[d0.kind] || DEVICE_KINDS().flash).name;
+    return `<div class="disk-group"><div class="dg-head">${esc(title)}${d0.disk_size_bytes ? ` · ${bytes(d0.disk_size_bytes)}` : ""} · ${L(`${num(g.items.length)} بخش`, `${g.items.length} parts`)}</div>${rows}</div>`;
+  }).join("");
   return {
-    html: `${stepHead(one ? L("حافظه شما پیدا شد", "Your drive is here") : L("کدام حافظه؟", "Which drive?"), L("روی حافظه بزنید تا فایل‌هایش را انتخاب کنید.", "Tap the drive to choose its files."))}
-      <div class="device-list">${f.devices.map((d) => `
-        <div class="device" role="button" tabindex="0" data-dev="${esc(d.id)}" aria-pressed="${f.deviceId === d.id}">
-          <div class="d-icon">${ic("drive", "ic-lg")}</div>
-          <div class="grow"><div class="d-name truncate">${esc(d.label || d.name)}</div>
-            <div class="d-meta">${[bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ")}</div></div>
-          <button type="button" class="btn btn-quiet btn-sm" data-eject="${esc(d.id)}">${ic("eject", "ic-sm")}<span>${L("جدا کردن", "Eject")}</span></button>
-          ${ic("chev-left", "flip")}
-        </div>`).join("")}</div>`,
+    html: `${stepHead(one ? L("حافظه شما پیدا شد", "Your drive is here") : L("کدام حافظه؟", "Which drive?"), L("روی حافظه بزنید تا فایل‌هایش را انتخاب کنید. حافظه شما فقط خوانده می‌شود و چیزی روی آن نوشته نمی‌شود.", "Tap the drive to choose its files. Your drive is only read; nothing is written to it."))}
+      <div class="device-list">${list}</div>`,
     bind(root) {
       $$("[data-dev]", root).forEach((el) => {
+        if (el.getAttribute("aria-disabled") === "true") return;
         const pick = (e) => { if (e.target.closest("[data-eject]")) return; chooseDevice(el.dataset.dev); };
         el.addEventListener("click", pick);
         el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e); } });
@@ -704,9 +852,62 @@ function stepDrive() {
 }
 function chooseDevice(id) {
   const f = S.flow;
+  const d = (f.devices || []).find((x) => x.id === id);
+  if (d && d.status === "unsupported") { toast(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."), "warn"); return; }
+  if (d && d.status === "locked") { unlockSheet(d); return; }
   if (f.deviceId !== id) Object.assign(f, { deviceId: id, mode: null, path: "", entries: null, picked: new Set(), review: null });
   f.step = 2; f.missing = "";
   rerenderFlow();
+}
+/* A drive that turns out to be locked while browsing or checking (423): back to step 1 and ask for the key. */
+function handleLocked(err) {
+  if (err?.status !== 423 || !S.flow || err.payload?.code === "ARCHIVE_PASSWORD") return false;
+  const f = S.flow;
+  const d = (f.devices || []).find((x) => x.id === f.deviceId);
+  Object.assign(f, { step: 1, entries: null, review: null, reviewError: null });
+  rerenderFlow();
+  if (d) unlockSheet(Object.assign({}, d, { status: "locked" }));
+  return true;
+}
+function unlockSheet(d) {
+  const bl = d.encryption === "bitlocker";
+  const s = sheet({
+    title: L("باز کردن قفل حافظه", "Unlock the drive"),
+    sub: esc(d.label || d.name),
+    body: `<p class="muted">${bl
+      ? L("این حافظه با BitLocker ویندوز رمزگذاری شده است. رمز آن، یا کلید بازیابی ۴۸ رقمی را وارد کنید.", "This drive is encrypted with Windows BitLocker. Enter its password, or the 48-digit recovery key.")
+      : L("این حافظه رمزگذاری شده است (BitLocker، FileVault مک یا LUKS لینوکس). رمز آن را وارد کنید.", "This drive is encrypted (BitLocker, Mac FileVault or Linux LUKS). Enter its password.")}</p>
+      ${field(bl ? L("رمز یا کلید بازیابی", "Password or recovery key") : L("رمز حافظه", "Drive password"),
+        `<input class="input input-lg ltr" type="password" id="ul-secret" autocomplete="off" maxlength="1024" />`,
+        L("حافظه فقط‌خواندنی باز می‌شود. رمز ذخیره نمی‌شود و در هیچ گزارشی نمی‌آید. با ۵ بار اشتباه، حافظه ۱۵ دقیقه قفل می‌ماند.", "The drive opens read-only. The password is never stored or logged. After 5 wrong tries the drive stays locked for 15 minutes."))}
+      ${bl ? `<details class="small"><summary class="muted" style="cursor:pointer">${L("کلید بازیابی کجاست؟", "Where is the recovery key?")}</summary><p class="muted" style="margin-top:6px">${L("کلید بازیابی ۸ گروه ۶ رقمی است. معمولاً در حساب مایکروسافت صاحب حافظه (account.microsoft.com/devicerecoverykey)، در فایل یا برگه‌ای که هنگام فعال کردن BitLocker ذخیره شد، یا نزد واحد IT سازمان است.", "The recovery key is 8 groups of 6 digits. It is usually in the owner's Microsoft account (account.microsoft.com/devicerecoverykey), in the file or printout saved when BitLocker was turned on, or with your IT department.")}</p></details>` : ""}
+      <div class="missing-line hidden" id="ul-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+           <button type="button" class="btn btn-primary" id="ul-ok">${ic("unlock")}<span>${L("باز کردن", "Unlock")}</span></button>`,
+  });
+  const inp = $("#ul-secret", s.el);
+  const go = (btn) => busy(btn, L("در حال باز کردن…", "Unlocking…"), async () => {
+    const errEl = $("#ul-err", s.el);
+    if (!inp.value) { errEl.textContent = L("رمز را وارد کنید.", "Enter the password."); errEl.classList.remove("hidden"); return; }
+    try {
+      await api(`/api/usb/devices/${encodeURIComponent(d.id)}/unlock`, { method: "POST", json: { secret: inp.value } });
+      inp.value = "";
+      s.close();
+      toast(L("قفل حافظه باز شد (فقط‌خواندنی).", "The drive is unlocked (read-only)."), "ok");
+      await loadDevices(true);
+      const f = S.flow;
+      if (f) {
+        if (f.deviceId !== d.id) Object.assign(f, { deviceId: d.id, mode: null, path: "", entries: null, picked: new Set(), review: null });
+        f.step = 2; f.missing = ""; rerenderFlow();
+      }
+    } catch (err) {
+      inp.value = "";
+      errEl.textContent = err.message; errEl.classList.remove("hidden");
+      if (err.status === 429) setTimeout(() => { const b = $("#ul-ok", s.el); if (b) b.disabled = true; }, 0);
+    }
+  });
+  $("#ul-ok", s.el).addEventListener("click", (e) => go(e.currentTarget));
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go($("#ul-ok", s.el)); } });
 }
 async function ejectDevice(id, btn) {
   await busy(btn, L("در حال جدا کردن…", "Ejecting…"), async () => {
@@ -718,6 +919,36 @@ async function ejectDevice(id, btn) {
       await loadDevices();
     } catch (err) { toast(err.message, "err"); }
   });
+}
+
+function archivePasswordSheet(path) {
+  const name = path.replace(/::$/, "").split("/").pop();
+  const s = sheet({
+    title: L("رمز فایل فشرده", "Archive password"),
+    sub: esc(name),
+    body: `<p class="muted">${L("این فایل فشرده رمز دارد. رمز آن را وارد کنید تا در محیط امن کیوسک باز شود.", "This archive has a password. Enter it so the kiosk can open it in its safe area.")}</p>
+      ${field(L("رمز فایل فشرده", "Archive password"), `<input class="input input-lg ltr" type="password" id="ap-secret" autocomplete="off" maxlength="1024" />`,
+        L("رمز فقط همین یک بار به کار می‌رود و ذخیره نمی‌شود. حافظه شما تغییر نمی‌کند.", "The password is used only this once and is not stored. Your drive is not changed."))}
+      <div class="missing-line hidden" id="ap-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+           <button type="button" class="btn btn-primary" id="ap-ok">${ic("unlock")}<span>${L("باز کردن", "Open")}</span></button>`,
+  });
+  const inp = $("#ap-secret", s.el);
+  const go = (btn) => busy(btn, L("در حال باز کردن…", "Opening…"), async () => {
+    const errEl = $("#ap-err", s.el);
+    if (!inp.value) { errEl.textContent = L("رمز را وارد کنید.", "Enter the password."); errEl.classList.remove("hidden"); return; }
+    try {
+      await api(`/api/usb/devices/${encodeURIComponent(S.flow.deviceId)}/archive-unlock`, { method: "POST", json: { path, password: inp.value } });
+      inp.value = "";
+      s.close();
+      browse(path);
+    } catch (err) {
+      inp.value = "";
+      errEl.textContent = err.message; errEl.classList.remove("hidden");
+    }
+  });
+  $("#ap-ok", s.el).addEventListener("click", (e) => go(e.currentTarget));
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go($("#ap-ok", s.el)); } });
 }
 
 /* ---- step 2: files ---- */
@@ -737,7 +968,7 @@ function stepFiles() {
     <div class="choices" role="radiogroup">
       <button type="button" class="choice" role="radio" data-mode="all" aria-checked="${f.mode === "all"}">
         <span class="c-icon">${ic("drive")}</span><span><span class="c-title">${L("همه فایل‌های مجاز", "All allowed files")}</span>
-        <span class="c-text" style="display:block">${L("همه عکس‌ها و فیلم‌هایی که نقش شما مجاز است. ساده‌ترین راه.", "Every photo and video your role may transfer. The simplest way.")}</span></span></button>
+        <span class="c-text" style="display:block">${L("همه فایل‌هایی که نقش شما مجاز است. ساده‌ترین راه.", "Every file your role may transfer. The simplest way.")}</span></span></button>
       <button type="button" class="choice" role="radio" data-mode="pick" aria-checked="${f.mode === "pick"}">
         <span class="c-icon">${ic("folder")}</span><span><span class="c-title">${L("خودم انتخاب می‌کنم", "Let me choose")}</span>
         <span class="c-text" style="display:block">${L("پوشه‌ها یا فایل‌های مشخص را از هر جای حافظه انتخاب کنید.", "Pick folders or files from anywhere on the drive.")}</span></span></button>
@@ -775,21 +1006,22 @@ function stepFiles() {
 function browserHtml() {
   const f = S.flow;
   if (f.entries === null) return `<div class="browser">${loadingBlock("searching", L("در حال خواندن پوشه…", "Reading the folder…"))}</div>`;
-  const parts = f.path.split("/").filter(Boolean);
+  const parts = f.crumbs || f.path.split("/").filter(Boolean).map((p, i, a) => ({ name: p, path: a.slice(0, i + 1).join("/") }));
   const crumbs = [`<button type="button" data-cd="">${ic("drive", "ic-sm")} ${L("ریشه حافظه", "Drive")}</button>`]
-    .concat(parts.map((p, i) => `<span class="sep">›</span><button type="button" data-cd="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`)).join("");
+    .concat(parts.map((c) => `<span class="sep">›</span><button type="button" data-cd="${esc(c.path)}">${c.archive ? ic("package", "ic-sm") + " " : ""}${esc(c.name)}</button>`)).join("");
   const selectable = f.entries.filter((e) => !e.is_junk && (e.is_dir || e.allowed));
   const allHere = selectable.length && selectable.every((e) => f.picked.has(e.relative_path));
   const rows = f.entries.filter((e) => !e.is_junk).map((e) => {
     const off = !e.is_dir && e.allowed === false;
-    const icon = e.is_dir ? "folder" : /^(jpe?g|png|heic|heif|tiff?|webp|gif|bmp|dng|cr2|cr3|nef|nrw|arw|raf|orf|rw2|pef|srf|sr2|iiq|psd|psb)$/.test(e.extension) ? "image"
+    const icon = e.is_archive ? "package" : e.is_dir ? "folder" : /^(jpe?g|png|heic|heif|tiff?|webp|gif|bmp|dng|cr2|cr3|nef|nrw|arw|raf|orf|rw2|pef|srf|sr2|iiq|psd|psb)$/.test(e.extension) ? "image"
       : /^(mp4|mov|mxf|mkv|avi|mts|m2ts|ts|webm|wmv|mpg|mpeg|r3d|braw|ari|crm|cine|dv|vob|m4v|3gp)$/.test(e.extension) ? "video"
-      : /^(wav|aif|aiff|mp3|flac|aac|m4a|ogg)$/.test(e.extension) ? "music" : "file";
+      : /^(wav|aif|aiff|mp3|flac|aac|m4a|ogg)$/.test(e.extension) ? "music"
+      : /^(pdf|rtf|docx?|docm|dotx|xlsx?|xlsm|xltx|pptx?|pptm|ppsx|odt|ods|odp|odg|txt|log|md|csv|tsv|json|xml|srt|vtt)$/.test(e.extension) ? "file-text" : "file";
     return `<div class="entry ${off ? "off" : ""}">
       <input type="checkbox" class="tick" data-pick="${esc(e.relative_path)}" ${f.picked.has(e.relative_path) ? "checked" : ""} ${off ? "disabled" : ""} aria-label="${esc(e.name)}" />
       ${e.is_dir ? `<button type="button" class="e-open" data-cd="${esc(e.relative_path)}">` : `<div class="e-open" style="cursor:default">`}
         <span class="e-icon ${e.is_dir ? "dir" : ""}">${ic(icon)}</span>
-        <span class="grow"><span class="e-name" style="display:block">${esc(e.name)}</span>${off && e.deny_reason ? `<span class="e-why">${esc(e.deny_reason)}</span>` : ""}</span>
+        <span class="grow"><span class="e-name" style="display:block">${esc(e.name)}</span>${off && e.deny_reason ? `<span class="e-why">${esc(e.deny_reason)}</span>` : ""}${e.is_archive ? `<span class="e-why">${esc(L(`پوشه تازه از فایل فشرده «${e.archive_name}»؛ حافظه شما تغییر نمی‌کند`, `New folder from the archive “${e.archive_name}”; your drive is not changed`))}</span>` : ""}</span>
         ${e.is_dir ? ic("chev-left", "flip faint") : `<span class="e-size">${bytes(e.size_bytes)}</span>`}
       ${e.is_dir ? "</button>" : "</div>"}
     </div>`;
@@ -822,11 +1054,21 @@ function bindBrowser(root) {
 }
 async function browse(path) {
   const f = S.flow;
+  const before = { entries: f.entries, crumbs: f.crumbs };
+  const opening = /::$/.test(path) && !(f.entries || []).find((e) => e.relative_path === path)?.extracted;
   f.entries = null; rerenderFlow();
   try {
-    const d = await api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`);
-    f.path = d.current_path || ""; f.entries = d.entries || [];
-  } catch (err) { f.entries = []; toast(err.message, "err"); }
+    const d = await (opening
+      ? withPending(L("در حال باز کردن فایل فشرده…", "Opening the archive…"), () => api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`))
+      : api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`));
+    f.path = d.current_path || ""; f.entries = d.entries || []; f.crumbs = d.crumbs || null;
+  } catch (err) {
+    if (handleLocked(err)) return;
+    const code = err.payload?.code;
+    if (code === "ARCHIVE_PASSWORD") { Object.assign(f, before); rerenderFlow(); archivePasswordSheet(path); return; }
+    if (before.entries) { Object.assign(f, before); } else f.entries = [];
+    toast(code === "ARCHIVE_REJECTED" ? L(`این فایل فشرده باز نشد: ${err.message}`, `This archive was not opened: ${err.message}`) : err.message, "err");
+  }
   rerenderFlow();
 }
 
@@ -839,14 +1081,24 @@ function quotaText(rp) {
   if (rp.max_files_per_session > 0) parts.push(L(`حداکثر ${num(rp.max_files_per_session)} فایل`, `at most ${rp.max_files_per_session} files`));
   return parts.join(L("، ", ", "));
 }
+function secureChoice(d, f) {
+  const v = d.secure;
+  const sub = v.available
+    ? (v.kind === "drive" ? L(`روی حافظه سازمانی «${v.label}»`, `On the org drive “${v.label}”`) : L(`در پوشه شخصی شما: ${v.label}`, `In your personal folder: ${v.label}`))
+    : v.reason;
+  return `
+      <button type="button" class="choice" role="radio" data-dest="${d.id}" aria-checked="${f.destId === d.id}" ${v.available ? "" : 'aria-disabled="true"'}>
+        <span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("حافظه امن سازمانی من", "My secure org storage")}</span>
+        <span class="c-text" style="display:block${v.available ? "" : ";color:var(--warn)"}">${esc(sub)}</span></span></button>`;
+}
 function stepDestination() {
   const f = S.flow;
   const q = quotaText(S.user?.role_policy);
   let destHtml;
   if (f.dests === null) destHtml = `<div class="wait-line">${orb("connecting", 20)}<span>${L("در حال خواندن مقصدها…", "Loading destinations…")}</span></div>`;
   else if (!f.dests.length) destHtml = `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("مقصدی برای نقش شما تعریف نشده", "No destination for your role")}</div><div class="b-text">${L("بدون مقصد نمی‌توان فایلی منتقل کرد. به مدیر سیستم خبر دهید.", "Files cannot be transferred without a destination. Tell your administrator.")}</div></div></div>`;
-  else if (f.dests.length === 1) destHtml = `<div class="group"><div class="item"><span class="item-icon">${ic("server")}</span><div class="grow"><div class="item-title">${esc(f.dests[0].name)}</div><div class="item-sub">${L("فایل‌ها به این مقصد فرستاده می‌شوند", "Files go to this destination")}</div></div></div></div>`;
-  else destHtml = `<div class="choices" role="radiogroup">${f.dests.map((d) => `
+  else if (f.dests.length === 1 && !f.dests[0].secure) destHtml = `<div class="group"><div class="item"><span class="item-icon">${ic("server")}</span><div class="grow"><div class="item-title">${esc(f.dests[0].name)}</div><div class="item-sub">${L("فایل‌ها به این مقصد فرستاده می‌شوند", "Files go to this destination")}</div></div></div></div>`;
+  else destHtml = `<div class="choices" role="radiogroup">${f.dests.map((d) => d.secure ? secureChoice(d, f) : `
       <button type="button" class="choice" role="radio" data-dest="${d.id}" aria-checked="${f.destId === d.id}">
         <span class="c-icon">${ic("server")}</span><span><span class="c-title">${esc(d.name)}</span>${d.is_default ? `<span class="c-text" style="display:block">${L("پیش‌فرض", "Default")}</span>` : ""}</span></button>`).join("")}</div>`;
   return {
@@ -860,7 +1112,11 @@ function stepDestination() {
     bind(root) {
       const inp = $("#tx-project", root);
       inp.addEventListener("input", () => { f.project = inp.value; });
-      $$("[data-dest]", root).forEach((b) => b.addEventListener("click", () => { f.destId = Number(b.dataset.dest); f.missing = ""; rerenderFlow(); }));
+      $$("[data-dest]", root).forEach((b) => b.addEventListener("click", () => {
+        const d = f.dests.find((x) => x.id === Number(b.dataset.dest));
+        if (d?.secure && !d.secure.available) { toast(d.secure.reason, "warn"); loadDests(); return; }
+        f.destId = Number(b.dataset.dest); f.missing = ""; rerenderFlow();
+      }));
       $("#back-btn").addEventListener("click", () => { f.step = 2; f.missing = ""; rerenderFlow(); });
       $("#next-btn").addEventListener("click", () => {
         f.project = inp.value.trim();
@@ -882,7 +1138,12 @@ async function runPreflight() {
       method: "POST", json: { selected_paths: f.mode === "pick" ? Array.from(f.picked) : [] },
     });
     f.review = r; f.keep = new Set((r.valid_files || []).map((x) => x.path));
-  } catch (err) { f.reviewError = err.message; }
+  } catch (err) {
+    if (handleLocked(err)) return;
+    f.reviewError = err.payload?.code === "ARCHIVE_PASSWORD"
+      ? L("یکی از فایل‌های فشرده‌ای که انتخاب کردید رمز دارد. به قدم ۲ برگردید، پوشه آن را باز کنید و رمزش را وارد کنید.", "One of the archives you chose has a password. Go back to step 2, open its folder and enter the password.")
+      : err.message;
+  }
   rerenderFlow();
 }
 function reviewNumbers() {
@@ -915,8 +1176,8 @@ function stepReview() {
   if (r.spoofed_count > 0) {
     banners.push(`<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L(`${num(r.spoofed_count)} فایل جعلی پیدا شد`, `${r.spoofed_count} disguised file(s) found`)}</div>
       <div class="b-text">${spoofBlocks
-        ? L("این فایل‌ها پسوند عکس یا فیلم دارند ولی محتوایشان چیز دیگری است. طبق سیاست امنیتی، این حافظه منتقل نمی‌شود. آن را به واحد فناوری اطلاعات تحویل دهید.", "These files are named like photos or videos but contain something else. By security policy this drive cannot be transferred. Hand it to IT.")
-        : L("این فایل‌ها پسوند عکس یا فیلم دارند ولی محتوایشان چیز دیگری است و منتقل نمی‌شوند.", "These files are named like photos or videos but contain something else. They will not be transferred.")}</div></div></div>`);
+        ? L("پسوند این فایل‌ها با محتوای واقعی‌شان نمی‌خواند (مثلاً فایل اجرایی با نام عکس یا سند). طبق سیاست امنیتی، این حافظه منتقل نمی‌شود. آن را به واحد فناوری اطلاعات تحویل دهید.", "These files' names do not match their real content (an executable named like a photo or document, for example). By security policy this drive cannot be transferred. Hand it to IT.")
+        : L("پسوند این فایل‌ها با محتوای واقعی‌شان نمی‌خواند و منتقل نمی‌شوند.", "These files' names do not match their real content. They will not be transferred.")}</div></div></div>`);
   }
   if (!r.valid_count && !r.spoofed_count) {
     banners.push(`<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("فایل مجازی برای انتقال پیدا نشد", "No file can be transferred")}</div><div class="b-text">${L("فایل‌های انتخاب‌شده با فرمت‌ها یا محدودیت‌های نقش شما جور نیستند.", "The chosen files do not match your role's formats or limits.")}</div></div></div>`);
@@ -981,7 +1242,11 @@ function rerenderKeepOpen() {
   $$("details.fold").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   window.scrollTo(0, y);
 }
-function destName() { const f = S.flow; return (f.dests || []).find((d) => d.id === f.destId)?.name || ""; }
+function destName() {
+  const d = (S.flow.dests || []).find((x) => x.id === S.flow.destId);
+  if (!d) return "";
+  return d.secure ? `${L("حافظه امن سازمانی", "Secure org storage")} (${d.secure.label})` : d.name;
+}
 
 async function startTransfer(btn) {
   const f = S.flow;
@@ -994,6 +1259,7 @@ async function startTransfer(btn) {
       openLive(tx.id);
       rerenderFlow();
     } catch (err) {
+      if (handleLocked(err)) return;
       const p = err.payload;
       toast(p?.message || err.message, "err");
     }
@@ -1239,7 +1505,7 @@ async function showTransfer(id) {
 
 /* ==================================================================================== admin panel */
 const NAV = () => [
-  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")]] },
+  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("پشتیبانی", "Support")]] },
   { title: L("امنیت", "Security"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
   { title: L("دسترسی", "Access"), color: "#059669", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
   { title: L("خروجی", "Output"), color: "#b45309", items: [["destinations", "server", L("مقصدها", "Destinations")]] },
@@ -1306,6 +1572,7 @@ PAGES.overview = async (box) => {
       ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div></div></div>` : ""}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`هسته ${esc(k.kernel)} وصله نشده است`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
         <div class="b-text">${esc((k.findings || []).filter((x) => x.state !== "patched" && x.state !== "not_affected").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
+      ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
       <div class="kpis">
         <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></div>
         <div class="kpi ${o.scratch_disk.used_percent > 85 ? "warn" : ""}"><div class="k-label">${L("فضای آزاد کار موقت", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></div>
@@ -1320,6 +1587,10 @@ PAGES.overview = async (box) => {
             <div class="item"><span class="item-icon ${o.usbguard.active ? "ok" : "warn"}">${ic("usb", "ic-sm")}</span><div class="grow"><div class="item-title">USBGuard</div><div class="item-sub">${esc(o.usbguard.message || "")}</div></div>
               <span class="item-end">${stateChip(o.usbguard.active ? "ok" : "warn", o.usbguard.active ? L("فعال", "On") : L("غیرفعال", "Off"))}</span></div>
           </div></div>
+        ${(o.media_capabilities || []).length ? `<div><div class="section-title" id="ov-media">${L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read")}</div>
+          <div class="group">${o.media_capabilities.map((m) => { const t = MEDIA_CAPS()[m.key] || [m.key, ""]; const kind = m.ok ? "ok" : m.optional ? "neutral" : "warn"; return `<div class="item"><span class="item-icon ${kind}">${ic(m.ok ? "check" : m.optional ? "info" : "alert", "ic-sm")}</span>
+            <div class="grow"><div class="item-title">${esc(t[0])}</div><div class="item-sub">${esc(t[1])}${m.how ? ` <span class="ltr mono">${esc(m.optional ? m.how : L(`نصب: ${m.how}`, `install: ${m.how}`))}</span>` : ""}</div></div>
+            <span class="item-end">${stateChip(m.ok ? "ok" : m.optional ? "" : "warn", m.ok ? L("آماده", "Ready") : m.optional ? L("خاموش", "Off") : L("نصب نیست", "Not installed"))}</span></div>`; }).join("")}</div></div>` : ""}
         <div><div class="section-title">${L("ابزارها", "Tools")}</div>
           <div class="group">
             <button type="button" class="item" id="ov-audit"><span class="item-icon">${ic("link", "ic-sm")}</span><div class="grow"><div class="item-title">${L("بررسی زنجیره رویدادها", "Verify the event chain")}</div><div class="item-sub">${L("نشان می‌دهد سوابق ممیزی دست‌کاری نشده‌اند", "Shows the audit records were not altered")}</div></div>${ic("chev-left", "flip faint")}</button>
@@ -1329,6 +1600,7 @@ PAGES.overview = async (box) => {
       </div>
     </div>`;
   $("#ov-ref").addEventListener("click", drawPage);
+  $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
   $("#ov-audit").addEventListener("click", async () => {
     try {
       const r = await withPending(L("در حال بررسی زنجیره…", "Verifying…"), () => api("/api/admin/audit-verify"));
@@ -1394,6 +1666,7 @@ PAGES.engines = async (box) => {
           <div class="item-sub">${esc((presets.find((p) => p.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || e.engine_type)}
             · ${L("دیتابیس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
           ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(e.last_health_message)}</div>` : ""}
+          ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES()[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
         </div>
         <span class="item-end">${manageBtn(`data-eng="${e.id}"`)}</span>
       </div>`).join("")}</div>`
@@ -1405,6 +1678,7 @@ PAGES.engines = async (box) => {
     menu(b, [
       { label: L("بررسی سلامت", "Check health"), icon: "activity", run: () => engineAction(e, "health") },
       { label: L("به‌روزرسانی دیتابیس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
+      ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
       { label: L("ویرایش", "Edit"), icon: "sliders", run: () => engineSheet(e) },
       { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
@@ -1441,6 +1715,82 @@ async function engineAction(e, kind) {
     $(".sheet-body", s.el).innerHTML = body;
     drawPage();
   } catch (err) { $(".sheet-body", s.el).innerHTML = errorBlock(err); }
+}
+const UPDATE_SOURCES = () => ({
+  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک مستقیم از اینترنت از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود. کیوسک باید به اینترنت دسترسی داشته باشد.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access.")],
+  mirror: [L("آینه داخلی سازمان", "Company mirror"), L("یک سرور داخلی که نسخه‌ای از دیتابیس‌ها را نگه می‌دارد (مثلاً آینه ClamAV یا پوشه به‌روزرسانی کسپرسکی روی وب‌سرور داخلی).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror or a Kaspersky update folder on an internal web server).")],
+  console: [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), L("به‌روزرسانی از سرور مدیریت Kaspersky Security Center که این کیوسک در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
+  offline: [L("بسته آفلاین امضاشده", "Signed offline package"), L("برای شبکه بدون اینترنت: بسته‌ای که با kiosk-mav-avpack ساخته و با کلید سازمان امضا شده را همین‌جا بارگذاری کنید.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key.")],
+  central: [L("از مدیریت متمرکز", "From central management"), L("کیوسک همان بسته امضاشده را خودش از سرور مدیریت متمرکز دریافت می‌کند؛ کافی است بسته یک بار روی سرور منتشر شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
+});
+async function uploadForm(url, file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
+  if (!res.ok) { const d = data.detail; const err = new Error(typeof d === "string" ? d : d?.message || `HTTP ${res.status}`); err.status = res.status; throw err; }
+  return data;
+}
+function updateSourceSheet(e) {
+  const u = e.update || {};
+  const SRC = UPDATE_SOURCES();
+  const lastPack = u.last_pack ? L(`آخرین بسته: «${u.last_pack.label}» ساخته ${when(u.last_pack.created_at)}، اعمال ${when(u.last_pack.applied_at)}، کلید ${u.last_pack.key_id}`, `Last package: “${u.last_pack.label}” built ${when(u.last_pack.created_at)}, applied ${when(u.last_pack.applied_at)}, key ${u.last_pack.key_id}`) : "";
+  const s = sheet({
+    title: L(`منبع به‌روزرسانی «${e.name}»`, `Update source for “${e.name}”`), wide: true,
+    body: `<div class="choices" role="radiogroup" id="us-src">${u.sources.map((k) => `
+        <button type="button" class="choice" role="radio" data-src="${k}" aria-checked="${u.source === k}"><span class="c-icon">${ic({ vendor: "globe", mirror: "server", console: "dashboard", offline: "package", central: "link" }[k] || "download")}</span>
+          <span><span class="c-title">${esc(SRC[k][0])}</span><span class="c-text" style="display:block">${esc(SRC[k][1])}</span></span></button>`).join("")}</div>
+      <div id="us-mirror" class="stack" style="margin-top:16px">${field(L("نشانی آینه داخلی", "Mirror address"), `<input class="input ltr" id="us-url" maxlength="512" value="${esc(u.mirror_url || "")}" placeholder="${e.engine_type === "kesl" ? "http://ksc.corp.local/kesl-updates" : "http://av-mirror.corp.local/clamav"}" />`,
+        e.engine_type === "kesl" ? L("پوشه به‌روزرسانی کسپرسکی که روی یک وب‌سرور داخلی منتشر شده است (مثلاً خروجی Kaspersky Update Utility).", "A Kaspersky update folder published on an internal web server (for example Kaspersky Update Utility output).")
+          : L("سروری که فایل‌های main.cvd و daily.cvd و bytecode.cvd را منتشر می‌کند (مثلاً با cvdupdate). فقط http یا https.", "A server that publishes main.cvd, daily.cvd and bytecode.cvd (for example with cvdupdate). http or https only."))}</div>
+      <div id="us-interval" style="margin-top:12px">${field(L("به‌روزرسانی خودکار هر چند ساعت", "Update automatically every (hours)"), `<input class="input ltr" id="us-hours" type="number" min="0" max="168" value="${num(u.interval_hours ?? 4, { useGrouping: false })}" style="max-width:140px" />`, L("۰ یعنی فقط با دکمه «به‌روزرسانی دیتابیس».", "0 means only with the “Update database” button."))}</div>
+      <div id="us-offline" class="stack" style="margin-top:16px">
+        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("روی رایانه‌ای که به اینترنت یا آینه دسترسی دارد بسازید:", "Build it on a computer that can reach the internet or the mirror:")} <span class="mono ltr" style="display:block;margin-top:4px">kiosk-mav-avpack build --engine ${esc(e.engine_type)} --from ${e.engine_type === "kesl" ? "/srv/kesl-updates" : "/var/lib/clamav"} --key org.pem</span></div></div></div>
+        ${field(L("فایل بسته (.kmavpack)", "Package file (.kmavpack)"), `<input class="input" type="file" id="us-file" accept=".kmavpack,application/x-tar" />`, L("بسته فقط وقتی اعمال می‌شود که امضای کلید سازمان را داشته باشد، هیچ فایلی دست نخورده باشد و از بسته قبلی جدیدتر باشد.", "A package is applied only if it carries the organisation key's signature, no file was changed and it is newer than the previous one."))}
+        <div><button type="button" class="btn btn-secondary" id="us-upload">${ic("download")}<span>${L("بارگذاری و اعمال بسته", "Upload and apply package")}</span></button></div></div>
+      <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز تنظیم نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
+      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید عمومی سازمان تنظیم نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط با کلید عمومی مورد اعتماد پذیرفته می‌شوند. برای امنیت، این کلید فقط روی خود کیوسک در config.yaml (fleet.trusted_public_keys) وارد می‌شود، همان کلیدی که سیاست‌های مدیریت متمرکز را امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
+      ${lastPack ? `<p class="muted small" style="margin-top:12px">${esc(lastPack)}</p>` : ""}
+      ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
+      <div class="missing-line hidden" id="us-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+           <button type="button" class="btn btn-secondary" id="us-save">${L("ذخیره", "Save")}</button>
+           <button type="button" class="btn btn-primary" id="us-save-run">${ic("refresh")}<span>${L("ذخیره و به‌روزرسانی", "Save and update")}</span></button>`,
+  });
+  const pick = () => ($$("[data-src]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.src || "vendor";
+  const sync = () => {
+    const src = pick();
+    $("#us-mirror", s.el).classList.toggle("hidden", src !== "mirror");
+    $("#us-interval", s.el).classList.toggle("hidden", !["mirror", "central"].includes(src));
+    $("#us-offline", s.el).classList.toggle("hidden", src !== "offline");
+    $("#us-central", s.el).classList.toggle("hidden", src !== "central");
+    $("#us-save-run", s.el).classList.toggle("hidden", src === "offline");
+  };
+  $$("[data-src]", s.el).forEach((b) => b.addEventListener("click", () => { $$("[data-src]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); sync(); }));
+  sync();
+  const err = (m) => { const el = $("#us-err", s.el); el.textContent = m; el.classList.toggle("hidden", !m); };
+  const save = async () => {
+    await api(`/api/scanners/${e.id}/update-settings`, { method: "PUT", json: { source: pick(), mirror_url: val("us-url").trim(), interval_hours: Number(val("us-hours") || 0) } });
+  };
+  $("#us-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await save(); s.close(); toast(L("منبع به‌روزرسانی ذخیره شد.", "Update source saved."), "ok"); drawPage(); } catch (ex) { err(ex.message); }
+  }));
+  $("#us-save-run", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await save(); s.close(); engineAction(e, "update-db"); } catch (ex) { err(ex.message); }
+  }));
+  $("#us-upload", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و اعمال بسته…", "Checking and applying…"), async () => {
+    const f = $("#us-file", s.el).files[0];
+    if (!f) { err(L("فایل بسته را انتخاب کنید.", "Choose the package file.")); return; }
+    try {
+      if (pick() !== u.source) await save();
+      const r = await uploadForm(`/api/scanners/${e.id}/update-pack`, f);
+      s.close();
+      toast(L(`بسته «${r.pack?.label || ""}» اعمال شد.`, `Package “${r.pack?.label || ""}” applied.`), r.ok ? "ok" : "warn");
+      drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
 }
 function engineSheet(existing = null) {
   const presets = S.cache.presets || [];
@@ -1521,7 +1871,7 @@ PAGES.policy = async (box) => {
         <div class="choices">${choice("malware_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("هیچ فایلی از آن حافظه به آرشیو نمی‌رسد. پیشنهادی.", "No file from that drive reaches the archive. Recommended."), p.malware_action)}
           ${choice("malware_action", "per_file_quarantine", L("فقط همان فایل قرنطینه شود", "Quarantine only that file"), L("فایل‌های سالم دیگر منتقل می‌شوند.", "The other clean files are transferred."), p.malware_action)}</div></div>
       <div><div class="section-title">${L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")}</div>
-        <div class="choices">${choice("spoof_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("فایلی که خود را عکس یا فیلم جا زده نشانه حمله است. پیشنهادی.", "A file pretending to be a photo or video is a sign of attack. Recommended."), p.spoof_action)}
+        <div class="choices">${choice("spoof_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("فایلی که خود را چیز دیگری جا زده (مثلاً برنامه با نام عکس یا سند) نشانه حمله است. پیشنهادی.", "A file pretending to be something else (a program named like a photo or document) is a sign of attack. Recommended."), p.spoof_action)}
           ${choice("spoof_action", "per_file_quarantine", L("فقط همان فایل قرنطینه شود", "Quarantine only that file"), L("فایل‌های سالم دیگر منتقل می‌شوند.", "The other clean files are transferred."), p.spoof_action)}</div></div>
       <div><div class="section-title">${L("فایل‌هایی که نقش کاربر اجازه نمی‌دهد", "Files the user's role does not allow")}</div>
         <div class="choices">${choice("unsupported_action", "block_preflight", L("پیش از اسکن کنار گذاشته شوند", "Leave them out before the scan"), L("کاربر در صفحه بررسی می‌بیند کدام فایل‌ها منتقل نمی‌شوند. پیشنهادی.", "The user sees on the review screen which files stay behind. Recommended."), p.unsupported_action)}
@@ -1589,14 +1939,21 @@ PAGES.policy = async (box) => {
 const FMT_GROUPS = () => ({
   photo: [L("عکس", "Photos"), "image"], raw: [L("خام دوربین (RAW)", "Camera RAW"), "image"], video: [L("ویدیو", "Video"), "video"],
   cinema: [L("دوربین سینمایی", "Cinema cameras"), "video"], audio: [L("صدا", "Audio"), "music"], sidecar: [L("فایل‌های همراه (زیرنویس، XMP، LUT…)", "Sidecar files (subtitles, XMP, LUT…)"), "file-text"],
+  camera: [L("فایل‌های فهرست کارت دوربین (AVCHD، پیش‌نمایش)", "Camera card index files (AVCHD, proxies)"), "camera"],
+  document: [L("سند (PDF، RTF)", "Documents (PDF, RTF)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، ODF)", "Office (Word, Excel, PowerPoint, ODF)"), "file-text"],
+  text: [L("متن ساده", "Plain text"), "file-text"], data: [L("داده (CSV، JSON)", "Data (CSV, JSON)"), "file-text"],
+  custom: [L("فرمت‌های سفارشی (فقط بررسی امضا)", "Custom formats (signature check only)"), "sliders"],
   other: [L("سایر", "Other"), "file"],
 });
 function mbText(mb) { return mb ? bytes(mb * 1024 * 1024) : L("بدون سقف", "no limit"); }
 PAGES.roles = async (box) => {
+  const t = tabs("roles", [["roles", L("نقش‌ها", "Roles")], ["custom", L("فرمت‌های سفارشی", "Custom formats")]]);
+  if (t.cur === "custom") return drawCustomFormats(box, t.html);
   const [roles, cat, dests] = await Promise.all([api("/api/admin/roles"), api("/api/admin/formats"), api("/api/destinations")]);
   S.cache.formats = cat; S.cache.dests = dests;
   box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("هر کاربر یک نقش دارد و نقش تعیین می‌کند چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل شود. تنظیم فرمت جای دیگری ندارد.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
     `<button type="button" class="btn btn-primary" id="add-role">${ic("plus")}<span>${L("نقش تازه", "New role")}</span></button>`)}
+    ${t.html}
     <div class="group">${roles.map((r) => {
       const exts = r.allowed_extensions || [];
       const destNames = (r.allowed_destination_ids || []).map((id) => (dests.find((d) => d.id === id) || {}).name).filter(Boolean);
@@ -1604,7 +1961,8 @@ PAGES.roles = async (box) => {
         <span class="item-icon ${r.is_admin ? "" : "ok"}">${ic(r.is_admin ? "shield" : "user", "ic-sm")}</span>
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
-            ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}</div>
+            ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل فشرده باز نمی‌شود", "Archives stay closed")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی؛ این نقش چیزی منتقل نمی‌کند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -1612,6 +1970,7 @@ PAGES.roles = async (box) => {
         </div>
         <span class="item-end">${manageBtn(`data-role="${r.id}"`)}</span></div>`;
     }).join("")}</div>`;
+  bindTabs(box, "roles");
   $("#add-role").addEventListener("click", () => roleSheet(null));
   $$("[data-role]", box).forEach((b) => b.addEventListener("click", () => {
     const r = roles.find((x) => x.id === Number(b.dataset.role));
@@ -1632,7 +1991,11 @@ function roleSheet(existing) {
   const destPicked = new Set(existing ? existing.allowed_destination_ids : []);
   const G = FMT_GROUPS();
   const groups = {};
-  cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); });
+  const meta = {};
+  cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
+  const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط امضای ابتدای فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
+  const act = existing?.active_content_action || "block";
+  const arc = existing?.archive_action || "extract";
   const s = sheet({
     title: existing ? L(`نقش «${existing.display_name}»`, `Role “${existing.display_name}”`) : L("نقش تازه", "New role"),
     wide: true,
@@ -1655,8 +2018,18 @@ function roleSheet(existing) {
           <div class="fmt-group" data-group="${g}"><div class="fmt-head"><span class="item-icon neutral" style="width:30px;height:30px">${ic((G[g] || G.other)[1], "ic-sm")}</span>
             <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>
             <button type="button" class="btn btn-plain btn-sm" data-gall="${g}">${L("همه", "All")}</button><button type="button" class="btn btn-plain btn-sm" data-gnone="${g}">${L("هیچ", "None")}</button></div>
-            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip" data-ext="${e}" aria-pressed="${picked.has(e)}">.${e}</button>`).join("")}</div></div>`).join("")}</div>
+            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}</button>`).join("")}</div></div>`).join("")}</div>
       </div>
+      <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
+        <div class="choices" role="radiogroup" id="role-active">
+          <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که ماکرو، JavaScript، شیء جاسازی‌شده، الگوی راه دور یا رمز دارد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند پس از اسکن منتقل می‌شود و یافته‌ها در رویدادها و مانیفست ثبت می‌شوند.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
+        </div></div>
+      <div><div class="section-title">${L("فایل‌های فشرده (zip، 7z، rar، tar)", "Archives (zip, 7z, rar, tar)")}</div>
+        <div class="choices" role="radiogroup" id="role-archive">
+          <button type="button" class="choice" role="radio" data-arc="extract" aria-checked="${arc === "extract"}"><span class="c-icon">${ic("package")}</span><span><span class="c-title">${L("مثل پوشه باز شوند (پیشنهادی)", "Open them like folders (recommended)")}</span><span class="c-text" style="display:block">${L("کیوسک فایل فشرده را در محیط امن خودش باز می‌کند و کنارش یک پوشه تازه نشان می‌دهد. هر فایل داخل آن مثل بقیه بررسی و اسکن می‌شود و فقط فرمت‌های مجاز همین نقش منتقل می‌شوند.", "The kiosk opens the archive in its own safe area and shows a new folder next to it. Every file inside is checked and scanned like any other, and only this role's allowed formats are transferred.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-arc="block" aria-checked="${arc === "block"}"><span class="c-icon">${ic("archive-x")}</span><span><span class="c-title">${L("باز نشوند", "Don't open them")}</span><span class="c-text" style="display:block">${L("فایل فشرده فقط یک فایل است؛ اگر فرمتش برای نقش مجاز نباشد، منتقل نمی‌شود.", "An archive is just a file; if its format is not allowed for the role, it is not transferred.")}</span></span></button>
+        </div></div>
       <div><div class="section-title">${L("سقف‌ها", "Limits")}</div>
         <div class="form-grid">
           ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="role-file" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`)}
@@ -1703,6 +2076,8 @@ function roleSheet(existing) {
   $$("[data-gall]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gall).forEach((e) => picked.add(e)); paint(); }));
   $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gnone).forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); }));
   count();
+  $$("[data-act]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-act]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
+  $$("[data-arc]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-arc]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
     const show = (m) => { err.textContent = m; err.classList.remove("hidden"); };
@@ -1711,6 +2086,8 @@ function roleSheet(existing) {
       display_name: val("role-display").trim(), description: val("role-desc").trim(), is_admin: checked("role-admin"),
       max_file_size_mb: intVal("role-file"), max_session_size_mb: intVal("role-sess"), max_files_per_session: intVal("role-count"),
       allowed_extensions: Array.from(picked), allowed_destination_ids: $$("[data-dest]", s.el).filter((x) => x.checked).map((x) => Number(x.dataset.dest)),
+      active_content_action: ($$("[data-act]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.act || "block",
+      archive_action: ($$("[data-arc]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.arc || "extract",
     };
     try {
       if (existing) await api(`/api/admin/roles/${existing.id}`, { method: "PUT", json: body });
@@ -1726,10 +2103,65 @@ function roleSheet(existing) {
   }));
 }
 
+/* custom formats: customer-specific file types (signature or plain text) that roles can then allow */
+async function drawCustomFormats(box, tabsHtml) {
+  const list = await api("/api/admin/custom-formats");
+  box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("برای فایل‌های اختصاصی یک مشتری (خروجی نرم‌افزار خاص، فرمت داخلی) پسوند و امضای ابتدای فایل را تعریف کنید. بعد آن را مثل هر فرمت دیگری در نقش‌ها تیک بزنید.", "For a customer's own file types (an application's export, an in-house format) define the extension and the file's leading signature. Then tick it in the roles like any other format."),
+    `<button type="button" class="btn btn-primary" id="add-cfmt">${ic("plus")}<span>${L("فرمت سفارشی تازه", "New custom format")}</span></button>`)}
+    ${tabsHtml}
+    <div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("فرمت سفارشی فقط امضای ابتدای فایل و اسکن آنتی‌ویروس را دارد، نه بررسی کامل ساختار. فایل اجرایی، اسکریپت و نصب‌کننده هرگز قابل تعریف نیستند و امضای فایل‌های اجرایی همیشه رد می‌شود.", "A custom format gets the leading-signature check and the antivirus scan, not a full structure check. Executables, scripts and installers can never be defined, and executable signatures are always rejected.")}</div></div>
+    ${list.length ? `<div class="group">${list.map((f) => `<div class="item">
+      <span class="item-icon neutral">${ic("sliders", "ic-sm")}</span>
+      <div class="grow" style="min-width:0"><div class="row wrap"><span class="item-title mono">.${esc(f.ext)}</span>${f.label ? `<span class="muted">${esc(f.label)}</span>` : ""}
+        ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}</div>
+        <div class="item-sub mono ltr">${f.kind === "text" ? L("متن ساده بدون داده دودویی", "plain text, no binary data") : esc(f.signatures.map((x) => `@${x.offset}: ${x.hex.match(/../g).join(" ").toUpperCase()}`).join(" | "))}${f.max_size_mb ? " · ≤ " + esc(mbText(f.max_size_mb)) : ""}</div>
+        <div class="item-sub">${f.roles.length ? L("مجاز در: ", "Allowed in: ") + esc(f.roles.join(L("، ", ", "))) : L("هنوز در هیچ نقشی تیک نخورده", "Not ticked in any role yet")}</div></div>
+      <span class="item-end"><button type="button" class="btn btn-plain btn-sm" data-cdel="${f.id}">${ic("trash", "ic-sm")}<span>${L("حذف", "Delete")}</span></button></span></div>`).join("")}</div>`
+      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، متن و داده) از قبل با بررسی کامل در فهرست نقش‌ها هستند.", "Common formats (media, Office, PDF, text and data) are already in the role list with full checks."))}`;
+  bindTabs(box, "roles");
+  $("#add-cfmt").addEventListener("click", customFormatSheet);
+  $$("[data-cdel]", box).forEach((b) => b.addEventListener("click", async () => {
+    const f = list.find((x) => x.id === Number(b.dataset.cdel));
+    if (!(await confirmSheet({ title: L(`فرمت «.${f.ext}» حذف شود؟`, `Delete the format “.${f.ext}”?`), text: L("از همه نقش‌هایی که آن را مجاز کرده‌اند هم برداشته می‌شود.", "It is also removed from every role that allows it."), confirm: L("حذف فرمت", "Delete format"), danger: true }))) return;
+    try { await api(`/api/admin/custom-formats/${f.id}`, { method: "DELETE" }); toast(L("فرمت حذف شد.", "Format deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+}
+function customFormatSheet() {
+  const s = sheet({
+    title: L("فرمت سفارشی تازه", "New custom format"),
+    body: `<div class="form-grid">
+        ${field(L("پسوند", "Extension"), `<input class="input ltr mono" id="cf-ext" placeholder="dwg" />`, L("بدون نقطه. فایل اجرایی و اسکریپت پذیرفته نمی‌شود.", "Without the dot. Executables and scripts are refused."))}
+        ${field(L("نام نمایشی", "Display name"), `<input class="input" id="cf-label" placeholder="${L("نقشه‌های اتوکد", "AutoCAD drawings")}" />`)}
+      </div>
+      ${field(L("نوع بررسی", "Check"), `<div class="seg" role="radiogroup" id="cf-kind"><button type="button" role="radio" data-k="signature" aria-checked="true">${L("امضای ابتدای فایل", "Leading signature")}</button><button type="button" role="radio" data-k="text" aria-checked="false">${L("متن ساده", "Plain text")}</button></div>`)}
+      <div id="cf-sig-box">${field(L("امضا (بایت‌های هگز)", "Signature (hex bytes)"), `<div class="input-row"><input class="input ltr mono" id="cf-off" type="number" min="0" value="0" style="max-width:90px" aria-label="${L("فاصله از ابتدا", "Offset")}" /><input class="input ltr mono" id="cf-hex" placeholder="41 43 31 30" /></div>`, L("فاصله از ابتدای فایل (بایت) و بایت‌هایی که باید آنجا باشند. چند امضا را با «|» جدا کنید، مثلاً 0:41433130 | 0:41433135.", "Offset from the start (bytes) and the bytes that must be there. Separate several with “|”, e.g. 0:41433130 | 0:41433135."))}</div>
+      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="cf-max" value="0" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون سقف.", "0 means no limit."))}
+      <div class="missing-line hidden" id="cf-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="cf-save">${L("ساختن فرمت", "Create format")}</button>`,
+  });
+  let kind = "signature";
+  $$("[data-k]", s.el).forEach((b) => b.addEventListener("click", () => {
+    kind = b.dataset.k; $$("[data-k]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+    $("#cf-sig-box", s.el).classList.toggle("hidden", kind !== "signature");
+  }));
+  $("#cf-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const raw = val("cf-hex").trim();
+    const sigs = kind !== "signature" ? [] : raw.split("|").map((part) => {
+      const m = part.trim().match(/^(\d+)\s*:\s*(.+)$/);
+      return m ? { offset: Number(m[1]), hex: m[2].trim() } : { offset: intVal("cf-off"), hex: part.trim() };
+    }).filter((x) => x.hex);
+    try {
+      await api("/api/admin/custom-formats", { method: "POST", json: { ext: val("cf-ext").trim(), label: val("cf-label").trim(), kind, signatures: sigs, max_size_mb: intVal("cf-max") } });
+      s.close(); toast(L("فرمت ساخته شد. حالا آن را در نقش‌های لازم تیک بزنید.", "Format created. Now tick it in the roles that need it."), "ok"); drawPage();
+    } catch (ex) { const el = $("#cf-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
+  }));
+}
+
 /* ---------------------------------------------------------------- users & sessions */
 PAGES.users = async (box) => {
-  const t = tabs("users", [["users", L("کاربران", "Users")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
+  const t = tabs("users", [["users", L("کاربران", "Users")], ["secure", L("حافظه امن سازمانی", "Secure org storage")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
   if (t.cur === "sessions") return drawSessions(box, t.html);
+  if (t.cur === "secure") return drawSecureStorage(box, t.html);
   const [users, roles] = await Promise.all([api("/api/auth/users"), api("/api/admin/roles")]);
   S.cache.roles = roles;
   const roleLabel = (n) => (roles.find((r) => r.name === n) || {}).display_name || n;
@@ -1752,6 +2184,9 @@ PAGES.users = async (box) => {
     menu(b, [
       me ? null : { label: L("تغییر نقش", "Change role"), icon: "key", run: () => userRoleSheet(u, roles) },
       { label: L("رمز تازه", "Set a new password"), icon: "lock", run: () => userPasswordSheet(u) },
+      { label: L("حافظه امن سازمانی…", "Secure org storage…"), icon: "shield", run: async () => {
+        try { const ov = await withPending(L("در حال بارگذاری…", "Loading…"), () => api("/api/admin/secure-storage")); assignSecureSheet(ov, u.username); } catch (err) { toast(err.message, "err"); }
+      } },
       me ? null : { label: u.is_active ? L("غیرفعال کردن", "Deactivate") : L("فعال کردن", "Activate"), icon: "power", run: async () => {
         try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/auth/users/${u.id}`, { method: "PUT", json: { is_active: !u.is_active } })); toast(u.is_active ? L("حساب غیرفعال شد و نشست‌هایش بسته شد.", "Account deactivated and signed out.") : L("حساب فعال شد.", "Account activated."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
@@ -1766,6 +2201,255 @@ PAGES.users = async (box) => {
     ]);
   }));
 };
+/* ---------------------------------------------------------------- support & remote sessions (2.2) */
+PAGES.support = async (box) => {
+  const d = await api("/api/admin/support");
+  const r = d.remote;
+  const sess = r.session;
+  const open = d.requests.filter((x) => x.status === "open");
+  const ready = r.enabled && r.servers && r.nft;
+  const ctxText = (c) => [c.view === "login" ? L("صفحه ورود", "Sign-in screen") : c.view === "admin" ? L("پنل مدیریت", "Admin panel") : c.view === "history" ? L("انتقال‌های من", "My transfers") : c.step_name ? L(`قدم ${num(Number(c.step) || 0)}: ${c.step_name}`, `Step ${c.step}: ${c.step_name}`) : "", c.device ? L(`حافظه ${c.device}`, `drive ${c.device}`) : ""].filter(Boolean).join(" · ");
+  const reqRow = (q) => `<div class="item">
+      <span class="item-icon ${q.status === "open" ? "" : "neutral"}">${ic("lifebuoy")}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(q.display_name || q.username || L("بدون نام (صفحه ورود)", "No name (sign-in screen)"))}</span>${q.username ? `<span class="mono faint small">${esc(q.username)}</span>` : ""}
+          ${q.status === "open" ? stateChip("warn", L("منتظر", "Waiting")) : q.status === "handled" ? stateChip("ok", L("رسیدگی شد", "Handled")) : stateChip("off", L("لغو شد", "Cancelled"))}</div>
+        <div class="item-sub">${esc(when(q.created_at))} · ${esc(q.kiosk_name)} · <span class="mono">${esc(q.client_ip)}</span></div>
+        ${ctxText(q.context || {}) ? `<div class="item-sub">${ic("dashboard", "ic-sm")} ${esc(ctxText(q.context))}</div>` : ""}
+        ${q.context?.error ? `<div class="item-sub" style="color:var(--warn)">${esc(q.context.error)}</div>` : ""}
+        ${q.message ? `<div class="item-sub">«${esc(q.message)}»</div>` : ""}
+        ${q.handled_by ? `<div class="item-sub faint">${L("رسیدگی:", "Handled by")} ${esc(q.handled_by)} · ${esc(when(q.handled_at))}</div>` : ""}
+      </div>
+      ${q.status === "open" ? `<span class="item-end row">${ready && !sess ? `<button type="button" class="btn btn-secondary btn-sm" data-remote="${q.id}">${ic("monitor", "ic-sm")}<span>${L("دیدن صفحه", "View screen")}</span></button>` : ""}
+        <button type="button" class="btn btn-quiet btn-sm" data-handle="${q.id}">${ic("check", "ic-sm")}<span>${L("رسیدگی شد", "Done")}</span></button></span>` : ""}</div>`;
+  let remoteCard;
+  if (sess) {
+    remoteCard = `<div class="banner warn" id="rs-active">${ic("monitor")}<div class="b-body"><div class="b-title">${L("جلسه از راه دور در حال اجراست", "A remote session is running")}</div>
+      <div class="b-text">${L(`${esc(sess.admin)} از ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند آن را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}</div>
+      <div style="margin-top:10px"><button type="button" class="btn btn-secondary btn-sm" id="rs-stop">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div></div>`;
+  } else if (!r.enabled) {
+    remoteCard = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور خاموش است", "Remote support is off")}</div>
+      <div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl remote-support on</span></div></div></div>`;
+  } else if (!ready) {
+    remoteCard = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("ابزار جلسه از راه دور کامل نیست", "Remote session tools are missing")}</div>
+      <div class="b-text">${!r.servers ? L("wayvnc (برای نمایش cage) یا x11vnc (برای Xorg) نصب نیست.", "wayvnc (for cage) or x11vnc (for Xorg) is not installed.") : ""} ${!r.nft ? L("nftables نصب نیست؛ بدون آن جلسه به رایانه شما محدود نمی‌شود و شروع نمی‌شود.", "nftables is not installed; without it the session cannot be limited to your computer, so it does not start.") : ""}</div></div></div>`;
+  } else {
+    remoteCard = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور آماده است", "Remote support is ready")}</div>
+      <div class="b-text">${L("جلسه با رمزنگاری TLS و رمز یک‌بارمصرف، فقط برای همین رایانه شما، و با زمان محدود باز می‌شود.", "A session opens with TLS encryption and a one-time password, for this computer of yours only, for a limited time.")}${r.fingerprint ? ` ${L("اثرانگشت گواهی", "Certificate fingerprint")}: <span class="mono ltr small">${esc(r.fingerprint)}</span>` : ""}</div>
+      <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="rs-start">${ic("monitor", "ic-sm")}<span>${L("شروع جلسه از راه دور", "Start a remote session")}</span></button></div></div></div>`;
+  }
+  box.innerHTML = `${pageHead(L("پشتیبانی", "Support"), L(`درخواست‌های کمک از کیوسک <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) و دیدن صفحه کیوسک از راه دور.`, `Help requests from the kiosk <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) and viewing its screen remotely.`))}
+    ${remoteCard}
+    <h2 class="section-title">${L("درخواست‌های پشتیبانی", "Support requests")}${open.length ? ` · ${num(open.length)} ${L("منتظر", "waiting")}` : ""}</h2>
+    ${d.requests.length ? `<div class="group">${d.requests.map(reqRow).join("")}</div>` : `<div class="card">${emptyState("lifebuoy", L("درخواستی نیست", "No requests"), L("وقتی کسی روی کیوسک «درخواست پشتیبانی» را بزند، اینجا و در رویدادها می‌آید.", "When someone taps “Request support” on the kiosk, it appears here and in the events."))}</div>`}`;
+  $$("[data-handle]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/admin/support/${b.dataset.handle}/handle`, { method: "POST" }); drawPage(); } catch (err) { toast(err.message, "err"); }
+  })));
+  $$("[data-remote]", box).forEach((b) => b.addEventListener("click", () => remoteStartSheet(r, Number(b.dataset.remote))));
+  if ($("#rs-start", box)) $("#rs-start", box).addEventListener("click", () => remoteStartSheet(r, null));
+  if ($("#rs-stop", box)) $("#rs-stop", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال پایان دادن…", "Ending…"), async () => {
+    try { await api("/api/admin/remote/stop", { method: "POST" }); toast(L("جلسه تمام شد.", "Session ended."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+};
+function remoteStartSheet(r, requestId) {
+  const mins = [5, 15, 30, 60, 120].filter((m) => m <= r.max_minutes);
+  const s = sheet({
+    title: L("شروع جلسه از راه دور", "Start a remote session"),
+    body: `${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="rs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`, L("پیشنهاد: فقط مشاهده. با کنترل، شما می‌توانید با موس و صفحه‌کلید کیوسک کار کنید.", "Suggested: view only. With control you can use the kiosk's mouse and keyboard."))}
+      ${field(L("مدت", "Duration"), `<select class="select" id="rs-min">${mins.map((m) => `<option value="${m}" ${m === r.default_minutes ? "selected" : ""}>${L(`${num(m)} دقیقه`, `${m} minutes`)}</option>`).join("")}</select>`, L("بعد از این مدت جلسه خودش بسته می‌شود.", "The session closes by itself after this."))}
+      <div class="banner info" style="margin-top:4px">${ic("info")}<div class="b-body"><div class="b-text">${L("فقط رایانه‌ای که الان این صفحه را باز کرده می‌تواند وصل شود. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند جلسه را تمام کند. همه چیز در رویدادها ثبت می‌شود.", "Only the computer that has this page open can connect. The kiosk shows a warning bar and the user can end the session. Everything is logged.")}</div></div></div>
+      <div class="missing-line hidden" id="rs-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="rs-go">${ic("monitor")}<span>${L("شروع", "Start")}</span></button>`,
+  });
+  $$("[data-vo]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-vo]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
+  $("#rs-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال شروع…", "Starting…"), async () => {
+    const viewOnly = ($$("[data-vo]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.vo !== "0";
+    try {
+      const res = await api("/api/admin/remote/start", { method: "POST", json: { minutes: Number(val("rs-min")), view_only: viewOnly, request_id: requestId } });
+      s.close(); remoteDetailsSheet(res); drawPage();
+    } catch (err) { const el = $("#rs-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
+  }));
+}
+function remoteDetailsSheet(res) {
+  const s = sheet({
+    title: L("جلسه از راه دور شروع شد", "Remote session started"),
+    body: `<p class="muted">${L("با یک برنامه VNC که TLS (VeNCrypt) را پشتیبانی می‌کند، مثل TigerVNC یا RealVNC، وصل شوید. رمز فقط همین یک بار نشان داده می‌شود.", "Connect with a VNC app that supports TLS (VeNCrypt), such as TigerVNC or RealVNC. The password is shown only this once.")}</p>
+      <dl class="kv" style="margin-top:12px">
+        <dt>${L("نشانی", "Address")}</dt><dd class="mono ltr">${esc(res.host)}:${num(res.port, { useGrouping: false })}</dd>
+        <dt>${L("نام کاربری", "User name")}</dt><dd class="mono ltr">support</dd>
+        <dt>${L("رمز یک‌بارمصرف", "One-time password")}</dt><dd><span class="mono ltr" id="rs-pw" style="font-size:20px;letter-spacing:2px">${esc(res.password)}</span> <button type="button" class="btn btn-quiet btn-sm" id="rs-copy">${ic("copy", "ic-sm")}<span>${L("کپی", "Copy")}</span></button></dd>
+        <dt>${L("دسترسی", "Access")}</dt><dd>${res.view_only ? L("فقط مشاهده", "View only") : L("مشاهده و کنترل", "View and control")}</dd>
+        <dt>${L("پایان", "Ends")}</dt><dd>${esc(when(res.expires_at))}</dd>
+        ${res.fingerprint ? `<dt>${L("اثرانگشت گواهی", "Certificate fingerprint")}</dt><dd class="mono ltr small" style="word-break:break-all">${esc(res.fingerprint)}</dd>` : ""}
+      </dl>
+      <p class="muted small" style="margin-top:12px">${L("اگر برنامه VNC درباره گواهی پرسید، اثرانگشت آن را با همین مقایسه کنید.", "If the VNC app asks about the certificate, compare its fingerprint with this one.")}</p>`,
+    foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
+  });
+  $("#rs-copy", s.el).addEventListener("click", () => { try { navigator.clipboard.writeText(res.password); toast(L("رمز کپی شد.", "Password copied."), "ok"); } catch { /* clipboard blocked */ } });
+}
+
+/* ---- secure org storage (2.2) ---- */
+async function drawSecureStorage(box, tabsHtml) {
+  const ov = await api("/api/admin/secure-storage");
+  const drives = ov.drives.filter((d) => !d.retired);
+  const byUser = Object.fromEntries(ov.assignments.map((a) => [a.username, a]));
+  const people = ov.users.map((u) => ({ username: u.username.toLowerCase(), display: u.display_name || u.username, active: u.is_active }));
+  ov.assignments.forEach((a) => { if (!people.some((p) => p.username === a.username)) people.push({ username: a.username, display: a.username, active: true, external: true }); });
+  const storageText = (a) => !a ? L("ندارد", "None")
+    : a.kind === "drive" ? L(`حافظه سازمانی «${a.label}»`, `Org drive “${a.label}”`) : L(`پوشه شخصی: ${a.label}`, `Personal folder: ${a.label}`);
+  box.innerHTML = `${pageHead(L("کاربران", "Users"), L("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان. فقط همان کاربر آن را در قدم «مقصد» می‌بیند.", "Give each user their own protected destination: a registered org drive or a personal folder on a company server. Only that user sees it in the Destination step."),
+    `<button type="button" class="btn btn-primary" id="reg-drive">${ic("plus")}<span>${L("ثبت حافظه سازمانی", "Register an org drive")}</span></button>`)}
+    ${tabsHtml}
+    <h2 class="section-title">${L("حافظه‌های سازمانی", "Org drives")}</h2>
+    ${drives.length ? `<div class="group">${drives.map((d) => `<div class="item">
+      <span class="item-icon">${ic("shield")}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(d.label)}</span>${d.connected ? stateChip("ok", L("وصل است", "Connected")) : stateChip("off", L("وصل نیست", "Not connected"))}
+          ${d.assigned_to ? stateChip("tint", d.assigned_to) : stateChip("warn", L("به کسی داده نشده", "Not assigned"))}</div>
+        <div class="item-sub">${esc([[d.vendor, d.model].filter(Boolean).join(" "), d.size_bytes ? bytes(d.size_bytes) : "", d.filesystem].filter(Boolean).join(" · "))} · <span class="mono">${esc(d.serial)}</span></div>
+        <div class="item-sub">${L("ثبت ", "Registered ")}${esc(when(d.registered_at))}${d.last_used_at ? L(" · آخرین استفاده ", " · last used ") + esc(when(d.last_used_at)) : ""}</div>
+      </div>
+      <span class="item-end">${manageBtn(`data-drive="${d.id}"`)}</span></div>`).join("")}</div>`
+    : `<div class="empty-line">${ic("shield")}<span>${L("هنوز حافظه‌ای ثبت نشده. حافظه سازمانی را به کیوسک وصل کنید و «ثبت حافظه سازمانی» را بزنید.", "No drive registered yet. Plug the company drive into the kiosk and tap “Register an org drive”.")}</span></div>`}
+    <h2 class="section-title">${L("مقصد امن هر کاربر", "Each user's secure destination")}</h2>
+    <div class="group">${people.map((p) => { const a = byUser[p.username]; return `<div class="item">
+      <span class="avatar" aria-hidden="true">${esc(initials(p.display))}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(p.display)}</span><span class="mono faint small">${esc(p.username)}</span>${p.active ? "" : stateChip("warn", L("غیرفعال", "Inactive"))}${p.external ? stateChip("off", "LDAP/SSO") : ""}</div>
+        <div class="item-sub">${a ? ic(a.kind === "drive" ? "usb" : "folder", "ic-sm") + " " : ""}${esc(storageText(a))}</div>
+      </div>
+      <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-assign="${esc(p.username)}">${a ? L("تغییر", "Change") : L("تعیین", "Assign")}</button></span></div>`; }).join("")}</div>
+    <p class="muted small" style="margin-top:12px">${L("کاربر LDAP یا SSO که هنوز وارد نشده را هم می‌توانید با نام کاربری‌اش تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet, by user name.")}
+      <button type="button" class="btn btn-quiet btn-sm" id="assign-other">${L("تعیین با نام کاربری…", "Assign by user name…")}</button></p>`;
+  bindTabs(box, "users");
+  $("#reg-drive").addEventListener("click", () => registerDriveSheet(ov));
+  $$("[data-assign]", box).forEach((b) => b.addEventListener("click", () => assignSecureSheet(ov, b.dataset.assign)));
+  $("#assign-other").addEventListener("click", () => assignSecureSheet(ov, ""));
+  $$("[data-drive]", box).forEach((b) => b.addEventListener("click", () => {
+    const d = drives.find((x) => x.id === Number(b.dataset.drive));
+    menu(b, [
+      { label: L("تغییر نام", "Rename"), icon: "sliders", run: () => renameDriveSheet(d) },
+      "-",
+      { label: L("کنار گذاشتن حافظه", "Retire drive"), icon: "trash", danger: true, run: async () => {
+        if (!(await confirmSheet({ title: L(`حافظه «${d.label}» کنار گذاشته شود؟`, `Retire the drive “${d.label}”?`),
+          text: L("دیگر هیچ فایلی روی آن نوشته نمی‌شود و اگر به کاربری داده شده، از او گرفته می‌شود. فایل‌هایی که قبلاً روی آن هستند دست نمی‌خورند. اگر گم یا دزدیده شده، همین کار را بکنید.", "Nothing is written to it any more, and it is taken away from its user. Files already on it are not touched. Do this if it was lost or stolen."),
+          confirm: L("کنار گذاشتن", "Retire"), danger: true }))) return;
+        try { const r = await api(`/api/admin/org-drives/${d.id}/retire`, { method: "POST" }); toast(r.unassigned_users.length ? L(`حافظه کنار گذاشته شد و از ${r.unassigned_users.join("، ")} گرفته شد.`, `Drive retired and taken from ${r.unassigned_users.join(", ")}.`) : L("حافظه کنار گذاشته شد.", "Drive retired."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+      } },
+    ]);
+  }));
+}
+function registerDriveSheet(ov) {
+  const c = ov.candidates;
+  const s = sheet({
+    title: L("ثبت حافظه سازمانی", "Register an org drive"),
+    body: c.length ? `<p class="muted">${L("حافظه‌ای را که سازمان برای این کار در نظر گرفته انتخاب کنید. کیوسک یک فایل نشانه امضاشده روی آن می‌نویسد و از این به بعد آن را با شماره سریال و همین نشانه می‌شناسد.", "Choose the drive the company set aside for this. The kiosk writes a signed marker file to it and from now on knows it by its serial number and that marker.")}</p>
+      <div class="choices" role="radiogroup" id="rd-list">${c.map((d, i) => `
+        <button type="button" class="choice" role="radio" data-cand="${esc(d.device_id)}" aria-checked="${i === 0 && d.writable}" ${d.writable ? "" : 'aria-disabled="true"'}>
+          <span class="c-icon">${ic("usb")}</span><span><span class="c-title">${esc([d.vendor, d.model].filter(Boolean).join(" ") || d.name)}</span>
+          <span class="c-text" style="display:block">${esc([bytes(d.size_bytes), d.filesystem].filter(Boolean).join(" · "))} · <span class="mono">${esc(d.serial)}</span></span>
+          ${d.writable ? "" : `<span class="c-text" style="display:block;color:var(--warn)">${L("این فرمت پشتیبانی نمی‌شود؛ آن را با exFAT، FAT32، NTFS یا ext4 فرمت کنید.", "This format is not supported. Format it as exFAT, FAT32, NTFS or ext4.")}</span>`}</span></button>`).join("")}</div>
+      <div style="margin-top:16px">${field(L("نام حافظه", "Drive name"), `<input class="input" id="rd-label" maxlength="64" placeholder="${L("مثلاً: حافظه مالی ۱", "e.g. Finance 01")}" />`, L("نامی که روی برچسب خود حافظه هم می‌نویسید تا کاربر آن را بشناسد.", "The name you also write on the drive's sticker so its user recognises it."))}</div>
+      <div class="banner info" style="margin-top:12px">${ic("info")}<div class="b-body"><div class="b-text">${L("روی حافظه فقط دو فایل کوچک نشانه نوشته می‌شود و فایل‌های قبلی دست نمی‌خورند. حافظه فقط هنگام انتقال و فقط برای نوشتن در پوشه Kiosk-MAV باز می‌شود.", "Only two small marker files are written and existing files are left alone. The drive is opened for writing only during a transfer, and only into the Kiosk-MAV folder.")}</div></div></div>
+      <div class="missing-line hidden" id="rd-err" role="alert"></div>`
+      : `<div class="empty-line">${ic("usb")}<span>${L("حافظه تازه‌ای وصل نیست. حافظه سازمانی را به کیوسک وصل کنید و دوباره امتحان کنید. اگر رمزگذاری شده، ابتدا قفلش را باز کنید.", "No new drive is connected. Plug the company drive into the kiosk and try again. If it is encrypted, unlock it first.")}</span></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>${c.length ? `<button type="button" class="btn btn-primary" id="rd-save">${ic("shield")}<span>${L("ثبت حافظه", "Register drive")}</span></button>` : `<button type="button" class="btn btn-secondary" id="rd-retry">${ic("refresh")}<span>${L("بررسی دوباره", "Check again")}</span></button>`}`,
+  });
+  const retry = $("#rd-retry", s.el);
+  if (retry) retry.addEventListener("click", async () => { s.close(); try { registerDriveSheet(await api("/api/admin/secure-storage")); } catch (err) { toast(err.message, "err"); } });
+  if (!c.length) return;
+  $$("[data-cand]", s.el).forEach((b) => b.addEventListener("click", () => {
+    if (b.getAttribute("aria-disabled") === "true") return;
+    $$("[data-cand]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  }));
+  $("#rd-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال نوشتن نشانه…", "Writing the marker…"), async () => {
+    const pick = $$("[data-cand]", s.el).find((x) => x.getAttribute("aria-checked") === "true");
+    const label = val("rd-label").trim();
+    const err = (m) => { const el = $("#rd-err", s.el); el.textContent = m; el.classList.remove("hidden"); };
+    if (!pick) return err(L("یک حافظه انتخاب کنید.", "Choose a drive."));
+    if (!label) return err(L("برای حافظه یک نام بنویسید.", "Give the drive a name."));
+    try {
+      await api("/api/admin/org-drives", { method: "POST", json: { device_id: pick.dataset.cand, label } });
+      s.close(); toast(L(`حافظه «${label}» ثبت شد. حالا آن را به کاربرش بدهید.`, `“${label}” registered. Now assign it to its user.`), "ok"); drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+}
+function renameDriveSheet(d) {
+  const s = sheet({
+    title: L("تغییر نام حافظه", "Rename drive"),
+    body: `${field(L("نام حافظه", "Drive name"), `<input class="input" id="rn-label" maxlength="64" value="${esc(d.label)}" />`)}<div class="missing-line hidden" id="rn-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="rn-save">${L("ذخیره", "Save")}</button>`,
+  });
+  $("#rn-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/admin/org-drives/${d.id}`, { method: "PATCH", json: { label: val("rn-label").trim() } }); s.close(); toast(L("نام حافظه عوض شد.", "Drive renamed."), "ok"); drawPage(); }
+    catch (ex) { const el = $("#rn-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
+  }));
+}
+function assignSecureSheet(ov, username) {
+  const cur = ov.assignments.find((a) => a.username === username.toLowerCase()) || null;
+  const drives = ov.drives.filter((d) => !d.retired);
+  const servers = ov.servers;
+  const KINDS = [
+    ["none", "x", L("ندارد", "None"), L("این کاربر حافظه امن سازمانی ندارد.", "This user has no secure org storage.")],
+    ["drive", "usb", L("حافظه سازمانی ثبت‌شده", "Registered org drive"), L("یک فلش یا هارد سازمانی که فقط مال این کاربر است. فایل‌ها پس از بررسی کامل روی همان حافظه نوشته می‌شوند.", "A company stick or disk that belongs to this user only. Files are written to it after the full check.")],
+    ["folder", "folder", L("پوشه شخصی روی سرور", "Personal folder on a server"), L("هر چه این کاربر می‌فرستد در پوشه خودش روی یکی از سرورهای سازمان قرار می‌گیرد.", "Everything this user sends lands in their own folder on one of the company servers.")],
+  ];
+  const kind0 = cur ? cur.kind : "none";
+  const s = sheet({
+    title: username ? L(`حافظه امن سازمانی «${username}»`, `Secure org storage for “${username}”`) : L("تعیین حافظه امن با نام کاربری", "Assign secure storage by user name"), wide: true,
+    body: `${username ? "" : field(L("نام کاربری", "User name"), `<input class="input ltr" id="as-user" maxlength="128" autocomplete="off" />`, L("نام کاربری LDAP یا SSO، همان‌طور که هنگام ورود نوشته می‌شود.", "The LDAP or SSO user name, as typed at sign-in."))}
+      <div class="choices" role="radiogroup" id="as-kind">${KINDS.map(([k, icon, t, d]) => `
+        <button type="button" class="choice" role="radio" data-kind="${k}" aria-checked="${kind0 === k}"><span class="c-icon">${ic(icon)}</span>
+          <span><span class="c-title">${esc(t)}</span><span class="c-text" style="display:block">${esc(d)}</span></span></button>`).join("")}</div>
+      <div id="as-drive" style="margin-top:16px">${drives.length ? field(L("کدام حافظه؟", "Which drive?"), `<select class="select" id="as-drive-id">${drives.map((d) => {
+        const taken = d.assigned_to && d.assigned_to !== username.toLowerCase();
+        return `<option value="${d.id}" ${cur?.org_drive_id === d.id ? "selected" : ""} ${taken ? "disabled" : ""}>${esc(d.label)} · ${esc(d.serial)}${taken ? ` (${L("مال", "belongs to")} ${esc(d.assigned_to)})` : ""}</option>`; }).join("")}</select>`,
+        L("هر حافظه فقط به یک کاربر داده می‌شود. کاربر هنگام انتقال آن را به کیوسک وصل می‌کند.", "Each drive goes to one user only. The user plugs it into the kiosk when transferring."))
+        : `<div class="banner warn">${ic("info")}<div class="b-body"><div class="b-text">${L("هنوز حافظه سازمانی ثبت نشده. ابتدا آن را در همین صفحه با «ثبت حافظه سازمانی» ثبت کنید.", "No org drive registered yet. Register one first with “Register an org drive” on this page.")}</div></div></div>`}</div>
+      <div id="as-folder" class="form-grid" style="margin-top:16px">
+        ${field(L("سرور", "Server"), servers.length ? `<select class="select" id="as-dest">${servers.map((d) => `<option value="${d.id}" ${cur?.destination_id === d.id ? "selected" : ""}>${esc(d.name)}${d.enabled ? "" : ` (${L("خاموش", "off")})`}</option>`).join("")}</select>` : `<div class="muted small">${L("ابتدا در «مقصدها» یک سرور تعریف کنید.", "Add a server under Destinations first.")}</div>`)}
+        ${field(L("پوشه شخصی", "Personal folder"), `<input class="input ltr" id="as-folder-t" maxlength="200" value="${esc(cur?.kind === "folder" ? cur.folder : "{username}")}" />`, L("{username} با نام کاربری جایگزین می‌شود. مثلاً people/{username}.", "{username} is replaced with the user name. For example people/{username}."))}
+        <div class="span-2 muted small" id="as-preview"></div>
+      </div>
+      <div class="missing-line hidden" id="as-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+      ${cur ? `<button type="button" class="btn btn-secondary" id="as-test">${ic("flask")}<span>${L("آزمایش", "Test")}</span></button>` : ""}
+      <button type="button" class="btn btn-primary" id="as-save">${L("ذخیره", "Save")}</button>`,
+  });
+  const pick = () => ($$("[data-kind]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.kind || "none";
+  const who = () => (username || val("as-user")).trim().toLowerCase();
+  const preview = () => {
+    const el = $("#as-preview", s.el); const sel = $("#as-dest", s.el);
+    if (!el || !sel) return;
+    const name = sel.options[sel.selectedIndex]?.text || "";
+    el.innerHTML = `${esc(L("فایل‌های این کاربر به اینجا می‌روند: ", "This user's files go to: "))}<bdi class="mono ltr">${esc(`${name} / ${(val("as-folder-t") || "{username}").replaceAll("{username}", who() || "…")}/…`)}</bdi>`;
+  };
+  const sync = () => {
+    const k = pick();
+    $("#as-drive", s.el).classList.toggle("hidden", k !== "drive");
+    $("#as-folder", s.el).classList.toggle("hidden", k !== "folder");
+    preview();
+  };
+  $$("[data-kind]", s.el).forEach((b) => b.addEventListener("click", () => { $$("[data-kind]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); sync(); }));
+  ["as-folder-t", "as-dest", "as-user"].forEach((id) => { const el = $(`#${id}`, s.el); if (el) el.addEventListener("input", preview); });
+  sync();
+  const err = (m) => { const el = $("#as-err", s.el); el.textContent = m; el.classList.toggle("hidden", !m); };
+  $("#as-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const k = pick();
+    if (!who()) return err(L("نام کاربری را بنویسید.", "Type the user name."));
+    const body = { kind: k };
+    if (k === "drive") { if (!$("#as-drive-id", s.el)) return err(L("ابتدا یک حافظه سازمانی ثبت کنید.", "Register an org drive first.")); body.org_drive_id = Number(val("as-drive-id")); }
+    if (k === "folder") { if (!$("#as-dest", s.el)) return err(L("ابتدا یک سرور تعریف کنید.", "Add a server first.")); body.destination_id = Number(val("as-dest")); body.folder = val("as-folder-t").trim() || "{username}"; }
+    try {
+      await api(`/api/admin/secure-storage/${encodeURIComponent(who())}`, { method: "PUT", json: body });
+      s.close(); toast(k === "none" ? L("حافظه امن از این کاربر گرفته شد.", "Secure storage removed for this user.") : L("حافظه امن کاربر ذخیره شد.", "The user's secure storage was saved."), "ok"); drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+  const tb = $("#as-test", s.el);
+  if (tb) tb.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال آزمایش…", "Testing…"), async () => {
+    try { const r = await api(`/api/admin/secure-storage/${encodeURIComponent(who())}/test`, { method: "POST" }); toast(r.message || (r.ok ? "OK" : "Error"), r.ok ? "ok" : "err"); } catch (ex) { err(ex.message); }
+  }));
+}
 function pwErrors(err) {
   const d = err.detail;
   if (d && typeof d === "object" && Array.isArray(d.errors)) return d.errors.join(" ");
@@ -2100,7 +2784,8 @@ PAGES.quarantine = async (box) => {
 
 /* ---------------------------------------------------------------- settings */
 PAGES.settings = async (box) => {
-  const t = tabs("settings", [["general", L("عمومی", "General")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")], ["fleet", L("مدیریت متمرکز", "Central management")]]);
+  const t = tabs("settings", [["general", L("عمومی", "General")], ["branding", L("ظاهر سازمان", "Branding")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")], ["fleet", L("مدیریت متمرکز", "Central management")]]);
+  if (t.cur === "branding") return drawBranding(box, t.html);
   if (t.cur === "fleet") {
     const fl = await api("/api/admin/fleet");
     const st = fl.state || {};
@@ -2110,6 +2795,7 @@ PAGES.settings = async (box) => {
           <div class="b-text">${L("روشن کردن و کلیدهای مورد اعتماد فقط در config.yaml روی دستگاه تنظیم می‌شوند.", "Turning it on and the trusted keys are set only in config.yaml on the appliance.")}</div></div></div>
         <div class="card"><dl class="kv"><dt>${L("شناسه کیوسک", "Kiosk ID")}</dt><dd class="mono">${esc(fl.kiosk_id || "—")}</dd><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd>
           <dt>${L("کلیدهای مورد اعتماد", "Trusted keys")}</dt><dd>${num(fl.trusted_keys)}</dd><dt>${L("سیاست فعلی", "Applied policy")}</dt><dd class="mono">${esc(st.serial != null ? "#" + st.serial : "—")}</dd>
+          <dt>${L("بسته‌های به‌روزرسانی آنتی‌ویروس", "Antivirus update packages")}</dt><dd class="mono small">${esc(fl.avpack_url || "—")}</dd>
           <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></div>
         ${fl.enabled ? `<div><button type="button" class="btn btn-secondary" id="fl-poll">${ic("refresh")}<span>${L("الان دریافت کن", "Poll now")}</span></button></div>` : ""}
       </div>`;
@@ -2154,7 +2840,7 @@ PAGES.settings = async (box) => {
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
     <div class="stack" style="max-width:920px">
       <div class="card"><div class="form-grid">
-        ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("در صفحه ورود و نوار بالا دیده می‌شود.", "Shown on the sign-in screen and the top bar."))}
+        ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("نام این دستگاه در درخواست‌های پشتیبانی و گزارش‌ها. اگر در «ظاهر سازمان» نام نمایشی نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
       </div></div>
       <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه از همان صفحه ورود. هر کسی می‌تواند با دکمه دست در نوار بالا آن را برای همان نشست خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
@@ -2166,11 +2852,135 @@ PAGES.settings = async (box) => {
   $("#ui-save").addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try {
       await api("/api/admin/ui", { method: "PUT", json: { site_name: val("ui-name").trim() || "Kiosk-MAV", default_language: lang, kiosk_mode: checked("ui-kiosk") } });
-      S.siteName = val("ui-name").trim() || "Kiosk-MAV";
+      await refreshBrand();
       toast(L("تنظیمات ذخیره شد.", "Settings saved."), "ok"); render();
     } catch (err) { toast(err.message, "err"); }
   }));
 };
+
+/* ---- branding (2.2) ---- */
+const BRAND_SWATCHES = ["#1d5bd6", "#1e3a8a", "#4f46e5", "#7c3aed", "#0e7490", "#0f766e", "#334155", "#9a3412"];
+async function drawBranding(box, tabsHtml) {
+  let d = await api("/api/admin/branding");
+  const st = { name: d.public_name, tagline: d.tagline, accent: d.accent, pal: d.palette };
+  const IMG = () => ({
+    logo: [L("لوگو", "Logo"), L("SVG (بهترین) یا PNG با زمینه شفاف؛ دست‌کم ۵۱۲ پیکسل در ضلع بزرگ‌تر؛ حداکثر ۱ مگابایت. لوگوی افقی یا مربعی ساده بدون متن ریز بهتر خوانده می‌شود.", "SVG (best) or a PNG with a transparent background; at least 512 px on the longer side; at most 1 MB. A simple horizontal or square logo without small text reads best.")],
+    logo_dark: [L("لوگو برای ظاهر تیره", "Logo for the dark look"), L("نسخه روشن همان لوگو برای زمینه تیره (همان قواعد). اگر نگذارید، همان لوگوی اصلی نشان داده می‌شود.", "A light version of the same logo for dark backgrounds (same rules). Without it the main logo is used.")],
+    background: [L("پس‌زمینه صفحه ورود", "Sign-in background"), L("JPEG، PNG یا WebP؛ دست‌کم ۱۲۸۰ پیکسل عرض (۱۹۲۰×۱۰۸۰ پیشنهادی)؛ حداکثر ۴ مگابایت. تصویر آرام و کم‌جزئیات انتخاب کنید تا فرم ورود خوانا بماند.", "JPEG, PNG or WebP; at least 1280 px wide (1920×1080 suggested); at most 4 MB. Choose a calm, low-detail image so the sign-in form stays readable.")],
+  });
+  const vars = () => {
+    const p = st.pal?.light;
+    return p ? `--tint:${p.tint};--tint-text:${p.tint_text};--on-tint:${p.on_tint};--tint-10:${p.tint_10};--tint-5:${p.tint_5}` : "";
+  };
+  const previewHtml = () => {
+    const b = d.public;
+    const logo = b.logo || b.logo_dark;
+    return `<div class="brand-preview" id="bp" style="${vars()}">
+      <div class="bp-top">${logo ? `<img src="${esc(logo)}" alt="" style="height:28px;max-width:120px;object-fit:contain" />` : `<div class="brand-mark" style="width:28px;height:28px">${ic("shield", "ic-sm")}</div>`}
+        <div><div class="bp-name">${esc(st.name || d.site_name)}</div><div class="bp-sub">${esc(st.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div></div>
+      <div class="bp-body" style="${b.background ? `background-image:url('${esc(b.background)}')` : ""}">
+        <div class="bp-card">${logo ? `<img src="${esc(logo)}" alt="" style="height:44px;max-width:180px;object-fit:contain" />` : `<div class="brand-mark" style="width:44px;height:44px;border-radius:14px">${ic("shield")}</div>`}
+          <div style="font-weight:700">${L("ورود به کیوسک", "Sign in to the kiosk")}</div><div class="bp-field"></div><div class="bp-field"></div>
+          <div class="bp-btn">${L("ورود", "Sign in")}</div><span class="bp-chip">${L("انتخاب‌شده", "Selected")}</span></div></div></div>`;
+  };
+  const imgRow = (slot) => {
+    const [title, help] = IMG()[slot];
+    const has = d.images[slot];
+    const src = d.public[slot];
+    return `<div class="item" style="align-items:flex-start"><div class="img-slot grow" style="min-width:0">
+      <div class="thumb ${slot === "logo_dark" ? "dark" : ""}">${has ? `<img src="${esc(src)}" alt="" />` : `<span class="faint small">${L("ندارد", "None")}</span>`}</div>
+      <div class="grow" style="min-width:0"><div class="item-title">${esc(title)}</div><div class="item-sub">${esc(help)}</div>
+        <div class="row wrap" style="margin-top:8px"><input type="file" class="input" style="max-width:260px" data-file="${slot}" accept="${slot === "background" ? ".jpg,.jpeg,.png,.webp" : ".svg,.png,.jpg,.jpeg,.webp"}" />
+          <button type="button" class="btn btn-secondary btn-sm" data-up="${slot}">${ic("download", "ic-sm")}<span>${L("بارگذاری", "Upload")}</span></button>
+          ${has ? `<button type="button" class="btn btn-quiet btn-sm" data-rm="${slot}">${ic("trash", "ic-sm")}<span>${L("حذف", "Remove")}</span></button>` : ""}</div></div></div></div>`;
+  };
+  const draw = () => {
+    box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}
+      <div class="stack" style="max-width:1040px">
+        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("نام و لوگوی سازمان فقط در لایه عمومی دیده می‌شوند: صفحه ورود، صفحه‌های انتقال و عنوان مرورگر. در آن‌ها نام و نسخه محصول نشان داده نمی‌شود. پنل مدیریت و همه گزارش‌ها نام واقعی Kiosk-MAV را نگه می‌دارند. رنگ سازمان همه‌جا به کار می‌رود.", "The organisation's name and logo show on the public layer only: sign-in, transfer screens and the browser title, without the product name or version. The admin panel and all logs keep the real name Kiosk-MAV. The organisation colour applies everywhere.")}</div></div></div>
+        <div class="brand-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;align-items:start">
+          <div class="stack">
+            <div class="card"><div class="form-grid">
+              ${field(L("نام نمایشی", "Display name"), `<input class="input" id="br-name" maxlength="40" value="${esc(st.name)}" placeholder="${esc(d.site_name)}" />`, L("به جای نام محصول در صفحه ورود، نوار بالا و عنوان مرورگر. حداکثر ۴۰ حرف. خالی یعنی «نام کیوسک».", "Replaces the product name on sign-in, the top bar and the browser title. At most 40 characters. Empty means the kiosk name."))}
+              ${field(L("زیرعنوان", "Tagline"), `<input class="input" id="br-tag" maxlength="80" value="${esc(st.tagline)}" placeholder="${L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")}" />`, L("یک جمله کوتاه زیر نام. حداکثر ۸۰ حرف.", "One short line under the name. At most 80 characters."))}
+              <div class="span-2">${field(L("رنگ سازمان", "Organisation colour"), `<div class="row wrap" style="gap:10px"><input type="color" id="br-color" value="${esc(st.accent || d.default_accent)}" style="width:48px;height:40px;border:0;background:none;padding:0" aria-label="${L("انتخاب رنگ", "Pick a colour")}" />
+                  <input class="input ltr mono" id="br-hex" maxlength="7" value="${esc(st.accent)}" placeholder="${esc(d.default_accent)}" style="max-width:130px" />
+                  <div class="swatches">${BRAND_SWATCHES.map((c) => `<button type="button" class="swatch" data-sw="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${(st.accent || d.default_accent) === c}"></button>`).join("")}</div></div>`,
+                L("رنگ دکمه اصلی، انتخاب‌ها و نشانه‌ها. قرمز مجاز نیست (یعنی خطر). نسخه ظاهر تیره و رنگ متن روی دکمه خودکار با کنتراست کافی ساخته می‌شود. خالی یعنی آبی پیش‌فرض.", "The colour of the main button, selections and icons. Red is not allowed (it means a threat). The dark-look version and the text colour on buttons are made automatically with enough contrast. Empty means the default blue."))}
+                <div id="br-msg" style="margin-top:8px"></div></div>
+            </div></div>
+            <div class="group">${["logo", "logo_dark", "background"].map(imgRow).join("")}</div>
+          </div>
+          <div class="stack" style="position:sticky;top:84px"><div class="section-title" style="margin:0 4px">${L("پیش‌نمایش زنده", "Live preview")}</div><div id="bp-box">${previewHtml()}</div>
+            <p class="muted small">${L("نام، زیرعنوان و رنگ پیش از ذخیره همین‌جا دیده می‌شوند؛ تصویرها پس از بارگذاری.", "Name, tagline and colour show here before you save; images after upload.")}</p></div>
+        </div>
+      </div>
+      <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div>
+        <button type="button" class="btn btn-quiet" id="br-reset">${L("بازگشت به پیش‌فرض", "Back to default")}</button>
+        <button type="button" class="btn btn-primary btn-lg" id="br-save">${L("ذخیره", "Save")}</button></div></div>`;
+    bindTabs(box, "settings");
+    bind();
+  };
+  const setMsg = () => {
+    const el = $("#br-msg", box);
+    if (!el) return;
+    if (st.error) { el.innerHTML = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${esc(st.error)}</div></div></div>`; return; }
+    const w = st.pal?.warnings || [];
+    el.innerHTML = w.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هشدار کنتراست", "Contrast warning")}</div><div class="b-text">${w.map(esc).join("<br>")}</div></div></div>`
+      : st.pal ? `<div class="muted small">${ic("check", "ic-sm")} ${L(`کنتراست متن روی دکمه ${num(st.pal.contrast_on_tint)}:۱ (دست‌کم ۴٫۵:۱ لازم است).`, `Text-on-button contrast ${st.pal.contrast_on_tint}:1 (4.5:1 needed).`)}</div>` : "";
+  };
+  let timer = null;
+  const checkAccent = (hex) => {
+    st.accent = hex; clearTimeout(timer);
+    $$("[data-sw]", box).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.sw === (hex || d.default_accent))));
+    if (!hex) { st.pal = null; st.error = ""; $("#bp", box).setAttribute("style", ""); setMsg(); return; }
+    timer = setTimeout(async () => {
+      try {
+        const r = await api("/api/admin/branding/check-accent", { method: "POST", json: { accent: hex } });
+        if (r.ok) { st.pal = r; st.error = ""; } else { st.error = r.message; }
+        $("#bp", box).setAttribute("style", st.error ? "" : vars()); setMsg();
+      } catch (err) { st.error = err.message; setMsg(); }
+    }, 200);
+  };
+  const bind = () => {
+    setMsg();
+    const refresh = () => { $("#bp-box", box).innerHTML = previewHtml(); };
+    $("#br-name", box).addEventListener("input", (e) => { st.name = e.target.value; refresh(); });
+    $("#br-tag", box).addEventListener("input", (e) => { st.tagline = e.target.value; refresh(); });
+    $("#br-color", box).addEventListener("input", (e) => { $("#br-hex", box).value = e.target.value; checkAccent(e.target.value); });
+    $("#br-hex", box).addEventListener("input", (e) => { const v = e.target.value.trim(); if (!v || /^#[0-9a-fA-F]{6}$/.test(v)) { if (v) $("#br-color", box).value = v; checkAccent(v.toLowerCase()); } });
+    $$("[data-sw]", box).forEach((b) => b.addEventListener("click", () => { $("#br-hex", box).value = b.dataset.sw; $("#br-color", box).value = b.dataset.sw; checkAccent(b.dataset.sw); }));
+    $$("[data-up]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و بارگذاری…", "Checking and uploading…"), async () => {
+      const f = $(`[data-file="${b.dataset.up}"]`, box).files[0];
+      if (!f) { toast(L("ابتدا فایل را انتخاب کنید.", "Choose the file first."), "warn"); return; }
+      try {
+        const r = await uploadForm(`/api/admin/branding/${b.dataset.up}`, f);
+        d = { ...d, ...r }; await refreshBrand();
+        (r.warnings || []).forEach((w) => toast(w, "warn"));
+        if (!(r.warnings || []).length) toast(L("تصویر بررسی و ذخیره شد.", "Image checked and saved."), "ok");
+        draw(); renderTop();
+      } catch (err) { toast(err.message, "err"); }
+    })));
+    $$("[data-rm]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال حذف…", "Removing…"), async () => {
+      try { d = await api(`/api/admin/branding/${b.dataset.rm}`, { method: "DELETE" }); await refreshBrand(); draw(); renderTop(); } catch (err) { toast(err.message, "err"); }
+    })));
+    const save = async (body, msg) => {
+      const r = await api("/api/admin/branding", { method: "PUT", json: body });
+      d = r; Object.assign(st, { name: r.public_name, tagline: r.tagline, accent: r.accent, pal: r.palette, error: "" });
+      await refreshBrand(); draw(); renderTop();
+      toast(msg, (r.warnings || []).length ? "warn" : "ok");
+    };
+    $("#br-save", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+      if (st.error) { toast(st.error, "err"); return; }
+      try { await save({ public_name: st.name.trim(), tagline: st.tagline.trim(), accent: st.accent || "" }, L("ظاهر سازمان ذخیره شد.", "Branding saved.")); } catch (err) { toast(err.message, "err"); }
+    }));
+    $("#br-reset", box).addEventListener("click", async () => {
+      if (!(await confirmSheet({ title: L("بازگشت به ظاهر پیش‌فرض؟", "Back to the default look?"), text: L("نام نمایشی، زیرعنوان و رنگ پاک می‌شوند. تصویرها را جدا با «حذف» بردارید.", "The display name, tagline and colour are cleared. Remove images separately with “Remove”."), confirm: L("بازگشت", "Reset") }))) return;
+      try { await save({ public_name: "", tagline: "", accent: "" }, L("ظاهر پیش‌فرض برگشت.", "Default look restored.")); } catch (err) { toast(err.message, "err"); }
+    });
+  };
+  draw();
+}
 
 /* ==================================================================================== boot */
 /* ==================================================================================== guide
@@ -2188,9 +2998,10 @@ function guideChapters() {
 }
 function guideSections() { return guideChapters().flatMap((c) => c.sections.map((s) => ({ c, s }))); }
 function guideFind(id) { return guideSections().find((x) => x.s.id === id) || null; }
-/* **bold** = a button name as on screen; [[id]] = link to another section. Everything else is escaped. */
+/* **bold** = a button name as on screen; `code` = a command; [[id]] = link to another section. Everything else is escaped. */
 function rich(text) {
   return esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, '<code class="g-code" dir="ltr">$1</code>') // a command to type, always left-to-right
     .replace(/\s*\(\[\[([a-z0-9-]+)\]\]\)/g, (m, id) => (guideFind(id) ? ` ([[${id}]])` : "")) // a link this person cannot open is dropped with its brackets
     .replace(/\[\[([a-z0-9-]+)\]\]/g, (m, id) => {
     const t = guideFind(id);
@@ -2375,8 +3186,11 @@ const SEARCH_INDEX = () => {
   const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
+    ["users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "secure storage org drive personal folder حافظه امن سازمانی فلش سازمانی پوشه شخصی"],
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
+    ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
+    ["settings", "branding", L("ظاهر سازمان", "Branding"), "branding logo colour ظاهر لوگو رنگ"],
     ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
   ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
   const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
@@ -2411,13 +3225,22 @@ const SEARCH_INDEX = () => {
     set("Issuer URL / Client ID", "auth", "oidc", "SSO", "#oi-issuer", "issuer client secret oidc"),
     set(L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
     set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
+    set(L("نام نمایشی و لوگوی سازمان", "Organisation name and logo"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-name", "branding logo brand name white label لوگو نام سازمان برند"),
+    set(L("رنگ سازمان", "Organisation colour"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-color", "colour color theme accent رنگ تم"),
+    set(L("پس‌زمینه صفحه ورود", "Sign-in background"), "settings", "branding", L("ظاهر سازمان", "Branding"), '[data-file="background"]', "background login image پس زمینه ورود تصویر"),
     set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
     set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
+    set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
+    set(L("شروع جلسه از راه دور", "Start a remote session"), "support", null, null, "#rs-start", "remote vnc support screen ریموت راه دور پشتیبانی صفحه"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
-    set(L("نقش تازه", "New role"), "roles", null, null, "#add-role", "new role create"),
+    set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack آپدیت به روزرسانی آینه بسته آفلاین کنسول"),
+    set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
+    set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
+    set(L("ثبت حافظه سازمانی", "Register an org drive"), "users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
+    set(L("مقصد امن هر کاربر", "Each user's secure destination"), "users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "[data-assign]", "assign secure storage personal folder user تعیین پوشه شخصی کاربر"),
     set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
     set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
     set(L("کلید عمومی امضای مانیفست", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
@@ -2530,12 +3353,14 @@ async function boot() {
   try {
     const p = await api("/api/auth/providers", { allow401: true });
     S.providers = p;
-    S.siteName = p.site_name || "Kiosk-MAV";
+    applyBrand(p);
     S.lang = p.default_language === "en" ? "en" : "fa";
     if (p.kiosk_mode) setTouch(true);
   } catch { S.providers = { local_enabled: true }; }
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
+  pollRemote();
+  setInterval(pollRemote, 10000);
   try {
     const me = await api("/api/auth/me", { allow401: true });
     if (me && me.username) { signedIn(me); return; }
