@@ -1,3 +1,15 @@
+# Clean reinstall (remove everything, install again)
+
+```bash
+cd Kiosk-MAV && git pull                  # or unpack the release tarball
+sudo ./uninstall.sh                       # type WIPE; a final backup goes to /root
+sudo reboot
+cd Kiosk-MAV && sudo ./install.sh         # interactive setup wizard
+```
+
+A new installation creates a **new manifest signing key**; pin it again on the archive side
+(`sudo kiosk-mav-ctl signing-key`). Keep `/root/kiosk-mav-final-backup-*.tar.gz` until you are sure.
+
 # Upgrading 2.x → 2.2.0
 
 ```bash

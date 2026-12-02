@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Kiosk-MAV – complete removal, for a clean reinstall (or to retire a kiosk).  Run as root:
+#
+#   sudo ./uninstall.sh              asks you to type WIPE, then removes everything listed below
+#   sudo ./uninstall.sh --yes        no question (scripts)
+#   sudo ./uninstall.sh --no-backup  do not write the final backup archive
+#   sudo ./uninstall.sh --purge-backups   also delete /var/backups/kiosk-mav (upgrade backups)
+#
+# Removed: the services and their units, the kiosk display profile, the remote-support firewall table, the web
+# server site, USBGuard/udev/sysctl/tmpfiles files from Kiosk-MAV, the helper programs, all releases in
+# /opt/kiosk-mav, the configuration, credentials (vault key and manifest signing key), database, quarantine,
+# scratch and branding in /etc/kiosk-mav and /var/lib/kiosk-mav, and the kiosk-mav user.
+# Not removed: Ubuntu packages (ffmpeg, clamav, nginx, usbguard ...), files already delivered to your archive
+# destinations, and /var/backups/kiosk-mav unless you ask for it.
+#
+# A final backup (configuration, credentials and database, without quarantine/scratch/staging) is written to
+# /root first, because a new installation generates a NEW manifest signing key.
+set -uo pipefail
+
+[ "$(id -u)" -eq 0 ] || { echo "[ERROR] run as root: sudo ./uninstall.sh" >&2; exit 1; }
+
+ASSUME_YES=0; BACKUP=1; PURGE_BACKUPS=0
+for a in "$@"; do
+  case "$a" in
+    --yes) ASSUME_YES=1 ;;
+    --no-backup) BACKUP=0 ;;
+    --purge-backups) PURGE_BACKUPS=1 ;;
+    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "[ERROR] unknown option: $a (see --help)" >&2; exit 1 ;;
+  esac
+done
+
+TS="$(date +%Y%m%d-%H%M%S)"
+FINAL_BACKUP="/root/kiosk-mav-final-backup-$TS.tar.gz"
+say() { echo "  - $*"; }
+step() { echo; echo "==> $*"; }
+
+echo "This will REMOVE Kiosk-MAV completely from this computer:"
+echo "  /opt/kiosk-mav (all releases), /etc/kiosk-mav (configuration, credentials, TLS), /var/lib/kiosk-mav"
+echo "  (database, audit log, quarantine, scratch, branding), the services, helpers, kiosk display profile"
+echo "  and the 'kiosk-mav' user."
+if [ "$BACKUP" = 1 ]; then echo "A final backup is written first: $FINAL_BACKUP"; else echo "NO backup will be written (--no-backup)."; fi
+if [ "$ASSUME_YES" = 0 ]; then
+  if [ ! -t 0 ]; then echo "[ERROR] not a terminal: use --yes to confirm" >&2; exit 1; fi
+  read -r -p "Type WIPE to continue: " answer
+  [ "$answer" = "WIPE" ] || { echo "Cancelled. Nothing was changed."; exit 1; }
+fi
+
+# --------------------------------------------------------------------------------------------- services
+step "Stopping Kiosk-MAV"
+if [ -x /usr/local/bin/kiosk-mav-remote ]; then /usr/local/bin/kiosk-mav-remote stop >/dev/null 2>&1 || true; fi
+systemctl stop kiosk-mav-remote.service >/dev/null 2>&1 || true
+command -v nft >/dev/null 2>&1 && nft delete table inet kiosk_mav_remote >/dev/null 2>&1 || true
+systemctl disable --now kiosk-mav-display.service >/dev/null 2>&1 || true
+systemctl disable --now kiosk-mav.service kiosk-mav-helperd.service >/dev/null 2>&1 || true
+say "services stopped"
+
+# --------------------------------------------------------------------------------------------- final backup
+if [ "$BACKUP" = 1 ]; then
+  step "Final backup -> $FINAL_BACKUP"
+  paths=()
+  for p in /etc/kiosk-mav /var/lib/kiosk-mav/kiosk_mav.db /var/lib/kiosk-mav/kiosk_mav.db-wal /var/lib/kiosk-mav/kiosk_mav.db-shm \
+           /var/lib/kiosk-mav/branding /var/lib/kiosk-mav/keys; do
+    [ -e "$p" ] && paths+=("${p#/}")
+  done
+  if [ "${#paths[@]}" -gt 0 ]; then
+    ( umask 077; tar -C / -czf "$FINAL_BACKUP" "${paths[@]}" ) && chmod 0600 "$FINAL_BACKUP" \
+      && say "written ($(du -h "$FINAL_BACKUP" | cut -f1)); keep it safe: it contains the vault key and the signing key" \
+      || { echo "[ERROR] backup failed; nothing has been deleted. Fix the problem or use --no-backup." >&2; exit 1; }
+  else
+    say "nothing to back up"
+  fi
+fi
+
+# --------------------------------------------------------------------------------------------- kiosk display
+step "Kiosk display"
+if [ -e /etc/systemd/system/kiosk-mav-display.service ] && [ -x /usr/local/sbin/kiosk-mav-kiosk ]; then
+  /usr/local/sbin/kiosk-mav-kiosk disable --purge >/dev/null 2>&1 && say "display profile removed, tty1 console restored" \
+    || echo "  ! kiosk display removal reported a problem (run: sudo kiosk-mav-kiosk disable --purge)" >&2
+else
+  say "not in use"
+fi
+
+# --------------------------------------------------------------------------------------------- mounts
+step "Unmounting drives and closing encrypted volumes"
+while read -r mp; do
+  [ -n "$mp" ] || continue
+  umount "$mp" >/dev/null 2>&1 || umount -l "$mp" >/dev/null 2>&1 || true
+done < <(awk '{print $2}' /proc/mounts | grep -E '^/run/kiosk-mav/|^/var/lib/kiosk-mav/' | sort -r)
+for m in /dev/mapper/kmav-*; do
+  [ -e "$m" ] || continue
+  cryptsetup close "${m##*/}" >/dev/null 2>&1 && say "closed ${m##*/}" || true
+done
+for ld in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '/dislocker-file/ {print $1}'); do losetup -d "$ld" >/dev/null 2>&1 || true; done
+say "done"
+
+# --------------------------------------------------------------------------------------------- web server
+step "Web server"
+rm -f /etc/nginx/sites-enabled/kiosk-mav /etc/nginx/sites-enabled/kiosk-mav.conf /etc/nginx/sites-available/kiosk-mav \
+      /etc/nginx/sites-available/kiosk-mav.conf /etc/nginx/conf.d/kiosk-mav.conf
+if [ -d /etc/nginx/sites-enabled ] && [ -z "$(ls -A /etc/nginx/sites-enabled 2>/dev/null)" ] && [ -e /etc/nginx/sites-available/default ]; then
+  ln -sfn /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
+  say "restored nginx's default site"
+fi
+if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true; fi
+say "Kiosk-MAV site removed"
+
+# --------------------------------------------------------------------------------------------- USBGuard
+step "USBGuard"
+if [ -e /etc/usbguard/rules.conf.pre-kiosk-mav-v2 ]; then
+  cp -a /etc/usbguard/rules.conf.pre-kiosk-mav-v2 /etc/usbguard/rules.conf && rm -f /etc/usbguard/rules.conf.pre-kiosk-mav-v2
+  systemctl restart usbguard >/dev/null 2>&1 || true
+  say "restored the USBGuard rules from before Kiosk-MAV"
+else
+  say "no earlier rules were saved; /etc/usbguard/rules.conf is left as it is (a fresh install rebuilds it)"
+fi
+
+# --------------------------------------------------------------------------------------------- files
+step "Removing files"
+rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-display.service
+rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/90-kiosk-mav.conf \
+      /etc/udev/rules.d/99-kiosk-mav-usb.rules /etc/sudoers.d/kiosk-mav /var/log/kiosk-mav-install-apt.log
+for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote; do
+  rm -f "/usr/local/bin/$b"
+done
+rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd
+rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote
+rm -rf /opt/kiosk-mav /opt/kiosk-mav.v1-*
+rm -rf /etc/kiosk-mav /var/lib/kiosk-mav
+if [ "$PURGE_BACKUPS" = 1 ]; then rm -rf /var/backups/kiosk-mav; say "upgrade backups removed"; \
+elif [ -d /var/backups/kiosk-mav ]; then say "/var/backups/kiosk-mav kept (upgrade backups; --purge-backups removes it)"; fi
+systemctl daemon-reload >/dev/null 2>&1 || true
+systemctl reset-failed >/dev/null 2>&1 || true
+udevadm control --reload-rules >/dev/null 2>&1 || true
+say "files removed"
+
+# --------------------------------------------------------------------------------------------- user
+step "Service user"
+if id -u kiosk-mav >/dev/null 2>&1; then
+  userdel kiosk-mav >/dev/null 2>&1 && say "user kiosk-mav removed" || echo "  ! could not remove user kiosk-mav (is a process still running as it?)" >&2
+fi
+getent group kiosk-mav >/dev/null 2>&1 && groupdel kiosk-mav >/dev/null 2>&1 || true
+gpasswd -d clamav kiosk-mav >/dev/null 2>&1 || true
+
+# --------------------------------------------------------------------------------------------- result
+step "Check"
+left=0
+for p in /opt/kiosk-mav /etc/kiosk-mav /var/lib/kiosk-mav /usr/local/bin/kiosk-mav-ctl /etc/systemd/system/kiosk-mav.service; do
+  if [ -e "$p" ]; then echo "  ! still present: $p" >&2; left=1; fi
+done
+id -u kiosk-mav >/dev/null 2>&1 && { echo "  ! user kiosk-mav still exists" >&2; left=1; }
+if [ "$left" = 0 ]; then say "nothing of Kiosk-MAV is left on this computer"; fi
+echo
+echo "Done. Reboot now so the hardening settings and the display revert completely:  sudo reboot"
+[ "$BACKUP" = 1 ] && [ -e "$FINAL_BACKUP" ] && echo "Final backup: $FINAL_BACKUP"
+echo "Then install again: see docs/UPGRADE.md (fresh installation) or run  sudo ./install.sh  from the new checkout."
+exit "$left"

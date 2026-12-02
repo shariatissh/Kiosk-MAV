@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.2.1
+
+**Installer no longer waits silently on apt**
+- The optional 2.2 packages are announced one by one (`[3/13] dislocker...`) with the reason when one is
+  skipped; apt output goes to `/var/log/kiosk-mav-install-apt.log`.
+- A held apt/dpkg lock (for example unattended-upgrades) is reported and waited for at most 10 minutes;
+  packages that are not in the package sources are skipped at once; a download that takes longer than
+  5 minutes skips the package; dpkg is never killed half-way and never asks a question (stdin closed,
+  existing config files kept, so an "insert the CD-ROM" or any other prompt ends at once instead of waiting).
+- Fixes the 2.2.0 hang: apt ran under `timeout` in a background process group, so a prompt stopped it with
+  SIGTTIN and the time limit could not end it. apt now runs in the foreground group (`timeout --foreground`)
+  with stdin closed, and a download that ignores the limit is killed.
+- The setup wizard and `install.sh` use the same apt options (stdin closed, existing config files kept, busy
+  apt lock waited for).
+
+**`uninstall.sh`: complete removal for a clean reinstall**
+- `sudo ./uninstall.sh` removes services, units, kiosk display profile, remote-support firewall table, web
+  server site, helpers, all releases, configuration, credentials, database, quarantine and the service user.
+  You must type WIPE (or pass `--yes`); a final backup of configuration, credentials and database is written to
+  `/root` first (`--no-backup` skips it); `/var/backups/kiosk-mav` is kept unless `--purge-backups`.
+  Ubuntu packages and files already delivered to archive destinations are left alone.
+
 ## 2.2.0
 
 **Any file type, not only media**
