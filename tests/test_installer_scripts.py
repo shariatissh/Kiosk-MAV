@@ -141,3 +141,16 @@ def test_snap_chromium_policy_dir_and_shortcut_guard():
     assert "/var/snap/chromium/current/policies/managed" in kk
     js = (ROOT / "frontend/kiosk.js").read_text()
     assert 'k === "f1"' in js and 'k === "escape"' in js and '"f5"' not in js
+
+
+def test_nginx_websocket_locations_repeat_the_proxy_headers():
+    import re
+
+    conf = (ROOT / "system/nginx/kiosk-mav.conf").read_text()
+    blocks = re.findall(r"location [^{]+\{([^}]*)\}", conf)
+    ws = [b for b in blocks if "proxy_set_header Upgrade" in b]
+    assert len(ws) == 2
+    for b in ws:
+        for h in ("Host", "X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto"):
+            assert f"proxy_set_header {h}" in b, h
+    assert "ExecStopPost=+/usr/local/bin/kiosk-mav-remote" in (ROOT / "system/bin/kiosk-mav-remote").read_text()

@@ -156,7 +156,7 @@ EOF
   firewall_open "$ip" "$mode"
   if ! systemd-run --quiet --unit="$UNIT" --uid="$DISPLAY_USER" --gid="$DISPLAY_USER" \
       -p "RuntimeMaxSec=$((minutes * 60))" -p NoNewPrivileges=yes -p PrivateTmp=no \
-      -p "ExecStopPost=/usr/local/bin/kiosk-mav-remote cleanup" "${envs[@]}" "${cmd[@]}"; then
+      -p "ExecStopPost=+/usr/local/bin/kiosk-mav-remote cleanup" "${envs[@]}" "${cmd[@]}"; then
     firewall_close
     rm -rf "$RUN_DIR"
     die "the VNC server did not start"

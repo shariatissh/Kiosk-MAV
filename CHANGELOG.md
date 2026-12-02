@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.8
+
+**Browser viewer did not connect; cleanup after a remote session never ran**
+- The nginx locations for WebSockets set their own `Upgrade`/`Connection` headers, and nginx then drops the
+  server-level `Host`, `X-Real-IP` and `X-Forwarded-For`: the backend saw Host `127.0.0.1:8440` and the proxy's
+  address, so the same-origin and admin-network checks refused the viewer socket (and the transfer-progress
+  socket had the same flaw). Both locations now repeat the headers.
+- `kiosk-mav-remote cleanup` (firewall table and run directory after a session) ran as the display user and failed
+  with "must run as root"; it now runs with full privileges (`ExecStopPost=+...`).
+
 ## 2.2.7
 
 **Starting a remote session failed with "invalid arguments"**
