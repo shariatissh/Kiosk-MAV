@@ -83,3 +83,8 @@ def test_admin_networks_normalisation_and_cli():
     ctl = (ROOT / "system/bin/kiosk-mav-ctl").read_text()
     assert "admin-networks) need_root; manage admin-networks" in ctl
     assert "Management IP range" in (ROOT / "wizard/installer.py").read_text()
+
+
+def test_kiosk_param_alone_does_not_start_touch_mode():
+    js = (ROOT / "frontend/kiosk.js").read_text()
+    assert "if (OSK) setTouch(true);" in js and "KIOSK || OSK" not in js

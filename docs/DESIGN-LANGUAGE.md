@@ -83,8 +83,8 @@ offscreen and in hidden tabs.
 
 The kiosk's own touch screen uses the same screens, not a second UI (Saeed, 2026-12-01). Anyone switches it for
 the session with the hand button in the top bar (`KMTouch.set()` in `kiosk.js`, nothing stored); it starts on
-when "Start in touch mode" (`ui.kiosk_mode`, Settings › General) is set or the page is opened with `?kiosk=1`
-or `?osk=1`. Touch mode always brings the on-screen keyboard; `?kiosk=1` also locks browser shortcuts. Rules in `styles.css` under `html.kiosk-display`:
+when "Start in touch mode" (`ui.kiosk_mode`, Settings › General) is set or the page is opened with `?osk=1`
+(the kiosk display adds it only for a touch screen). Touch mode always brings the on-screen keyboard; `?kiosk=1` only locks browser shortcuts and never turns touch mode on. Rules in `styles.css` under `html.kiosk-display`:
 
 - Bigger text (17 px base) and targets: buttons 56 px (large 64 px), list rows 64 px, fields 56 px, ticks
   32 px, format chips 44 px, switches 1.2×.

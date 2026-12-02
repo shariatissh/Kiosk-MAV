@@ -2,7 +2,7 @@
  *  - "service unavailable" overlay that polls /api/health and reloads when the backend is back (always)
  *  - no context menu / drag-out / browser shortcuts on the kiosk display (?kiosk=1)
  *  - touch mode: bigger targets + built-in on-screen keyboard (Persian + English), switched at run time
- *    with window.KMTouch.set(on) (top-bar button, Settings > General kiosk mode, ?kiosk=1 or ?osk=1)
+ *    with window.KMTouch.set(on) (top-bar button, Settings > General "start in touch mode", or ?osk=1; ?kiosk=1 alone never turns it on)
  */
 (function () {
   "use strict";
@@ -159,5 +159,5 @@
     document.dispatchEvent(new CustomEvent("km-touch", { detail: { on: Boolean(on) } }));
   }
   window.KMTouch = { set: setTouch, get on() { return document.documentElement.classList.contains("kiosk-display"); } };
-  if (KIOSK || OSK) setTouch(true);
+  if (OSK) setTouch(true);  // ?kiosk=1 only locks the display; the keyboard needs a touch screen (?osk=1)
 })();

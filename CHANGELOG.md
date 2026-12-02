@@ -2,6 +2,12 @@
 
 ## 2.2.4
 
+**On-screen keyboard on a non-touch kiosk**
+- The physical display always opened the page with `?kiosk=1`, and that alone switched touch mode (and its keyboard)
+  on, so a monitor with mouse and keyboard still got the on-screen keyboard at every text field. Now only
+  `?osk=1` (added by the kiosk display only when you said it is a touch screen) or the "Start in touch mode" setting
+  turns it on; the hand button in the top bar still switches it for one session.
+
 **Management network (web sign-in refused for admins)**
 - By default admins could sign in only from the kiosk itself, so the web panel showed the sign-in page but refused
   every administrator coming from the network. The installer wizard now asks for the **management IP range(s)**
