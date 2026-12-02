@@ -172,7 +172,7 @@ for c in python3.13 python3.12 python3.11 python3; do
 done
 if [ -z "$PYBIN" ] && [ "$CHECK_ONLY" = 0 ] && command -v apt-get >/dev/null; then
   info "Python >= 3.11 not found – installing python3.11 (Ubuntu 22.04: universe)"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3.11 python3.11-venv >/dev/null 2>&1 && PYBIN="$(command -v python3.11 || true)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold python3.11 python3.11-venv </dev/null >/dev/null 2>&1 && PYBIN="$(command -v python3.11 || true)"
 fi
 [ -n "$PYBIN" ] || fail "Python >= 3.11 with venv is required (Ubuntu 22.04: apt install python3.11 python3.11-venv)"
 info "python: $PYBIN ($("$PYBIN" -V))"

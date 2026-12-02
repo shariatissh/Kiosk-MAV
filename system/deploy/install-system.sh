@@ -81,20 +81,49 @@ chmod 0750 /var/lib/kiosk-mav
 # 2a. media, archive and remote-support tools (2.2) ----------------------------------------------------------
 # Each package is optional and installed on its own (some live in "universe"); a missing one only disables
 # that feature (the admin overview says which). KIOSK_MAV_NO_APT=1 skips this step (offline installs).
+#
+# Never waits silently: each package is announced, apt output goes to $APT_LOG, a held apt/dpkg lock (for
+# example unattended-upgrades) is reported and waited for at most 10 minutes, packages with no installation
+# candidate are skipped at once, the download is time-limited (a slow mirror skips the package) and dpkg is
+# never killed half-way or allowed to ask a question (stdin closed, existing config files kept).
+APT_LOG=/var/log/kiosk-mav-install-apt.log
+apt_opts=(-y -q --no-install-recommends -o DPkg::Lock::Timeout=600
+          -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+apt_locked() {
+  command -v fuser >/dev/null 2>&1 || return 1
+  fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1
+}
+apt_try() {  # $1 = package; 0 = installed
+  local pkg=$1
+  apt-cache show "$pkg" >/dev/null 2>&1 || { echo "  - $pkg: not in the configured package sources" >&2; return 1; }
+  if apt_locked; then
+    say "apt is busy (another apt/dpkg or unattended-upgrades is running); waiting up to 10 minutes..."
+  fi
+  timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get install --download-only "${apt_opts[@]}" "$pkg" \
+    </dev/null >>"$APT_LOG" 2>&1 || { echo "  - $pkg: download failed or took longer than 5 minutes" >&2; return 1; }
+  env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install "${apt_opts[@]}" "$pkg" \
+    </dev/null >>"$APT_LOG" 2>&1 || { echo "  - $pkg: installation failed (details: $APT_LOG)" >&2; return 1; }
+}
 if [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
   for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
     dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || missing+=("$pkg")
   done
-  for pkg in "${missing[@]}"; do
-    if timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$pkg" >/dev/null 2>&1; then
-      say "installed $pkg"
-    elif [ "$pkg" = 7zip ] && timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq p7zip-full >/dev/null 2>&1; then
-      say "installed p7zip-full"
-    else
-      echo "  ! optional package $pkg is not available (feature disabled until it is installed)" >&2
-    fi
-  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    say "optional packages to install (${#missing[@]}): ${missing[*]}  (log: $APT_LOG; KIOSK_MAV_NO_APT=1 skips)"
+    i=0
+    for pkg in "${missing[@]}"; do
+      i=$((i + 1))
+      say "[$i/${#missing[@]}] $pkg..."
+      if apt_try "$pkg"; then
+        say "    installed $pkg"
+      elif [ "$pkg" = 7zip ] && apt_try p7zip-full; then
+        say "    installed p7zip-full"
+      else
+        echo "  ! optional package $pkg is not installed (only that feature is disabled; the admin overview says which)" >&2
+      fi
+    done
+  fi
 fi
 
 # 2b. kernel exploit-hardening sysctls -------------------------------------------------------------------

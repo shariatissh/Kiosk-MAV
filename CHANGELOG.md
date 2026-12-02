@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.1
+
+**Installer no longer waits silently on apt**
+- The optional 2.2 packages are announced one by one (`[3/13] dislocker...`) with the reason when one is
+  skipped; apt output goes to `/var/log/kiosk-mav-install-apt.log`.
+- A held apt/dpkg lock (for example unattended-upgrades) is reported and waited for at most 10 minutes;
+  packages that are not in the package sources are skipped at once; a download that takes longer than
+  5 minutes skips the package; dpkg is never killed half-way and never asks a question (stdin closed,
+  existing config files kept).
+
 ## 2.2.0
 
 **Any file type, not only media**
