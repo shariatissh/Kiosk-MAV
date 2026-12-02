@@ -226,10 +226,10 @@ session   required  pam_unix.so
 session   required  pam_systemd.so
 session   optional  pam_keyinit.so force revoke
 EOF
-  local exec_start cage_flags="" hardening browser_path
-  browser_path="$(readlink -f "$(find_browser)")"
-  if [[ "$browser_path" == /snap/* ]] || [[ "$browser_path" == /usr/bin/snap ]]; then
-    # snap-confine is setuid and builds its own mount namespace: it refuses NoNewPrivileges/ProtectSystem.
+  local exec_start cage_flags="" hardening
+  if is_snap_browser "$(find_browser)"; then
+    # snap-confine builds its own mount namespace and needs its file capabilities (setuid or cap_* on the binary):
+    # NoNewPrivileges/ProtectSystem/PrivateTmp make it fail ("required permitted capability cap_dac_override not found").
     hardening="# snap Chromium: confinement is provided by snapd (AppArmor + seccomp + mount namespace)"
   else
     hardening=$'NoNewPrivileges=yes\nProtectSystem=full\nPrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes'
@@ -270,6 +270,7 @@ Environment=XDG_SESSION_CLASS=user
 ExecStart=$exec_start
 Restart=always
 RestartSec=3
+TimeoutStopSec=15
 $hardening
 
 [Install]
@@ -296,6 +297,18 @@ find_browser() {
   for c in chromium /snap/bin/chromium chromium-browser google-chrome-stable google-chrome; do
     command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
   done
+  return 1
+}
+
+# 0 when the browser runs through snap. Be generous: wrongly adding the unit hardening makes a snap browser
+# crash at once (black screen), while leaving it out only drops an extra layer (snapd confines the browser).
+is_snap_browser() {  # $1 = path printed by find_browser
+  local p="$1" r
+  r="$(readlink -f "$p" 2>/dev/null || true)"; [ -n "$r" ] || r="$p"
+  [[ "$p" == /snap/* || "$p" == */snap/bin/* || "$r" == /snap/* || "$r" == */snap/bin/* ]] && return 0
+  [[ "${r##*/}" == snap || "$r" == */snapd/* ]] && return 0
+  # apt "chromium" on Ubuntu is a stub that hands over to snap
+  if [ -f "$r" ] && head -c 4096 "$r" 2>/dev/null | grep -aq 'snap'; then return 0; fi
   return 1
 }
 

@@ -39,3 +39,33 @@ def test_ctl_selftest_passes_the_credential_files():
     block = body.split("  selftest)", 1)[1].split(";;", 1)[0] if ";;" in body.split("  selftest)", 1)[1] else body.split("  selftest)", 1)[1][:600]
     assert "KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key" in block
     assert "KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key" in block
+
+
+def _snap_check(path: Path) -> bool:
+    """Run is_snap_browser from the kiosk script on a path (the function is extracted, nothing else runs)."""
+    body = (ROOT / "system" / "kiosk" / "kiosk-mav-kiosk").read_text()
+    func = re.search(r"^is_snap_browser\(\) \{.*?^\}", body, re.M | re.S)
+    assert func, "is_snap_browser() not found"
+    return subprocess.run(["bash", "-c", f'{func.group(0)}\nis_snap_browser "$1"', "x", str(path)]).returncode == 0
+
+
+def test_snap_browser_detection_for_the_display_unit(tmp_path):
+    """A snap browser must not get NoNewPrivileges/ProtectSystem (snap-confine fails: black kiosk screen)."""
+    (tmp_path / "usr/lib/snapd").mkdir(parents=True)
+    (tmp_path / "snap/bin").mkdir(parents=True)
+    (tmp_path / "usr/bin").mkdir(parents=True)
+    snap = tmp_path / "usr/lib/snapd/snap-exec"
+    snap.write_text("#!/bin/sh\n")
+    (tmp_path / "usr/bin/snap").symlink_to(snap)  # 26.04: /usr/bin/snap does not stay /usr/bin/snap after readlink
+    (tmp_path / "snap/bin/chromium").symlink_to(tmp_path / "usr/bin/snap")
+    assert _snap_check(tmp_path / "snap/bin/chromium")
+    # apt "chromium" stub that hands over to snap
+    stub = tmp_path / "usr/bin/chromium"
+    stub.write_text("#!/bin/sh\nexec snap run chromium \"$@\"\n")
+    assert _snap_check(stub)
+    # a real browser binary is not snap
+    chrome = tmp_path / "usr/bin/google-chrome-stable"
+    chrome.write_bytes(b"\x7fELF" + b"\x00" * 200)
+    assert not _snap_check(chrome)
+    unit = (ROOT / "system" / "kiosk" / "kiosk-mav-kiosk").read_text()
+    assert "TimeoutStopSec=15" in unit and 'is_snap_browser "$(find_browser)"' in unit

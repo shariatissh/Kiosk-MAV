@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.4
+
+**Kiosk display with the snap browser (Ubuntu 26.04)**
+- The display unit got `NoNewPrivileges=yes`, `ProtectSystem=full` and `PrivateTmp=yes` because the installer did
+  not recognise the snap Chromium, so `snap-confine` failed ("required permitted capability cap_dac_override
+  not found"), Chromium exited at once and the monitor stayed black while the web UI worked. Snap detection is
+  now generous (`/snap/...`, a link that ends in `snap`/`snapd`, or a stub script that hands over to snap), and
+  re-running `kiosk-mav-kiosk enable` (upgrade.sh does it) rewrites the unit.
+- If the browser exits, the last lines of its output are written to the journal
+  (`journalctl -t kiosk-mav-display`) instead of being discarded.
+- `TimeoutStopSec=15`: stopping the display used to wait 90 seconds for `cage`.
+
 ## 2.2.3
 
 - `kiosk-mav-ctl selftest` failed with "Secrets file is encrypted but no key is available" because it did not

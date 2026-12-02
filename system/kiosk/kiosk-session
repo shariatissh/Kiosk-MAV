@@ -138,9 +138,11 @@ while true; do
   rm -rf "$PROFILE_DIR"
   mkdir -p "$(dirname "$PROFILE_DIR")" && mkdir -m 0700 "$PROFILE_DIR"
   log "starting $BROWSER -> $URL"
-  "$BROWSER" "${FLAGS[@]}" --user-data-dir="$PROFILE_DIR" "$URL" >/dev/null 2>&1
-  rc=$?
+  # keep only the last lines of the browser's output (never a growing file) so a crash is explained in the journal
+  "$BROWSER" "${FLAGS[@]}" --user-data-dir="$PROFILE_DIR" "$URL" 2>&1 | tail -n 40 > "$RUNDIR/browser.last"
+  rc=${PIPESTATUS[0]}
   log "browser exited (rc=$rc); wiping profile and restarting"
+  grep -av 'dbus' "$RUNDIR/browser.last" 2>/dev/null | tail -n 8 | while IFS= read -r line; do log "browser: $line"; done
   rm -rf "$PROFILE_DIR"
   sleep 2
   curl -fsS --max-time 2 "$(health_url)" >/dev/null 2>&1 || wait_for_backend
