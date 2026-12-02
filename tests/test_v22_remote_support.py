@@ -251,3 +251,15 @@ def test_browser_viewer_bridges_only_for_the_admin_who_started_it(env_ctx, tmp_p
             "/api/admin/remote/ws", headers={**admin, "Origin": "https://evil.example", "Host": "kiosk"}):
         pass
     box["loop"].call_soon_threadsafe(box["srv"].close)
+
+
+def test_helper_daemon_accepts_exactly_the_calls_the_backend_makes():
+    from tests.test_v22_drives import _load_helperd
+
+    h = _load_helperd()
+    pw = "Abcdefgh"
+    assert h.check_request("remote.start", ["15", "1", "10.20.0.7"], pw) is None  # VNC app
+    assert h.check_request("remote.start", ["15", "0", "10.20.0.7", "web"], pw) is None  # browser (noVNC)
+    assert h.check_request("remote.start", ["15", "1", "10.20.0.7", "evil"], pw)
+    assert h.check_request("remote.start", ["15", "1", "10.20.0.7", "web", "x"], pw)
+    assert h.check_request("remote.start", ["15", "1"], pw)

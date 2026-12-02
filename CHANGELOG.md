@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.7
+
+**Starting a remote session failed with "invalid arguments"**
+- The root helper daemon still allowed exactly three arguments for `remote.start`, so the new browser mode of 2.2.6
+  (fourth argument `web`) was refused. It now allows `web` as an optional fourth argument and nothing else; a test
+  runs the real helper rules against the call the backend makes.
+
 ## 2.2.6
 
 **Remote support in the browser (noVNC) and a clearer selected option**
