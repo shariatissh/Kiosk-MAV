@@ -24,7 +24,8 @@ UNIT=/etc/systemd/system/kiosk-mav-display.service
 PAM_FILE=/etc/pam.d/kiosk-mav-display
 DISPLAY_USER=kiosk-display
 SRC_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-POLICY_DIRS=(/etc/chromium/policies/managed /etc/chromium-browser/policies/managed /etc/opt/chrome/policies/managed /etc/opt/chrome_for_testing/policies/managed)
+POLICY_DIRS=(/etc/chromium/policies/managed /etc/chromium-browser/policies/managed /etc/opt/chrome/policies/managed /etc/opt/chrome_for_testing/policies/managed
+             /var/snap/chromium/current/policies/managed)  # the last one is where the snap Chromium reads its policy
 XORG_CONF=/etc/X11/xorg.conf.d/90-kiosk-mav.conf
 SYSCTL_CONF=/etc/sysctl.d/90-kiosk-mav.conf
 SYSTEMD_CONF=/etc/systemd/system.conf.d/90-kiosk-mav.conf
@@ -171,6 +172,8 @@ pol["RestoreOnStartupURLs"] = [start]
 print(json.dumps(pol, indent=2))
 PY
   for d in "${POLICY_DIRS[@]}"; do
+    # /var/snap/... only exists where the Chromium snap is installed; do not create it elsewhere
+    case "$d" in /var/snap/*) [ -d /var/snap/chromium ] || continue ;; esac
     install -d -m 0755 "$d"
     install -m 0644 "$policy_tmp" "$d/kiosk-mav.json"
   done
@@ -374,7 +377,8 @@ cmd_selftest() {
   if curl -fsS --max-time 3 "${url%/}/api/health" >/dev/null 2>&1; then c_ok "backend reachable at $url"; else c_fail "backend not reachable at ${url%/}/api/health"; fail=1; fi
   if browser="$(find_browser)"; then c_ok "browser: $browser"; else c_fail "no Chromium/Chrome installed"; fail=1; fi
   if python3 -c "import json,sys; json.load(open(sys.argv[1]))" /etc/chromium-browser/policies/managed/kiosk-mav.json 2>/dev/null \
-     || python3 -c "import json,sys; json.load(open(sys.argv[1]))" /etc/chromium/policies/managed/kiosk-mav.json 2>/dev/null; then
+     || python3 -c "import json,sys; json.load(open(sys.argv[1]))" /etc/chromium/policies/managed/kiosk-mav.json 2>/dev/null \
+     || python3 -c "import json,sys; json.load(open(sys.argv[1]))" /var/snap/chromium/current/policies/managed/kiosk-mav.json 2>/dev/null; then
     c_ok "managed Chromium policy installed"
   else c_fail "managed Chromium policy missing"; fail=1; fi
   local shell; shell="$(getent passwd "$DISPLAY_USER" | cut -d: -f7)"

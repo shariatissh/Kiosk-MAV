@@ -54,8 +54,9 @@
     document.addEventListener("keydown", (e) => {
       // Browser shortcuts that make no sense on the kiosk (most are also blocked by managed policy).
       const k = e.key.toLowerCase();
-      if ((e.ctrlKey && ["p", "s", "o", "u", "n", "t", "h", "j", "f"].includes(k)) || k === "f11" || k === "f12" ||
-          (e.ctrlKey && e.shiftKey && ["i", "j", "c", "n", "delete"].includes(k))) {
+      if ((e.ctrlKey && ["p", "s", "o", "u", "n", "t", "h", "j", "f"].includes(k)) || k === "f1" || k === "f11" || k === "f12" ||
+          (e.ctrlKey && e.shiftKey && ["i", "j", "c", "n", "delete"].includes(k)) ||
+          (e.shiftKey && k === "escape")) {
         e.preventDefault();
       }
     }, true);

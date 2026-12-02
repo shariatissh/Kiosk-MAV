@@ -134,3 +134,10 @@ def test_usb_diagnose_is_installed_and_wired():
     assert "kiosk-mav-usb-diagnose" in (ROOT / "system/deploy/install-system.sh").read_text()
     assert "usb-diagnose) need_root" in (ROOT / "system/bin/kiosk-mav-ctl").read_text()
     assert subprocess.run(["bash", "-n", str(ROOT / "system/bin/kiosk-mav-usb-diagnose")]).returncode == 0
+
+
+def test_snap_chromium_policy_dir_and_shortcut_guard():
+    kk = (ROOT / "system/kiosk/kiosk-mav-kiosk").read_text()
+    assert "/var/snap/chromium/current/policies/managed" in kk
+    js = (ROOT / "frontend/kiosk.js").read_text()
+    assert 'k === "f1"' in js and 'k === "escape"' in js and '"f5"' not in js
