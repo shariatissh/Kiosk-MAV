@@ -106,3 +106,19 @@ def test_config_save_keeps_file_mode(tmp_path):
 def test_usbguard_policy_allows_bot_plus_uas_disks():
     body = (ROOT / "system/bin/kiosk-mav-usbguard-policy").read_text()
     assert body.count("08:06:50 08:06:62") == 2
+
+
+def test_write_file_safely_falls_back_in_place(tmp_path, monkeypatch):
+    import tempfile
+
+    from backend.app.config import write_file_safely
+
+    target = tmp_path / "config.yaml"
+    target.write_text("old")
+
+    def deny(*a, **k):
+        raise PermissionError("directory not writable")
+
+    monkeypatch.setattr(tempfile, "mkstemp", deny)
+    write_file_safely(target, "new")
+    assert target.read_text() == "new"

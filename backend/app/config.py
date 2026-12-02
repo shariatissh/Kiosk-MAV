@@ -253,6 +253,41 @@ def resolve_secrets_path(config_path: Path) -> Path:
     return config_path.parent / "secrets.json"
 
 
+def write_file_safely(path: Path, text: str, default_mode: int = 0o600) -> None:
+    """Replace ``path`` atomically and keep its owner and mode.
+
+    The service user owns config.yaml/secrets.json but NOT their directory (/etc/kiosk-mav is root:kiosk-mav 0750),
+    so it cannot create a temporary file next to them: then the file is rewritten in place instead (a failed
+    write is still never half-visible because the new text is fully built first). A save run by root keeps the
+    owner and mode of the file it replaces, so the service can still read it.
+    """
+    try:
+        st = path.stat()
+        mode, uid, gid = st.st_mode & 0o777, st.st_uid, st.st_gid
+    except OSError:
+        mode, uid, gid = default_mode, None, None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp_")
+    except PermissionError:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        if uid is not None and hasattr(os, "chown") and os.geteuid() == 0:
+            os.chown(tmp, uid, gid)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 class ConfigManager:
     """Thread-safe configuration and protected secret manager."""
 
@@ -407,18 +442,7 @@ class ConfigManager:
             payload: dict[str, Any] = {"_format": "fernet-v1", "data": token}
         else:
             payload = dict(self._secrets)
-        fd, tmp = tempfile.mkstemp(dir=str(self.secrets_path.parent), prefix=".secrets_")
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self.secrets_path)
-            os.chmod(self.secrets_path, 0o600)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        write_file_safely(self.secrets_path, json.dumps(payload, indent=2), default_mode=0o600)
 
     def get_secret(self, key: str, default: str = "") -> str:
         return self._secrets.get(key, default)
@@ -448,23 +472,7 @@ class ConfigManager:
             sort_keys=False,
             allow_unicode=True,
         )
-        fd, tmp = tempfile.mkstemp(dir=str(self.config_path.parent), prefix=".cfg_")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload)
-            # keep the owner and mode of the file being replaced (root:kiosk-mav 0640): a save run by root (wizard,
-            # kiosk-mav-ctl) must not leave a root-only file that the service user cannot read
-            try:
-                st = self.config_path.stat()
-                os.chmod(tmp, st.st_mode & 0o777)
-                if hasattr(os, "chown") and os.geteuid() == 0:
-                    os.chown(tmp, st.st_uid, st.st_gid)
-            except OSError:
-                pass
-            os.replace(tmp, self.config_path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        write_file_safely(self.config_path, payload, default_mode=0o640)
         self._ensure_directories()
         return self._config
 

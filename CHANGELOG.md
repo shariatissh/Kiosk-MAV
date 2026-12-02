@@ -2,6 +2,11 @@
 
 ## 2.2.4
 
+**Saving settings in the admin panel failed with "Internal Server Error"**
+- `config.yaml` belongs to the service user, but its directory `/etc/kiosk-mav` is `root:kiosk-mav 0750`, so the
+  service could not create the temporary file for an atomic save. Settings and secrets are now rewritten in place
+  when that happens (and still replaced atomically, keeping owner and mode, when the directory allows it).
+
 **External hard disks blocked by USBGuard**
 - A USB hard disk usually exposes two storage interfaces (classic 08:06:50 and UAS 08:06:62). The generated rule
   `allow with-interface equals { 08:*:* }` matched a single interface only, so such disks were blocked while plain
