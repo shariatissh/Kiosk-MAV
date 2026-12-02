@@ -452,6 +452,15 @@ class ConfigManager:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(payload)
+            # keep the owner and mode of the file being replaced (root:kiosk-mav 0640): a save run by root (wizard,
+            # kiosk-mav-ctl) must not leave a root-only file that the service user cannot read
+            try:
+                st = self.config_path.stat()
+                os.chmod(tmp, st.st_mode & 0o777)
+                if hasattr(os, "chown") and os.geteuid() == 0:
+                    os.chown(tmp, st.st_uid, st.st_gid)
+            except OSError:
+                pass
             os.replace(tmp, self.config_path)
         finally:
             if os.path.exists(tmp):

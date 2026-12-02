@@ -2,6 +2,11 @@
 
 ## 2.2.4
 
+**Saving the configuration as root keeps its owner and mode**
+- Saving `config.yaml` from a root tool (the wizard, `kiosk-mav-ctl admin-networks`) created a new root-only file
+  (`0600`), so the service could no longer read it and failed to start (nginx 502). The save now keeps the owner
+  and mode of the file it replaces.
+
 **On-screen keyboard on a non-touch kiosk**
 - The physical display always opened the page with `?kiosk=1`, and that alone switched touch mode (and its keyboard)
   on, so a monitor with mouse and keyboard still got the on-screen keyboard at every text field. Now only

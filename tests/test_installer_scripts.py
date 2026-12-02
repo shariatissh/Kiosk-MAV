@@ -88,3 +88,16 @@ def test_admin_networks_normalisation_and_cli():
 def test_kiosk_param_alone_does_not_start_touch_mode():
     js = (ROOT / "frontend/kiosk.js").read_text()
     assert "if (OSK) setTouch(true);" in js and "KIOSK || OSK" not in js
+
+
+def test_config_save_keeps_file_mode(tmp_path):
+    import os
+
+    from backend.app.config import ConfigManager
+
+    path = tmp_path / "config.yaml"
+    mgr = ConfigManager(path)
+    mgr.save()
+    os.chmod(path, 0o640)
+    mgr.save()
+    assert (path.stat().st_mode & 0o777) == 0o640
