@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.5
+
+**Chromium shortcuts on the kiosk display (F1, Ctrl+T, Shift+Esc)**
+- The snap Chromium reads its managed policy (URL allow-list, no new pages, no task manager) from
+  `/var/snap/chromium/current/policies/managed`, not from `/etc/chromium/...`, so on Ubuntu 26.04 the lock-down was
+  not applied and the shortcuts let a user open other pages. `kiosk-mav-kiosk enable` now installs the policy there
+  too (and the display self-test checks it).
+- F1 and Shift+Esc are also swallowed by the page. F5 and Alt+F4 keep working.
+
 ## 2.2.4
 
 **Drive recognition hardened for every kind of USB storage**
