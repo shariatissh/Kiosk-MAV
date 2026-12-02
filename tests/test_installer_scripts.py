@@ -154,3 +154,8 @@ def test_nginx_websocket_locations_repeat_the_proxy_headers():
         for h in ("Host", "X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto"):
             assert f"proxy_set_header {h}" in b, h
     assert "ExecStopPost=+/usr/local/bin/kiosk-mav-remote" in (ROOT / "system/bin/kiosk-mav-remote").read_text()
+
+
+def test_remote_support_shows_the_pointer():
+    assert "wayvnc --render-cursor" in (ROOT / "system/bin/kiosk-mav-remote").read_text()
+    assert "rfb.showDotCursor = true" in (ROOT / "frontend/app.js").read_text()

@@ -2313,6 +2313,7 @@ async function openRemoteViewer(info) {
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
   rfb.background = "#000";
+  rfb.showDotCursor = true;  // a dot where the pointer is whenever the server sends no cursor image
   rfb.addEventListener("connect", () => state(L("وصل است", "Connected")));
   rfb.addEventListener("disconnect", (ev) => {
     state(ev.detail && ev.detail.clean ? L("قطع شد", "Disconnected") : L("اتصال برقرار نشد یا جلسه تمام شد", "Could not connect, or the session ended"));

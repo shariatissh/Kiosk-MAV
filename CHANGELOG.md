@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.9
+
+**Mouse pointer invisible in remote support**
+- wayvnc only sends the pointer when asked to draw it into the picture; it is now started with `--render-cursor`.
+  The browser viewer also shows a dot cursor when the server sends no cursor image.
+
 ## 2.2.8
 
 **Browser viewer did not connect; cleanup after a remote session never ran**
