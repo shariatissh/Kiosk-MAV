@@ -90,8 +90,12 @@ def install_os_packages() -> None:
     console.print("[cyan]Installing required Ubuntu enterprise packages...[/cyan]")
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"
-    subprocess.run(["apt-get", "update", "-qq"], env=env, check=False)
-    subprocess.run(["apt-get", "install", "-y", "-qq"] + pkgs, env=env, check=False)
+    # never wait for a question (stdin closed, existing config files kept) and wait for a busy apt lock
+    # (for example unattended-upgrades) instead of failing
+    opts = ["-y", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef",
+            "-o", "Dpkg::Options::=--force-confold"]
+    subprocess.run(["apt-get", "update", "-qq"], env=env, check=False, stdin=subprocess.DEVNULL)
+    subprocess.run(["apt-get", "install", *opts, *pkgs], env=env, check=False, stdin=subprocess.DEVNULL)
 
 
 def deploy_system_integration() -> None:

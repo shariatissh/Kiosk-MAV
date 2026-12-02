@@ -33,18 +33,19 @@ fi
 
 echo "[1/4] Bootstrap packages..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq || echo "[WARN] apt-get update failed (offline mirror?)"
-apt-get install -y -qq ca-certificates curl tar >/dev/null
+apt-get update -qq </dev/null || echo "[WARN] apt-get update failed (offline mirror?)"
+APT_OPTS=(-y -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+apt-get install "${APT_OPTS[@]}" ca-certificates curl tar </dev/null >/dev/null
 PYBIN=""
 for c in python3.13 python3.12 python3.11 python3; do
   if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then PYBIN="$(command -v "$c")"; break; fi
 done
 if [ -z "$PYBIN" ]; then
-  apt-get install -y -qq python3.11 python3.11-venv >/dev/null
+  apt-get install "${APT_OPTS[@]}" python3.11 python3.11-venv </dev/null >/dev/null
   PYBIN="$(command -v python3.11)"
 fi
 pyver="$("$PYBIN" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
-apt-get install -y -qq "python${pyver}-venv" >/dev/null 2>&1 || apt-get install -y -qq python3-venv >/dev/null 2>&1 || true
+apt-get install "${APT_OPTS[@]}" "python${pyver}-venv" </dev/null >/dev/null 2>&1 || apt-get install "${APT_OPTS[@]}" python3-venv </dev/null >/dev/null 2>&1 || true
 echo "      python: $PYBIN"
 
 echo "[2/4] Deploying release $VERSION -> $REL ..."

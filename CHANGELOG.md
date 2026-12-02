@@ -12,6 +12,15 @@
 - Fixes the 2.2.0 hang: apt ran under `timeout` in a background process group, so a prompt stopped it with
   SIGTTIN and the time limit could not end it. apt now runs in the foreground group (`timeout --foreground`)
   with stdin closed, and a download that ignores the limit is killed.
+- The setup wizard and `install.sh` use the same apt options (stdin closed, existing config files kept, busy
+  apt lock waited for).
+
+**`uninstall.sh`: complete removal for a clean reinstall**
+- `sudo ./uninstall.sh` removes services, units, kiosk display profile, remote-support firewall table, web
+  server site, helpers, all releases, configuration, credentials, database, quarantine and the service user.
+  You must type WIPE (or pass `--yes`); a final backup of configuration, credentials and database is written to
+  `/root` first (`--no-backup` skips it); `/var/backups/kiosk-mav` is kept unless `--purge-backups`.
+  Ubuntu packages and files already delivered to archive destinations are left alone.
 
 ## 2.2.0
 
