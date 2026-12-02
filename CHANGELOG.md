@@ -17,6 +17,29 @@
   normal camera card no longer stops a strict transfer.
 - Upgrade: migration `0004_v22` (role `active_content_action`, `custom_formats` table).
 
+**Every external drive, Mac and Windows formats, encrypted drives**
+- Device kinds: USB flash, external HDD (old or new), external SSD, NVMe in a USB enclosure, USB card
+  readers (SD/microSD/CFexpress/CFast/XQD/CF), built-in SD readers (`mmcblk`, eMMC stays excluded) and
+  optical data discs. Thunderbolt/USB4 NVMe is a DMA-capable PCIe device and stays off unless root runs
+  `kiosk-mav-ctl external-nvme on`.
+- Filesystems, all strictly read-only (block device set ro, no journal replay, `nosymfollow`): FAT/exFAT
+  (exfat-fuse fallback), NTFS (ntfs3, then ntfs-3g; a hibernated Windows volume opens read-only instead of
+  being "fixed"), HFS+/HFS, APFS (kernel module or apfs-fuse), ext2/3/4, XFS, Btrfs, ISO9660, UDF.
+- Encrypted drives: BitLocker (password or 48-digit recovery key, via `cryptsetup --type bitlk --readonly`
+  with a dislocker fallback), LUKS and APFS FileVault. The secret goes to the root helper on stdin only
+  (never argv, logs or disk); 5 wrong tries per drive serial lock it for 15 minutes; `usb.unlocked_ro` and
+  `usb.unlock_failed` (critical on the last try) are audited. `POST /api/usb/devices/{id}/unlock`; a locked
+  drive answers 423 on browse/review/start.
+- The drive step shows the device kind, friendly format name and size, groups the partitions of one disk,
+  hides EFI/MSR/recovery/Apple boot partitions and empty card slots, shows locked partitions with an unlock
+  sheet and unreadable ones greyed out with the reason.
+- Admin overview: "Drives this kiosk can read" lists each format as ready or with the package to install.
+  `install-system.sh` installs the optional packages one by one (`KIOSK_MAV_NO_APT=1` skips them).
+- More Mac/Windows/camera junk is ignored (.Trashes, .DocumentRevisions-V100, .apdisk, $Recycle.Bin,
+  FOUND.000, Sony/Canon index files…); a config that still has the 2.1 default list gets the new one.
+- Guide: new sections "Which drives can I plug in?", "Opening an encrypted drive", "Drive and format
+  support" (admin) and "The drive appears but won't open"; step 1 and "The drive doesn't appear" updated.
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

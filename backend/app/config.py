@@ -29,6 +29,12 @@ DEFAULT_ROLE_EXTENSIONS: list[str] = [
     "xmp", "xml", "edl", "fcpxml", "drp", "cube", "3dl", "lut", "ale", "cdl",
 ]
 
+# The list shipped up to 2.1; a config that still has exactly this list gets the 2.2 list on load.
+LEGACY_JUNK_PATTERNS_21: list[str] = [
+    ".DS_Store", "Thumbs.db", "desktop.ini", "._*", "__MACOSX/*", "System Volume Information/*", "$RECYCLE.BIN/*",
+    ".Trash-*/*", ".Spotlight-V100/*", ".fseventsd/*", ".TemporaryItems/*", "*.THM",
+]
+
 DEFAULT_JUNK_PATTERNS: list[str] = [
     ".DS_Store",
     "Thumbs.db",
@@ -42,6 +48,22 @@ DEFAULT_JUNK_PATTERNS: list[str] = [
     ".fseventsd/*",
     ".TemporaryItems/*",
     "*.THM",
+    # 2.2: more of what macOS, Windows and cameras leave on a drive (never user content)
+    ".Trashes/*",
+    ".DocumentRevisions-V100/*",
+    ".PKInstallSandboxManager/*",
+    ".PKInstallSandboxManager-SystemSoftware/*",
+    ".apdisk",
+    ".VolumeIcon.icns",
+    ".com.apple.timemachine.donotpresent",
+    ".localized",
+    "Icon\r",
+    "$Recycle.Bin/*",
+    "RECYCLER/*",
+    "FOUND.000/*",
+    "*.CTG",
+    "SONYCARD.IND",
+    "AVF_INFO/*",
 ]
 
 
@@ -244,6 +266,8 @@ class ConfigManager:
                 legacy = policy_raw.pop("allowed_extensions")
                 self.legacy_allowed_extensions = [str(e) for e in legacy] if isinstance(legacy, list) else []
             self._config = AppConfig.model_validate(raw)
+            if self._config.policy.junk_patterns == LEGACY_JUNK_PATTERNS_21:
+                self._config.policy.junk_patterns = list(DEFAULT_JUNK_PATTERNS)
         else:
             self._config = self._default_local_config()
             self.save()

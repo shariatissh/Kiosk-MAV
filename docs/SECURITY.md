@@ -12,6 +12,21 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - GRUB: password-protect editing, `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf`).
 - Kiosk display: `kiosk-mav-kiosk enable` (no VT switch, no Ctrl+Alt+Del, locked Chromium policies).
 
+## Drives (2.2)
+- Every filesystem is mounted `ro,noexec,nosuid,nodev,nosymfollow,noatime`, the block device is set
+  read-only first (`blockdev --setro`) and journals are never replayed (ext `noload`, XFS `norecovery`,
+  Btrfs `nologreplay`, ntfs-3g `norecover`). A hibernated or dirty NTFS volume is not "fixed".
+- BitLocker/LUKS open through a read-only device-mapper mapping (`kmav-<dev>`), closed on unmount/eject.
+  The passphrase or recovery key travels backend → helper daemon → `kiosk-mav-mount` on stdin only
+  (`STDIN_OPS`, one line, ≤ 1024 bytes), is never on a command line or in syslog, and is not stored.
+  5 wrong tries per drive serial in 15 minutes are refused (429) and audited.
+- Thunderbolt/USB4 NVMe is PCIe with DMA access; it is refused unless `/etc/kiosk-mav/allow-external-nvme`
+  exists (`kiosk-mav-ctl external-nvme on`) and the controller is external (removable or behind
+  Thunderbolt). Keep the IOMMU on (`intel_iommu=on` / `amd_iommu=on`) and Thunderbolt security at
+  "user" or "secure" before turning it on. USB-attached NVMe enclosures are ordinary USB mass storage.
+- Built-in SD readers are accepted only for `mmcblk` devices whose type is `SD` (eMMC system storage is
+  never listed or mounted).
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key

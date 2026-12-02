@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from backend.app.usb.monitor import media_capabilities
 from backend.app.audit import record_audit, verify_audit_chain
 from backend.app.auth.security import CurrentUser, client_ip, require_admin, revoke_sessions
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
@@ -97,6 +98,7 @@ def api_admin_overview(
         "transfers_blocked_threats": aborted_threats,
         "quarantine_count": active_quarantine,
         "policy_mode": cfg.policy.malware_action,
+        "media_capabilities": media_capabilities(),
     }
 
 

@@ -18,9 +18,28 @@ MAX_FILES_PER_SELECTION = 200_000
 MAX_DIRECTORY_DEPTH = 48
 
 
+# Filesystems the mount helper can open read-only, with a name people recognise.
+SUPPORTED_FILESYSTEMS: dict[str, str] = {
+    "vfat": "FAT32", "msdos": "FAT", "exfat": "exFAT", "ntfs": "NTFS (Windows)", "ntfs3": "NTFS (Windows)",
+    "ext2": "ext2 (Linux)", "ext3": "ext3 (Linux)", "ext4": "ext4 (Linux)", "xfs": "XFS (Linux)",
+    "btrfs": "Btrfs (Linux)", "hfsplus": "HFS+ (Mac OS Extended)", "hfs": "HFS (old Mac)", "apfs": "APFS (Mac)",
+    "iso9660": "CD/DVD (ISO 9660)", "udf": "DVD/Blu-ray (UDF)",
+}
+ENCRYPTED_FILESYSTEMS: dict[str, str] = {"bitlocker": "BitLocker", "crypto_luks": "LUKS"}
+# Partitions people never mean to open: EFI system, Microsoft reserved / recovery, Apple boot/recovery.
+HIDDEN_PARTTYPES = {
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+    "de94bba4-06d1-4d40-a16a-bfd50179d6ac", "426f6f74-0000-11aa-aa11-00306543ecac",
+    "5265636f-7665-11aa-aa11-00306543ecac", "0xef", "0x27",
+}
+_CARD_MODEL = re.compile(r"card|reader|crw|\bsd\b|sd/?mmc|sdxc|sdhc|micro ?sd|\bcf\b|cfast|cfexpress|xqd|ms/?pro|multi|xd-?picture", re.I)
+_NVME_BRIDGE = re.compile(r"nvme|rtl9210|rtl9220|asm236|asm246|jms58|jms583|usb4|thunderbolt", re.I)
+MIN_PARTITION_BYTES = 16 * 1024 * 1024
+
+
 @dataclass
 class UsbDeviceInfo:
-    id: str  # e.g., sdb1 or mock_drive
+    id: str  # e.g., sdb1, mmcblk0p1, nvme1n1p2 or mock_usb0
     device_path: str  # /dev/sdb1 or mock://...
     name: str
     vendor: str
@@ -31,6 +50,19 @@ class UsbDeviceInfo:
     size_bytes: int
     mountpoint: str
     is_mock: bool = False
+    # 2.2: what kind of device it is and whether it can be opened
+    kind: str = "flash"  # flash | ssd | nvme | hdd | card | optical | mock
+    transport: str = "usb"  # usb | mmc | nvme | mock
+    disk_id: str = ""
+    disk_size_bytes: int = 0
+    encryption: str = ""  # bitlocker | luks | "" (APFS FileVault is found when it is opened)
+    status: str = "ready"  # ready | locked | unsupported
+    reason: str = ""
+
+    @property
+    def filesystem_label(self) -> str:
+        fs = (self.filesystem or "").lower()
+        return SUPPORTED_FILESYSTEMS.get(fs) or ENCRYPTED_FILESYSTEMS.get(fs) or (self.filesystem or "")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -41,90 +73,185 @@ class UsbDeviceInfo:
             "model": self.model,
             "serial": self.serial,
             "filesystem": self.filesystem,
+            "filesystem_label": self.filesystem_label,
             "label": self.label,
             "size_bytes": self.size_bytes,
             "mountpoint": self.mountpoint,
             "is_mounted": bool(self.mountpoint),
             "is_mock": self.is_mock,
+            "kind": self.kind,
+            "transport": self.transport,
+            "disk_id": self.disk_id,
+            "disk_size_bytes": self.disk_size_bytes,
+            "encryption": self.encryption,
+            "status": self.status,
+            "reason": self.reason,
         }
 
 
-def _extract_partitions(dev: dict[str, Any], parent_meta: dict[str, str]) -> list[UsbDeviceInfo]:
-    results: list[UsbDeviceInfo] = []
-    children = dev.get("children") or []
-    vendor = (dev.get("vendor") or parent_meta.get("vendor") or "").strip()
-    model = (dev.get("model") or parent_meta.get("model") or "").strip()
-    serial = (dev.get("serial") or parent_meta.get("serial") or "").strip()
+# Volumes unlocked in this run (BitLocker/LUKS via a read-only mapping, FileVault APFS mounted directly).
+_unlocked: set[str] = set()
 
-    if children:
-        for child in children:
-            results.extend(_extract_partitions(child, {"vendor": vendor, "model": model, "serial": serial}))
-        return results
 
-    fstype = (dev.get("fstype") or "").strip()
-    dev_name = str(dev.get("name") or "")
-    if not dev_name:
-        return results
-    # Skip swap / extended / unformatted partitions with no filesystem
-    if not fstype or fstype.lower() in ("swap", "lvm2_member"):
-        return results
+def _is_unlocked(dev_name: str) -> bool:
+    return dev_name in _unlocked or os.path.exists(f"/dev/mapper/kmav-{dev_name}")
 
-    size_val = dev.get("size") or 0
+
+def _sysfs_read(path: str) -> str:
     try:
-        size_bytes = int(size_val)
-    except Exception:
-        size_bytes = 0
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
-    label = (dev.get("label") or "").strip()
-    mp = (dev.get("mountpoint") or "").strip()
-    display_name = label or f"{vendor} {model}".strip() or dev_name
 
-    results.append(
-        UsbDeviceInfo(
-            id=dev_name,
-            device_path=f"/dev/{dev_name}",
-            name=display_name,
-            vendor=vendor or "Unknown",
-            model=model or "USB Storage",
-            serial=serial or f"NOSERIAL-{dev_name}",
-            filesystem=fstype,
-            label=label,
-            size_bytes=size_bytes,
-            mountpoint=mp,
-            is_mock=False,
-        )
-    )
-    return results
+def _pci_external(disk_name: str) -> bool:
+    """NVMe disk behind a removable PCIe port (Thunderbolt / USB4 enclosure)."""
+    try:
+        p = Path(f"/sys/class/block/{disk_name}/device").resolve()
+    except OSError:
+        return False
+    for parent in [p, *p.parents]:
+        if str(parent) in ("/", "/sys"):
+            break
+        if "/thunderbolt/" in str(parent) or _sysfs_read(f"{parent}/removable") == "removable":
+            return True
+    return False
+
+
+def classify_disk(blk: dict[str, Any], transport: str) -> str:
+    model = f"{blk.get('vendor') or ''} {blk.get('model') or ''}"
+    if str(blk.get("type") or "") == "rom":
+        return "optical"
+    if transport == "mmc":
+        return "card"
+    if transport == "nvme" or _NVME_BRIDGE.search(model):
+        return "nvme"
+    if _CARD_MODEL.search(model):
+        return "card"
+    rota = str(blk.get("rota")).lower() in ("1", "true")
+    rm = str(blk.get("rm")).lower() in ("1", "true")
+    if rota:
+        return "hdd"
+    return "flash" if rm else "ssd"
+
+
+def _external_transport(blk: dict[str, Any], allow_external_nvme: bool) -> str | None:
+    """Which external transport a top-level disk uses, or None when it is internal storage."""
+    name = str(blk.get("name") or "")
+    tran = str(blk.get("tran") or "").lower()
+    if tran == "usb":
+        return "usb"
+    if name.startswith("mmcblk") and not re.search(r"boot\d|rpmb", name):
+        # SD card in a built-in reader; eMMC (type MMC) is internal storage
+        return "mmc" if _sysfs_read(f"/sys/block/{name}/device/type") == "SD" else None
+    if (tran == "nvme" or name.startswith("nvme")) and allow_external_nvme and _pci_external(name):
+        return "nvme"
+    return None
+
+
+def parse_lsblk(data: dict[str, Any], allow_external_nvme: bool = False,
+                transport_of=None, root_disks: set[str] | None = None) -> list[UsbDeviceInfo]:
+    """Turns ``lsblk -J`` output into the list of partitions the operator can pick (2.2: every external
+    device kind; unsupported and locked partitions are listed too, with the reason, instead of hidden)."""
+    transport_of = transport_of or (lambda b: _external_transport(b, allow_external_nvme))
+    root_disks = root_disks or set()
+    devices: list[UsbDeviceInfo] = []
+    for blk in data.get("blockdevices", []):
+        disk_name = str(blk.get("name") or "")
+        if not disk_name or disk_name in root_disks:
+            continue
+        transport = transport_of(blk)
+        if not transport:
+            continue
+        kind = classify_disk(blk, transport)
+        vendor = (blk.get("vendor") or "").strip()
+        model = (blk.get("model") or "").strip()
+        serial = (blk.get("serial") or "").strip()
+        disk_size = _int(blk.get("size"))
+        leaves: list[dict[str, Any]] = []
+        _collect_leaves(blk, leaves)
+        for part in leaves:
+            name = str(part.get("name") or "")
+            fstype = (part.get("fstype") or "").strip()
+            fs_low = fstype.lower()
+            size = _int(part.get("size"))
+            parttype = str(part.get("parttype") or "").lower()
+            if parttype in HIDDEN_PARTTYPES:
+                continue
+            if not size and not part.get("children"):
+                continue  # empty card-reader slot or optical drive with no disc
+            if fs_low in ("swap", "linux_raid_member") or (size and size < MIN_PARTITION_BYTES and kind != "optical"):
+                continue
+            label = (part.get("label") or part.get("partlabel") or "").strip()
+            status, reason, encryption = "ready", "", ""
+            if fs_low in ENCRYPTED_FILESYSTEMS:
+                encryption = "bitlocker" if fs_low == "bitlocker" else "luks"
+                if not _is_unlocked(name):
+                    status, reason = "locked", f"{ENCRYPTED_FILESYSTEMS[fs_low]}: رمز یا کلید بازیابی لازم است"
+            elif not fs_low:
+                status, reason = "unsupported", "فایل‌سیستمی پیدا نشد (فرمت‌نشده یا آسیب‌دیده)"
+            elif fs_low == "lvm2_member":
+                status, reason = "unsupported", "دیسک LVM لینوکس پشتیبانی نمی‌شود"
+            elif fs_low not in SUPPORTED_FILESYSTEMS:
+                status, reason = "unsupported", f"فایل‌سیستم {fstype} پشتیبانی نمی‌شود"
+            display_name = label or f"{vendor} {model}".strip() or name
+            devices.append(UsbDeviceInfo(
+                id=name, device_path=f"/dev/{name}", name=display_name, vendor=vendor or "Unknown",
+                model=model or "USB Storage", serial=serial or f"NOSERIAL-{disk_name}", filesystem=fstype,
+                label=label, size_bytes=size, mountpoint=(part.get("mountpoint") or "").strip(), kind=kind,
+                transport=transport, disk_id=disk_name, disk_size_bytes=disk_size, encryption=encryption,
+                status=status, reason=reason,
+            ))
+    return devices
+
+
+def _collect_leaves(node: dict[str, Any], out: list[dict[str, Any]]) -> None:
+    """Partitions (or a whole disk without a partition table). Our own unlocked mappings are not listed."""
+    kids = [k for k in (node.get("children") or []) if not str(k.get("name") or "").startswith("kmav-")]
+    if kids and (node.get("fstype") or "").lower() not in ENCRYPTED_FILESYSTEMS:
+        for k in kids:
+            _collect_leaves(k, out)
+    else:
+        out.append(node)
+
+
+def _int(v: Any) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _root_disks() -> set[str]:
+    out: set[str] = set()
+    try:
+        src = subprocess.run(["findmnt", "-no", "SOURCE", "/"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if src.startswith("/dev/"):
+            pk = subprocess.run(["lsblk", "-ndo", "PKNAME", src], capture_output=True, text=True, timeout=5).stdout.strip()
+            out.add(pk or src[5:])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return out
 
 
 def list_usb_devices() -> list[UsbDeviceInfo]:
-    """Discovers connected USB Mass Storage partitions via lsblk (+ optional Mock USB in test mode)."""
+    """Connected external media (USB, built-in SD reader, optional Thunderbolt NVMe) + mock drive in dev mode."""
     devices: list[UsbDeviceInfo] = []
-
+    cfg = get_config_manager().config
     lsblk_bin = shutil.which("lsblk")
     if lsblk_bin:
-        cmd = [
-            lsblk_bin,
-            "-J",
-            "-b",
-            "-o",
-            "NAME,TYPE,TRAN,RM,HOTPLUG,VENDOR,MODEL,SERIAL,FSTYPE,LABEL,SIZE,MOUNTPOINT",
-        ]
+        cmd = [lsblk_bin, "-J", "-b", "-o",
+               "NAME,TYPE,TRAN,RM,HOTPLUG,ROTA,VENDOR,MODEL,SERIAL,FSTYPE,LABEL,PARTLABEL,PARTTYPE,SIZE,MOUNTPOINT"]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, shell=False)
             if proc.returncode == 0:
-                data = json.loads(proc.stdout or "{}")
-                for blk in data.get("blockdevices", []):
-                    tran = str(blk.get("tran") or "").lower()
-                    # C8: only USB-transport disks. The old "hotplug+removable" heuristic also matched
-                    # SD/MMC readers and some internal bays; the mount helper re-checks ID_BUS=usb anyway.
-                    if tran == "usb":
-                        devices.extend(_extract_partitions(blk, {}))
+                devices = parse_lsblk(json.loads(proc.stdout or "{}"), allow_external_nvme=external_nvme_allowed(),
+                                      root_disks=_root_disks())
         except Exception:
             pass
 
     # Optional Mock USB folder for lab/dev testing without physical hardware (KIOSK_MAV_DEV_MODE=1 only)
-    ui_cfg = get_config_manager().config.ui
+    ui_cfg = cfg.ui
     if is_dev_mode() and ui_cfg.allow_mock_usb and ui_cfg.mock_usb_root:
         mock_path = Path(ui_cfg.mock_usb_root)
         if mock_path.is_dir():
@@ -142,10 +269,56 @@ def list_usb_devices() -> list[UsbDeviceInfo]:
                     size_bytes=usage.total,
                     mountpoint=str(mock_path.resolve()),
                     is_mock=True,
+                    kind="flash",
+                    transport="mock",
+                    disk_id="mock_usb0",
+                    disk_size_bytes=usage.total,
                 )
             )
 
     return devices
+
+
+def external_nvme_allowed() -> bool:
+    """Thunderbolt/USB4 NVMe is a PCIe (DMA-capable) device: off unless root turned it on with
+    ``kiosk-mav-ctl external-nvme on`` (the mount helper checks the same flag file)."""
+    return os.path.exists("/etc/kiosk-mav/allow-external-nvme")
+
+
+def _kernel_fs(name: str) -> bool:
+    try:
+        if any(line.split()[-1] == name for line in Path("/proc/filesystems").read_text().splitlines() if line.strip()):
+            return True
+    except OSError:
+        pass
+    rel = os.uname().release
+    for root in (f"/lib/modules/{rel}", f"/usr/lib/modules/{rel}"):
+        for sub in ("kernel/fs", "updates/dkms", "extra", "updates"):
+            base = Path(root, sub)
+            if base.is_dir() and any(base.rglob(f"{name}.ko*")):
+                return True
+    return False
+
+
+def media_capabilities() -> list[dict[str, Any]]:
+    """Which drive formats this kiosk can open (2.2). Shown on the admin overview so a missing optional
+    package is noticed before a user brings a Mac drive or a BitLocker stick."""
+    which = shutil.which
+
+    def item(key: str, ok: bool, how: str) -> dict[str, Any]:
+        return {"key": key, "ok": bool(ok), "how": how if not ok else ""}
+
+    return [
+        item("fat_exfat", _kernel_fs("vfat") or _kernel_fs("exfat") or bool(which("mount.exfat-fuse")), "exfat-fuse"),
+        item("ntfs", _kernel_fs("ntfs3") or bool(which("ntfs-3g")), "ntfs-3g"),
+        item("hfsplus", _kernel_fs("hfsplus"), "linux-modules-extra"),
+        item("apfs", _kernel_fs("apfs") or bool(which("apfs-fuse")), "apfs-fuse"),
+        item("bitlocker", bool(which("cryptsetup")) or bool(which("dislocker-fuse")), "cryptsetup-bin / dislocker"),
+        item("luks", bool(which("cryptsetup")), "cryptsetup-bin"),
+        item("ext_xfs_btrfs", _kernel_fs("ext4"), ""),
+        item("optical", _kernel_fs("iso9660") or _kernel_fs("udf"), "linux-modules-extra"),
+        {"key": "external_nvme", "ok": external_nvme_allowed(), "how": "sudo kiosk-mav-ctl external-nvme on", "optional": True},
+    ]
 
 
 def find_usb_device(device_id: str) -> UsbDeviceInfo | None:
@@ -161,6 +334,14 @@ def _validate_dev_name(device_id: str) -> str:
     return device_id
 
 
+class DriveLockedError(RuntimeError):
+    """The volume is encrypted (BitLocker / LUKS / FileVault) and has to be unlocked first."""
+
+
+class WrongPassphraseError(RuntimeError):
+    pass
+
+
 def mount_usb_readonly(device_id: str) -> Path:
     """Mounts a USB partition strictly read-only (ro,noexec,nosuid,nodev + journal replay disabled)
     through the privileged helper, which independently verifies the device is a USB disk."""
@@ -170,6 +351,10 @@ def mount_usb_readonly(device_id: str) -> Path:
 
     if dev.is_mock:
         return Path(dev.mountpoint)
+    if dev.status == "locked":
+        raise DriveLockedError(dev.reason or "This drive is encrypted: unlock it first")
+    if dev.status == "unsupported":
+        raise ValueError(dev.reason or "This partition cannot be opened")
 
     mount_root = Path(get_config_manager().config.paths.mount_root)
     safe_id = _validate_dev_name(dev.id)
@@ -187,15 +372,38 @@ def mount_usb_readonly(device_id: str) -> Path:
         res = run_privileged("usb.mount", [dev.device_path, str(target)], timeout=60)
     except HelperUnavailable as exc:
         raise RuntimeError(f"Privileged mount helper unavailable: {exc}") from exc
+    if res.returncode == 30:
+        raise DriveLockedError((res.stderr or "").replace("kiosk-mav-mount: ", "").strip()[:300])
     if not res.ok:
         raise RuntimeError(f"Safe USB mount failed: {(res.stderr or res.stdout).strip()[:300]}")
     return target
 
 
+def unlock_usb(device_id: str, secret: str) -> None:
+    """Opens an encrypted volume read-only. The secret goes to the helper on stdin only."""
+    dev = find_usb_device(device_id)
+    if not dev or dev.is_mock:
+        raise ValueError(f"USB device '{device_id}' not found or disconnected")
+    secret = secret.rstrip("\r\n")
+    if not secret or len(secret) > 1024 or "\n" in secret or "\x00" in secret:
+        raise ValueError("Invalid passphrase")
+    mount_root = Path(get_config_manager().config.paths.mount_root)
+    target = mount_root / _validate_dev_name(dev.id)
+    try:
+        res = run_privileged("usb.unlock", [dev.device_path, str(target)], timeout=180, stdin=secret)
+    except HelperUnavailable as exc:
+        raise RuntimeError(f"Privileged helper unavailable: {exc}") from exc
+    if res.returncode == 31:
+        raise WrongPassphraseError("wrong passphrase")
+    if not res.ok:
+        raise RuntimeError((res.stderr or res.stdout).replace("kiosk-mav-mount: ", "").strip()[:300])
+    _unlocked.add(dev.id)
+
+
 def unmount_usb(device_id: str) -> None:
     """Best-effort unmount after a transfer (keeps the device attached)."""
     dev = find_usb_device(device_id)
-    if not dev or dev.is_mock or not dev.mountpoint:
+    if not dev or dev.is_mock or (not dev.mountpoint and dev.id not in _unlocked and not dev.encryption):
         return
     mount_root = Path(get_config_manager().config.paths.mount_root)
     target = mount_root / _validate_dev_name(dev.id)
@@ -203,6 +411,7 @@ def unmount_usb(device_id: str) -> None:
         run_privileged("usb.unmount", [dev.device_path, str(target)], timeout=60)
     except Exception:
         pass
+    _unlocked.discard(dev.id)
 
 
 def safe_eject_usb(device_id: str) -> dict[str, Any]:
@@ -215,6 +424,7 @@ def safe_eject_usb(device_id: str) -> dict[str, Any]:
 
     mount_root = Path(get_config_manager().config.paths.mount_root)
     target = mount_root / _validate_dev_name(dev.id)
+    _unlocked.discard(dev.id)
     try:
         res = run_privileged("usb.eject", [dev.device_path, str(target)], timeout=60)
     except HelperUnavailable as exc:

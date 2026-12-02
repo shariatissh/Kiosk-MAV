@@ -32,7 +32,7 @@ from backend.app.pipeline.engine import (
 )
 from backend.app.pipeline.preflight import evaluate_preflight
 from backend.app.roles import apply_role_to_policy
-from backend.app.usb.monitor import collect_selected_files, mount_usb_readonly
+from backend.app.usb.monitor import DriveLockedError, collect_selected_files, mount_usb_readonly
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
 
@@ -118,6 +118,8 @@ def api_start_transfer(
     try:
         mp = mount_usb_readonly(payload.device_id)
         files = collect_selected_files(mp, payload.selected_paths or None)
+    except DriveLockedError as exc:
+        raise HTTPException(status_code=423, detail=str(exc) or "این حافظه رمزگذاری شده است؛ ابتدا قفل آن را باز کنید.")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not files:

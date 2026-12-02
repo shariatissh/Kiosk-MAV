@@ -667,7 +667,45 @@ function bindGateBlocked() {
   startOrbs();
 }
 
+const MEDIA_CAPS = () => ({
+  fat_exfat: [L("FAT32 و exFAT", "FAT32 and exFAT"), L("بیشتر فلش‌ها و کارت‌های حافظه دوربین", "Most USB sticks and camera cards")],
+  ntfs: ["NTFS", L("هاردها و فلش‌های ویندوزی", "Windows disks and sticks")],
+  hfsplus: ["HFS+ (Mac OS Extended)", L("هاردها و فلش‌های قدیمی مک", "Older Mac disks and sticks")],
+  apfs: ["APFS", L("هاردها و SSDهای مک امروزی، با FileVault", "Today's Mac disks and SSDs, with FileVault")],
+  bitlocker: ["BitLocker", L("حافظه‌های رمزگذاری‌شده ویندوز (رمز یا کلید بازیابی)", "Encrypted Windows drives (password or recovery key)")],
+  luks: ["LUKS", L("حافظه‌های رمزگذاری‌شده لینوکس", "Encrypted Linux drives")],
+  ext_xfs_btrfs: ["ext4, XFS, Btrfs", L("حافظه‌های لینوکسی", "Linux drives")],
+  optical: ["CD / DVD / Blu-ray", L("دیسک‌های داده (ISO9660 و UDF)", "Data discs (ISO9660 and UDF)")],
+  external_nvme: [L("NVMe تاندربولت / USB4", "Thunderbolt / USB4 NVMe"), L("برای امنیت پیش‌فرض خاموش است (این دستگاه‌ها به حافظه کیوسک دسترسی مستقیم دارند). NVMe در قاب USB همیشه کار می‌کند.", "Off by default for security (these devices get direct memory access). NVMe in a USB enclosure always works.")],
+});
 /* ---- step 1: drive ---- */
+const DEVICE_KINDS = () => ({
+  flash: { icon: "usb", name: L("فلش USB", "USB flash drive") },
+  ssd: { icon: "ssd", name: L("SSD اکسترنال", "External SSD") },
+  nvme: { icon: "ssd", name: L("NVMe اکسترنال", "External NVMe") },
+  hdd: { icon: "drive", name: L("هارد اکسترنال", "External hard disk") },
+  card: { icon: "card", name: L("کارت حافظه", "Memory card") },
+  optical: { icon: "disc", name: L("دیسک نوری", "Optical disc") },
+  mock: { icon: "usb", name: L("حافظه آزمایشی", "Test drive") },
+});
+function deviceRow(d, f) {
+  const kind = DEVICE_KINDS()[d.kind] || DEVICE_KINDS().flash;
+  const locked = d.status === "locked";
+  const unsupported = d.status === "unsupported";
+  const meta = [kind.name, d.filesystem_label, bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
+  const lockText = d.encryption === "bitlocker" ? L("رمزگذاری‌شده با BitLocker؛ برای باز کردن بزنید", "Encrypted with BitLocker. Tap to unlock")
+    : L("رمزگذاری‌شده؛ برای باز کردن بزنید", "Encrypted. Tap to unlock");
+  const status = locked ? `<div class="d-state">${ic("lock", "ic-sm")}<span>${lockText}</span></div>`
+    : unsupported ? `<div class="d-state off">${ic("info", "ic-sm")}<span>${esc(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."))}</span></div>` : "";
+  return `
+        <div class="device ${unsupported ? "off" : ""}" ${unsupported ? 'aria-disabled="true"' : 'role="button" tabindex="0"'} data-dev="${esc(d.id)}" aria-pressed="${f.deviceId === d.id}">
+          <div class="d-icon">${ic(locked ? "lock" : kind.icon, "ic-lg")}</div>
+          <div class="grow"><div class="d-name truncate">${esc(d.label || d.name)}</div>
+            <div class="d-meta">${meta}</div>${status}</div>
+          <button type="button" class="btn btn-quiet btn-sm" data-eject="${esc(d.id)}">${ic("eject", "ic-sm")}<span>${L("جدا کردن", "Eject")}</span></button>
+          ${unsupported ? "" : ic("chev-left", "flip")}
+        </div>`;
+}
 function stepDrive() {
   const f = S.flow;
   if (f.devices === null) return { html: loadingBlock("searching", L("در حال جستجوی حافظه…", "Looking for drives…")) };
@@ -676,24 +714,34 @@ function stepDrive() {
       html: `<div class="hero-wait">
         <div class="usb-art">${ic("usb")}</div>
         <div class="hw-title">${L("حافظه را به کیوسک وصل کنید", "Plug in your drive")}</div>
-        <div class="hw-text">${L("فلش یا هارد اکسترنال را به یکی از درگاه‌های USB کیوسک وصل کنید. همین‌جا خودکار پیدا می‌شود.", "Connect a USB stick or external disk to one of the kiosk's USB ports. It will appear here by itself.")}</div>
+        <div class="hw-text">${L("فلش، هارد یا SSD اکسترنال، یا کارت حافظه دوربین (با کارت‌خوان) را به کیوسک وصل کنید. همین‌جا خودکار پیدا می‌شود.", "Connect a USB stick, an external hard disk or SSD, or a camera card (in a card reader). It will appear here by itself.")}</div>
         <div class="wait-line">${orb("searching", 20, L("در انتظار حافظه", "Waiting for a drive"))}<span>${L("در انتظار اتصال…", "Waiting for a drive…")}</span></div>
       </div>`,
     };
   }
-  const one = f.devices.length === 1;
+  // partitions of one physical disk are shown together under the disk's name
+  const groups = [];
+  for (const d of f.devices) {
+    const key = d.disk_id || d.id;
+    let g = groups.find((x) => x.key === key);
+    if (!g) { g = { key, items: [] }; groups.push(g); }
+    g.items.push(d);
+  }
+  const usable = f.devices.filter((d) => d.status !== "unsupported");
+  const one = usable.length === 1;
+  const list = groups.map((g) => {
+    const rows = g.items.map((d) => deviceRow(d, f)).join("");
+    if (g.items.length < 2) return rows;
+    const d0 = g.items[0];
+    const title = [d0.vendor, d0.model].filter(Boolean).join(" ") || (DEVICE_KINDS()[d0.kind] || DEVICE_KINDS().flash).name;
+    return `<div class="disk-group"><div class="dg-head">${esc(title)}${d0.disk_size_bytes ? ` · ${bytes(d0.disk_size_bytes)}` : ""} · ${L(`${num(g.items.length)} بخش`, `${g.items.length} parts`)}</div>${rows}</div>`;
+  }).join("");
   return {
-    html: `${stepHead(one ? L("حافظه شما پیدا شد", "Your drive is here") : L("کدام حافظه؟", "Which drive?"), L("روی حافظه بزنید تا فایل‌هایش را انتخاب کنید.", "Tap the drive to choose its files."))}
-      <div class="device-list">${f.devices.map((d) => `
-        <div class="device" role="button" tabindex="0" data-dev="${esc(d.id)}" aria-pressed="${f.deviceId === d.id}">
-          <div class="d-icon">${ic("drive", "ic-lg")}</div>
-          <div class="grow"><div class="d-name truncate">${esc(d.label || d.name)}</div>
-            <div class="d-meta">${[bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ")}</div></div>
-          <button type="button" class="btn btn-quiet btn-sm" data-eject="${esc(d.id)}">${ic("eject", "ic-sm")}<span>${L("جدا کردن", "Eject")}</span></button>
-          ${ic("chev-left", "flip")}
-        </div>`).join("")}</div>`,
+    html: `${stepHead(one ? L("حافظه شما پیدا شد", "Your drive is here") : L("کدام حافظه؟", "Which drive?"), L("روی حافظه بزنید تا فایل‌هایش را انتخاب کنید. حافظه شما فقط خوانده می‌شود و چیزی روی آن نوشته نمی‌شود.", "Tap the drive to choose its files. Your drive is only read; nothing is written to it."))}
+      <div class="device-list">${list}</div>`,
     bind(root) {
       $$("[data-dev]", root).forEach((el) => {
+        if (el.getAttribute("aria-disabled") === "true") return;
         const pick = (e) => { if (e.target.closest("[data-eject]")) return; chooseDevice(el.dataset.dev); };
         el.addEventListener("click", pick);
         el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e); } });
@@ -704,9 +752,62 @@ function stepDrive() {
 }
 function chooseDevice(id) {
   const f = S.flow;
+  const d = (f.devices || []).find((x) => x.id === id);
+  if (d && d.status === "unsupported") { toast(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."), "warn"); return; }
+  if (d && d.status === "locked") { unlockSheet(d); return; }
   if (f.deviceId !== id) Object.assign(f, { deviceId: id, mode: null, path: "", entries: null, picked: new Set(), review: null });
   f.step = 2; f.missing = "";
   rerenderFlow();
+}
+/* A drive that turns out to be locked while browsing or checking (423): back to step 1 and ask for the key. */
+function handleLocked(err) {
+  if (err?.status !== 423 || !S.flow) return false;
+  const f = S.flow;
+  const d = (f.devices || []).find((x) => x.id === f.deviceId);
+  Object.assign(f, { step: 1, entries: null, review: null, reviewError: null });
+  rerenderFlow();
+  if (d) unlockSheet(Object.assign({}, d, { status: "locked" }));
+  return true;
+}
+function unlockSheet(d) {
+  const bl = d.encryption === "bitlocker";
+  const s = sheet({
+    title: L("باز کردن قفل حافظه", "Unlock the drive"),
+    sub: esc(d.label || d.name),
+    body: `<p class="muted">${bl
+      ? L("این حافظه با BitLocker ویندوز رمزگذاری شده است. رمز آن، یا کلید بازیابی ۴۸ رقمی را وارد کنید.", "This drive is encrypted with Windows BitLocker. Enter its password, or the 48-digit recovery key.")
+      : L("این حافظه رمزگذاری شده است (BitLocker، FileVault مک یا LUKS لینوکس). رمز آن را وارد کنید.", "This drive is encrypted (BitLocker, Mac FileVault or Linux LUKS). Enter its password.")}</p>
+      ${field(bl ? L("رمز یا کلید بازیابی", "Password or recovery key") : L("رمز حافظه", "Drive password"),
+        `<input class="input input-lg ltr" type="password" id="ul-secret" autocomplete="off" maxlength="1024" />`,
+        L("حافظه فقط‌خواندنی باز می‌شود. رمز ذخیره نمی‌شود و در هیچ گزارشی نمی‌آید. با ۵ بار اشتباه، حافظه ۱۵ دقیقه قفل می‌ماند.", "The drive opens read-only. The password is never stored or logged. After 5 wrong tries the drive stays locked for 15 minutes."))}
+      ${bl ? `<details class="small"><summary class="muted" style="cursor:pointer">${L("کلید بازیابی کجاست؟", "Where is the recovery key?")}</summary><p class="muted" style="margin-top:6px">${L("کلید بازیابی ۸ گروه ۶ رقمی است. معمولاً در حساب مایکروسافت صاحب حافظه (account.microsoft.com/devicerecoverykey)، در فایل یا برگه‌ای که هنگام فعال کردن BitLocker ذخیره شد، یا نزد واحد IT سازمان است.", "The recovery key is 8 groups of 6 digits. It is usually in the owner's Microsoft account (account.microsoft.com/devicerecoverykey), in the file or printout saved when BitLocker was turned on, or with your IT department.")}</p></details>` : ""}
+      <div class="missing-line hidden" id="ul-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+           <button type="button" class="btn btn-primary" id="ul-ok">${ic("unlock")}<span>${L("باز کردن", "Unlock")}</span></button>`,
+  });
+  const inp = $("#ul-secret", s.el);
+  const go = (btn) => busy(btn, L("در حال باز کردن…", "Unlocking…"), async () => {
+    const errEl = $("#ul-err", s.el);
+    if (!inp.value) { errEl.textContent = L("رمز را وارد کنید.", "Enter the password."); errEl.classList.remove("hidden"); return; }
+    try {
+      await api(`/api/usb/devices/${encodeURIComponent(d.id)}/unlock`, { method: "POST", json: { secret: inp.value } });
+      inp.value = "";
+      s.close();
+      toast(L("قفل حافظه باز شد (فقط‌خواندنی).", "The drive is unlocked (read-only)."), "ok");
+      await loadDevices(true);
+      const f = S.flow;
+      if (f) {
+        if (f.deviceId !== d.id) Object.assign(f, { deviceId: d.id, mode: null, path: "", entries: null, picked: new Set(), review: null });
+        f.step = 2; f.missing = ""; rerenderFlow();
+      }
+    } catch (err) {
+      inp.value = "";
+      errEl.textContent = err.message; errEl.classList.remove("hidden");
+      if (err.status === 429) setTimeout(() => { const b = $("#ul-ok", s.el); if (b) b.disabled = true; }, 0);
+    }
+  });
+  $("#ul-ok", s.el).addEventListener("click", (e) => go(e.currentTarget));
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go($("#ul-ok", s.el)); } });
 }
 async function ejectDevice(id, btn) {
   await busy(btn, L("در حال جدا کردن…", "Ejecting…"), async () => {
@@ -827,7 +928,7 @@ async function browse(path) {
   try {
     const d = await api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`);
     f.path = d.current_path || ""; f.entries = d.entries || [];
-  } catch (err) { f.entries = []; toast(err.message, "err"); }
+  } catch (err) { if (handleLocked(err)) return; f.entries = []; toast(err.message, "err"); }
   rerenderFlow();
 }
 
@@ -883,7 +984,7 @@ async function runPreflight() {
       method: "POST", json: { selected_paths: f.mode === "pick" ? Array.from(f.picked) : [] },
     });
     f.review = r; f.keep = new Set((r.valid_files || []).map((x) => x.path));
-  } catch (err) { f.reviewError = err.message; }
+  } catch (err) { if (handleLocked(err)) return; f.reviewError = err.message; }
   rerenderFlow();
 }
 function reviewNumbers() {
@@ -995,6 +1096,7 @@ async function startTransfer(btn) {
       openLive(tx.id);
       rerenderFlow();
     } catch (err) {
+      if (handleLocked(err)) return;
       const p = err.payload;
       toast(p?.message || err.message, "err");
     }
@@ -1321,6 +1423,10 @@ PAGES.overview = async (box) => {
             <div class="item"><span class="item-icon ${o.usbguard.active ? "ok" : "warn"}">${ic("usb", "ic-sm")}</span><div class="grow"><div class="item-title">USBGuard</div><div class="item-sub">${esc(o.usbguard.message || "")}</div></div>
               <span class="item-end">${stateChip(o.usbguard.active ? "ok" : "warn", o.usbguard.active ? L("فعال", "On") : L("غیرفعال", "Off"))}</span></div>
           </div></div>
+        ${(o.media_capabilities || []).length ? `<div><div class="section-title" id="ov-media">${L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read")}</div>
+          <div class="group">${o.media_capabilities.map((m) => { const t = MEDIA_CAPS()[m.key] || [m.key, ""]; const kind = m.ok ? "ok" : m.optional ? "neutral" : "warn"; return `<div class="item"><span class="item-icon ${kind}">${ic(m.ok ? "check" : m.optional ? "info" : "alert", "ic-sm")}</span>
+            <div class="grow"><div class="item-title">${esc(t[0])}</div><div class="item-sub">${esc(t[1])}${m.how ? ` <span class="ltr mono">${esc(m.optional ? m.how : L(`نصب: ${m.how}`, `install: ${m.how}`))}</span>` : ""}</div></div>
+            <span class="item-end">${stateChip(m.ok ? "ok" : m.optional ? "" : "warn", m.ok ? L("آماده", "Ready") : m.optional ? L("خاموش", "Off") : L("نصب نیست", "Not installed"))}</span></div>`; }).join("")}</div></div>` : ""}
         <div><div class="section-title">${L("ابزارها", "Tools")}</div>
           <div class="group">
             <button type="button" class="item" id="ov-audit"><span class="item-icon">${ic("link", "ic-sm")}</span><div class="grow"><div class="item-title">${L("بررسی زنجیره رویدادها", "Verify the event chain")}</div><div class="item-sub">${L("نشان می‌دهد سوابق ممیزی دست‌کاری نشده‌اند", "Shows the audit records were not altered")}</div></div>${ic("chev-left", "flip faint")}</button>
@@ -2490,6 +2596,7 @@ const SEARCH_INDEX = () => {
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
     set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
+    set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),

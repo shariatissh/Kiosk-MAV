@@ -314,6 +314,12 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .device .d-icon { width: 52px; height: 52px; border-radius: 14px; background: var(--tint-10); color: var(--tint-text); display: grid; place-items: center; flex: none; }
 .device .d-name { font-weight: 700; font-size: 18px; }
 .device .d-meta { font-size: 14px; color: var(--label-2); }
+.device .d-state { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 14px; font-weight: 600; color: var(--tint-text); }
+.device .d-state.off { color: var(--label-2); font-weight: 500; }
+.device.off { cursor: default; opacity: 0.62; box-shadow: none; background: var(--fill-2); }
+.device.off:hover { border-color: transparent; }
+.disk-group { display: grid; gap: 8px; }
+.disk-group .dg-head { font-size: 13px; font-weight: 600; color: var(--label-2); padding: 4px 4px 0; }
 
 .browser { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--shadow); overflow: hidden; }
 .crumbs { display: flex; align-items: center; gap: 4px; padding: 10px 12px; border-bottom: 0.5px solid var(--line); flex-wrap: wrap; }
