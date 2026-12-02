@@ -70,7 +70,11 @@ PYEOF
   usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
-    "$PY" "$APP_DIR/wizard/selftest.py" || rc=$?
+    need_root
+    # settings are encrypted at rest: the self-test needs the same keys the service gets from systemd
+    KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
+      KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key \
+      "$PY" "$APP_DIR/wizard/selftest.py" || rc=$?
     [ -e /etc/systemd/system/kiosk-mav-display.service ] && bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" selftest || true
     exit "${rc:-0}"
     ;;
