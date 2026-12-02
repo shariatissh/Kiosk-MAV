@@ -76,7 +76,9 @@ assert_external_device() {
   case "$DEV_NAME" in
     sd*|sr*)
       bus="$(udevadm info --query=property --name="$DEV_PATH" 2>/dev/null | sed -n 's/^ID_BUS=//p' | head -n1)"
-      [[ "$bus" == "usb" && "$syspath" == */usb[0-9]*/* ]] || die "refusing non-USB block device $DEV_PATH (ID_BUS=${bus:-none})" 10
+      # A drive served by the UAS driver (most USB hard disks/SSDs) reports ID_BUS=scsi; the sysfs path still runs
+      # through the USB host controller (.../usbN/...), an internal SATA/SCSI disk's never does.
+      [[ ( "$bus" == "usb" || "$bus" == "scsi" ) && "$syspath" == */usb[0-9]*/* ]] || die "refusing non-USB block device $DEV_PATH (ID_BUS=${bus:-none})" 10
       ;;
     mmcblk*)
       # SD/SDHC/SDXC card in a built-in reader. eMMC (type MMC) is internal storage and always refused.

@@ -2,6 +2,12 @@
 
 ## 2.2.4
 
+**USB hard disks refused as "non-USB block device (ID_BUS=scsi)"**
+- Drives that use the UAS driver (most external hard disks and SSDs) report `ID_BUS=scsi`, so the mount helper
+  refused them although they sit behind a USB port. The check now accepts `usb` or `scsi` as long as the device's
+  sysfs path runs through the USB controller (internal SATA disks never do). The udev rule that stops desktop
+  auto-mounting also covers such drives.
+
 **Saving settings in the admin panel failed with "Internal Server Error"**
 - `config.yaml` belongs to the service user, but its directory `/etc/kiosk-mav` is `root:kiosk-mav 0750`, so the
   service could not create the temporary file for an atomic save. Settings and secrets are now rewritten in place

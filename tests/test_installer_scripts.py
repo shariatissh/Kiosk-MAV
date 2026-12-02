@@ -122,3 +122,9 @@ def test_write_file_safely_falls_back_in_place(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "mkstemp", deny)
     write_file_safely(target, "new")
     assert target.read_text() == "new"
+
+
+def test_mount_helper_accepts_uas_drives_by_usb_path():
+    body = (ROOT / "system/bin/kiosk-mav-mount").read_text()
+    assert '"$bus" == "scsi"' in body and "*/usb[0-9]*/*" in body
+    assert "-usb-" in (ROOT / "system/udev/99-kiosk-mav-usb.rules").read_text()
