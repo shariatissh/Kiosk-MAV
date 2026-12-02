@@ -26,9 +26,8 @@ echo "================================================================"
 echo "  Kiosk-MAV $VERSION – Enterprise Multi-AV Media Sanitization Kiosk"
 echo "================================================================"
 if [ -f /etc/os-release ]; then
-  # shellcheck disable=SC1091
-  . /etc/os-release
-  echo "[INFO] OS: ${PRETTY_NAME:-unknown}"
+  # read it in a subshell: os-release defines VERSION too, which must never overwrite the Kiosk-MAV version
+  echo "[INFO] OS: $(. /etc/os-release && echo "${PRETTY_NAME:-unknown}")"
 fi
 
 echo "[1/4] Bootstrap packages..."
@@ -64,6 +63,7 @@ fi
 chown -R root:root "$REL"
 chmod -R go-w "$REL"
 ln -sfn "releases/$VERSION" "$BASE/current"
+[ -x "$BASE/current/.venv/bin/python" ] || { echo "[ERROR] $BASE/current does not point to a working release (releases/$VERSION)" >&2; exit 1; }
 
 echo "[4/4] Interactive setup wizard..."
 exec "$REL/.venv/bin/python" "$REL/wizard/installer.py" "$@"

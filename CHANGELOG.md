@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.2
+
+**Fresh installation fixes (found on a real kiosk)**
+- `install.sh` read `/etc/os-release` into its own shell, whose `VERSION` ("26.04.1 LTS ...") replaced the
+  Kiosk-MAV version, so `/opt/kiosk-mav/current` pointed at a release that does not exist and the service never
+  started (nginx 502, black kiosk screen). It is read in a subshell now and the install stops at once if
+  `current` does not point to a working release. Upgrades with `upgrade.sh` were not affected.
+- The post-install self-test "Spoofed File Guard" failed on every installation since 2.1 ("format .mp4 is not
+  allowed for your role"): the global policy has no format list. It now checks with a policy that allows mp4,
+  so it judges the disguised content only.
+
 ## 2.2.1
 
 **Installer no longer waits silently on apt**
