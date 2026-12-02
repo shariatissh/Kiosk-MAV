@@ -99,7 +99,7 @@ apt_try() {  # $1 = package; 0 = installed
   if apt_locked; then
     say "apt is busy (another apt/dpkg or unattended-upgrades is running); waiting up to 10 minutes..."
   fi
-  timeout -k 15 300 env DEBIAN_FRONTEND=noninteractive apt-get install --download-only "${apt_opts[@]}" "$pkg" \
+  timeout --foreground -k 15 300 env DEBIAN_FRONTEND=noninteractive apt-get install --download-only "${apt_opts[@]}" "$pkg" \
     </dev/null >>"$APT_LOG" 2>&1 || { echo "  - $pkg: download failed or took longer than 5 minutes" >&2; return 1; }
   env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install "${apt_opts[@]}" "$pkg" \
     </dev/null >>"$APT_LOG" 2>&1 || { echo "  - $pkg: installation failed (details: $APT_LOG)" >&2; return 1; }

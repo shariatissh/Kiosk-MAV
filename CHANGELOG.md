@@ -8,8 +8,10 @@
 - A held apt/dpkg lock (for example unattended-upgrades) is reported and waited for at most 10 minutes;
   packages that are not in the package sources are skipped at once; a download that takes longer than
   5 minutes skips the package; dpkg is never killed half-way and never asks a question (stdin closed,
-  existing config files kept, so a "insert the CD-ROM" or any other prompt ends at once instead of waiting); a download
-  that ignores the time limit is killed.
+  existing config files kept, so an "insert the CD-ROM" or any other prompt ends at once instead of waiting).
+- Fixes the 2.2.0 hang: apt ran under `timeout` in a background process group, so a prompt stopped it with
+  SIGTTIN and the time limit could not end it. apt now runs in the foreground group (`timeout --foreground`)
+  with stdin closed, and a download that ignores the limit is killed.
 
 ## 2.2.0
 
