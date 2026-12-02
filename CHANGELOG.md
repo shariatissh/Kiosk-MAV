@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.6
+
+**Remote support in the browser (noVNC) and a clearer selected option**
+- A remote session can now be watched (and, if allowed, controlled) in the administrator's own browser: nothing to
+  install, no separate password. noVNC is vendored (`frontend/vendor/novnc`, MPL-2.0), so it works offline. The
+  VNC server listens on loopback only and the backend bridges it over the normal HTTPS port after checking the
+  administrator's session, address and the running session (see docs/SECURITY.md). "VNC app" (TLS + one-time
+  password) stays available. nginx needs the new WebSocket location: an upgrade installs it.
+- In every choice group ("Access", "Protocol", "Default language" ...) the selected option was not highlighted
+  (the style only knew `aria-pressed`, radio groups use `aria-checked`). The chosen option is now filled with the
+  accent colour.
+
 ## 2.2.5
 
 **Chromium shortcuts on the kiosk display (F1, Ctrl+T, Shift+Esc)**

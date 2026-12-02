@@ -181,7 +181,8 @@ a { color: var(--tint-text); }
 /* ---------- segmented control ---------- */
 .seg { display: inline-flex; padding: 2px; border-radius: 10px; background: var(--fill); gap: 2px; }
 .seg button { border: 0; background: transparent; min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--label); }
-.seg button[aria-pressed="true"] { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+/* the chosen option is filled with the accent colour (radio groups use aria-checked, toggles aria-pressed) */
+.seg button[aria-pressed="true"], .seg button[aria-checked="true"] { background: var(--tint); color: var(--on-tint); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 
 /* ---------- layout ---------- */
 .page { max-width: 1120px; margin: 0 auto; padding: 24px 20px 120px; }
@@ -652,3 +653,9 @@ html.kiosk-display .gs-hint { display: none; }
 
 /* 2.2: commands inside guide text */
 .g-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; background: var(--fill-2); padding: 1px 6px; border-radius: 6px; unicode-bidi: isolate; word-break: break-all; }
+
+/* remote support: browser viewer (noVNC) */
+.rv-overlay { position: fixed; inset: 0; z-index: 300; display: flex; flex-direction: column; background: #000; }
+.rv-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+.rv-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 700; }
+.rv-stage { flex: 1; min-height: 0; background: #000; }

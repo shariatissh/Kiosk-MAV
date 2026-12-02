@@ -3,13 +3,15 @@
 * **Request support**: a button on the kiosk (also on the sign-in screen) tells the administrators that someone
   needs help, with the kiosk's name and address, the user, the time and the screen they were on. It shows up in
   the admin panel (Support) and goes to the SIEM as ``support.requested``.
-* **Remote session**: an administrator starts a time-limited VNC session (TLS + one-time password) that only
-  their own computer can reach. Off unless root ran ``kiosk-mav-ctl remote-support on``; view-only by default;
+* **Remote session**: an administrator starts a time-limited session that only their own computer can reach: in
+  the browser (noVNC, bridged by this backend over the admin's own authenticated HTTPS session, nothing to
+  install) or with a VNC app (TLS + one-time password). Off unless root ran ``kiosk-mav-ctl remote-support on``; view-only by default;
   the kiosk shows a banner the whole time and the person at the kiosk can end it. Everything is audited.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
@@ -17,9 +19,10 @@ import socket
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -50,6 +53,7 @@ class StartRemote(BaseModel):
     minutes: int = Field(default=15, ge=1, le=120)
     view_only: bool = True
     request_id: int | None = None
+    viewer: Literal["web", "app"] = "web"
 
 
 # --------------------------------------------------------------------------------------------- helpers
@@ -266,7 +270,8 @@ def api_admin_support(_admin: CurrentUser = Depends(require_admin), db: Session 
             "fingerprint": helper.get("fingerprint", ""), "max_minutes": cfg.max_minutes,
             "default_minutes": min(cfg.default_minutes, cfg.max_minutes),
             "session": ({**_public_session(st), "admin_ip": st.get("admin_ip"), "port": st.get("port"),
-                         "fingerprint": st.get("fingerprint"), "id": st.get("id")} if st else None),
+                         "fingerprint": st.get("fingerprint"), "id": st.get("id"), "viewer": st.get("viewer", "app"),
+                         "mine": st.get("admin") == _admin.username} if st else None),
         },
     }
 
@@ -301,7 +306,8 @@ def api_start_remote(payload: StartRemote, request: Request, admin: CurrentUser 
     from backend.app.privileged import HelperUnavailable, run_privileged
 
     try:
-        res = run_privileged("remote.start", [str(payload.minutes), "1" if payload.view_only else "0", ip],
+        res = run_privileged("remote.start", [str(payload.minutes), "1" if payload.view_only else "0", ip,
+                                              *(["web"] if payload.viewer == "web" else [])],
                              timeout=60, stdin=password)
     except HelperUnavailable as exc:
         raise HTTPException(status_code=503, detail="ابزار پشتیبانی از راه دور روی این کیوسک نصب نیست.") from exc
@@ -315,18 +321,131 @@ def api_start_remote(payload: StartRemote, request: Request, admin: CurrentUser 
     st = {"id": secrets.token_hex(6), "admin": admin.username, "admin_display": admin.display_name, "admin_ip": ip,
           "view_only": payload.view_only, "started_at": now.isoformat(),
           "expires_at": (now + timedelta(minutes=payload.minutes)).isoformat(), "port": int(out.get("port", 5900) or 5900),
-          "fingerprint": out.get("fingerprint", ""), "backend": out.get("backend", ""), "request_id": payload.request_id}
+          "fingerprint": out.get("fingerprint", ""), "backend": out.get("backend", ""), "request_id": payload.request_id,
+          "viewer": payload.viewer}
     with _lock:
         _write_state(st)
     record_audit(action="remote.session_started", actor=admin.username, severity="WARNING", source_ip=ip,
                  resource_type="remote_session", resource_id=str(st["id"]),
                  details={"admin_ip": ip, "minutes": payload.minutes, "view_only": payload.view_only,
-                          "request_id": payload.request_id, "backend": st["backend"]})
+                          "request_id": payload.request_id, "backend": st["backend"], "viewer": payload.viewer})
     host = request.url.hostname or kiosk_identity()["address"]
-    return {"host": host, "port": st["port"], "password": password, "fingerprint": st["fingerprint"],
+    return {"host": host, "port": st["port"], "password": password if payload.viewer == "app" else "",
+            "fingerprint": st["fingerprint"], "viewer": payload.viewer,
             "view_only": payload.view_only, "expires_at": st["expires_at"], "admin_ip": ip}
 
 
 @router.post("/api/admin/remote/stop")
 def api_admin_stop_remote(request: Request, admin: CurrentUser = Depends(require_admin)):
     return {"ok": True, "ended": end_session(admin.username, "ended by the administrator", client_ip(request))}
+
+
+# ------------------------------------------------------------------------------------- browser viewer (noVNC)
+def _origin_ok(websocket: WebSocket) -> bool:
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True  # non-browser clients send no Origin; they still need the admin's session
+    return urlsplit(origin).netloc.lower() == websocket.headers.get("host", "").lower()
+
+
+def _ws_admin(websocket: WebSocket) -> tuple[CurrentUser | None, dict[str, Any] | None]:
+    """The administrator behind this WebSocket and the running browser session they started, else (None, None).
+
+    Same rules as every admin call (live role, admin network, mandatory 2FA) plus: the session must have been
+    started in browser mode by THIS administrator, from THIS address, and still be running.
+    """
+    from backend.app.auth.security import SESSION_COOKIE, ip_in_networks, resolve_session
+    from backend.app.db import RoleProfile, get_session_factory
+
+    token = websocket.cookies.get(SESSION_COOKIE)
+    auth = websocket.headers.get("authorization", "")
+    if not token and auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+    if not token:
+        return None, None
+    db = get_session_factory()()
+    try:
+        row = resolve_session(db, token)
+        if row is None:
+            return None, None
+        rp = db.query(RoleProfile).filter(RoleProfile.name == row.role).first()
+        if not (rp and rp.is_admin):
+            return None, None
+        user = CurrentUser(username=row.username, display_name=row.display_name or row.username, email=row.email,
+                           role=row.role, provider=row.provider, is_admin=True, session_id=row.id,
+                           mfa_verified=bool(row.mfa_verified))
+    finally:
+        db.close()
+    cfg = get_config_manager().config.auth
+    ip = websocket.client.host if websocket.client else ""
+    if not ip_in_networks(ip, cfg.admin_allowed_networks):
+        return None, None
+    if cfg.require_totp_for_admins and not user.mfa_verified:
+        return None, None
+    st = current_session()
+    if (st is None or st.get("viewer") != "web" or st.get("admin") != user.username or st.get("admin_ip") != ip
+            or not remote_enabled()):
+        return None, None
+    return user, st
+
+
+@router.websocket("/api/admin/remote/ws")
+async def ws_remote_viewer(websocket: WebSocket):
+    """Bridges the administrator's noVNC to the kiosk's VNC server (loopback only) for the running session."""
+    if not _origin_ok(websocket):
+        await websocket.close(code=4403)
+        return
+    user, st = _ws_admin(websocket)
+    if user is None or st is None:
+        await websocket.close(code=4401)
+        return
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", int(st.get("port") or 5900)), timeout=5)
+    except (OSError, TimeoutError):
+        await websocket.close(code=4502)
+        return
+    offered = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",")]
+    await websocket.accept(subprotocol="binary" if "binary" in offered else None)
+    record_audit(action="remote.viewer_connected", actor=user.username, severity="WARNING",
+                 source_ip=websocket.client.host if websocket.client else "", resource_type="remote_session",
+                 resource_id=str(st.get("id", "")), details={"viewer": "web", "view_only": st.get("view_only", True)})
+    expires = datetime.fromisoformat(st["expires_at"])
+
+    async def to_kiosk() -> None:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                return
+            data = msg.get("bytes")
+            if data is None and msg.get("text") is not None:
+                data = msg["text"].encode("latin-1", "ignore")
+            if data:
+                writer.write(data)
+                await writer.drain()
+
+    async def to_browser() -> None:
+        while True:
+            data = await reader.read(65536)
+            if not data:
+                return
+            await websocket.send_bytes(data)
+
+    async def watchdog() -> None:
+        # the session ends on time or when somebody (admin or the person at the kiosk) stops it
+        while datetime.now(timezone.utc) < expires:
+            await asyncio.sleep(2)
+            cur = _read_state()
+            if cur is None or cur.get("id") != st.get("id"):
+                return
+
+    tasks = [asyncio.create_task(f()) for f in (to_kiosk, to_browser, watchdog)]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        writer.close()
+        try:
+            await websocket.close()
+        except Exception:
+            pass

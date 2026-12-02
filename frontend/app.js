@@ -2226,7 +2226,7 @@ PAGES.support = async (box) => {
   if (sess) {
     remoteCard = `<div class="banner warn" id="rs-active">${ic("monitor")}<div class="b-body"><div class="b-title">${L("جلسه از راه دور در حال اجراست", "A remote session is running")}</div>
       <div class="b-text">${L(`${esc(sess.admin)} از ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند آن را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}</div>
-      <div style="margin-top:10px"><button type="button" class="btn btn-secondary btn-sm" id="rs-stop">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div></div>`;
+      <div class="row wrap" style="margin-top:10px">${sess.viewer === "web" && sess.mine ? `<button type="button" class="btn btn-primary btn-sm" id="rs-open">${ic("monitor", "ic-sm")}<span>${L("باز کردن نمایشگر در مرورگر", "Open the viewer in the browser")}</span></button>` : ""}<button type="button" class="btn btn-secondary btn-sm" id="rs-stop">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div></div>`;
   } else if (!r.enabled) {
     remoteCard = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور خاموش است", "Remote support is off")}</div>
       <div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl remote-support on</span></div></div></div>`;
@@ -2235,7 +2235,7 @@ PAGES.support = async (box) => {
       <div class="b-text">${!r.servers ? L("wayvnc (برای نمایش cage) یا x11vnc (برای Xorg) نصب نیست.", "wayvnc (for cage) or x11vnc (for Xorg) is not installed.") : ""} ${!r.nft ? L("nftables نصب نیست؛ بدون آن جلسه به رایانه شما محدود نمی‌شود و شروع نمی‌شود.", "nftables is not installed; without it the session cannot be limited to your computer, so it does not start.") : ""}</div></div></div>`;
   } else {
     remoteCard = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور آماده است", "Remote support is ready")}</div>
-      <div class="b-text">${L("جلسه با رمزنگاری TLS و رمز یک‌بارمصرف، فقط برای همین رایانه شما، و با زمان محدود باز می‌شود.", "A session opens with TLS encryption and a one-time password, for this computer of yours only, for a limited time.")}${r.fingerprint ? ` ${L("اثرانگشت گواهی", "Certificate fingerprint")}: <span class="mono ltr small">${esc(r.fingerprint)}</span>` : ""}</div>
+      <div class="b-text">${L("جلسه را همین‌جا در مرورگر می‌بینید (نیازی به نصب برنامه نیست) یا با برنامه VNC؛ فقط برای همین رایانه شما و با زمان محدود باز می‌شود.", "You watch the session right here in the browser (nothing to install) or with a VNC app; it opens for this computer of yours only, for a limited time.")}${r.fingerprint ? ` ${L("اثرانگشت گواهی", "Certificate fingerprint")}: <span class="mono ltr small">${esc(r.fingerprint)}</span>` : ""}</div>
       <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="rs-start">${ic("monitor", "ic-sm")}<span>${L("شروع جلسه از راه دور", "Start a remote session")}</span></button></div></div></div>`;
   }
   box.innerHTML = `${pageHead(L("پشتیبانی", "Support"), L(`درخواست‌های کمک از کیوسک <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) و دیدن صفحه کیوسک از راه دور.`, `Help requests from the kiosk <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) and viewing its screen remotely.`))}
@@ -2247,6 +2247,7 @@ PAGES.support = async (box) => {
   })));
   $$("[data-remote]", box).forEach((b) => b.addEventListener("click", () => remoteStartSheet(r, Number(b.dataset.remote))));
   if ($("#rs-start", box)) $("#rs-start", box).addEventListener("click", () => remoteStartSheet(r, null));
+  if ($("#rs-open", box)) $("#rs-open", box).addEventListener("click", () => openRemoteViewer({ view_only: sess.view_only, expires_at: sess.expires_at }));
   if ($("#rs-stop", box)) $("#rs-stop", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال پایان دادن…", "Ending…"), async () => {
     try { await api("/api/admin/remote/stop", { method: "POST" }); toast(L("جلسه تمام شد.", "Session ended."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
@@ -2255,20 +2256,69 @@ function remoteStartSheet(r, requestId) {
   const mins = [5, 15, 30, 60, 120].filter((m) => m <= r.max_minutes);
   const s = sheet({
     title: L("شروع جلسه از راه دور", "Start a remote session"),
-    body: `${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="rs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`, L("پیشنهاد: فقط مشاهده. با کنترل، شما می‌توانید با موس و صفحه‌کلید کیوسک کار کنید.", "Suggested: view only. With control you can use the kiosk's mouse and keyboard."))}
+    body: `${field(L("روش اتصال", "Connection"), `<div class="seg" role="radiogroup" id="rs-viewer"><button type="button" role="radio" data-rv="web" aria-checked="true">${L("در مرورگر", "In the browser")}</button><button type="button" role="radio" data-rv="app" aria-checked="false">${L("برنامه VNC", "VNC app")}</button></div>`, L("پیشنهاد: در مرورگر؛ بدون نصب برنامه و بدون رمز جدا.", "Suggested: in the browser; nothing to install and no separate password."))}
+      ${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="rs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`, L("پیشنهاد: فقط مشاهده. با کنترل، شما می‌توانید با موس و صفحه‌کلید کیوسک کار کنید.", "Suggested: view only. With control you can use the kiosk's mouse and keyboard."))}
       ${field(L("مدت", "Duration"), `<select class="select" id="rs-min">${mins.map((m) => `<option value="${m}" ${m === r.default_minutes ? "selected" : ""}>${L(`${num(m)} دقیقه`, `${m} minutes`)}</option>`).join("")}</select>`, L("بعد از این مدت جلسه خودش بسته می‌شود.", "The session closes by itself after this."))}
       <div class="banner info" style="margin-top:4px">${ic("info")}<div class="b-body"><div class="b-text">${L("فقط رایانه‌ای که الان این صفحه را باز کرده می‌تواند وصل شود. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند جلسه را تمام کند. همه چیز در رویدادها ثبت می‌شود.", "Only the computer that has this page open can connect. The kiosk shows a warning bar and the user can end the session. Everything is logged.")}</div></div></div>
       <div class="missing-line hidden" id="rs-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="rs-go">${ic("monitor")}<span>${L("شروع", "Start")}</span></button>`,
   });
   $$("[data-vo]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-vo]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
+  $$("[data-rv]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-rv]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $("#rs-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال شروع…", "Starting…"), async () => {
     const viewOnly = ($$("[data-vo]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.vo !== "0";
+    const viewer = ($$("[data-rv]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.rv === "app" ? "app" : "web";
     try {
-      const res = await api("/api/admin/remote/start", { method: "POST", json: { minutes: Number(val("rs-min")), view_only: viewOnly, request_id: requestId } });
-      s.close(); remoteDetailsSheet(res); drawPage();
+      const res = await api("/api/admin/remote/start", { method: "POST", json: { minutes: Number(val("rs-min")), view_only: viewOnly, request_id: requestId, viewer } });
+      s.close(); drawPage(); if (res.viewer === "web") openRemoteViewer(res); else remoteDetailsSheet(res);
     } catch (err) { const el = $("#rs-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
   }));
+}
+/* Browser viewer (noVNC, vendored; the backend bridges the WebSocket to the kiosk's VNC server). */
+let rfbLoader = null;
+function loadRfb() {
+  if (window.KMRFB) return Promise.resolve();
+  if (!rfbLoader) rfbLoader = new Promise((ok, fail) => {
+    const sc = document.createElement("script");
+    sc.src = "/static/vendor/novnc/novnc-rfb.js";
+    sc.onload = () => (window.KMRFB ? ok() : fail(new Error("viewer")));
+    sc.onerror = () => { rfbLoader = null; fail(new Error("viewer")); };
+    document.head.appendChild(sc);
+  });
+  return rfbLoader;
+}
+async function openRemoteViewer(info) {
+  if ($("#rv-overlay")) return;
+  const ov = document.createElement("div");
+  ov.id = "rv-overlay"; ov.className = "rv-overlay"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true");
+  ov.innerHTML = `<div class="rv-bar"><div class="rv-title">${ic("monitor", "ic-sm")} <span>${L("صفحه کیوسک", "Kiosk screen")}</span>
+      <span class="chip" id="rv-state">${L("در حال اتصال…", "Connecting…")}</span>
+      <span class="chip">${info.view_only ? L("فقط مشاهده", "View only") : L("مشاهده و کنترل", "View and control")}</span></div>
+    <div class="row"><button type="button" class="btn btn-secondary btn-sm" id="rv-close">${L("بستن نمایشگر", "Close viewer")}</button>
+      <button type="button" class="btn btn-danger btn-sm" id="rv-end">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div>
+    <div class="rv-stage" id="rv-stage"></div>`;
+  document.body.appendChild(ov);
+  let rfb = null;
+  const state = (t) => { const e = $("#rv-state", ov); if (e) e.textContent = t; };
+  const close = () => { try { if (rfb) rfb.disconnect(); } catch { /* already closed */ } rfb = null; ov.remove(); };
+  $("#rv-close", ov).addEventListener("click", close);
+  $("#rv-end", ov).addEventListener("click", async () => {
+    try { await api("/api/admin/remote/stop", { method: "POST" }); toast(L("جلسه تمام شد.", "Session ended."), "ok"); } catch (err) { toast(err.message, "err"); }
+    close(); if (S.view === "admin") drawPage();
+  });
+  try { await loadRfb(); } catch { state(L("نمایشگر بارگذاری نشد", "Viewer could not load")); return; }
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/admin/remote/ws`;
+  rfb = new window.KMRFB($("#rv-stage", ov), url, { wsProtocols: ["binary"] });
+  rfb.viewOnly = Boolean(info.view_only);
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.background = "#000";
+  rfb.addEventListener("connect", () => state(L("وصل است", "Connected")));
+  rfb.addEventListener("disconnect", (ev) => {
+    state(ev.detail && ev.detail.clean ? L("قطع شد", "Disconnected") : L("اتصال برقرار نشد یا جلسه تمام شد", "Could not connect, or the session ended"));
+    rfb = null;
+  });
+  rfb.addEventListener("securityfailure", () => state(L("خطای امنیتی در اتصال", "Security failure")));
 }
 function remoteDetailsSheet(res) {
   const s = sheet({

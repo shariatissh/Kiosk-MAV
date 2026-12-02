@@ -3,7 +3,9 @@
 # administrator's computer only. Runs as root through kiosk-mav-helperd; the VNC server itself runs as the
 # unprivileged display user.
 #
-#   kiosk-mav-remote start <minutes 1-120> <view-only 0|1> <admin-ip>    (one-time password on stdin)
+#   kiosk-mav-remote start <minutes 1-120> <view-only 0|1> <admin-ip> [web]   (one-time password on stdin)
+#     with "web" the VNC server listens on 127.0.0.1 only, without its own login or TLS: the Kiosk-MAV backend
+#     bridges it to the administrator's browser (noVNC) after checking the administrator's session.
 #   kiosk-mav-remote stop
 #   kiosk-mav-remote status
 #
@@ -52,10 +54,23 @@ fingerprint() {
 }
 
 firewall_open() {
-  local ip="$1" fam=ip
+  local ip="$1" mode="${2:-app}" fam=ip
   [[ "$ip" == *:* ]] && fam=ip6
   command -v nft >/dev/null 2>&1 || die "nftables (nft) is required to limit the session to the administrator's computer"
   nft delete table inet "$NFT_TABLE" 2>/dev/null || true
+  if [ "$mode" = web ]; then
+    # browser mode: only the kiosk itself (the backend) may reach the VNC port
+    nft -f - <<EOF
+table inet $NFT_TABLE {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    tcp dport $PORT iifname "lo" accept
+    tcp dport $PORT drop
+  }
+}
+EOF
+    return 0
+  fi
   nft -f - <<EOF
 table inet $NFT_TABLE {
   chain input {
@@ -82,8 +97,9 @@ display_env() {
 }
 
 do_start() {
-  [ $# -eq 3 ] || die "usage: start <minutes> <view-only 0|1> <admin-ip>"
-  local minutes="$1" viewonly="$2" ip="$3" password
+  [ $# -eq 3 ] || [ $# -eq 4 ] || die "usage: start <minutes> <view-only 0|1> <admin-ip> [web]"
+  local minutes="$1" viewonly="$2" ip="$3" mode="${4:-app}" password
+  [[ "$mode" == app || "$mode" == web ]] || die "mode must be app or web"
   [ -e "$FLAG" ] || die "remote support is off on this kiosk (kiosk-mav-ctl remote-support on)"
   [[ "$minutes" =~ ^[0-9]{1,3}$ ]] && [ "$minutes" -ge 1 ] && [ "$minutes" -le 120 ] || die "minutes must be 1-120"
   [[ "$viewonly" == 0 || "$viewonly" == 1 ]] || die "view-only must be 0 or 1"
@@ -98,7 +114,14 @@ do_start() {
   local cmd=() envs=()
   if [ -n "$WAYLAND" ] && command -v wayvnc >/dev/null 2>&1; then
     umask 077
-    cat >"$RUN_DIR/wayvnc.conf" <<EOF
+    if [ "$mode" = web ]; then
+      cat >"$RUN_DIR/wayvnc.conf" <<EOF
+address=127.0.0.1
+port=$PORT
+enable_auth=false
+EOF
+    else
+      cat >"$RUN_DIR/wayvnc.conf" <<EOF
 address=0.0.0.0
 port=$PORT
 enable_auth=true
@@ -107,25 +130,30 @@ password=$password
 private_key_file=$CERT_DIR/tls.key
 certificate_file=$CERT_DIR/tls.crt
 EOF
+    fi
     chown "$DISPLAY_USER:$DISPLAY_USER" "$RUN_DIR/wayvnc.conf"
     cmd=(wayvnc --config "$RUN_DIR/wayvnc.conf")
     [ "$viewonly" = 1 ] && cmd+=(--disable-input)
     envs=(-E "XDG_RUNTIME_DIR=$RUNTIME" -E "WAYLAND_DISPLAY=$WAYLAND")
   elif command -v x11vnc >/dev/null 2>&1 && [ -S /tmp/.X11-unix/X0 ]; then
     umask 077
-    printf '%s\n' "$password" >"$RUN_DIR/passwd"
-    chown "$DISPLAY_USER:$DISPLAY_USER" "$RUN_DIR/passwd"
-    cat "$CERT_DIR/tls.key" "$CERT_DIR/tls.crt" >"$RUN_DIR/tls.pem"
-    chown "$DISPLAY_USER:$DISPLAY_USER" "$RUN_DIR/tls.pem"
-    cmd=(x11vnc -display :0 -auth guess -rfbport "$PORT" -forever -shared -noxdamage -nopw -quiet
-         -passwdfile "rm:$RUN_DIR/passwd" -ssl "$RUN_DIR/tls.pem")
+    if [ "$mode" = web ]; then
+      cmd=(x11vnc -display :0 -auth guess -rfbport "$PORT" -localhost -forever -shared -noxdamage -nopw -quiet)
+    else
+      printf '%s\n' "$password" >"$RUN_DIR/passwd"
+      chown "$DISPLAY_USER:$DISPLAY_USER" "$RUN_DIR/passwd"
+      cat "$CERT_DIR/tls.key" "$CERT_DIR/tls.crt" >"$RUN_DIR/tls.pem"
+      chown "$DISPLAY_USER:$DISPLAY_USER" "$RUN_DIR/tls.pem"
+      cmd=(x11vnc -display :0 -auth guess -rfbport "$PORT" -forever -shared -noxdamage -nopw -quiet
+           -passwdfile "rm:$RUN_DIR/passwd" -ssl "$RUN_DIR/tls.pem")
+    fi
     [ "$viewonly" = 1 ] && cmd+=(-viewonly)
     envs=(-E "HOME=$RUN_DIR")
   else
     die "no VNC server for this display (install wayvnc for cage, or x11vnc for Xorg)"
   fi
 
-  firewall_open "$ip"
+  firewall_open "$ip" "$mode"
   if ! systemd-run --quiet --unit="$UNIT" --uid="$DISPLAY_USER" --gid="$DISPLAY_USER" \
       -p "RuntimeMaxSec=$((minutes * 60))" -p NoNewPrivileges=yes -p PrivateTmp=no \
       -p "ExecStopPost=/usr/local/bin/kiosk-mav-remote cleanup" "${envs[@]}" "${cmd[@]}"; then
@@ -138,6 +166,7 @@ EOF
   echo "port=$PORT"
   echo "fingerprint=$(fingerprint)"
   echo "backend=${cmd[0]}"
+  echo "mode=$mode"
 }
 
 do_cleanup() {
