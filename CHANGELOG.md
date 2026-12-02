@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.3
+
+- `kiosk-mav-ctl selftest` failed with "Secrets file is encrypted but no key is available" because it did not
+  pass the credential files to the self-test. It now does (and needs root, like the credentials).
+
 ## 2.2.2
 
 **Fresh installation fixes (found on a real kiosk)**

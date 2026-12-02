@@ -31,3 +31,11 @@ def test_selftest_spoof_check_does_not_depend_on_a_role(env_ctx):
     probe = EffectiveTransferPolicy(**policy.model_dump(), allowed_extensions=["mp4"])
     assert validate_media_file(spoof, spoof.name, probe).status == ValidationStatus.SPOOFED
     assert "EffectiveTransferPolicy" in (ROOT / "wizard" / "selftest.py").read_text()
+
+
+def test_ctl_selftest_passes_the_credential_files():
+    """Settings are encrypted at rest; the self-test run from kiosk-mav-ctl needs the same keys as the service."""
+    body = (ROOT / "system" / "bin" / "kiosk-mav-ctl").read_text()
+    block = body.split("  selftest)", 1)[1].split(";;", 1)[0] if ";;" in body.split("  selftest)", 1)[1] else body.split("  selftest)", 1)[1][:600]
+    assert "KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key" in block
+    assert "KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key" in block
