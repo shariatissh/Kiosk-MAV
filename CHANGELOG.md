@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 (unreleased)
+## 2.2.0
 
 **Any file type, not only media**
 - New format families with full content validators: PDF, RTF, Office (docx/xlsx/pptx/vsdx and the legacy
