@@ -2,6 +2,12 @@
 
 ## 2.2.4
 
+**Management network (web sign-in refused for admins)**
+- By default admins could sign in only from the kiosk itself, so the web panel showed the sign-in page but refused
+  every administrator coming from the network. The installer wizard now asks for the **management IP range(s)**
+  (e.g. `192.168.101.0/24`, a single address, or several separated by commas; the kiosk screen is always allowed).
+- New `sudo kiosk-mav-ctl admin-networks [NETS]` shows or changes the range later (then `sudo kiosk-mav-ctl restart`).
+
 **Kiosk display with the snap browser (Ubuntu 26.04)**
 - The display unit got `NoNewPrivileges=yes`, `ProtectSystem=full` and `PrivateTmp=yes` because the installer did
   not recognise the snap Chromium, so `snap-confine` failed ("required permitted capability cap_dac_override

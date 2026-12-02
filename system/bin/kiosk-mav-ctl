@@ -50,6 +50,7 @@ PYEOF
   migrate) need_root; manage migrate ;;
   audit-verify) need_root; manage audit-verify ;;
   signing-key) need_root; manage signing-key ;;
+  admin-networks) need_root; manage admin-networks "$@" ;;
   create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
   usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
   usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
@@ -106,6 +107,7 @@ Usage: kiosk-mav-ctl <command>
   migrate                apply database schema migrations
   audit-verify           verify the tamper-evident audit hash chain
   signing-key            print the manifest-signing public key (pin it in kiosk-mav-verify on the archive)
+  admin-networks [NETS]  show / set the networks admins may sign in from (e.g. 192.168.101.0/24,10.0.0.5)
   create-admin USER      create/reset a local break-glass admin
   usb-open-media         USBGuard: any pure mass-storage stick may connect
   usb-approved-media [F] USBGuard: only sticks listed in F (default /etc/kiosk-mav/approved-media.list)

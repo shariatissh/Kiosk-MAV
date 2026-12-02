@@ -472,6 +472,22 @@ class ConfigManager:
         return self.save(updated)
 
 
+def normalize_networks(text: str | list[str]) -> list[str]:
+    """Parse "10.0.0.0/24, 192.168.1.5" into CIDR strings (a bare address becomes /32 or /128). Raises ValueError."""
+    import ipaddress
+
+    items = text.replace(";", ",").replace(" ", ",").split(",") if isinstance(text, str) else list(text)
+    out: list[str] = []
+    for raw in items:
+        item = raw.strip()
+        if not item:
+            continue
+        net = str(ipaddress.ip_network(item, strict=False))  # ValueError on garbage
+        if net not in out:
+            out.append(net)
+    return out
+
+
 # I7: settings that silently weaken the security guarantees cannot be changed from the web UI/API.
 # They can only be changed on the box (edit config.yaml as root) or with KIOSK_MAV_ALLOW_UNSAFE_POLICY=1.
 PRODUCTION_LOCKED_SETTINGS: dict[str, dict[str, Any]] = {

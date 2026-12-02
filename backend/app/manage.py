@@ -8,6 +8,7 @@
     python -m backend.app.manage active-transfers   # number of queued/running transfers (exit 0)
     python -m backend.app.manage audit-verify       # verify the audit hash chain (exit 1 if broken)
     python -m backend.app.manage signing-key        # print the manifest-signing public key (PEM)
+    python -m backend.app.manage admin-networks [CIDR,CIDR]  # show / set the networks admins may sign in from
     python -m backend.app.manage create-admin USER  # create/reset a local admin (password from stdin)
 
 The vault key is read from ``KIOSK_MAV_SECRETS_KEY_FILE`` (default /etc/kiosk-mav/credentials/secrets_key)
@@ -101,6 +102,20 @@ def main(argv: list[str]) -> int:
         from backend.app import signing
 
         print(signing.public_key_pem(), end="")
+        return 0
+    if cmd == "admin-networks" and len(argv) in (1, 2):
+        from backend.app.config import get_config_manager, normalize_networks
+
+        cm = get_config_manager()
+        if len(argv) == 2:
+            try:
+                nets = normalize_networks(argv[1])
+            except ValueError as exc:
+                print(f"invalid network: {exc}", file=sys.stderr)
+                return 1
+            cm.update_section("auth", {"admin_allowed_networks": ["127.0.0.0/8", "::1/128", *nets]})
+            print("saved; restart to apply: sudo kiosk-mav-ctl restart")
+        print("admins may sign in from: " + ", ".join(cm.config.auth.admin_allowed_networks))
         return 0
     if cmd == "create-admin" and len(argv) == 2:
         from backend.app.auth.local_auth import ensure_local_user

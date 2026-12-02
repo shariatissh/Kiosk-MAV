@@ -6,6 +6,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from backend.app.roles import EffectiveTransferPolicy
 from backend.app.scanners.validator import ValidationStatus, validate_media_file
 
@@ -69,3 +71,15 @@ def test_snap_browser_detection_for_the_display_unit(tmp_path):
     assert not _snap_check(chrome)
     unit = (ROOT / "system" / "kiosk" / "kiosk-mav-kiosk").read_text()
     assert "TimeoutStopSec=15" in unit and 'is_snap_browser "$(find_browser)"' in unit
+
+
+def test_admin_networks_normalisation_and_cli():
+    from backend.app.config import normalize_networks
+
+    assert normalize_networks("192.168.101.0/24, 10.0.0.5;10.0.0.5") == ["192.168.101.0/24", "10.0.0.5/32"]
+    assert normalize_networks("") == []
+    with pytest.raises(ValueError):
+        normalize_networks("not-an-ip")
+    ctl = (ROOT / "system/bin/kiosk-mav-ctl").read_text()
+    assert "admin-networks) need_root; manage admin-networks" in ctl
+    assert "Management IP range" in (ROOT / "wizard/installer.py").read_text()
