@@ -444,6 +444,7 @@ class RoleProfileCreate(BaseModel):
     allowed_extensions: list[str] | None = None  # None = the default media formats
     allowed_destination_ids: list[int] = Field(default_factory=list)
     active_content_action: Literal["block", "allow"] = "block"
+    archive_action: Literal["extract", "block"] = "extract"
 
 
 class RoleProfileUpdate(BaseModel):
@@ -456,6 +457,7 @@ class RoleProfileUpdate(BaseModel):
     allowed_extensions: list[str] | None = None
     allowed_destination_ids: list[int] | None = None
     active_content_action: Literal["block", "allow"] | None = None
+    archive_action: Literal["extract", "block"] | None = None
 
 
 def _validated_role_extensions(raw: list[str]) -> list[str]:
@@ -592,6 +594,7 @@ def _serialize_role(r: RoleProfile) -> dict[str, Any]:
         "allowed_extensions": json.loads(r.allowed_extensions_json or "[]"),
         "allowed_destination_ids": json.loads(r.allowed_destination_ids_json or "[]"),
         "active_content_action": r.active_content_action or "block",
+        "archive_action": r.archive_action or "extract",
     }
 
 
@@ -627,6 +630,7 @@ def api_create_role(
         allowed_extensions_json=json.dumps(exts),
         allowed_destination_ids_json=json.dumps(payload.allowed_destination_ids),
         active_content_action=payload.active_content_action,
+        archive_action=payload.archive_action,
         is_system=False,
     )
     db.add(row)
@@ -673,6 +677,8 @@ def api_update_role(
         row.allowed_destination_ids_json = json.dumps(payload.allowed_destination_ids)
     if payload.active_content_action is not None:
         row.active_content_action = payload.active_content_action
+    if payload.archive_action is not None:
+        row.archive_action = payload.archive_action
     db.commit()
     db.refresh(row)
     record_audit(

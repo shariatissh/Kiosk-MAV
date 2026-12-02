@@ -255,9 +255,14 @@ class Janitor:
             scratch_root = Path(cfg.paths.scratch_dir)
             if scratch_root.is_dir():
                 for child in scratch_root.iterdir():
+                    if child.name == "_archives":  # 2.2: opened archives live until eject; stale ones go below
+                        continue
                     if child.is_dir() and child.name not in active_ids:
                         shutil.rmtree(child, ignore_errors=True)
                         report["scratch_dirs"] += 1
+                from backend.app.usb.archives import SANDBOX_TTL_SECONDS
+                from backend.app.usb.archives import forget as forget_archives
+                report["archive_dirs"] = forget_archives(older_than=SANDBOX_TTL_SECONDS)
 
             # 4. quarantine retention
             for q in db.query(QuarantineRecord).filter(

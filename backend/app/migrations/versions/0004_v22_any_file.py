@@ -1,4 +1,4 @@
-"""Kiosk-MAV 2.2.0: any file type (custom formats, active-content rule per role)
+"""Kiosk-MAV 2.2.0: any file type (custom formats, active-content and archive rules per role)
 
 Revision ID: 0004_v22
 Revises: 0003_role_formats
@@ -19,6 +19,8 @@ def upgrade() -> None:
     with op.batch_alter_table('role_profiles', schema=None) as batch_op:
         batch_op.add_column(sa.Column('active_content_action', sa.String(length=16), nullable=False,
                                       server_default='block'))
+        batch_op.add_column(sa.Column('archive_action', sa.String(length=16), nullable=False,
+                                      server_default='extract'))
     op.create_table(
         'custom_formats',
         sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -40,4 +42,5 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f('ix_custom_formats_ext'))
     op.drop_table('custom_formats')
     with op.batch_alter_table('role_profiles', schema=None) as batch_op:
+        batch_op.drop_column('archive_action')
         batch_op.drop_column('active_content_action')

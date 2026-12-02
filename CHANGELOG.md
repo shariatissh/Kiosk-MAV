@@ -15,7 +15,7 @@
   Executables, scripts, installers, disk images and HTML can never be defined.
 - Camera card index files (AVCHD .bdm/.mpl/.cpi) and GoPro/DJI .lrv proxies are verifiable formats, so a
   normal camera card no longer stops a strict transfer.
-- Upgrade: migration `0004_v22` (role `active_content_action`, `custom_formats` table).
+- Upgrade: migration `0004_v22` (role `active_content_action` and `archive_action`, `custom_formats` table).
 
 **Every external drive, Mac and Windows formats, encrypted drives**
 - Device kinds: USB flash, external HDD (old or new), external SSD, NVMe in a USB enclosure, USB card
@@ -39,6 +39,23 @@
   FOUND.000, Sony/Canon index files…); a config that still has the 2.1 default list gets the new one.
 - Guide: new sections "Which drives can I plug in?", "Opening an encrypted drive", "Drive and format
   support" (admin) and "The drive appears but won't open"; step 1 and "The drive doesn't appear" updated.
+
+**Archives open like folders**
+- zip, 7z, rar, tar (.tar.gz/.tgz/.tar.bz2/.tar.xz) show a new folder "<name>-extracted" next to the
+  archive. The drive stays read-only: the content is extracted into the kiosk's sandbox
+  (`<scratch>/_archives`), removed on unmount/eject and after 12 hours at the latest.
+- Every file inside goes through the normal pipeline (role formats, preflight, deep check, AV, CDR); the
+  manifest records `source_archive` (path on the drive and SHA-256). "All allowed files" expands archives too;
+  an archive whose content was taken is left out unless the role allows its own format.
+- Fail-closed: absolute paths, `..`, links and device entries, more than 20,000 entries or 8 GB (or the free
+  scratch space minus 2 GB), a compression ratio over 250:1 and nesting deeper than 3 refuse the archive;
+  real written bytes are counted. zip/tar use Python's parsers; 7z, rar and AES zip use 7-Zip inside
+  bubblewrap. Duplicate names get " (2)"; nothing is ever overwritten.
+- Passwords: `POST /api/usb/devices/{id}/archive-unlock`; a wrong password extracts nothing. Audit events
+  `usb.archive_extracted`, `usb.archive_rejected`, `usb.archive_password_failed`.
+- Per role: "Archives" open like folders (default) or stay closed (`role_profiles.archive_action`,
+  migration `0004_v22`).
+- Installer adds bubblewrap and 7zip-rar (optional).
 
 ## 2.1.0
 

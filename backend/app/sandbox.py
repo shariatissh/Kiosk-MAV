@@ -40,7 +40,7 @@ def sandbox_status() -> dict[str, object]:
         return dict(_state)
 
 
-def wrap(cmd: list[str], read_only_files: list[Path]) -> list[str]:
+def wrap(cmd: list[str], read_only_files: list[Path], writable_dirs: list[Path] | None = None) -> list[str]:
     st = sandbox_status()
     if not st.get("available"):
         return cmd
@@ -64,4 +64,6 @@ def wrap(cmd: list[str], read_only_files: list[Path]) -> list[str]:
     ]
     for f in read_only_files:
         args += ["--ro-bind", str(f), str(f)]
+    for d in writable_dirs or []:  # 2.2: the archive extractor writes only into its own sandbox folder
+        args += ["--bind", str(d), str(d)]
     return args + ["--"] + cmd

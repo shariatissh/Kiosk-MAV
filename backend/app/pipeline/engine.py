@@ -47,6 +47,7 @@ from backend.app.scanners.validator import ValidationStatus, validate_media_file
 from backend.app.scanners.verdict import FileVerdict, evaluate_scan_results
 from backend.app.storage.base import TransferCancelledError, render_destination_subpath
 from backend.app.storage.factory import build_driver_from_row
+from backend.app.usb.archives import archive_origin
 from backend.app.usb.monitor import collect_selected_files, find_usb_device, mount_usb_readonly, unmount_usb
 
 # I5: one authoritative definition of terminal states (v1's WebSocket forgot aborted_policy).
@@ -285,9 +286,13 @@ def run_transfer_pipeline(
         session_row.heartbeat_at = datetime.now(timezone.utc)
         db.commit()
 
-        file_list = collect_selected_files(mount_path, selected_paths)
+        file_list = collect_selected_files(mount_path, selected_paths,
+                                           expand_archives=role_pol.archive_action == "extract",
+                                           allowed_exts=policy.allowed_extensions, actor=username)
         if not file_list:
             raise ValueError("No files found in the selected USB path")
+        # 2.2: files that came out of an archive carry the archive's path and SHA-256 into the manifest
+        archive_origins = {rel: o for src, rel, _ in file_list if (o := archive_origin(src))}
         c.total_files = len(file_list)
         c.total_bytes = sum(sz for _, _, sz in file_list)
         session_row.total_files = c.total_files
@@ -584,7 +589,8 @@ def run_transfer_pipeline(
             "summary": {"total_files": c.total_files, "clean_files": c.clean, "skipped_junk_files": c.junk,
                         "blocked_policy_files": c.blocked, "infected_files": c.infected,
                         "transferred_bytes": c.transferred},
-            "files": manifest_files,
+            "files": [dict(f, source_archive=archive_origins[f["path"]]) if f.get("path") in archive_origins else f
+                      for f in manifest_files],
         }
         manifest_bytes = json.dumps(manifest_obj, indent=2, ensure_ascii=False).encode("utf-8")
         from backend.app.signing import SIG_SUFFIX, sign_manifest

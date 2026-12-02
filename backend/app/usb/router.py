@@ -14,6 +14,7 @@ from backend.app.auth.security import CurrentUser, get_current_user
 from backend.app.db import TransferSession, get_db, get_session_factory
 from backend.app.pipeline.preflight import evaluate_preflight
 from backend.app.roles import apply_role_to_policy
+from backend.app.usb.archives import ArchiveError, ArchivePasswordRequired, ArchiveWrongPassword
 from backend.app.usb.monitor import (
     DriveLockedError,
     WrongPassphraseError,
@@ -23,6 +24,7 @@ from backend.app.usb.monitor import (
     list_usb_devices,
     mount_usb_readonly,
     safe_eject_usb,
+    unlock_archive,
     unlock_usb,
 )
 
@@ -52,6 +54,10 @@ def _failures(serial: str, now: float) -> list[float]:
 
 
 def _mount_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, ArchivePasswordRequired):
+        return HTTPException(status_code=423, detail={"code": exc.code, "message": str(exc)})
+    if isinstance(exc, ArchiveError):
+        return HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)})
     if isinstance(exc, DriveLockedError):
         return HTTPException(status_code=423, detail=str(exc) or "این حافظه رمزگذاری شده است؛ ابتدا قفل آن را باز کنید.")
     return HTTPException(status_code=400, detail=str(exc))
@@ -68,7 +74,9 @@ def api_preflight_usb(
     effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
     try:
         mp = mount_usb_readonly(device_id)
-        files = collect_selected_files(mp, payload.selected_paths or None)
+        files = collect_selected_files(mp, payload.selected_paths or None,
+                                       expand_archives=role_pol.archive_action == "extract",
+                                       allowed_exts=effective_policy.allowed_extensions, actor=user.username)
     except Exception as exc:
         raise _mount_error(exc)
 
@@ -141,7 +149,28 @@ def api_browse_usb(
 ):
     try:
         mp = mount_usb_readonly(device_id)
-        return browse_readonly_directory(mp, subpath=path, role_name=user.role)
+        return browse_readonly_directory(mp, subpath=path, role_name=user.role, actor=user.username)
+    except Exception as exc:
+        raise _mount_error(exc)
+
+
+class ArchiveUnlockRequest(BaseModel):
+    path: str = Field(..., min_length=3, max_length=4096)  # the archive folder path, ending with "::"
+    password: str = Field(..., min_length=1, max_length=1024)
+
+
+@router.post("/devices/{device_id}/archive-unlock")
+def api_unlock_archive(device_id: str, payload: ArchiveUnlockRequest, user: CurrentUser = Depends(get_current_user)):
+    """2.2: opens a password-protected zip/7z/rar into the kiosk's sandbox. The password is used once and
+    never stored or logged; a wrong password extracts nothing."""
+    _effective, role_pol = apply_role_to_policy(user.role)
+    if role_pol.archive_action != "extract":
+        raise HTTPException(status_code=403, detail="نقش شما اجازه باز کردن فایل‌های فشرده را ندارد.")
+    try:
+        mp = mount_usb_readonly(device_id)
+        return unlock_archive(mp, payload.path, payload.password, actor=user.username)
+    except ArchiveWrongPassword as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)})
     except Exception as exc:
         raise _mount_error(exc)
 

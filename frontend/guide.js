@@ -247,6 +247,7 @@
           tips: [
             T("زیر گزینه‌ها **فرمت‌هایی که نقش … می‌تواند منتقل کند** را باز کنید تا فهرست فرمت‌های مجاز را ببینید. اگر فهرست بلند است، در جستجوی آن فرمت فایل‌تان را بنویسید، مثلاً mov.", "Open **Formats your role … can transfer** under the options to see the allowed formats. If the list is long, type your file's format in its search, for example mov."),
             T("فایل‌هایی که فرمتشان مجاز نیست در قدم بررسی جدا نشان داده می‌شوند و منتقل نمی‌شوند.", "Files whose format is not allowed are shown apart on the review step and are not transferred."),
+            T("کنار هر فایل فشرده (zip، 7z، rar، tar) یک پوشه تازه با نام «…-extracted» می‌آید؛ مثل پوشه معمولی بازش کنید و تیک بزنید ([[archives]]).", "Next to every archive (zip, 7z, rar, tar) a new folder named “…-extracted” appears; open and tick it like a normal folder ([[archives]])."),
           ],
           example: T("سارا فقط پوشه «DCIM/101CANON» را لازم دارد. **خودم انتخاب می‌کنم** را می‌زند، وارد DCIM می‌شود و جلوی 101CANON تیک می‌زند. پایین صفحه نوشته «۱ مورد انتخاب شد».", "Sara only needs the folder “DCIM/101CANON”. She taps **Let me choose**, goes into DCIM and ticks 101CANON. The bottom bar says “1 selected”."),
           trouble: [
@@ -255,6 +256,31 @@
             [T("فرمت فایل من در فهرست نیست.", "My file's format is not in the list."), T("[[p-format]] را ببینید.", "See [[p-format]].")],
           ],
           keywords: T("انتخاب فایل پوشه همه فایل ها تیک فرمت مجاز", "choose files folders select all tick allowed formats"),
+        },
+        {
+          id: "archives", title: T("فایل‌های فشرده (zip، rar، 7z، tar)", "Archives (zip, rar, 7z, tar)"),
+          summary: T("فایل فشرده مثل یک پوشه باز می‌شود؛ کیوسک آن را در محیط امن خودش باز می‌کند و روی حافظه شما چیزی نمی‌نویسد.", "An archive opens like a folder; the kiosk opens it in its own safe area and writes nothing to your drive."),
+          pages: [], where: { view: "kiosk" },
+          steps: [
+            T("در قدم ۲ **خودم انتخاب می‌کنم** را بزنید. کنار فایل فشرده، مثلاً «photos.zip»، پوشه تازه «photos-extracted» را می‌بینید.", "In step 2 tap **Let me choose**. Next to the archive, for example “photos.zip”, you see the new folder “photos-extracted”."),
+            T("روی پوشه تازه بزنید تا محتوای فایل فشرده را ببینید، یا جلویش تیک بزنید تا همه آن منتقل شود. باز شدن فایل بزرگ چند ثانیه طول می‌کشد.", "Tap the new folder to see what is inside, or tick it to send all of it. A big archive takes a few seconds to open."),
+            T("اگر فایل فشرده رمز دارد، پنجره **رمز فایل فشرده** باز می‌شود؛ رمز را بنویسید و **باز کردن** را بزنید.", "If the archive has a password, the **Archive password** window opens; type the password and tap **Open**."),
+            T("بقیه کار مثل همیشه است: هر فایل داخل آن جدا بررسی و اسکن می‌شود و در مقصد داخل پوشه «…-extracted» قرار می‌گیرد.", "The rest is as usual: every file inside is checked and scanned on its own, and at the destination it lands inside the “…-extracted” folder."),
+          ],
+          tips: [
+            T("با **همه فایل‌های مجاز** هم فایل‌های فشرده خودکار باز می‌شوند. فقط فایل فشرده رمزدار باید با **خودم انتخاب می‌کنم** باز شود.", "With **All allowed files** archives are opened automatically too. Only an archive with a password has to be opened with **Let me choose**."),
+            T("پوشه تازه هیچ‌وقت هم‌نام پوشه‌ای که روی حافظه هست نمی‌شود و هیچ فایلی بازنویسی نمی‌شود؛ دو فایل هم‌نام داخل یک فایل فشرده «(2)» می‌گیرند.", "The new folder never takes the name of a folder already on the drive and no file is overwritten; two files with the same name inside one archive get “(2)”."),
+            T("فایل فشرده داخل فایل فشرده هم تا سه لایه باز می‌شود. رمز ذخیره نمی‌شود؛ با جدا کردن حافظه، محتوای باز شده از کیوسک پاک می‌شود.", "An archive inside an archive opens too, up to three levels. The password is not stored; when the drive is ejected, the opened content is removed from the kiosk."),
+            T("خود فایل فشرده فقط وقتی منتقل می‌شود که فرمتش (مثلاً zip) برای نقش شما مجاز باشد.", "The archive file itself is transferred only if its format (for example zip) is allowed for your role."),
+          ],
+          example: T("خبرنگار همکار سارا عکس‌ها را در «gallery.rar» با رمز فرستاده است. سارا روی «gallery-extracted» می‌زند، رمز را می‌نویسد، پوشه را تیک می‌زند و ادامه می‌دهد. در آرشیو، عکس‌ها در «gallery-extracted» هستند.", "Sara's fellow reporter sent the photos in “gallery.rar” with a password. Sara taps “gallery-extracted”, types the password, ticks the folder and continues. In the archive the photos are in “gallery-extracted”."),
+          trouble: [
+            [T("«این فایل فشرده باز نشد: …»", "“This archive was not opened: …”"), T("دلیل در همان پیام است: فایل خراب است، مسیر ناامن یا لینک دارد، از سقف حجم کیوسک (۸ گیگابایت) بزرگ‌تر است یا «بمب فشرده» است. فایل‌ها را بدون فشرده‌سازی روی حافظه بیاورید.", "The reason is in the message: the file is damaged, has unsafe paths or links, is larger than the kiosk's limit (8 GB) or is a “zip bomb”. Bring the files on the drive without compressing them.")],
+            [T("«رمز فایل فشرده درست نیست.»", "“The archive password is wrong.”"), T("حروف بزرگ و کوچک و زبان صفحه‌کلید را بررسی کنید و دوباره امتحان کنید.", "Check upper and lower case and the keyboard language and try again.")],
+            [T("«این نوع فایل فشرده روی این کیوسک باز نمی‌شود»", "“This kind of archive cannot be opened on this kiosk”"), T("ابزار باز کردن آن (مثلاً برای rar) نصب نیست؛ به مدیر سیستم بگویید یا فایل را zip کنید.", "The tool for it (for example for rar) is not installed; tell your administrator or use zip instead.")],
+            [T("پوشه «…-extracted» دیده نمی‌شود.", "No “…-extracted” folder appears."), T("نقش شما اجازه باز کردن فایل فشرده را ندارد؛ از مدیر سیستم بپرسید ([[roles]]).", "Your role does not open archives; ask your administrator ([[roles]]).")],
+          ],
+          keywords: T("فایل فشرده زیپ zip rar 7z tar gz باز کردن استخراج extract رمز فایل فشرده پوشه", "archive zip rar 7z tar gz open extract unzip password compressed folder"),
         },
         {
           id: "step-dest", title: T("قدم ۳: نام پروژه و مقصد", "Step 3: Project name and destination"),
@@ -477,6 +503,7 @@
             T("**نام فنی** (فقط حروف انگلیسی، عدد، - و _؛ بعداً عوض نمی‌شود)، **نام نمایشی** و **توضیح** را بنویسید.", "Type the **Technical name** (Latin letters, digits, - and _; cannot be changed later), **Display name** and **Description**."),
             T("در **فرمت‌های مجاز** روی هر فرمت بزنید تا آبی (مجاز) شود. **همه** و **هیچ** کنار هر خانواده (عکس، خام دوربین، ویدیو…) همه را یک‌جا انتخاب یا برمی‌دارند.", "Under **Allowed formats** tap each format to turn it blue (allowed). **All** and **None** next to each family (Photos, Camera RAW, Video…) pick or drop them at once."),
             T("در جستجوی فرمت‌ها بنویسید، مثلاً mp4 یا raw یا «صدا»؛ فقط همان‌ها نشان داده می‌شوند و **انتخاب همه نتیجه‌ها** همه را تیک می‌زند. **انتخاب‌شده** فقط فرمت‌های مجاز فعلی را نشان می‌دهد.", "Type in the format search, for example mp4, raw or “audio”; only those are shown and **Tick all matches** ticks them all. **Ticked** shows only the formats allowed now."),
+            T("در **فایل‌های فشرده (zip، 7z، rar، tar)** انتخاب کنید فایل‌های فشرده **مثل پوشه باز شوند (پیشنهادی)** یا **باز نشوند** ([[archives]]).", "Under **Archives (zip, 7z, rar, tar)** choose **Open them like folders (recommended)** or **Don't open them** ([[archives]])."),
             T("در **سقف‌ها** **بزرگ‌ترین فایل**، **حجم هر انتقال** و **تعداد فایل در هر انتقال** را بنویسید (صفر یعنی بدون سقف).", "Under **Limits** set **Largest file**, **Size per transfer** and **Files per transfer** (0 means no limit)."),
             T("در **مقصدهای مجاز** مقصدها را تیک بزنید؛ اگر هیچ‌کدام تیک نخورد، همه مقصدهای روشن مجازند.", "Tick destinations under **Allowed destinations**; if none is ticked, every enabled destination is allowed."),
             T("**ساختن نقش** یا **ذخیره تغییرات** را بزنید.", "Tap **Create role** or **Save changes**."),
@@ -486,6 +513,7 @@
             T("نقش بدون فرمت ذخیره نمی‌شود، چون چیزی منتقل نمی‌کند.", "A role without formats cannot be saved, because it transfers nothing."),
             T("**دسترسی مدیریت** به کاربران این نقش اجازه می‌دهد تنظیمات، کاربران و گزارش‌ها را ببینند و تغییر دهند.", "**Admin access** lets this role's users see and change settings, users and reports."),
             T("فقط نقشی که به هیچ کاربری داده نشده حذف می‌شود.", "Only a role that no user has can be deleted."),
+            T("فایل فشرده در محیط ایزوله کیوسک باز می‌شود (بدون شبکه، فقط پوشه خودش قابل نوشتن)، با سقف ۲۰٬۰۰۰ فایل و ۸ گیگابایت، و هر فایل داخلش مثل بقیه بررسی و اسکن می‌شود. رویدادهای usb.archive_extracted، usb.archive_rejected و usb.archive_password_failed در [[audit]] می‌آیند و مانیفست برای هر فایل، فایل فشرده مبدأ و SHA-256 آن را دارد.", "Archives are opened in the kiosk's isolated area (no network, only their own folder writable), with a limit of 20,000 files and 8 GB, and every file inside is checked and scanned like any other. The usb.archive_extracted, usb.archive_rejected and usb.archive_password_failed events appear in [[audit]], and the manifest records each file's source archive and its SHA-256."),
           ],
           example: T("رضا برای تصویربردارها نقش «camera» با نام نمایشی «تصویربردار» می‌سازد: همه فرمت‌های ویدیو و دوربین سینمایی، به‌علاوه wav از صدا؛ بزرگ‌ترین فایل ۶۴۰۰۰ مگابایت، حجم هر انتقال ۵۰۰۰۰۰ مگابایت؛ فقط مقصد «آرشیو ویدیو».", "Reza makes a role “camera” shown as “Camera operator”: every Video and Cinema cameras format, plus wav from Audio; largest file 64000 MB, size per transfer 500000 MB; only the “Video archive” destination."),
           trouble: [
@@ -876,6 +904,8 @@
     [T("فایل‌سیستم (قالب حافظه)", "File system (drive format)"), T("روشی که فایل‌ها روی حافظه چیده شده‌اند، مثل NTFS ویندوز، APFS مک یا exFAT کارت دوربین.", "How files are laid out on a drive, such as Windows NTFS, Mac APFS or a camera card's exFAT.")],
     [T("BitLocker / FileVault", "BitLocker / FileVault"), T("رمزگذاری حافظه در ویندوز و مک. بدون رمز یا کلید بازیابی، محتوای حافظه خواندنی نیست.", "Drive encryption on Windows and Mac. Without the password or recovery key, nothing on the drive can be read.")],
     [T("کلید بازیابی", "Recovery key"), T("عدد ۴۸ رقمی BitLocker که به جای رمز، حافظه را باز می‌کند.", "BitLocker's 48-digit number that opens the drive instead of the password.")],
+    [T("فایل فشرده", "Archive"), T("یک فایل (zip، rar، 7z، tar) که چند فایل و پوشه را در خود دارد. کیوسک آن را مثل یک پوشه تازه با نام «…-extracted» نشان می‌دهد.", "One file (zip, rar, 7z, tar) that holds several files and folders. The kiosk shows it as a new folder named “…-extracted”.")],
+    [T("بمب فشرده", "Zip bomb"), T("فایل فشرده کوچکی که باز شده‌اش بسیار بزرگ است تا دستگاه را از کار بیندازد؛ کیوسک آن را باز نمی‌کند.", "A small archive that expands to a huge size to break the computer; the kiosk refuses to open it.")],
     [T("فایل جعلی", "Disguised file"), T("فایلی که اسم و پسوندش با محتوای واقعی‌اش نمی‌خواند، مثلاً برنامه‌ای با نام عکس یا سند.", "A file whose name and extension do not match its real content, such as a program named like a photo or document.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
@@ -897,7 +927,7 @@
 
   /* "How do I…" list on the guide's first page (section ids). */
   const QUICK = {
-    all: ["flow", "step-files", "results", "touch", "p-format", "history"],
+    all: ["flow", "step-files", "archives", "unlock-drive", "results", "p-format", "history"],
     admin: ["roles", "users", "engines", "destinations", "policy", "search"],
   };
 

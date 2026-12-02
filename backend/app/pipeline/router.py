@@ -117,7 +117,9 @@ def api_start_transfer(
 
     try:
         mp = mount_usb_readonly(payload.device_id)
-        files = collect_selected_files(mp, payload.selected_paths or None)
+        files = collect_selected_files(mp, payload.selected_paths or None,
+                                       expand_archives=role_pol.archive_action == "extract",
+                                       allowed_exts=policy.allowed_extensions, actor=user.username)
     except DriveLockedError as exc:
         raise HTTPException(status_code=423, detail=str(exc) or "این حافظه رمزگذاری شده است؛ ابتدا قفل آن را باز کنید.")
     except Exception as exc:

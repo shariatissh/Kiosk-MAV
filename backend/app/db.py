@@ -51,6 +51,7 @@ class RoleProfile(Base):
     # 2.2: what happens to a genuine document with active content (macros, JavaScript, embedded objects):
     # "block" (default) or "allow" (released, and the findings are written to the log and the manifest).
     active_content_action: Mapped[str] = mapped_column(String(16), default="block", server_default="block")
+    archive_action: Mapped[str] = mapped_column(String(16), default="extract", server_default="extract")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

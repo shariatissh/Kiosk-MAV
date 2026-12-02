@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.app.config import get_config_manager, is_dev_mode
 from backend.app.privileged import HelperUnavailable, run_privileged
+from backend.app.usb import archives
 
 MAX_FILES_PER_SELECTION = 200_000
 MAX_DIRECTORY_DEPTH = 48
@@ -403,6 +404,8 @@ def unlock_usb(device_id: str, secret: str) -> None:
 def unmount_usb(device_id: str) -> None:
     """Best-effort unmount after a transfer (keeps the device attached)."""
     dev = find_usb_device(device_id)
+    if dev:
+        forget_archives(dev)
     if not dev or dev.is_mock or (not dev.mountpoint and dev.id not in _unlocked and not dev.encryption):
         return
     mount_root = Path(get_config_manager().config.paths.mount_root)
@@ -414,11 +417,24 @@ def unmount_usb(device_id: str) -> None:
     _unlocked.discard(dev.id)
 
 
+def forget_archives(dev: UsbDeviceInfo) -> None:
+    """2.2: archives opened from this drive are removed from the kiosk's sandbox (also passwords' results)."""
+    try:
+        if dev.is_mock:
+            scope = Path(dev.mountpoint).resolve()
+        else:
+            scope = (Path(get_config_manager().config.paths.mount_root) / _validate_dev_name(dev.id)).resolve()
+        archives.forget(scope=str(scope))
+    except (OSError, ValueError):
+        pass
+
+
 def safe_eject_usb(device_id: str) -> dict[str, Any]:
     """Unmounts and safely powers off a USB drive."""
     dev = find_usb_device(device_id)
     if not dev:
         return {"ok": True, "message": "Device already disconnected"}
+    forget_archives(dev)
     if dev.is_mock:
         return {"ok": True, "message": "Simulated USB safely ejected"}
 
@@ -434,46 +450,82 @@ def safe_eject_usb(device_id: str) -> dict[str, Any]:
     return {"ok": True, "message": f"Device {dev.name} ({dev.device_path}) safely unmounted and ready to remove"}
 
 
+def _resolve_virtual(mount_root: Path, parts: list[str], expand: bool, actor: str = "system") -> tuple[Path, Path, list[str], int]:
+    """Walks a browse/selection path. A segment ``<archive>::`` steps into the archive's sandbox folder
+    (2.2). Returns (current path, current base folder, display parts, archive nesting)."""
+    root = mount_root.resolve()
+    disp: list[str] = []
+    base, cur, nesting = root, root, 0
+    for part in parts:
+        if part.endswith(archives.VIRTUAL_MARK):
+            name = part[: -len(archives.VIRTUAL_MARK)]
+            arch = cur / name
+            if not expand or not archives.archive_kind(name) or arch.is_symlink() or not arch.is_file():
+                raise FileNotFoundError("Directory not found on USB drive")
+            nesting += 1
+            folder = archives.virtual_folder_name(cur, name)
+            base = cur = archives.ensure_extracted(arch, "/".join([*disp, name]), scope=str(root), actor=actor,
+                                                   nesting=nesting).resolve()
+            disp.append(folder)
+            continue
+        nxt = cur / part
+        if nxt.is_symlink():
+            raise ValueError("Path traversal blocked")
+        res = nxt.resolve()
+        if base not in res.parents and res != base:
+            raise ValueError("Path traversal blocked")
+        cur = res
+        disp.append(part)
+    return cur, base, disp, nesting
+
+
+def _clean_parts(path: str) -> list[str]:
+    return [p for p in path.replace("\\", "/").split("/") if p and p not in (".", "..")]
+
+
 def browse_readonly_directory(
     mount_root: Path,
     subpath: str = "",
     role_name: str = "user",
+    actor: str = "system",
 ) -> dict[str, Any]:
-    """Safely lists a single directory level inside a mounted USB drive (read-only, traversal-safe)."""
+    """Safely lists a single directory level inside a mounted USB drive (read-only, traversal-safe).
+    2.2: an archive also shows as a new folder next to it; its content comes from the kiosk's sandbox."""
     from backend.app.roles import apply_role_to_policy, check_file_size_quota
     from backend.app.scanners.validator import is_benign_junk
 
     effective_policy, role_pol = apply_role_to_policy(role_name)
     allowed_exts = {e.strip().lower().lstrip(".") for e in effective_policy.allowed_extensions}
+    expand = role_pol.archive_action == "extract"
 
-    root_resolved = mount_root.resolve()
-    clean_parts = [p for p in subpath.replace("\\", "/").split("/") if p and p not in (".", "..")]
-    current = root_resolved.joinpath(*clean_parts) if clean_parts else root_resolved
-    if root_resolved not in current.resolve().parents and current.resolve() != root_resolved:
-        raise ValueError("Path traversal blocked")
+    clean_parts = _clean_parts(subpath)
+    current, _base, disp, nesting = _resolve_virtual(mount_root, clean_parts, expand, actor)
     if not current.is_dir():
         raise FileNotFoundError("Directory not found on USB drive")
 
     entries: list[dict[str, Any]] = []
     for entry in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
         # Never follow symlinks on untrusted USB drives!
-        if entry.is_symlink():
+        if entry.is_symlink() or entry.name.endswith(archives.VIRTUAL_MARK):
             continue
         try:
             st = entry.lstat()
         except OSError:
             continue
-        rel = str(entry.relative_to(root_resolved)).replace("\\", "/")
+        rel = "/".join([*clean_parts, entry.name])
+        shown = "/".join([*disp, entry.name])
         is_dir = entry.is_dir()
         ext = "" if is_dir else entry.suffix.lstrip(".").lower()
-        junk = is_benign_junk(rel, effective_policy.junk_patterns)
+        junk = is_benign_junk(shown, effective_policy.junk_patterns)
         size_bytes = 0 if is_dir else st.st_size
         deny_reason = ""
+        is_archive = bool(not is_dir and not junk and expand and archives.archive_kind(entry.name))
         if is_dir or junk:
             allowed = True
         elif ext not in allowed_exts:
             allowed = False
-            deny_reason = f"فرمت .{ext or 'نامشخص'} برای نقش شما مجاز نیست"
+            deny_reason = ("خود فایل فشرده منتقل نمی‌شود؛ پوشه باز شده آن را انتخاب کنید" if is_archive
+                           else f"فرمت .{ext or 'نامشخص'} برای نقش شما مجاز نیست")
         else:
             sz_ok, sz_msg = check_file_size_quota(size_bytes, role_pol)
             allowed = sz_ok
@@ -491,36 +543,84 @@ def browse_readonly_directory(
                 "modified_ts": int(st.st_mtime),
             }
         )
+        if is_archive and nesting < archives.MAX_NESTING:
+            entries.append({
+                "name": archives.virtual_folder_name(current, entry.name),
+                "relative_path": rel + archives.VIRTUAL_MARK,
+                "is_dir": True,
+                "is_archive": True,
+                "archive_name": entry.name,
+                "extracted": archives.cached_dir(entry) is not None,
+                "extension": "",
+                "is_junk": False,
+                "allowed": True,
+                "deny_reason": "",
+                "size_bytes": 0,
+                "modified_ts": int(st.st_mtime),
+            })
+    crumbs = [{"name": disp[i], "path": "/".join(clean_parts[: i + 1]),
+               "archive": clean_parts[i].endswith(archives.VIRTUAL_MARK)} for i in range(len(clean_parts))]
     return {
         "current_path": "/".join(clean_parts),
+        "display_path": "/".join(disp),
+        "crumbs": crumbs,
         "entries": entries,
     }
 
 
-def collect_selected_files(mount_root: Path, selected_paths: list[str] | None = None) -> list[tuple[Path, str, int]]:
-    """Collects (absolute_path, relative_path, size_bytes) from a USB mount without following symlinks."""
+def unlock_archive(mount_root: Path, archive_path: str, password: str, actor: str = "system") -> dict[str, Any]:
+    """Extracts a password-protected archive (the path ends with ``::``) into its sandbox folder."""
+    parts = _clean_parts(archive_path)
+    if not parts or not parts[-1].endswith(archives.VIRTUAL_MARK):
+        raise ValueError("Not an archive path")
+    parent, _base, disp, nesting = _resolve_virtual(mount_root, parts[:-1], True, actor)
+    name = parts[-1][: -len(archives.VIRTUAL_MARK)]
+    arch = parent / name
+    if not archives.archive_kind(name) or arch.is_symlink() or not arch.is_file():
+        raise FileNotFoundError("Archive not found on USB drive")
+    archives.ensure_extracted(arch, "/".join([*disp, name]), scope=str(mount_root.resolve()), password=password,
+                              actor=actor, nesting=nesting + 1)
+    return {"ok": True, "path": "/".join(parts)}
+
+
+def collect_selected_files(
+    mount_root: Path,
+    selected_paths: list[str] | None = None,
+    expand_archives: bool = False,
+    allowed_exts: list[str] | set[str] | None = None,
+    actor: str = "system",
+) -> list[tuple[Path, str, int]]:
+    """Collects (absolute_path, relative_path, size_bytes) from a USB mount without following symlinks.
+    2.2: with ``expand_archives`` the content of archives counts as folders (taken from the kiosk's sandbox;
+    the relative path uses the new folder name). An archive whose content was taken is itself left out
+    unless the role allows its format; one that cannot be opened (password, damaged) stays a plain file."""
     root_resolved = mount_root.resolve()
-    targets: list[Path] = []
+    allowed = {e.strip().lower().lstrip(".") for e in (allowed_exts or [])}
+    targets: list[tuple[Path, list[str], int]] = []
     if not selected_paths:
-        targets = [root_resolved]
+        targets = [(root_resolved, [], 0)]
     else:
         for raw in selected_paths:
-            parts = [p for p in raw.replace("\\", "/").split("/") if p and p not in (".", "..")]
-            cand = root_resolved.joinpath(*parts) if parts else root_resolved
-            if root_resolved not in cand.resolve().parents and cand.resolve() != root_resolved:
-                continue
+            parts = _clean_parts(raw)
+            if any(p.endswith(archives.VIRTUAL_MARK) for p in parts):
+                # an archive folder the user picked: errors (password, zip bomb) are reported, not skipped
+                cand, _base, disp, nesting = _resolve_virtual(mount_root, parts, expand_archives, actor)
+            else:
+                try:
+                    cand, _base, disp, nesting = _resolve_virtual(mount_root, parts, False, actor)
+                except (ValueError, FileNotFoundError):
+                    continue
             if cand.exists() and not cand.is_symlink():
-                targets.append(cand)
+                targets.append((cand, disp, nesting))
 
     seen: set[str] = set()
     files: list[tuple[Path, str, int]] = []
 
-    def _add_file(fp: Path) -> None:
+    def _add_file(fp: Path, rel: str) -> None:
         if fp.is_symlink() or not fp.is_file():
             return
         if len(files) >= MAX_FILES_PER_SELECTION:
             raise ValueError(f"Selection contains more than {MAX_FILES_PER_SELECTION} files")
-        rel = str(fp.relative_to(root_resolved)).replace("\\", "/")
         if rel in seen:
             return
         seen.add(rel)
@@ -530,16 +630,37 @@ def collect_selected_files(mount_root: Path, selected_paths: list[str] | None = 
             return
         files.append((fp, rel, sz))
 
-    for target in targets:
+    def _maybe_archive(fp: Path, disp: list[str], nesting: int) -> bool:
+        """Adds an archive's content; True when the archive file itself should be left out."""
+        if not expand_archives or nesting >= archives.MAX_NESTING or not archives.archive_kind(fp.name):
+            return False
+        try:
+            inner = archives.ensure_extracted(fp, "/".join([*disp, fp.name]), scope=str(root_resolved), actor=actor,
+                                              nesting=nesting + 1)
+        except archives.ArchiveError:
+            return False
+        _walk(inner.resolve(), [*disp, archives.virtual_folder_name(fp.parent, fp.name)], nesting + 1)
+        return fp.suffix.lstrip(".").lower() not in allowed
+
+    def _walk(top: Path, disp: list[str], nesting: int) -> None:
+        for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+            sub = list(Path(dirpath).relative_to(top).parts)
+            # Skip symlink directories and refuse pathological nesting (directory bombs)
+            if len(disp) + len(sub) > MAX_DIRECTORY_DEPTH:
+                raise ValueError(f"Directory nesting deeper than {MAX_DIRECTORY_DEPTH} levels")
+            dirnames[:] = [d for d in sorted(dirnames) if not (Path(dirpath) / d).is_symlink()]
+            for fn in sorted(filenames):
+                fp = Path(dirpath) / fn
+                if fn.endswith(archives.VIRTUAL_MARK) or fp.is_symlink():
+                    continue
+                if not _maybe_archive(fp, [*disp, *sub], nesting):
+                    _add_file(fp, "/".join([*disp, *sub, fn]))
+
+    for target, disp, nesting in targets:
         if target.is_file():
-            _add_file(target)
+            if not _maybe_archive(target, disp[:-1], nesting):
+                _add_file(target, "/".join(disp))
         elif target.is_dir():
-            for dirpath, dirnames, filenames in os.walk(target, followlinks=False):
-                # Skip symlink directories and refuse pathological nesting (directory bombs)
-                if len(Path(dirpath).relative_to(root_resolved).parts) > MAX_DIRECTORY_DEPTH:
-                    raise ValueError(f"Directory nesting deeper than {MAX_DIRECTORY_DEPTH} levels")
-                dirnames[:] = [d for d in sorted(dirnames) if not (Path(dirpath) / d).is_symlink()]
-                for fn in sorted(filenames):
-                    _add_file(Path(dirpath) / fn)
+            _walk(target, disp, nesting)
 
     return files

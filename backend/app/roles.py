@@ -18,6 +18,7 @@ class EffectiveTransferPolicy(SecurityPolicyConfig):
 
     allowed_extensions: list[str] = []
     active_content_action: str = "block"
+    archive_action: str = "extract"
 
 
 @dataclass
@@ -31,6 +32,7 @@ class EffectiveRolePolicy:
     allowed_extensions: list[str]
     allowed_destination_ids: list[int]  # empty = all enabled destinations
     active_content_action: str = "block"  # 2.2: block | allow (documents with macros, JavaScript, ...)
+    archive_action: str = "extract"  # 2.2: extract (zip/7z/rar/tar open as folders) | block (archive is a file)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +45,7 @@ class EffectiveRolePolicy:
             "allowed_extensions": self.allowed_extensions,
             "allowed_destination_ids": self.allowed_destination_ids,
             "active_content_action": self.active_content_action,
+            "archive_action": self.archive_action,
         }
 
 
@@ -128,6 +131,7 @@ def get_effective_role_policy(
             allowed_extensions=_verifiable(normalize_extensions(role_exts)),
             allowed_destination_ids=dest_ids,
             active_content_action="allow" if (row.active_content_action or "block") == "allow" else "block",
+            archive_action="block" if (row.archive_action or "extract") == "block" else "extract",
         )
     finally:
         if own:
@@ -143,7 +147,8 @@ def apply_role_to_policy(
     gp = global_policy or get_config_manager().config.policy
     role_pol = get_effective_role_policy(role_name, db=db)
     effective = EffectiveTransferPolicy(**gp.model_dump(), allowed_extensions=list(role_pol.allowed_extensions),
-                                        active_content_action=role_pol.active_content_action)
+                                        active_content_action=role_pol.active_content_action,
+                                        archive_action=role_pol.archive_action)
     return effective, role_pol
 
 

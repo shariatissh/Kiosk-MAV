@@ -27,6 +27,14 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - Built-in SD readers are accepted only for `mmcblk` devices whose type is `SD` (eMMC system storage is
   never listed or mounted).
 
+## Archives (2.2)
+- Archives are never extracted onto the drive. zip/tar are parsed by Python (`zipfile`/`tarfile`, regular
+  files only); 7z, rar and AES zip by 7-Zip inside bubblewrap (no network, archive read-only, only the
+  target folder writable). Install `bubblewrap`; without it 7-Zip runs unsandboxed (shown in health).
+- The listing is checked before anything is written (traversal, links, device files, entry count, declared
+  size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
+  argument inside the kiosk service; they are never logged or stored.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key

@@ -761,7 +761,7 @@ function chooseDevice(id) {
 }
 /* A drive that turns out to be locked while browsing or checking (423): back to step 1 and ask for the key. */
 function handleLocked(err) {
-  if (err?.status !== 423 || !S.flow) return false;
+  if (err?.status !== 423 || !S.flow || err.payload?.code === "ARCHIVE_PASSWORD") return false;
   const f = S.flow;
   const d = (f.devices || []).find((x) => x.id === f.deviceId);
   Object.assign(f, { step: 1, entries: null, review: null, reviewError: null });
@@ -821,6 +821,36 @@ async function ejectDevice(id, btn) {
   });
 }
 
+function archivePasswordSheet(path) {
+  const name = path.replace(/::$/, "").split("/").pop();
+  const s = sheet({
+    title: L("رمز فایل فشرده", "Archive password"),
+    sub: esc(name),
+    body: `<p class="muted">${L("این فایل فشرده رمز دارد. رمز آن را وارد کنید تا در محیط امن کیوسک باز شود.", "This archive has a password. Enter it so the kiosk can open it in its safe area.")}</p>
+      ${field(L("رمز فایل فشرده", "Archive password"), `<input class="input input-lg ltr" type="password" id="ap-secret" autocomplete="off" maxlength="1024" />`,
+        L("رمز فقط همین یک بار به کار می‌رود و ذخیره نمی‌شود. حافظه شما تغییر نمی‌کند.", "The password is used only this once and is not stored. Your drive is not changed."))}
+      <div class="missing-line hidden" id="ap-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+           <button type="button" class="btn btn-primary" id="ap-ok">${ic("unlock")}<span>${L("باز کردن", "Open")}</span></button>`,
+  });
+  const inp = $("#ap-secret", s.el);
+  const go = (btn) => busy(btn, L("در حال باز کردن…", "Opening…"), async () => {
+    const errEl = $("#ap-err", s.el);
+    if (!inp.value) { errEl.textContent = L("رمز را وارد کنید.", "Enter the password."); errEl.classList.remove("hidden"); return; }
+    try {
+      await api(`/api/usb/devices/${encodeURIComponent(S.flow.deviceId)}/archive-unlock`, { method: "POST", json: { path, password: inp.value } });
+      inp.value = "";
+      s.close();
+      browse(path);
+    } catch (err) {
+      inp.value = "";
+      errEl.textContent = err.message; errEl.classList.remove("hidden");
+    }
+  });
+  $("#ap-ok", s.el).addEventListener("click", (e) => go(e.currentTarget));
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go($("#ap-ok", s.el)); } });
+}
+
 /* ---- step 2: files ---- */
 function roleFormats() { return S.user?.role_policy?.allowed_extensions || []; }
 function stepFiles() {
@@ -876,14 +906,14 @@ function stepFiles() {
 function browserHtml() {
   const f = S.flow;
   if (f.entries === null) return `<div class="browser">${loadingBlock("searching", L("در حال خواندن پوشه…", "Reading the folder…"))}</div>`;
-  const parts = f.path.split("/").filter(Boolean);
+  const parts = f.crumbs || f.path.split("/").filter(Boolean).map((p, i, a) => ({ name: p, path: a.slice(0, i + 1).join("/") }));
   const crumbs = [`<button type="button" data-cd="">${ic("drive", "ic-sm")} ${L("ریشه حافظه", "Drive")}</button>`]
-    .concat(parts.map((p, i) => `<span class="sep">›</span><button type="button" data-cd="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`)).join("");
+    .concat(parts.map((c) => `<span class="sep">›</span><button type="button" data-cd="${esc(c.path)}">${c.archive ? ic("package", "ic-sm") + " " : ""}${esc(c.name)}</button>`)).join("");
   const selectable = f.entries.filter((e) => !e.is_junk && (e.is_dir || e.allowed));
   const allHere = selectable.length && selectable.every((e) => f.picked.has(e.relative_path));
   const rows = f.entries.filter((e) => !e.is_junk).map((e) => {
     const off = !e.is_dir && e.allowed === false;
-    const icon = e.is_dir ? "folder" : /^(jpe?g|png|heic|heif|tiff?|webp|gif|bmp|dng|cr2|cr3|nef|nrw|arw|raf|orf|rw2|pef|srf|sr2|iiq|psd|psb)$/.test(e.extension) ? "image"
+    const icon = e.is_archive ? "package" : e.is_dir ? "folder" : /^(jpe?g|png|heic|heif|tiff?|webp|gif|bmp|dng|cr2|cr3|nef|nrw|arw|raf|orf|rw2|pef|srf|sr2|iiq|psd|psb)$/.test(e.extension) ? "image"
       : /^(mp4|mov|mxf|mkv|avi|mts|m2ts|ts|webm|wmv|mpg|mpeg|r3d|braw|ari|crm|cine|dv|vob|m4v|3gp)$/.test(e.extension) ? "video"
       : /^(wav|aif|aiff|mp3|flac|aac|m4a|ogg)$/.test(e.extension) ? "music"
       : /^(pdf|rtf|docx?|docm|dotx|xlsx?|xlsm|xltx|pptx?|pptm|ppsx|odt|ods|odp|odg|txt|log|md|csv|tsv|json|xml|srt|vtt)$/.test(e.extension) ? "file-text" : "file";
@@ -891,7 +921,7 @@ function browserHtml() {
       <input type="checkbox" class="tick" data-pick="${esc(e.relative_path)}" ${f.picked.has(e.relative_path) ? "checked" : ""} ${off ? "disabled" : ""} aria-label="${esc(e.name)}" />
       ${e.is_dir ? `<button type="button" class="e-open" data-cd="${esc(e.relative_path)}">` : `<div class="e-open" style="cursor:default">`}
         <span class="e-icon ${e.is_dir ? "dir" : ""}">${ic(icon)}</span>
-        <span class="grow"><span class="e-name" style="display:block">${esc(e.name)}</span>${off && e.deny_reason ? `<span class="e-why">${esc(e.deny_reason)}</span>` : ""}</span>
+        <span class="grow"><span class="e-name" style="display:block">${esc(e.name)}</span>${off && e.deny_reason ? `<span class="e-why">${esc(e.deny_reason)}</span>` : ""}${e.is_archive ? `<span class="e-why">${esc(L(`پوشه تازه از فایل فشرده «${e.archive_name}»؛ حافظه شما تغییر نمی‌کند`, `New folder from the archive “${e.archive_name}”; your drive is not changed`))}</span>` : ""}</span>
         ${e.is_dir ? ic("chev-left", "flip faint") : `<span class="e-size">${bytes(e.size_bytes)}</span>`}
       ${e.is_dir ? "</button>" : "</div>"}
     </div>`;
@@ -924,11 +954,21 @@ function bindBrowser(root) {
 }
 async function browse(path) {
   const f = S.flow;
+  const before = { entries: f.entries, crumbs: f.crumbs };
+  const opening = /::$/.test(path) && !(f.entries || []).find((e) => e.relative_path === path)?.extracted;
   f.entries = null; rerenderFlow();
   try {
-    const d = await api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`);
-    f.path = d.current_path || ""; f.entries = d.entries || [];
-  } catch (err) { if (handleLocked(err)) return; f.entries = []; toast(err.message, "err"); }
+    const d = await (opening
+      ? withPending(L("در حال باز کردن فایل فشرده…", "Opening the archive…"), () => api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`))
+      : api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/browse?path=${encodeURIComponent(path)}`));
+    f.path = d.current_path || ""; f.entries = d.entries || []; f.crumbs = d.crumbs || null;
+  } catch (err) {
+    if (handleLocked(err)) return;
+    const code = err.payload?.code;
+    if (code === "ARCHIVE_PASSWORD") { Object.assign(f, before); rerenderFlow(); archivePasswordSheet(path); return; }
+    if (before.entries) { Object.assign(f, before); } else f.entries = [];
+    toast(code === "ARCHIVE_REJECTED" ? L(`این فایل فشرده باز نشد: ${err.message}`, `This archive was not opened: ${err.message}`) : err.message, "err");
+  }
   rerenderFlow();
 }
 
@@ -984,7 +1024,12 @@ async function runPreflight() {
       method: "POST", json: { selected_paths: f.mode === "pick" ? Array.from(f.picked) : [] },
     });
     f.review = r; f.keep = new Set((r.valid_files || []).map((x) => x.path));
-  } catch (err) { if (handleLocked(err)) return; f.reviewError = err.message; }
+  } catch (err) {
+    if (handleLocked(err)) return;
+    f.reviewError = err.payload?.code === "ARCHIVE_PASSWORD"
+      ? L("یکی از فایل‌های فشرده‌ای که انتخاب کردید رمز دارد. به قدم ۲ برگردید، پوشه آن را باز کنید و رمزش را وارد کنید.", "One of the archives you chose has a password. Go back to step 2, open its folder and enter the password.")
+      : err.message;
+  }
   rerenderFlow();
 }
 function reviewNumbers() {
@@ -1719,7 +1764,7 @@ PAGES.roles = async (box) => {
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
             ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
-            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}</div>
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل فشرده باز نمی‌شود", "Archives stay closed")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی؛ این نقش چیزی منتقل نمی‌کند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -1752,6 +1797,7 @@ function roleSheet(existing) {
   cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
   const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط امضای ابتدای فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
   const act = existing?.active_content_action || "block";
+  const arc = existing?.archive_action || "extract";
   const s = sheet({
     title: existing ? L(`نقش «${existing.display_name}»`, `Role “${existing.display_name}”`) : L("نقش تازه", "New role"),
     wide: true,
@@ -1780,6 +1826,11 @@ function roleSheet(existing) {
         <div class="choices" role="radiogroup" id="role-active">
           <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که ماکرو، JavaScript، شیء جاسازی‌شده، الگوی راه دور یا رمز دارد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
           <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند پس از اسکن منتقل می‌شود و یافته‌ها در رویدادها و مانیفست ثبت می‌شوند.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
+        </div></div>
+      <div><div class="section-title">${L("فایل‌های فشرده (zip، 7z، rar، tar)", "Archives (zip, 7z, rar, tar)")}</div>
+        <div class="choices" role="radiogroup" id="role-archive">
+          <button type="button" class="choice" role="radio" data-arc="extract" aria-checked="${arc === "extract"}"><span class="c-icon">${ic("package")}</span><span><span class="c-title">${L("مثل پوشه باز شوند (پیشنهادی)", "Open them like folders (recommended)")}</span><span class="c-text" style="display:block">${L("کیوسک فایل فشرده را در محیط امن خودش باز می‌کند و کنارش یک پوشه تازه نشان می‌دهد. هر فایل داخل آن مثل بقیه بررسی و اسکن می‌شود و فقط فرمت‌های مجاز همین نقش منتقل می‌شوند.", "The kiosk opens the archive in its own safe area and shows a new folder next to it. Every file inside is checked and scanned like any other, and only this role's allowed formats are transferred.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-arc="block" aria-checked="${arc === "block"}"><span class="c-icon">${ic("archive-x")}</span><span><span class="c-title">${L("باز نشوند", "Don't open them")}</span><span class="c-text" style="display:block">${L("فایل فشرده فقط یک فایل است؛ اگر فرمتش برای نقش مجاز نباشد، منتقل نمی‌شود.", "An archive is just a file; if its format is not allowed for the role, it is not transferred.")}</span></span></button>
         </div></div>
       <div><div class="section-title">${L("سقف‌ها", "Limits")}</div>
         <div class="form-grid">
@@ -1828,6 +1879,7 @@ function roleSheet(existing) {
   $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gnone).forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); }));
   count();
   $$("[data-act]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-act]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
+  $$("[data-arc]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-arc]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
     const show = (m) => { err.textContent = m; err.classList.remove("hidden"); };
@@ -1837,6 +1889,7 @@ function roleSheet(existing) {
       max_file_size_mb: intVal("role-file"), max_session_size_mb: intVal("role-sess"), max_files_per_session: intVal("role-count"),
       allowed_extensions: Array.from(picked), allowed_destination_ids: $$("[data-dest]", s.el).filter((x) => x.checked).map((x) => Number(x.dataset.dest)),
       active_content_action: ($$("[data-act]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.act || "block",
+      archive_action: ($$("[data-arc]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.arc || "extract",
     };
     try {
       if (existing) await api(`/api/admin/roles/${existing.id}`, { method: "PUT", json: body });
