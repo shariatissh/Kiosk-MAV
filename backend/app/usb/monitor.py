@@ -136,11 +136,23 @@ def classify_disk(blk: dict[str, Any], transport: str) -> str:
     return "flash" if rm else "ssd"
 
 
+def _behind_usb_controller(name: str) -> bool:
+    """True when the disk's sysfs path runs through a USB host controller (.../usbN/...). Some bridges and the
+    UAS driver make lsblk report TRAN=scsi/sata/empty although the drive is plugged into a USB port."""
+    try:
+        real = os.path.realpath(f"/sys/block/{name}")
+    except OSError:
+        return False
+    return bool(re.search(r"/usb\d+/", real))
+
+
 def _external_transport(blk: dict[str, Any], allow_external_nvme: bool) -> str | None:
     """Which external transport a top-level disk uses, or None when it is internal storage."""
     name = str(blk.get("name") or "")
     tran = str(blk.get("tran") or "").lower()
     if tran == "usb":
+        return "usb"
+    if re.match(r"(sd[a-z]+|sr\d+)$", name) and tran in ("", "scsi", "sata", "ata", "sas") and _behind_usb_controller(name):
         return "usb"
     if name.startswith("mmcblk") and not re.search(r"boot\d|rpmb", name):
         # SD card in a built-in reader; eMMC (type MMC) is internal storage

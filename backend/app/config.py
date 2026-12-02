@@ -253,6 +253,42 @@ def resolve_secrets_path(config_path: Path) -> Path:
     return config_path.parent / "secrets.json"
 
 
+def write_file_safely(path: Path, text: str, default_mode: int = 0o600) -> None:
+    """Replace ``path`` atomically and keep its owner and mode.
+
+    The service user owns config.yaml/secrets.json but NOT their directory (/etc/kiosk-mav is root:kiosk-mav 0750),
+    so it cannot create a temporary file next to them: then the file is rewritten in place instead (a failed
+    write is still never half-visible because the new text is fully built first). A save run by root keeps the
+    owner and mode of the file it replaces, so the service can still read it.
+    """
+    uid = gid = -1  # -1 = "leave as is" for os.chown
+    try:
+        st = path.stat()
+        mode, uid, gid = st.st_mode & 0o777, st.st_uid, st.st_gid
+    except OSError:
+        mode = default_mode
+    try:
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp_")
+    except PermissionError:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        if uid != -1 and hasattr(os, "chown") and os.geteuid() == 0:
+            os.chown(tmp, uid, gid)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 class ConfigManager:
     """Thread-safe configuration and protected secret manager."""
 
@@ -407,18 +443,7 @@ class ConfigManager:
             payload: dict[str, Any] = {"_format": "fernet-v1", "data": token}
         else:
             payload = dict(self._secrets)
-        fd, tmp = tempfile.mkstemp(dir=str(self.secrets_path.parent), prefix=".secrets_")
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self.secrets_path)
-            os.chmod(self.secrets_path, 0o600)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        write_file_safely(self.secrets_path, json.dumps(payload, indent=2), default_mode=0o600)
 
     def get_secret(self, key: str, default: str = "") -> str:
         return self._secrets.get(key, default)
@@ -448,14 +473,7 @@ class ConfigManager:
             sort_keys=False,
             allow_unicode=True,
         )
-        fd, tmp = tempfile.mkstemp(dir=str(self.config_path.parent), prefix=".cfg_")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload)
-            os.replace(tmp, self.config_path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        write_file_safely(self.config_path, payload, default_mode=0o640)
         self._ensure_directories()
         return self._config
 
@@ -470,6 +488,22 @@ class ConfigManager:
             data[section] = values
         updated = AppConfig.model_validate(data)
         return self.save(updated)
+
+
+def normalize_networks(text: str | list[str]) -> list[str]:
+    """Parse "10.0.0.0/24, 192.168.1.5" into CIDR strings (a bare address becomes /32 or /128). Raises ValueError."""
+    import ipaddress
+
+    items = text.replace(";", ",").replace(" ", ",").split(",") if isinstance(text, str) else list(text)
+    out: list[str] = []
+    for raw in items:
+        item = raw.strip()
+        if not item:
+            continue
+        net = str(ipaddress.ip_network(item, strict=False))  # ValueError on garbage
+        if net not in out:
+            out.append(net)
+    return out
 
 
 # I7: settings that silently weaken the security guarantees cannot be changed from the web UI/API.

@@ -1,5 +1,58 @@
 # Changelog
 
+## 2.2.4
+
+**Drive recognition hardened for every kind of USB storage**
+- The disk list also accepts drives for which `lsblk` reports a transport of `scsi`/`sata`/empty (UAS, odd bridges)
+  as long as the device sits behind a USB controller in sysfs; internal disks never do.
+- USBGuard rules also allow storage drives with 2 or 3 storage interfaces and hubs with a second interface.
+- New `sudo kiosk-mav-ctl usb-diagnose`: for each USB device and disk it prints the USBGuard verdict, bus,
+  transport, filesystem and whether the kiosk offers it, with the fix for a blocked drive.
+
+**USB hard disks refused as "non-USB block device (ID_BUS=scsi)"**
+- Drives that use the UAS driver (most external hard disks and SSDs) report `ID_BUS=scsi`, so the mount helper
+  refused them although they sit behind a USB port. The check now accepts `usb` or `scsi` as long as the device's
+  sysfs path runs through the USB controller (internal SATA disks never do). The udev rule that stops desktop
+  auto-mounting also covers such drives.
+
+**Saving settings in the admin panel failed with "Internal Server Error"**
+- `config.yaml` belongs to the service user, but its directory `/etc/kiosk-mav` is `root:kiosk-mav 0750`, so the
+  service could not create the temporary file for an atomic save. Settings and secrets are now rewritten in place
+  when that happens (and still replaced atomically, keeping owner and mode, when the directory allows it).
+
+**External hard disks blocked by USBGuard**
+- A USB hard disk usually exposes two storage interfaces (classic 08:06:50 and UAS 08:06:62). The generated rule
+  `allow with-interface equals { 08:*:* }` matched a single interface only, so such disks were blocked while plain
+  sticks worked. Open-media mode and approved-media mode now also allow exactly that pair. After upgrading run
+  `sudo kiosk-mav-ctl usb-open-media` (or `usb-approved-media`) once to regenerate the rules.
+
+**Saving the configuration as root keeps its owner and mode**
+- Saving `config.yaml` from a root tool (the wizard, `kiosk-mav-ctl admin-networks`) created a new root-only file
+  (`0600`), so the service could no longer read it and failed to start (nginx 502). The save now keeps the owner
+  and mode of the file it replaces.
+
+**On-screen keyboard on a non-touch kiosk**
+- The physical display always opened the page with `?kiosk=1`, and that alone switched touch mode (and its keyboard)
+  on, so a monitor with mouse and keyboard still got the on-screen keyboard at every text field. Now only
+  `?osk=1` (added by the kiosk display only when you said it is a touch screen) or the "Start in touch mode" setting
+  turns it on; the hand button in the top bar still switches it for one session.
+
+**Management network (web sign-in refused for admins)**
+- By default admins could sign in only from the kiosk itself, so the web panel showed the sign-in page but refused
+  every administrator coming from the network. The installer wizard now asks for the **management IP range(s)**
+  (e.g. `192.168.101.0/24`, a single address, or several separated by commas; the kiosk screen is always allowed).
+- New `sudo kiosk-mav-ctl admin-networks [NETS]` shows or changes the range later (then `sudo kiosk-mav-ctl restart`).
+
+**Kiosk display with the snap browser (Ubuntu 26.04)**
+- The display unit got `NoNewPrivileges=yes`, `ProtectSystem=full` and `PrivateTmp=yes` because the installer did
+  not recognise the snap Chromium, so `snap-confine` failed ("required permitted capability cap_dac_override
+  not found"), Chromium exited at once and the monitor stayed black while the web UI worked. Snap detection is
+  now generous (`/snap/...`, a link that ends in `snap`/`snapd`, or a stub script that hands over to snap), and
+  re-running `kiosk-mav-kiosk enable` (upgrade.sh does it) rewrites the unit.
+- If the browser exits, the last lines of its output are written to the journal
+  (`journalctl -t kiosk-mav-display`) instead of being discarded.
+- `TimeoutStopSec=15`: stopping the display used to wait 90 seconds for `cage`.
+
 ## 2.2.3
 
 - `kiosk-mav-ctl selftest` failed with "Secrets file is encrypted but no key is available" because it did not

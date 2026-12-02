@@ -189,3 +189,25 @@ def test_mount_helper_is_read_only_everywhere():
     assert "remove_hiberfile" not in src  # would write to the drive
     for fs in ("apfs", "hfsplus", "ntfs", "exfat", "udf", "iso9660"):
         assert fs in src
+
+
+def test_uas_and_odd_bridges_count_as_usb_when_behind_a_usb_controller(monkeypatch):
+    from backend.app.usb import monitor
+
+    usb_path = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-7/1-7:1.0/host6/target6:0:0/6:0:0:0/block/sdd"
+    sata_path = "/sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda"
+    monkeypatch.setattr(monitor.os.path, "realpath", lambda p: usb_path if p.endswith("sdd") else sata_path)
+    # UAS reports TRAN=scsi (or empty) on some kernels/bridges
+    assert monitor._external_transport({"name": "sdd", "tran": "scsi"}, False) == "usb"
+    assert monitor._external_transport({"name": "sdd", "tran": ""}, False) == "usb"
+    assert monitor._external_transport({"name": "sdd", "tran": "usb"}, False) == "usb"
+    # an internal SATA disk never is
+    assert monitor._external_transport({"name": "sda", "tran": "sata"}, False) is None
+    assert monitor._external_transport({"name": "sda", "tran": ""}, False) is None
+
+
+def test_usbguard_policy_covers_multi_interface_storage_and_hubs():
+    from pathlib import Path
+
+    body = (Path(__file__).resolve().parents[1] / "system/bin/kiosk-mav-usbguard-policy").read_text()
+    assert "equals { 08:*:* 08:*:* 08:*:* }" in body and "equals { 09:00:* 09:00:* }" in body

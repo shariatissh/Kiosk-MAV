@@ -400,6 +400,23 @@ def step_authentication(db) -> None:
     ensure_local_user(db, username=admin_user, password=pw1, role="admin", display_name="System Administrator")
     console.print(f"[green]✓[/green] Local Admin '{admin_user}' configured.")
 
+    # 1b. Which networks may the administrator sign in from (web panel)? The kiosk itself is always allowed.
+    from backend.app.config import normalize_networks
+
+    console.print("\n[bold]Management network[/bold] - from which computers may admins open the web panel?")
+    console.print("  The kiosk's own screen is always allowed. Enter an IP range such as 192.168.101.0/24, a single")
+    console.print("  address such as 10.0.0.5, or several separated by commas. Leave empty to allow the kiosk screen only.")
+    current = [n for n in cm.config.auth.admin_allowed_networks if n not in ("127.0.0.0/8", "::1/128")]
+    while True:
+        answer = Prompt.ask("Management IP range(s)", default=",".join(current)).strip()
+        try:
+            mgmt = normalize_networks(answer)
+            break
+        except ValueError as exc:
+            console.print(f"[red]Not a valid IP range ({exc}). Example: 192.168.101.0/24[/red]")
+    cm.update_section("auth", {"admin_allowed_networks": ["127.0.0.0/8", "::1/128", *mgmt]})
+    console.print("[green]✓[/green] Admins may sign in from: " + (", ".join(mgmt) if mgmt else "the kiosk screen only"))
+
     # 2. LDAP / Active Directory
     ldap_cfg = cm.config.auth.ldap
     if Confirm.ask("\nEnable LDAP / Active Directory authentication?", default=ldap_cfg.enabled):

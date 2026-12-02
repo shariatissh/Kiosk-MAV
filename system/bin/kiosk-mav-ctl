@@ -50,6 +50,7 @@ PYEOF
   migrate) need_root; manage migrate ;;
   audit-verify) need_root; manage audit-verify ;;
   signing-key) need_root; manage signing-key ;;
+  admin-networks) need_root; manage admin-networks "$@" ;;
   create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
   usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
   usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
@@ -67,6 +68,7 @@ PYEOF
       off) rm -f /etc/kiosk-mav/allow-remote-support; /usr/local/bin/kiosk-mav-remote stop >/dev/null 2>&1 || true; echo "Remote support is off and any running session was ended." ;;
       *)   if [ -e /etc/kiosk-mav/allow-remote-support ]; then echo "on"; else echo "off"; fi ;;
     esac ;;
+  usb-diagnose) need_root; exec /usr/local/bin/kiosk-mav-usb-diagnose ;;
   usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
@@ -106,9 +108,11 @@ Usage: kiosk-mav-ctl <command>
   migrate                apply database schema migrations
   audit-verify           verify the tamper-evident audit hash chain
   signing-key            print the manifest-signing public key (pin it in kiosk-mav-verify on the archive)
+  admin-networks [NETS]  show / set the networks admins may sign in from (e.g. 192.168.101.0/24,10.0.0.5)
   create-admin USER      create/reset a local break-glass admin
   usb-open-media         USBGuard: any pure mass-storage stick may connect
   usb-approved-media [F] USBGuard: only sticks listed in F (default /etc/kiosk-mav/approved-media.list)
+  usb-diagnose           why is my drive not offered/mounted? shows USBGuard verdict, bus, transport
   usb-list-present       print "VID:PID SERIAL" of storage devices plugged in now (for the approved list)
   enable-monitor [opts]  full-screen kiosk on the physical monitor (see: kiosk-mav-kiosk --help)
   disable-monitor        restore the normal tty1 console
