@@ -117,6 +117,27 @@
 - Guide: new sections "Requesting support" and "Support and remote sessions"; the top bar subtitle now says
   "Secure file transfer from external drives".
 
+**Branding** (Settings › Branding)
+- The organisation's display name (≤40 characters) and tagline (≤80), logo, a logo for dark mode and a sign-in
+  background replace the product name on the public layer only: sign-in, the transfer screens, the guide's
+  top bar and the browser title. There the product name and version are not shown (`/api/health` gives
+  `service`/`version` to the appliance itself only). The admin panel, logs, audit/SIEM events and manifests
+  keep the real name Kiosk-MAV.
+- Organisation colour for buttons, selections and marks, with a live contrast check: red and near-red are
+  refused (red means danger on the kiosk), very light/dark colours and colours close to the green/amber status
+  colours get a warning; light and dark variants and the text colour on buttons are computed to reach 4.5:1.
+- Images are rebuilt, never served as uploaded: SVG through an element/attribute allow-list (no scripts, event
+  handlers, `foreignObject`, `style` elements, external or `data:` links; DTDs refused); PNG/JPEG/WebP
+  re-encoded with Pillow (metadata dropped, size capped). Logo: SVG or transparent PNG, ≥512 px, ≤1 MB; a
+  warning when a raster logo has no transparency. Background: ≥1280 px wide, ≤4 MB, saved as JPEG. Served from
+  `/branding/<slot>` with a `sandbox` CSP and `nosniff`.
+- Live preview of the sign-in screen while editing; "Back to default" resets everything.
+- API: `GET /branding/theme.css`, `GET /branding/{logo|logo_dark|background}`, `GET|PUT /api/admin/branding`,
+  `POST /api/admin/branding/check-accent`, `POST|DELETE /api/admin/branding/{slot}`; `/api/auth/providers`
+  returns `brand`. Audit: `admin.branding_updated`, `admin.branding_image_set`, `admin.branding_image_removed`.
+- Config: new `branding` section (images live in `<data_dir>/branding`). No migration.
+- Guide: new section "Branding: name, logo and colour"; "General settings" updated; two new words.
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

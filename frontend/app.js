@@ -301,6 +301,20 @@ function setTouch(on, tell = false) {
 }
 document.addEventListener("km-touch", () => { if ($("#topbar")) renderTop(); });
 
+function brandLogo(cls) {
+  const b = S.brand || {};
+  const light = b.logo || b.logo_dark;
+  return `<span class="${b.logo && b.logo_dark ? "has-dark" : ""}" style="display:contents"><img class="${cls} logo-light" src="${esc(light)}" alt="${esc(S.siteName)}" />${b.logo && b.logo_dark ? `<img class="${cls} logo-dark" src="${esc(b.logo_dark)}" alt="${esc(S.siteName)}" />` : ""}</span>`;
+}
+function applyBrand(p) {
+  S.brand = p.brand || {};
+  S.siteName = p.site_name || "Kiosk-MAV";
+  const link = $("#brand-theme");
+  if (link) link.href = `/branding/theme.css?v=${S.brand.version || 0}`;
+}
+async function refreshBrand() {
+  try { applyBrand(await api("/api/auth/providers", { allow401: true })); } catch { /* keep the current look */ }
+}
 function isAdmin() { return Boolean(S.user && (S.user.is_admin || S.user.role === "admin")); }
 function roleName() { return S.user?.role_policy?.display_name || S.user?.role || ""; }
 
@@ -323,11 +337,14 @@ function renderTop() {
       <button type="button" data-go="kiosk" aria-pressed="${S.view === "kiosk" || S.view === "history"}">${L("انتقال", "Transfer")}</button>
       <button type="button" data-go="admin" aria-pressed="${S.view === "admin"}">${L("مدیریت", "Admin")}</button></div>`;
   }
+  const adminView = S.view === "admin";
+  const b = S.brand || {};
+  const mark = !adminView && (b.logo || b.logo_dark) ? brandLogo("brand-logo") : `<div class="brand-mark">${ic("shield")}</div>`;
   t.innerHTML = `
     <div class="brand">
-      <div class="brand-mark">${ic("shield")}</div>
-      <div class="truncate"><div class="brand-name truncate">${esc(S.siteName)}</div>
-        <div class="brand-sub">${L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")}</div></div>
+      ${mark}
+      <div class="truncate"><div class="brand-name truncate">${esc(adminView ? "Kiosk-MAV" : S.siteName)}</div>
+        <div class="brand-sub">${adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div>
     </div>
     <div class="top-actions">
       ${switcher}
@@ -442,7 +459,7 @@ function go(view) {
 }
 function render() {
   $$(".menu").forEach((m) => m.remove());
-  document.title = S.siteName;
+  document.title = S.view === "admin" ? `Kiosk-MAV · ${L("مدیریت", "Admin")}` : S.siteName;
   renderTop();
   const old = $("#main");
   const main = old.cloneNode(false); // drop listeners a previous view added to the container
@@ -459,10 +476,11 @@ function render() {
 /* ==================================================================================== sign-in */
 function renderLogin(main) {
   const p = S.providers || {};
+  const b = S.brand || {};
   main.innerHTML = `
-    <div class="login-wrap">
+    <div class="login-wrap${b.background ? " has-bg" : ""}" ${b.background ? `style="background-image:url('${esc(b.background)}')"` : ""}>
       <form class="login-card" id="login-form" autocomplete="on" novalidate>
-        <div class="l-mark">${ic("shield")}</div>
+        ${b.logo || b.logo_dark ? brandLogo("l-logo") : `<div class="l-mark">${ic("shield")}</div>`}
         <div><h1>${L("ورود به کیوسک", "Sign in to the kiosk")}</h1>
           <p class="muted" style="margin-top:6px">${L("پیش از انتقال، همه فایل‌ها با چند آنتی‌ویروس بررسی می‌شوند.", "Every file is checked by several antivirus engines before it is transferred.")}</p></div>
         ${field(L("نام کاربری", "User name"), `<input class="input input-lg ltr" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />`)}
@@ -2766,7 +2784,8 @@ PAGES.quarantine = async (box) => {
 
 /* ---------------------------------------------------------------- settings */
 PAGES.settings = async (box) => {
-  const t = tabs("settings", [["general", L("عمومی", "General")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")], ["fleet", L("مدیریت متمرکز", "Central management")]]);
+  const t = tabs("settings", [["general", L("عمومی", "General")], ["branding", L("ظاهر سازمان", "Branding")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")], ["fleet", L("مدیریت متمرکز", "Central management")]]);
+  if (t.cur === "branding") return drawBranding(box, t.html);
   if (t.cur === "fleet") {
     const fl = await api("/api/admin/fleet");
     const st = fl.state || {};
@@ -2821,7 +2840,7 @@ PAGES.settings = async (box) => {
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
     <div class="stack" style="max-width:920px">
       <div class="card"><div class="form-grid">
-        ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("در صفحه ورود و نوار بالا دیده می‌شود.", "Shown on the sign-in screen and the top bar."))}
+        ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("نام این دستگاه در درخواست‌های پشتیبانی و گزارش‌ها. اگر در «ظاهر سازمان» نام نمایشی نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
       </div></div>
       <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه از همان صفحه ورود. هر کسی می‌تواند با دکمه دست در نوار بالا آن را برای همان نشست خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
@@ -2833,11 +2852,135 @@ PAGES.settings = async (box) => {
   $("#ui-save").addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try {
       await api("/api/admin/ui", { method: "PUT", json: { site_name: val("ui-name").trim() || "Kiosk-MAV", default_language: lang, kiosk_mode: checked("ui-kiosk") } });
-      S.siteName = val("ui-name").trim() || "Kiosk-MAV";
+      await refreshBrand();
       toast(L("تنظیمات ذخیره شد.", "Settings saved."), "ok"); render();
     } catch (err) { toast(err.message, "err"); }
   }));
 };
+
+/* ---- branding (2.2) ---- */
+const BRAND_SWATCHES = ["#1d5bd6", "#1e3a8a", "#4f46e5", "#7c3aed", "#0e7490", "#0f766e", "#334155", "#9a3412"];
+async function drawBranding(box, tabsHtml) {
+  let d = await api("/api/admin/branding");
+  const st = { name: d.public_name, tagline: d.tagline, accent: d.accent, pal: d.palette };
+  const IMG = () => ({
+    logo: [L("لوگو", "Logo"), L("SVG (بهترین) یا PNG با زمینه شفاف؛ دست‌کم ۵۱۲ پیکسل در ضلع بزرگ‌تر؛ حداکثر ۱ مگابایت. لوگوی افقی یا مربعی ساده بدون متن ریز بهتر خوانده می‌شود.", "SVG (best) or a PNG with a transparent background; at least 512 px on the longer side; at most 1 MB. A simple horizontal or square logo without small text reads best.")],
+    logo_dark: [L("لوگو برای ظاهر تیره", "Logo for the dark look"), L("نسخه روشن همان لوگو برای زمینه تیره (همان قواعد). اگر نگذارید، همان لوگوی اصلی نشان داده می‌شود.", "A light version of the same logo for dark backgrounds (same rules). Without it the main logo is used.")],
+    background: [L("پس‌زمینه صفحه ورود", "Sign-in background"), L("JPEG، PNG یا WebP؛ دست‌کم ۱۲۸۰ پیکسل عرض (۱۹۲۰×۱۰۸۰ پیشنهادی)؛ حداکثر ۴ مگابایت. تصویر آرام و کم‌جزئیات انتخاب کنید تا فرم ورود خوانا بماند.", "JPEG, PNG or WebP; at least 1280 px wide (1920×1080 suggested); at most 4 MB. Choose a calm, low-detail image so the sign-in form stays readable.")],
+  });
+  const vars = () => {
+    const p = st.pal?.light;
+    return p ? `--tint:${p.tint};--tint-text:${p.tint_text};--on-tint:${p.on_tint};--tint-10:${p.tint_10};--tint-5:${p.tint_5}` : "";
+  };
+  const previewHtml = () => {
+    const b = d.public;
+    const logo = b.logo || b.logo_dark;
+    return `<div class="brand-preview" id="bp" style="${vars()}">
+      <div class="bp-top">${logo ? `<img src="${esc(logo)}" alt="" style="height:28px;max-width:120px;object-fit:contain" />` : `<div class="brand-mark" style="width:28px;height:28px">${ic("shield", "ic-sm")}</div>`}
+        <div><div class="bp-name">${esc(st.name || d.site_name)}</div><div class="bp-sub">${esc(st.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div></div>
+      <div class="bp-body" style="${b.background ? `background-image:url('${esc(b.background)}')` : ""}">
+        <div class="bp-card">${logo ? `<img src="${esc(logo)}" alt="" style="height:44px;max-width:180px;object-fit:contain" />` : `<div class="brand-mark" style="width:44px;height:44px;border-radius:14px">${ic("shield")}</div>`}
+          <div style="font-weight:700">${L("ورود به کیوسک", "Sign in to the kiosk")}</div><div class="bp-field"></div><div class="bp-field"></div>
+          <div class="bp-btn">${L("ورود", "Sign in")}</div><span class="bp-chip">${L("انتخاب‌شده", "Selected")}</span></div></div></div>`;
+  };
+  const imgRow = (slot) => {
+    const [title, help] = IMG()[slot];
+    const has = d.images[slot];
+    const src = d.public[slot];
+    return `<div class="item" style="align-items:flex-start"><div class="img-slot grow" style="min-width:0">
+      <div class="thumb ${slot === "logo_dark" ? "dark" : ""}">${has ? `<img src="${esc(src)}" alt="" />` : `<span class="faint small">${L("ندارد", "None")}</span>`}</div>
+      <div class="grow" style="min-width:0"><div class="item-title">${esc(title)}</div><div class="item-sub">${esc(help)}</div>
+        <div class="row wrap" style="margin-top:8px"><input type="file" class="input" style="max-width:260px" data-file="${slot}" accept="${slot === "background" ? ".jpg,.jpeg,.png,.webp" : ".svg,.png,.jpg,.jpeg,.webp"}" />
+          <button type="button" class="btn btn-secondary btn-sm" data-up="${slot}">${ic("download", "ic-sm")}<span>${L("بارگذاری", "Upload")}</span></button>
+          ${has ? `<button type="button" class="btn btn-quiet btn-sm" data-rm="${slot}">${ic("trash", "ic-sm")}<span>${L("حذف", "Remove")}</span></button>` : ""}</div></div></div></div>`;
+  };
+  const draw = () => {
+    box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}
+      <div class="stack" style="max-width:1040px">
+        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("نام و لوگوی سازمان فقط در لایه عمومی دیده می‌شوند: صفحه ورود، صفحه‌های انتقال و عنوان مرورگر. در آن‌ها نام و نسخه محصول نشان داده نمی‌شود. پنل مدیریت و همه گزارش‌ها نام واقعی Kiosk-MAV را نگه می‌دارند. رنگ سازمان همه‌جا به کار می‌رود.", "The organisation's name and logo show on the public layer only: sign-in, transfer screens and the browser title, without the product name or version. The admin panel and all logs keep the real name Kiosk-MAV. The organisation colour applies everywhere.")}</div></div></div>
+        <div class="brand-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;align-items:start">
+          <div class="stack">
+            <div class="card"><div class="form-grid">
+              ${field(L("نام نمایشی", "Display name"), `<input class="input" id="br-name" maxlength="40" value="${esc(st.name)}" placeholder="${esc(d.site_name)}" />`, L("به جای نام محصول در صفحه ورود، نوار بالا و عنوان مرورگر. حداکثر ۴۰ حرف. خالی یعنی «نام کیوسک».", "Replaces the product name on sign-in, the top bar and the browser title. At most 40 characters. Empty means the kiosk name."))}
+              ${field(L("زیرعنوان", "Tagline"), `<input class="input" id="br-tag" maxlength="80" value="${esc(st.tagline)}" placeholder="${L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")}" />`, L("یک جمله کوتاه زیر نام. حداکثر ۸۰ حرف.", "One short line under the name. At most 80 characters."))}
+              <div class="span-2">${field(L("رنگ سازمان", "Organisation colour"), `<div class="row wrap" style="gap:10px"><input type="color" id="br-color" value="${esc(st.accent || d.default_accent)}" style="width:48px;height:40px;border:0;background:none;padding:0" aria-label="${L("انتخاب رنگ", "Pick a colour")}" />
+                  <input class="input ltr mono" id="br-hex" maxlength="7" value="${esc(st.accent)}" placeholder="${esc(d.default_accent)}" style="max-width:130px" />
+                  <div class="swatches">${BRAND_SWATCHES.map((c) => `<button type="button" class="swatch" data-sw="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${(st.accent || d.default_accent) === c}"></button>`).join("")}</div></div>`,
+                L("رنگ دکمه اصلی، انتخاب‌ها و نشانه‌ها. قرمز مجاز نیست (یعنی خطر). نسخه ظاهر تیره و رنگ متن روی دکمه خودکار با کنتراست کافی ساخته می‌شود. خالی یعنی آبی پیش‌فرض.", "The colour of the main button, selections and icons. Red is not allowed (it means a threat). The dark-look version and the text colour on buttons are made automatically with enough contrast. Empty means the default blue."))}
+                <div id="br-msg" style="margin-top:8px"></div></div>
+            </div></div>
+            <div class="group">${["logo", "logo_dark", "background"].map(imgRow).join("")}</div>
+          </div>
+          <div class="stack" style="position:sticky;top:84px"><div class="section-title" style="margin:0 4px">${L("پیش‌نمایش زنده", "Live preview")}</div><div id="bp-box">${previewHtml()}</div>
+            <p class="muted small">${L("نام، زیرعنوان و رنگ پیش از ذخیره همین‌جا دیده می‌شوند؛ تصویرها پس از بارگذاری.", "Name, tagline and colour show here before you save; images after upload.")}</p></div>
+        </div>
+      </div>
+      <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div>
+        <button type="button" class="btn btn-quiet" id="br-reset">${L("بازگشت به پیش‌فرض", "Back to default")}</button>
+        <button type="button" class="btn btn-primary btn-lg" id="br-save">${L("ذخیره", "Save")}</button></div></div>`;
+    bindTabs(box, "settings");
+    bind();
+  };
+  const setMsg = () => {
+    const el = $("#br-msg", box);
+    if (!el) return;
+    if (st.error) { el.innerHTML = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${esc(st.error)}</div></div></div>`; return; }
+    const w = st.pal?.warnings || [];
+    el.innerHTML = w.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هشدار کنتراست", "Contrast warning")}</div><div class="b-text">${w.map(esc).join("<br>")}</div></div></div>`
+      : st.pal ? `<div class="muted small">${ic("check", "ic-sm")} ${L(`کنتراست متن روی دکمه ${num(st.pal.contrast_on_tint)}:۱ (دست‌کم ۴٫۵:۱ لازم است).`, `Text-on-button contrast ${st.pal.contrast_on_tint}:1 (4.5:1 needed).`)}</div>` : "";
+  };
+  let timer = null;
+  const checkAccent = (hex) => {
+    st.accent = hex; clearTimeout(timer);
+    $$("[data-sw]", box).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.sw === (hex || d.default_accent))));
+    if (!hex) { st.pal = null; st.error = ""; $("#bp", box).setAttribute("style", ""); setMsg(); return; }
+    timer = setTimeout(async () => {
+      try {
+        const r = await api("/api/admin/branding/check-accent", { method: "POST", json: { accent: hex } });
+        if (r.ok) { st.pal = r; st.error = ""; } else { st.error = r.message; }
+        $("#bp", box).setAttribute("style", st.error ? "" : vars()); setMsg();
+      } catch (err) { st.error = err.message; setMsg(); }
+    }, 200);
+  };
+  const bind = () => {
+    setMsg();
+    const refresh = () => { $("#bp-box", box).innerHTML = previewHtml(); };
+    $("#br-name", box).addEventListener("input", (e) => { st.name = e.target.value; refresh(); });
+    $("#br-tag", box).addEventListener("input", (e) => { st.tagline = e.target.value; refresh(); });
+    $("#br-color", box).addEventListener("input", (e) => { $("#br-hex", box).value = e.target.value; checkAccent(e.target.value); });
+    $("#br-hex", box).addEventListener("input", (e) => { const v = e.target.value.trim(); if (!v || /^#[0-9a-fA-F]{6}$/.test(v)) { if (v) $("#br-color", box).value = v; checkAccent(v.toLowerCase()); } });
+    $$("[data-sw]", box).forEach((b) => b.addEventListener("click", () => { $("#br-hex", box).value = b.dataset.sw; $("#br-color", box).value = b.dataset.sw; checkAccent(b.dataset.sw); }));
+    $$("[data-up]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و بارگذاری…", "Checking and uploading…"), async () => {
+      const f = $(`[data-file="${b.dataset.up}"]`, box).files[0];
+      if (!f) { toast(L("ابتدا فایل را انتخاب کنید.", "Choose the file first."), "warn"); return; }
+      try {
+        const r = await uploadForm(`/api/admin/branding/${b.dataset.up}`, f);
+        d = { ...d, ...r }; await refreshBrand();
+        (r.warnings || []).forEach((w) => toast(w, "warn"));
+        if (!(r.warnings || []).length) toast(L("تصویر بررسی و ذخیره شد.", "Image checked and saved."), "ok");
+        draw(); renderTop();
+      } catch (err) { toast(err.message, "err"); }
+    })));
+    $$("[data-rm]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال حذف…", "Removing…"), async () => {
+      try { d = await api(`/api/admin/branding/${b.dataset.rm}`, { method: "DELETE" }); await refreshBrand(); draw(); renderTop(); } catch (err) { toast(err.message, "err"); }
+    })));
+    const save = async (body, msg) => {
+      const r = await api("/api/admin/branding", { method: "PUT", json: body });
+      d = r; Object.assign(st, { name: r.public_name, tagline: r.tagline, accent: r.accent, pal: r.palette, error: "" });
+      await refreshBrand(); draw(); renderTop();
+      toast(msg, (r.warnings || []).length ? "warn" : "ok");
+    };
+    $("#br-save", box).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+      if (st.error) { toast(st.error, "err"); return; }
+      try { await save({ public_name: st.name.trim(), tagline: st.tagline.trim(), accent: st.accent || "" }, L("ظاهر سازمان ذخیره شد.", "Branding saved.")); } catch (err) { toast(err.message, "err"); }
+    }));
+    $("#br-reset", box).addEventListener("click", async () => {
+      if (!(await confirmSheet({ title: L("بازگشت به ظاهر پیش‌فرض؟", "Back to the default look?"), text: L("نام نمایشی، زیرعنوان و رنگ پاک می‌شوند. تصویرها را جدا با «حذف» بردارید.", "The display name, tagline and colour are cleared. Remove images separately with “Remove”."), confirm: L("بازگشت", "Reset") }))) return;
+      try { await save({ public_name: "", tagline: "", accent: "" }, L("ظاهر پیش‌فرض برگشت.", "Default look restored.")); } catch (err) { toast(err.message, "err"); }
+    });
+  };
+  draw();
+}
 
 /* ==================================================================================== boot */
 /* ==================================================================================== guide
@@ -3047,6 +3190,7 @@ const SEARCH_INDEX = () => {
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
+    ["settings", "branding", L("ظاهر سازمان", "Branding"), "branding logo colour ظاهر لوگو رنگ"],
     ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
   ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
   const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
@@ -3081,6 +3225,9 @@ const SEARCH_INDEX = () => {
     set("Issuer URL / Client ID", "auth", "oidc", "SSO", "#oi-issuer", "issuer client secret oidc"),
     set(L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
     set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
+    set(L("نام نمایشی و لوگوی سازمان", "Organisation name and logo"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-name", "branding logo brand name white label لوگو نام سازمان برند"),
+    set(L("رنگ سازمان", "Organisation colour"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-color", "colour color theme accent رنگ تم"),
+    set(L("پس‌زمینه صفحه ورود", "Sign-in background"), "settings", "branding", L("ظاهر سازمان", "Branding"), '[data-file="background"]', "background login image پس زمینه ورود تصویر"),
     set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
@@ -3206,7 +3353,7 @@ async function boot() {
   try {
     const p = await api("/api/auth/providers", { allow401: true });
     S.providers = p;
-    S.siteName = p.site_name || "Kiosk-MAV";
+    applyBrand(p);
     S.lang = p.default_language === "en" ? "en" : "fa";
     if (p.kiosk_mode) setTouch(true);
   } catch { S.providers = { local_enabled: true }; }

@@ -829,13 +829,33 @@
           pages: ["admin:settings", "admin:settings:general"], where: { view: "admin", page: "settings", tab: "general", spot: "#ui-kiosk" },
           steps: [
             T("**تنظیمات** را باز کنید؛ زبانه **عمومی**.", "Open **Settings**, tab **General**."),
-            T("**نام کیوسک** در صفحه ورود و نوار بالا دیده می‌شود.", "**Kiosk name** is shown on the sign-in screen and the top bar."),
+            T("**نام کیوسک** در صفحه ورود و نوار بالا دیده می‌شود، مگر در **ظاهر سازمان** نام نمایشی گذاشته باشید ([[branding]]).", "**Kiosk name** is shown on the sign-in screen and the top bar, unless you set a display name in **Branding** ([[branding]])."),
             T("**زبان پیش‌فرض**: فارسی یا English.", "**Default language**: فارسی or English."),
             T("**شروع در حالت لمسی** برای نمایشگر لمسی: دکمه‌های بزرگ و صفحه‌کلید روی صفحه از صفحه ورود ([[touch]]).", "**Start in touch mode** for a touch screen: big buttons and the on-screen keyboard from the sign-in screen on ([[touch]])."),
             T("**ذخیره** را بزنید.", "Tap **Save**."),
           ],
           example: T("رضا نام کیوسک را «کیوسک طبقه دوم» می‌گذارد و شروع در حالت لمسی را روشن می‌کند، چون این کیوسک فقط صفحه لمسی دارد.", "Reza names the kiosk “Second floor kiosk” and turns on Start in touch mode, because this kiosk has only a touch screen."),
           keywords: T("تنظیمات نام کیوسک زبان پیش فرض حالت لمسی", "settings kiosk name default language touch mode"),
+        },
+        {
+          id: "branding", who: "admin", title: T("ظاهر سازمان: نام، لوگو و رنگ", "Branding: name, logo and colour"),
+          summary: T("نام، لوگو، رنگ و پس‌زمینه صفحه ورود سازمان خودتان را روی صفحه‌هایی بگذارید که کاربران می‌بینند.", "Put your own organisation's name, logo, colour and sign-in background on the screens users see."),
+          pages: ["admin:settings:branding"], where: { view: "admin", page: "settings", tab: "branding", spot: "#br-name" },
+          steps: [
+            T("**تنظیمات** را باز کنید؛ زبانه **ظاهر سازمان**.", "Open **Settings**, tab **Branding**."),
+            T("**نام نمایشی** (حداکثر ۴۰ حرف) و در صورت نیاز **زیرعنوان** (حداکثر ۸۰ حرف) را بنویسید. این نام در صفحه ورود، صفحه‌های انتقال و عنوان مرورگر به جای نام محصول می‌نشیند.", "Type a **Display name** (at most 40 characters) and, if you like, a **Tagline** (at most 80). The name replaces the product name on sign-in, the transfer screens and the browser title."),
+            T("**رنگ سازمان** را از رنگ‌های آماده بزنید یا کد آن را بنویسید (مثل #0f766e). زیر آن کنتراست متن روی دکمه و هر هشدار دیده می‌شود.", "Pick an **Organisation colour** from the ready swatches or type its code (such as #0f766e). Below it you see the contrast of text on buttons and any warning."),
+            T("**لوگو** را انتخاب کنید و **بارگذاری** را بزنید. بهترین: SVG، یا PNG با زمینه شفاف، دست‌کم ۵۱۲ پیکسل در ضلع بزرگ‌تر و حداکثر ۱ مگابایت. اگر لوگو روی زمینه تیره خوانا نیست، **لوگو برای ظاهر تیره** را هم بدهید.", "Choose the **Logo** and tap **Upload**. Best: SVG, or PNG with a transparent background, at least 512 pixels on the longer side and at most 1 MB. If the logo is hard to read on a dark background, also give a **Logo for dark mode**."),
+            T("در صورت تمایل **پس‌زمینه صفحه ورود**: JPEG، PNG یا WebP، دست‌کم ۱۲۸۰ پیکسل عرض (۱۹۲۰×۱۰۸۰ پیشنهادی)، حداکثر ۴ مگابایت. تصویری آرام و کم‌جزئیات بهتر است.", "Optionally a **Sign-in background**: JPEG, PNG or WebP, at least 1280 pixels wide (1920×1080 suggested), at most 4 MB. A calm image with little detail works best."),
+            T("**پیش‌نمایش زنده** را نگاه کنید و **ذخیره** را بزنید. **بازگشت به پیش‌فرض** همه را به حالت اول برمی‌گرداند.", "Check the **Live preview** and tap **Save**. **Back to default** returns everything to how it was."),
+          ],
+          tips: [
+            T("پنل مدیریت، گزارش‌ها، رویدادها و مانیفست‌ها همیشه نام واقعی Kiosk-MAV را نگه می‌دارند. در صفحه‌های عمومی نسخه محصول هم نشان داده نمی‌شود.", "The admin panel, reports, events and manifests always keep the real name Kiosk-MAV. The public screens also do not show the product version."),
+            T("رنگ قرمز یا نزدیک به قرمز پذیرفته نمی‌شود، چون در کیوسک قرمز یعنی خطر و بدافزار. برای سبز و نارنجی هم هشدار می‌آید، چون معنی «سالم» و «هشدار» دارند.", "Red or near-red is refused, because on the kiosk red means danger and malware. Green and amber get a warning too, since they mean “clean” and “warning”."),
+            T("کیوسک هر تصویر را دوباره می‌سازد: از SVG فقط بخش‌های امن نگه داشته می‌شود (بدون اسکریپت یا پیوند بیرونی) و عکس‌ها از نو ذخیره می‌شوند تا متادیتا پاک شود.", "The kiosk rebuilds every image: only safe parts of an SVG are kept (no scripts or outside links) and photos are saved again so their metadata is removed."),
+          ],
+          example: T("رضا نام «درگاه امن اکمه» و زیرعنوان «ورود فایل به شبکه اداری» را می‌نویسد، رنگ سبزآبی سازمان را می‌زند، لوگوی SVG را بارگذاری می‌کند و ذخیره می‌کند. کارکنان در صفحه ورود نام و لوگوی سازمان را می‌بینند؛ رضا در پنل مدیریت همچنان Kiosk-MAV را می‌بیند.", "Reza types the name “ACME Secure Gateway” and the tagline “File import to the office network”, picks the company's teal, uploads the SVG logo and saves. Staff see the company's name and logo on sign-in; in the admin panel Reza still sees Kiosk-MAV."),
+          keywords: T("ظاهر سازمان برند لوگو رنگ نام نمایشی زیرعنوان پس زمینه تم white label", "branding brand logo colour color display name tagline background theme white label"),
         },
         {
           id: "siem", who: "admin", title: T("ارسال رویدادها به SIEM", "Forwarding events to a SIEM"),
@@ -1046,6 +1066,8 @@
     [T("حافظه امن سازمانی", "Secure org storage"), T("مقصدی که مدیر فقط برای یک کاربر تعیین می‌کند: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان.", "A destination the administrator gives to one user only: a registered org drive or a personal folder on a company server.")],
     [T("نشانه ثبت", "Registration marker"), T("دو فایل کوچک امضاشده که کیوسک هنگام ثبت روی حافظه سازمانی می‌نویسد تا آن را از حافظه‌های دیگر تشخیص دهد.", "Two small signed files the kiosk writes to an org drive when registering it, so it can tell it apart from other drives.")],
     [T("جلسه از راه دور", "Remote session"), T("دیدن (و در صورت اجازه کار با) صفحه کیوسک از رایانه مدیر، با رمز یک‌بارمصرف و زمان محدود؛ روی کیوسک نوار هشدار دیده می‌شود.", "Seeing (and, if allowed, using) the kiosk screen from the admin's computer, with a one-time password and a time limit; the kiosk shows a warning bar.")],
+    [T("نام نمایشی", "Display name"), T("نام سازمان که در صفحه‌های کاربران به جای نام محصول دیده می‌شود؛ پنل مدیریت و گزارش‌ها نام واقعی را نگه می‌دارند.", "The organisation's name shown on user screens instead of the product name; the admin panel and reports keep the real name.")],
+    [T("کنتراست", "Contrast"), T("تفاوت روشنایی متن و زمینه‌اش. دست‌کم ۴٫۵ به ۱ لازم است تا متن برای همه خوانا باشد.", "The difference in brightness between text and its background. At least 4.5:1 is needed so everyone can read it.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
     [T("الزامی / مشورتی", "Required / Advisory"), T("اگر موتور الزامی سالم نباشد انتقال‌ها متوقف می‌شوند؛ موتور مشورتی فقط نظر می‌دهد.", "If a required engine is not healthy transfers stop; an advisory engine only gives an opinion.")],
@@ -1067,7 +1089,7 @@
   /* "How do I…" list on the guide's first page (section ids). */
   const QUICK = {
     all: ["flow", "step-files", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
-    admin: ["support", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "search"],
+    admin: ["support", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };

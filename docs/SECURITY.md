@@ -70,6 +70,19 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - The kiosk shows a banner for the whole session and the person at the kiosk can end it; start, end, expiry and
   failures are audited.
 
+## Branding (2.2)
+- Only admins change it; every change is audited. Text is plain (no markup or control characters, length capped)
+  and inserted with escaping; the browser title is escaped server-side.
+- Uploaded images are never served as received. SVG is parsed with defusedxml (DTDs and entities refused) and
+  rebuilt from an allow-list of drawing elements and attributes; `href` may only point inside the file (`#id`),
+  `url()` only to `#id`; scripts, event handlers, `foreignObject`, `style` elements, `image`, `a` and any
+  external or `data:` reference are dropped. PNG/JPEG/WebP are decoded with Pillow (pixel limit 40 MP) and saved
+  again, which drops metadata and anything appended. Size limits: logo 1 MB, background 4 MB.
+- Images are served same-origin with `Content-Security-Policy: sandbox; default-src 'none'`, `nosniff` and a
+  fixed slot name (no path from the request reaches the file system).
+- Red is refused as the organisation colour so it never competes with threat warnings. Remote clients no longer
+  see the product name or version in `/api/health`.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key

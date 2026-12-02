@@ -186,6 +186,19 @@ class UiConfig(BaseModel):
     mock_orgdrive_root: str = ""  # 2.2: a second simulated drive, used to try secure org storage in dev mode
 
 
+class BrandingConfig(BaseModel):
+    """2.2: the organisation's look on the public layer (sign-in and operator screens). Images live in
+    <data_dir>/branding; the admin panel and logs always keep the real product name."""
+
+    public_name: str = ""  # replaces the product name on the public layer ("" = ui.site_name)
+    tagline: str = ""
+    accent: str = ""  # #rrggbb; "" = the default blue. Red is refused.
+    logo: str = ""
+    logo_dark: str = ""
+    background: str = ""
+    version: int = 0  # cache-buster for the images and theme
+
+
 class RemoteSupportConfig(BaseModel):
     """2.2: remote support. The master switch is root's flag file (kiosk-mav-ctl remote-support on), not config."""
 
@@ -215,6 +228,7 @@ class AppConfig(BaseModel):
     ui: UiConfig = Field(default_factory=UiConfig)
     fleet: FleetConfig = Field(default_factory=FleetConfig)
     remote_support: RemoteSupportConfig = Field(default_factory=RemoteSupportConfig)
+    branding: BrandingConfig = Field(default_factory=BrandingConfig)
 
 
 def is_dev_mode() -> bool:
