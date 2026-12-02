@@ -35,11 +35,13 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "usb.probe": (["/usr/local/bin/kiosk-mav-mount", "probe"], 2, 2, 30),
     "usb.unmount": (["/usr/local/bin/kiosk-mav-mount", "umount"], 2, 2, 60),
     "usb.eject": (["/usr/local/bin/kiosk-mav-mount", "eject"], 2, 2, 60),
-    "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 1, 1200),
+    "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 3, 1200),
     "kesl.scan": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"], 1, 1, 3600),
     "kesl.info": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"], 0, 0, 60),
 }
 ARG_RULES = {"av.update": {"clamav", "kesl"}}
+# 2.2: the update source (the helper re-validates the URL / package folder itself)
+MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir"}}
 # 2.2: operations that receive a secret (BitLocker/LUKS/FileVault passphrase) on stdin. The secret is never
 # put on a command line (visible in ps) and never written to syslog.
 STDIN_OPS = {"usb.unlock"}
@@ -66,6 +68,8 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
     if not (amin <= len(args) <= amax) or any(("\x00" in a or "\n" in a or len(a) > 4096) for a in args):
         return "invalid arguments"
     if op in ARG_RULES and args[0] not in ARG_RULES[op]:
+        return "argument not allowed"
+    if op in MODE_RULES and len(args) > 1 and args[1] not in MODE_RULES[op]:
         return "argument not allowed"
     if stdin is not None and (op not in STDIN_OPS or not stdin or len(stdin) > MAX_STDIN
                               or "\x00" in stdin or "\n" in stdin or "\r" in stdin):

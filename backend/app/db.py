@@ -156,6 +156,8 @@ class ScannerEngine(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=300)
     max_db_age_hours: Mapped[int] = mapped_column(Integer, default=72)
     config_json: Mapped[str] = mapped_column(Text, default="{}")
+    # 2.2: signature update source (vendor | mirror | console | offline | central) and its state
+    update_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     last_health_status: Mapped[str] = mapped_column(String(32), default="unknown")  # healthy|degraded|error|unknown
     last_health_message: Mapped[str] = mapped_column(Text, default="")
     last_db_version: Mapped[str] = mapped_column(String(255), default="")

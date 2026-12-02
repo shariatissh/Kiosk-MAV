@@ -96,12 +96,17 @@ async def lifespan(_app: FastAPI):
 
     if get_config_manager().config.fleet.enabled and os.environ.get("KIOSK_MAV_DISABLE_FLEET") != "1":
         fleet_agent.start()
+    from backend.app.scanners.updates import av_update_scheduler
+
+    if os.environ.get("KIOSK_MAV_DISABLE_AV_SCHEDULER") != "1":
+        av_update_scheduler.start()
     log.info("Kiosk-MAV %s started%s", __version__, " (DEV MODE)" if is_dev_mode() else "")
     try:
         yield
     finally:
         janitor.stop()
         fleet_agent.stop()
+        av_update_scheduler.stop()
         shutdown_pool(wait=False)
 
 

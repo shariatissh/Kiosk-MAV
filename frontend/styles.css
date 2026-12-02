@@ -612,3 +612,6 @@ html.kiosk-display .gs-hint { display: none; }
   .table th, .table td { padding: 10px 12px; }
   .summary-hero .sh-value { font-size: 32px; }
 }
+
+/* 2.2: commands inside guide text */
+.g-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; background: var(--fill-2); padding: 1px 6px; border-radius: 6px; unicode-bidi: isolate; word-break: break-all; }

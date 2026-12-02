@@ -107,6 +107,7 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-av-update" /usr/local
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bin/kiosk-mav-verify
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-avpack" /usr/local/bin/kiosk-mav-avpack
 ln -sfn /opt/kiosk-mav/current/system/kiosk/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-kiosk
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd

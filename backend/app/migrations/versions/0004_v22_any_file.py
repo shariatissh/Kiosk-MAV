@@ -21,6 +21,8 @@ def upgrade() -> None:
                                       server_default='block'))
         batch_op.add_column(sa.Column('archive_action', sa.String(length=16), nullable=False,
                                       server_default='extract'))
+    with op.batch_alter_table('scanner_engines', schema=None) as batch_op:
+        batch_op.add_column(sa.Column('update_json', sa.Text(), nullable=False, server_default='{}'))
     op.create_table(
         'custom_formats',
         sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -41,6 +43,8 @@ def downgrade() -> None:
     with op.batch_alter_table('custom_formats', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_custom_formats_ext'))
     op.drop_table('custom_formats')
+    with op.batch_alter_table('scanner_engines', schema=None) as batch_op:
+        batch_op.drop_column('update_json')
     with op.batch_alter_table('role_profiles', schema=None) as batch_op:
         batch_op.drop_column('archive_action')
         batch_op.drop_column('active_content_action')

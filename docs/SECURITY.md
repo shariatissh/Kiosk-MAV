@@ -35,6 +35,14 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
   argument inside the kiosk service; they are never logged or stored.
 
+## Antivirus update packages (2.2)
+- Offline and central packages must be signed by a key in `fleet.trusted_public_keys` (set only in
+  config.yaml on the appliance, never from the web UI), carry exactly the files listed in the signed
+  `pack.json` with matching SHA-256, target the right engine and be newer than the last applied package.
+  ClamAV database files are verified again with `sigtool --info`; KESL verifies Kaspersky's own signatures.
+- The root helper only takes package folders under `/var/lib/kiosk-mav/av-packs/<engine>` and only http(s)
+  mirror URLs of a strict shape.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key

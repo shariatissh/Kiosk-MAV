@@ -282,6 +282,7 @@ def api_fleet_status(_admin: CurrentUser = Depends(require_admin)):
     cfg = get_config_manager().config.fleet
     return {"enabled": cfg.enabled, "kiosk_id": cfg.kiosk_id, "policy_url": cfg.policy_url,
             "trusted_keys": len(cfg.trusted_public_keys), "state": fleet.load_state(),
+            "avpack_url": cfg.avpack_url or (cfg.policy_url.rsplit("/", 1)[0] + "/avpacks/{engine}.kmavpack" if cfg.policy_url else ""),
             "last_poll": fleet.fleet_agent.last_poll, "last_heartbeat": fleet.fleet_agent.last_heartbeat}
 
 

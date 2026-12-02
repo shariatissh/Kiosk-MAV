@@ -111,8 +111,8 @@ def refresh_engine_health(engine_id: int, db: Session | None = None) -> EngineHe
             session.close()
 
 
-def run_engine_db_update(engine_id: int, db: Session | None = None) -> dict[str, Any]:
-    """Triggers manual AV signature DB update and persists updated version & timestamp."""
+def run_engine_db_update(engine_id: int, db: Session | None = None, actor: str = "system") -> dict[str, Any]:
+    """Triggers an AV signature DB update from the engine's chosen source (2.2) and persists version & time."""
     own = db is None
     session = db or get_session_factory()()
     try:
@@ -120,7 +120,25 @@ def run_engine_db_update(engine_id: int, db: Session | None = None) -> dict[str,
         if not row:
             raise ValueError(f"Engine id={engine_id} not found")
         scanner = build_scanner_instance(row)
-        result = scanner.update_database()
+        from backend.app.scanners import updates
+
+        if updates.supports_sources(row.engine_type):
+            import time as _time
+
+            t0 = _time.monotonic()
+            ok, out = updates.run_source_update(row, actor=actor)
+            h = scanner.check_health()
+            src = updates.load_settings(row.update_json).get("source", "vendor")
+            result = {"ok": ok and h.healthy, "supported": True, "source": src,
+                      "duration_ms": int((_time.monotonic() - t0) * 1000),
+                      "message": (f"دیتابیس {row.name} به‌روز شد." if ok and h.healthy
+                                  else out[:300] if not ok else f"به‌روزرسانی انجام شد ولی موتور سالم نیست: {h.message}"),
+                      "output": out[:1000], "health": h.to_dict()}
+            s = updates.load_settings(row.update_json)
+            s["last_result"] = {"ok": result["ok"], "at": datetime.now(timezone.utc).isoformat(), "message": result["message"][:300]}
+            row.update_json = json.dumps(s)
+        else:
+            result = scanner.update_database()
         health = result.get("health") or {}
         if health:
             row.last_health_status = health.get("status", row.last_health_status)

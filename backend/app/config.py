@@ -194,6 +194,8 @@ class FleetConfig(BaseModel):
     poll_interval_minutes: int = Field(default=15, ge=1, le=1440)
     heartbeat_url: str = ""
     kiosk_id: str = ""
+    # 2.2: signed AV update packages ("{engine}" = clamav | kesl); empty = <policy_url folder>/avpacks/{engine}.kmavpack
+    avpack_url: str = ""
 
 
 class AppConfig(BaseModel):

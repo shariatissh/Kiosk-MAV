@@ -429,7 +429,8 @@
             T("**نام نمایشی**، **مهلت بررسی هر فایل** و بخش **اتصال** را پر کنید. **الزامی** یعنی اگر این موتور سالم نباشد، انتقال‌ها متوقف می‌شوند.", "Fill in **Display name**, **Time limit per file** and the **Connection** part. **Required** means transfers stop if this engine is not healthy."),
             T("**افزودن** را بزنید، بعد در منوی **مدیریت** همان موتور **بررسی سلامت** را بزنید.", "Tap **Add**, then **Check health** in that engine's **Manage** menu."),
             T("با **آزمایش با فایل EICAR** مطمئن شوید موتور فایل سالم را سالم و فایل آزمایشی را آلوده می‌شناسد.", "Use **Test with EICAR** to make sure the engine passes a clean file and catches the test file."),
-            T("**به‌روزرسانی دیتابیس** امضاهای تازه را می‌گیرد؛ **خاموش کردن** موتور را موقتاً کنار می‌گذارد.", "**Update database** fetches new signatures; **Turn off** puts the engine aside for now."),
+            T("**به‌روزرسانی دیتابیس** امضاهای تازه را از منبعی که برای موتور انتخاب شده می‌گیرد؛ **خاموش کردن** موتور را موقتاً کنار می‌گذارد.", "**Update database** fetches new signatures from the source chosen for the engine; **Turn off** puts the engine aside for now."),
+            T("برای ClamAV و کسپرسکی، **منبع به‌روزرسانی…** تعیین می‌کند امضاها از کجا بیایند: سرورهای سازنده، آینه داخلی، کنسول کسپرسکی، بسته آفلاین یا مدیریت متمرکز ([[update-sources]]).", "For ClamAV and Kaspersky, **Update source…** decides where signatures come from: vendor servers, a company mirror, the Kaspersky console, an offline package or central management ([[update-sources]])."),
           ],
           tips: [
             T("**بزرگ‌ترین فایل قابل بررسی**: فایل بزرگ‌تر را موتورهای دیگر بررسی می‌کنند. **بیشترین عمر دیتابیس**: صفر یعنی بررسی نشود.", "**Largest file it checks**: bigger files are left to the other engines. **Oldest database allowed**: 0 means not checked."),
@@ -442,6 +443,33 @@
             [T("«آزمایش رد شد»", "“The test failed”"), T("**خروجی کامل** را باز کنید؛ معمولاً مسیر برنامه یا دسترسی سوکت اشتباه است.", "Open **Full output**; usually the program path or socket permission is wrong.")],
           ],
           keywords: T("آنتی ویروس موتور کسپرسکی kesl clamav yara icap سلامت دیتابیس eicar آزمایش الزامی مشورتی", "antivirus engine kaspersky kesl clamav yara icap health database signatures eicar test required advisory"),
+        },
+        {
+          id: "update-sources", who: "admin", title: T("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"),
+          summary: T("برای هر آنتی‌ویروس انتخاب کنید امضاهای تازه از کجا بیایند؛ کیوسک بدون اینترنت هم به‌روز می‌ماند.", "Choose for each engine where new signatures come from; a kiosk without internet stays up to date too."),
+          pages: [], where: { view: "admin", page: "engines", spot: "[data-eng]" },
+          steps: [
+            T("در **آنتی‌ویروس‌ها** منوی **مدیریت** موتور (ClamAV یا کسپرسکی) را باز کنید و **منبع به‌روزرسانی…** را بزنید.", "In **Antivirus engines**, open the engine's **Manage** menu (ClamAV or Kaspersky) and tap **Update source…**."),
+            T("یکی را انتخاب کنید: **سرورهای سازنده** (کیوسک اینترنت دارد)، **آینه داخلی سازمان** (نشانی را بنویسید)، **کنسول مدیریت کسپرسکی (KSC)** (فقط کسپرسکی)، **بسته آفلاین امضاشده** یا **از مدیریت متمرکز**.", "Pick one: **Vendor servers** (the kiosk has internet), **Company mirror** (type its address), **Kaspersky Security Center (KSC)** (Kaspersky only), **Signed offline package** or **From central management**."),
+            T("برای آینه و مدیریت متمرکز، **به‌روزرسانی خودکار هر چند ساعت** را بنویسید (۴ پیشنهادی؛ ۰ یعنی دستی).", "For a mirror and central management, set **Update automatically every (hours)** (4 suggested; 0 means manual)."),
+            T("**ذخیره و به‌روزرسانی** را بزنید؛ نتیجه همان‌جا نشان داده می‌شود.", "Tap **Save and update**; the result is shown right away."),
+            T("برای بسته آفلاین: روی رایانه‌ای که اینترنت دارد بسته را بسازید (پایین‌تر)، فایل .kmavpack را در **فایل بسته** انتخاب کنید و **بارگذاری و اعمال بسته** را بزنید.", "For an offline package: build it on a computer with internet (below), choose the .kmavpack file under **Package file** and tap **Upload and apply package**."),
+          ],
+          tips: [
+            T("ساخت بسته: `kiosk-mav-avpack build --engine clamav --from /var/lib/clamav --key org.pem` (برای کسپرسکی، `--engine kesl --from` پوشه خروجی Kaspersky Update Utility). کلید همان کلید سازمان است که با `kiosk-mav-policy keygen` ساخته شده؛ `kiosk-mav-avpack verify` بسته را پیش از بردن بررسی می‌کند.", "Building a package: `kiosk-mav-avpack build --engine clamav --from /var/lib/clamav --key org.pem` (for Kaspersky, `--engine kesl --from` the Kaspersky Update Utility output folder). The key is the organisation key made with `kiosk-mav-policy keygen`; `kiosk-mav-avpack verify` checks a package before you take it over."),
+            T("بسته فقط وقتی اعمال می‌شود که امضای کلید سازمان را داشته باشد (کلید عمومی فقط در config.yaml خود کیوسک، fleet.trusted_public_keys)، هیچ فایلی دست نخورده یا اضافه نشده باشد و از بسته قبلی جدیدتر باشد. ClamAV و کسپرسکی امضای خودشان را هم دوباره بررسی می‌کنند.", "A package is applied only if it carries the organisation key's signature (the public key is set only in the kiosk's own config.yaml, fleet.trusted_public_keys), no file was changed or added and it is newer than the previous one. ClamAV and Kaspersky check their own signatures again too."),
+            T("مدیریت متمرکز: بسته را یک بار روی سرور در `<پوشه سیاست>/avpacks/clamav.kmavpack` (یا kesl) بگذارید؛ همه کیوسک‌هایی که منبعشان «از مدیریت متمرکز» است آن را خودشان می‌گیرند. نشانی دقیق در **تنظیمات › مدیریت متمرکز** نوشته شده است ([[fleet]]).", "Central management: put the package once on the server at `<policy folder>/avpacks/clamav.kmavpack` (or kesl); every kiosk whose source is “From central management” fetches it by itself. The exact address is shown under **Settings › Central management** ([[fleet]])."),
+            T("آینه ClamAV را می‌توان با ابزار cvdupdate روی یک وب‌سرور داخلی ساخت. با آینه، بسته یا مدیریت متمرکز، به‌روزرسانی خودکار از سرورهای ClamAV خاموش می‌شود تا دیتابیس سازمان را بازنویسی نکند.", "A ClamAV mirror can be made with cvdupdate on an internal web server. With a mirror, package or central management, ClamAV's own automatic vendor updates are turned off so they don't overwrite the organisation's database."),
+            T("هر تغییر منبع و هر بسته پذیرفته یا ردشده در رویدادها ثبت می‌شود: admin.scanner_update_source، scanner.update_pack_applied، scanner.update_pack_rejected ([[audit]]).", "Every source change and every accepted or refused package is logged: admin.scanner_update_source, scanner.update_pack_applied, scanner.update_pack_rejected ([[audit]])."),
+          ],
+          example: T("شبکه آرشیو سازمان اینترنت ندارد. رضا هر روز روی رایانه دفتر `kiosk-mav-avpack build --engine clamav` را اجرا می‌کند و فایل را روی سرور مدیریت متمرکز می‌گذارد. هر سه کیوسک با منبع «از مدیریت متمرکز» ظرف چهار ساعت آن را می‌گیرند و ClamAV سالم می‌ماند.", "The company's archive network has no internet. Every day Reza runs `kiosk-mav-avpack build --engine clamav` on an office computer and puts the file on the central server. All three kiosks with the source “From central management” pick it up within four hours and ClamAV stays healthy."),
+          trouble: [
+            [T("«هیچ کلید عمومی مورد اعتمادی تنظیم نشده است»", "“No trusted public key is configured”"), T("کلید عمومی سازمان (خروجی kiosk-mav-policy keygen) را روی کیوسک در config.yaml زیر fleet.trusted_public_keys وارد کنید و سرویس را دوباره راه بیندازید.", "Put the organisation's public key (from kiosk-mav-policy keygen) into config.yaml on the kiosk under fleet.trusted_public_keys and restart the service.")],
+            [T("«امضای بسته معتبر نیست»", "“The package signature is not valid”"), T("بسته با کلید دیگری امضا شده یا در راه تغییر کرده است. آن را با kiosk-mav-avpack verify بررسی و دوباره بسازید.", "The package was signed with another key or changed on the way. Check it with kiosk-mav-avpack verify and build it again.")],
+            [T("«این بسته از بسته‌ای که قبلاً اعمال شده جدیدتر نیست»", "“This package is not newer than the one already applied”"), T("بسته تازه‌تری بسازید؛ بسته قدیمی برای جلوگیری از برگرداندن دیتابیس پذیرفته نمی‌شود.", "Build a newer package; an older one is refused so the database cannot be rolled back.")],
+            [T("«ClamAV signature check failed …»", "“ClamAV signature check failed …”"), T("فایل‌های دیتابیس ClamAV ناقص یا دست‌کاری‌شده‌اند؛ دیتابیس را دوباره دریافت و بسته را بسازید.", "The ClamAV database files are incomplete or altered; download the database again and rebuild the package.")],
+          ],
+          keywords: T("به روزرسانی آپدیت آنتی ویروس دیتابیس آفلاین بسته آینه mirror ksc کنسول کسپرسکی مدیریت متمرکز kmavpack avpack freshclam cvd", "update antivirus database offline package mirror ksc kaspersky security center central management kmavpack avpack freshclam cvd signatures"),
         },
         {
           id: "quarantine", who: "admin", title: T("قرنطینه", "Quarantine"),
@@ -725,8 +753,9 @@
             T("در **تنظیمات** زبانه **مدیریت متمرکز** را بزنید.", "In **Settings**, open the **Central management** tab."),
             T("**شناسه کیوسک**، **نشانی سیاست**، **کلیدهای مورد اعتماد**، **سیاست فعلی** و **آخرین دریافت** را ببینید.", "See the **Kiosk ID**, **Policy URL**, **Trusted keys**, **Applied policy** and **Last poll**."),
             T("**الان دریافت کن** سیاست را فوراً از مرکز می‌گیرد.", "**Poll now** fetches the policy from the centre right away."),
+            T("**بسته‌های به‌روزرسانی آنتی‌ویروس** نشانی‌ای است که کیوسک بسته امضاشده آنتی‌ویروس را از آن می‌گیرد ({engine} یعنی clamav یا kesl) ([[update-sources]]).", "**Antivirus update packages** is the address the kiosk fetches signed antivirus packages from ({engine} means clamav or kesl) ([[update-sources]])."),
           ],
-          tips: [T("روشن کردن آن و کلیدهای مورد اعتماد فقط در config.yaml روی دستگاه تعیین می‌شوند.", "Turning it on and the trusted keys are set only in config.yaml on the appliance.")],
+          tips: [T("روشن کردن آن و کلیدهای مورد اعتماد فقط در config.yaml روی دستگاه تعیین می‌شوند. همان کلید، بسته‌های به‌روزرسانی آنتی‌ویروس را هم امضا می‌کند؛ نشانی دیگری برای بسته‌ها را می‌توان در fleet.avpack_url گذاشت.", "Turning it on and the trusted keys are set only in config.yaml on the appliance. The same key also signs antivirus update packages; a different package address can be set in fleet.avpack_url.")],
           example: T("سه کیوسک در سه ساختمان یک سیاست دارند. بعد از تغییر در مرکز، رضا **الان دریافت کن** را می‌زند تا منتظر دوره بعد نماند.", "Three kiosks in three buildings share one policy. After a change at the centre, Reza taps **Poll now** instead of waiting."),
           keywords: T("مدیریت متمرکز fleet مرکز سیاست امضا شده کلید", "central management fleet signed policy trusted keys"),
         },
@@ -848,7 +877,7 @@
           pages: [],
           steps: [
             T("در **آنتی‌ویروس‌ها** منوی **مدیریت** موتور را باز کنید و **بررسی سلامت** را بزنید؛ خروجی را بخوانید.", "In **Antivirus engines**, open the engine's **Manage** menu and tap **Check health**; read the output."),
-            T("اگر دیتابیس قدیمی است، **به‌روزرسانی دیتابیس** را بزنید.", "If the database is old, tap **Update database**."),
+            T("اگر دیتابیس قدیمی است، **به‌روزرسانی دیتابیس** را بزنید. اگر کیوسک اینترنت ندارد، منبع به‌روزرسانی را آینه داخلی، بسته آفلاین یا مدیریت متمرکز کنید ([[update-sources]]).", "If the database is old, tap **Update database**. If the kiosk has no internet, set the update source to a company mirror, an offline package or central management ([[update-sources]])."),
             T("اگر سرویس پاسخ نمی‌دهد، سرویس را روی دستگاه دوباره راه بیندازید (مثلاً systemctl restart clamav-daemon).", "If the service doesn't answer, restart it on the appliance (for example systemctl restart clamav-daemon)."),
             T("موتوری را که مدتی لازم نیست **خاموش کردن** کنید تا انتقال‌ها مسدود نمانند (اگر تعداد موتور سالم کافی بماند).", "**Turn off** an engine you don't need for now so transfers aren't blocked (if enough healthy engines remain)."),
           ],
@@ -907,6 +936,8 @@
     [T("فایل فشرده", "Archive"), T("یک فایل (zip، rar، 7z، tar) که چند فایل و پوشه را در خود دارد. کیوسک آن را مثل یک پوشه تازه با نام «…-extracted» نشان می‌دهد.", "One file (zip, rar, 7z, tar) that holds several files and folders. The kiosk shows it as a new folder named “…-extracted”.")],
     [T("بمب فشرده", "Zip bomb"), T("فایل فشرده کوچکی که باز شده‌اش بسیار بزرگ است تا دستگاه را از کار بیندازد؛ کیوسک آن را باز نمی‌کند.", "A small archive that expands to a huge size to break the computer; the kiosk refuses to open it.")],
     [T("فایل جعلی", "Disguised file"), T("فایلی که اسم و پسوندش با محتوای واقعی‌اش نمی‌خواند، مثلاً برنامه‌ای با نام عکس یا سند.", "A file whose name and extension do not match its real content, such as a program named like a photo or document.")],
+    [T("بسته به‌روزرسانی (kmavpack)", "Update package (kmavpack)"), T("فایلی با دیتابیس تازه آنتی‌ویروس که با کلید سازمان امضا شده و برای کیوسک بدون اینترنت به کار می‌رود.", "A file with a fresh antivirus database, signed with the organisation's key, for kiosks without internet.")],
+    [T("آینه داخلی", "Company mirror"), T("سروری در شبکه سازمان که نسخه‌ای از دیتابیس آنتی‌ویروس را نگه می‌دارد تا کیوسک‌ها بدون اینترنت به‌روز شوند.", "A server in the company network that keeps a copy of the antivirus database so kiosks update without internet.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
     [T("الزامی / مشورتی", "Required / Advisory"), T("اگر موتور الزامی سالم نباشد انتقال‌ها متوقف می‌شوند؛ موتور مشورتی فقط نظر می‌دهد.", "If a required engine is not healthy transfers stop; an advisory engine only gives an opinion.")],
@@ -928,7 +959,7 @@
   /* "How do I…" list on the guide's first page (section ids). */
   const QUICK = {
     all: ["flow", "step-files", "archives", "unlock-drive", "results", "p-format", "history"],
-    admin: ["roles", "users", "engines", "destinations", "policy", "search"],
+    admin: ["roles", "users", "engines", "update-sources", "destinations", "policy", "search"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };

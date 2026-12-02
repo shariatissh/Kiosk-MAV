@@ -1,37 +1,134 @@
 #!/usr/bin/env bash
 # Kiosk-MAV privileged AV signature update helper (/usr/local/bin/kiosk-mav-av-update).
 # I16: the real result is propagated; v1 ended with "|| true" and always reported success.
+#
+# 2.2: the update source is chosen per engine in the admin panel:
+#   kiosk-mav-av-update <clamav|kesl>                       vendor servers (default, as before)
+#   kiosk-mav-av-update <clamav|kesl> --mirror <http(s)-url> internal mirror
+#   kiosk-mav-av-update kesl --console                      Kaspersky Security Center (administration server)
+#   kiosk-mav-av-update <clamav|kesl> --from-dir <dir>      verified offline / central package, staged by
+#                                                           the backend under /var/lib/kiosk-mav/av-packs
 set -uo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
 
 ENGINE="${1:-}"
+MODE="${2:---vendor}"
+VALUE="${3:-}"
+PACK_ROOT="${KIOSK_MAV_AVPACK_ROOT:-/var/lib/kiosk-mav/av-packs}"
+CLAM_DB="${KIOSK_MAV_CLAMAV_DB:-/var/lib/clamav}"
+
+die() { echo "kiosk-mav-av-update: $1" >&2; exit "${2:-1}"; }
+
+valid_url() {
+  [[ "$1" =~ ^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+-]*)?$ ]]
+}
+
+valid_pack_dir() {
+  local real
+  real="$(readlink -f -- "$1" 2>/dev/null)" || return 1
+  [[ -d "$real" && "$real" == "$PACK_ROOT/$ENGINE/"* && ! -L "$1" ]] || return 1
+  printf '%s' "$real"
+}
+
+kesl_bin() {
+  local c
+  for c in /opt/kaspersky/kesl/bin/kesl-control /usr/bin/kesl-control; do
+    [[ -x "$c" ]] && { printf '%s' "$c"; return 0; }
+  done
+  return 1
+}
+
+clamd_reload() {
+  if ! clamdscan --reload >/dev/null 2>&1; then
+    systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon || die "clamd reload failed" 20
+  fi
+}
+
 case "$ENGINE" in
   clamav)
-    systemctl stop clamav-freshclam 2>/dev/null
-    freshclam --stdout --show-progress=no
-    rc=$?
-    systemctl start clamav-freshclam 2>/dev/null
-    # freshclam: 0 = updated, 1 = already up to date; anything else is a failure.
-    if [[ $rc -ne 0 && $rc -ne 1 ]]; then
-      echo "freshclam failed with exit code $rc" >&2
-      exit "$rc"
-    fi
-    if ! clamdscan --reload >/dev/null 2>&1; then
-      systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon || { echo "clamd reload failed" >&2; exit 20; }
-    fi
+    case "$MODE" in
+      --vendor)
+        systemctl stop clamav-freshclam 2>/dev/null
+        freshclam --stdout --show-progress=no
+        rc=$?
+        # the freshclam daemon keeps updating from the vendor between manual runs
+        systemctl enable --now clamav-freshclam 2>/dev/null
+        # freshclam: 0 = updated, 1 = already up to date; anything else is a failure.
+        if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam failed with exit code $rc" "$rc"; fi
+        clamd_reload
+        ;;
+      --mirror)
+        valid_url "$VALUE" || die "invalid mirror URL" 2
+        # the vendor daemon must not overwrite the mirror's databases between runs
+        systemctl disable --now clamav-freshclam 2>/dev/null
+        conf="$(mktemp /run/kiosk-mav-freshclam.XXXXXX.conf)" || die "mktemp failed" 3
+        trap 'rm -f "$conf"' EXIT
+        grep -vE '^[[:space:]]*(DatabaseMirror|PrivateMirror|DatabaseCustomURL|ScriptedUpdates|NotifyClamd)[[:space:]]' \
+          /etc/clamav/freshclam.conf > "$conf" 2>/dev/null || true
+        { echo "PrivateMirror $VALUE"; echo "ScriptedUpdates no"; } >> "$conf"
+        freshclam --stdout --show-progress=no --config-file="$conf"
+        rc=$?
+        if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam (mirror $VALUE) failed with exit code $rc" "$rc"; fi
+        clamd_reload
+        ;;
+      --from-dir)
+        dir="$(valid_pack_dir "$VALUE")" || die "package folder is not under $PACK_ROOT/clamav" 2
+        systemctl disable --now clamav-freshclam 2>/dev/null
+        shopt -s nullglob
+        files=("$dir"/*.cvd "$dir"/*.cld "$dir"/*.cud)
+        (( ${#files[@]} )) || die "no ClamAV database files in the package" 4
+        stage="$(mktemp -d "$CLAM_DB/.kmav-stage.XXXXXX")" || die "mktemp failed" 3
+        trap 'rm -rf "$stage"' EXIT
+        for f in "${files[@]}"; do
+          # ClamAV's own digital signature on every database file (Cisco Talos), on top of the package signature
+          sigtool --info "$f" >/dev/null 2>&1 || die "ClamAV signature check failed for $(basename "$f")" 5
+          install -m 0644 "$f" "$stage/$(basename "$f")" || die "copy failed" 6
+        done
+        chown -R clamav:clamav "$stage" 2>/dev/null || true
+        for f in "$stage"/*; do
+          b="$(basename "$f")"
+          # a .cld replaces the .cvd of the same database and vice versa
+          rm -f "$CLAM_DB/${b%.*}.cvd" "$CLAM_DB/${b%.*}.cld" "$CLAM_DB/${b%.*}.cud"
+          mv -f "$f" "$CLAM_DB/$b" || die "install failed for $b" 6
+        done
+        clamd_reload
+        ;;
+      *) die "unknown mode $MODE for clamav" 1 ;;
+    esac
     exit 0
     ;;
   kesl)
-    KESL=""
-    for c in /opt/kaspersky/kesl/bin/kesl-control /usr/bin/kesl-control; do
-      [[ -x "$c" ]] && { KESL="$c"; break; }
-    done
-    [[ -n "$KESL" ]] || { echo "kesl-control not found" >&2; exit 2; }
+    KESL="$(kesl_bin)" || die "kesl-control not found" 2
+    case "$MODE" in
+      --vendor)
+        "$KESL" --set-settings 6 SourceType=KLServers >/dev/null 2>&1 || true
+        ;;
+      --console)
+        "$KESL" --set-settings 6 SourceType=SCServer UseKLServersWhenUnavailable=No >/dev/null 2>&1 \
+          || die "could not switch the update task to Kaspersky Security Center" 7
+        ;;
+      --mirror)
+        valid_url "$VALUE" || die "invalid mirror URL" 2
+        "$KESL" --set-settings 6 SourceType=Custom UseKLServersWhenUnavailable=No \
+          "CustomSources.item_0000.URL=$VALUE" CustomSources.item_0000.Enabled=Yes >/dev/null 2>&1 \
+          || die "could not set the mirror as the update source" 7
+        ;;
+      --from-dir)
+        dir="$(valid_pack_dir "$VALUE")" || die "package folder is not under $PACK_ROOT/kesl" 2
+        # KESL checks Kaspersky's own signatures on the update files it reads from this folder
+        chmod -R a+rX "$dir" 2>/dev/null || true
+        "$KESL" --set-settings 6 SourceType=Custom UseKLServersWhenUnavailable=No \
+          "CustomSources.item_0000.URL=$dir" CustomSources.item_0000.Enabled=Yes >/dev/null 2>&1 \
+          || die "could not set the package folder as the update source" 7
+        ;;
+      *) die "unknown mode $MODE for kesl" 1 ;;
+    esac
     "$KESL" --start-task 6 -W || "$KESL" --start-task Update -W
     exit $?
     ;;
   *)
-    echo "Usage: $0 <clamav|kesl>" >&2
+    echo "Usage: $0 <clamav|kesl> [--vendor | --mirror URL | --console | --from-dir DIR]" >&2
     exit 1
     ;;
 esac

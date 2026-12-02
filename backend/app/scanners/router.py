@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+import secrets
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -13,6 +15,7 @@ from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, get_current_user, require_admin
 from backend.app.config import get_config_manager
 from backend.app.db import ScannerEngine, get_db
+from backend.app.scanners import updates
 from backend.app.scanners.presets import ENGINE_PRESETS, list_presets
 from backend.app.scanners.registry import (
     check_fail_closed_gate,
@@ -73,7 +76,28 @@ def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[s
         "last_db_version": row.last_db_version,
         "last_db_updated_at": row.last_db_updated_at,
         "last_tested_at": row.last_tested_at,
+        "update": _update_view(row),
     }
+
+
+def _update_view(row: ScannerEngine) -> dict[str, Any]:
+    s = updates.load_settings(row.update_json)
+    return {
+        "source": s.get("source", "vendor"),
+        "mirror_url": s.get("mirror_url", ""),
+        "interval_hours": s.get("interval_hours", updates.DEFAULT_INTERVAL_HOURS),
+        "sources": list(updates.ENGINE_SOURCES.get(row.engine_type, ("vendor",))),
+        "last_pack": s.get("last_pack"),
+        "last_result": s.get("last_result"),
+        "central_url": updates.central_pack_url(row.engine_type) if updates.supports_sources(row.engine_type) else "",
+        "trusted_keys": len(get_config_manager().config.fleet.trusted_public_keys or []),
+    }
+
+
+class UpdateSettings(BaseModel):
+    source: Literal["vendor", "mirror", "console", "offline", "central"] = "vendor"
+    mirror_url: str = Field(default="", max_length=512)
+    interval_hours: int = Field(default=updates.DEFAULT_INTERVAL_HOURS, ge=0, le=168)
 
 
 @router.get("/presets")
@@ -247,6 +271,68 @@ def api_check_engine_health(
     return health.to_dict()
 
 
+@router.put("/{engine_id}/update-settings")
+def api_update_settings(
+    engine_id: int,
+    payload: UpdateSettings,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """2.2: where this engine gets its signature updates from."""
+    row = db.get(ScannerEngine, engine_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Engine not found")
+    try:
+        clean = updates.validate_settings(row.engine_type, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    s = updates.load_settings(row.update_json)
+    old = s.get("source")
+    s.update(clean)
+    row.update_json = json.dumps(s)
+    db.commit()
+    record_audit(action="admin.scanner_update_source", actor=admin.username, resource_type="scanner_engine",
+                 resource_id=str(row.id), details={"engine": row.name, "from": old, **clean}, db=db)
+    return _update_view(row)
+
+
+@router.post("/{engine_id}/update-pack")
+def api_upload_update_pack(
+    engine_id: int,
+    file: UploadFile = File(...),
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """2.2: applies a signed offline update package (built with kiosk-mav-avpack) to this engine."""
+    row = db.get(ScannerEngine, engine_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Engine not found")
+    if not updates.supports_sources(row.engine_type):
+        raise HTTPException(status_code=400, detail="این آنتی‌ویروس بسته به‌روزرسانی آفلاین را پشتیبانی نمی‌کند.")
+    root = updates.pack_root()
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / f".upload-{secrets.token_hex(6)}{updates.PACK_SUFFIX}"
+    total = 0
+    try:
+        with tmp.open("wb") as out:
+            while chunk := file.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > updates.MAX_PACK_BYTES:
+                    raise HTTPException(status_code=413, detail="بسته بزرگ‌تر از حد مجاز است.")
+                out.write(chunk)
+        try:
+            res = updates.apply_pack_file(row, tmp, admin.username)
+        except updates.PackRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        db.commit()
+    finally:
+        tmp.unlink(missing_ok=True)
+    health = refresh_engine_health(engine_id, db=db)
+    if not res["ok"]:
+        raise HTTPException(status_code=502, detail=f"بسته معتبر بود ولی اعمال نشد: {res['output'][-300:]}")
+    return {"ok": health.healthy, "pack": res["pack"], "health": health.to_dict(), "update": _update_view(row)}
+
+
 @router.post("/{engine_id}/update-db")
 def api_update_engine_db(
     engine_id: int,
@@ -254,7 +340,7 @@ def api_update_engine_db(
     db: Session = Depends(get_db),
 ):
     try:
-        result = run_engine_db_update(engine_id, db=db)
+        result = run_engine_db_update(engine_id, db=db, actor=admin.username)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     record_audit(

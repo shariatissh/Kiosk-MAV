@@ -57,6 +57,22 @@
   migration `0004_v22`).
 - Installer adds bubblewrap and 7zip-rar (optional).
 
+**Antivirus update source per engine** (Antivirus › Manage › Update source…)
+- ClamAV and Kaspersky KESL: vendor servers (as before), company mirror (ClamAV `PrivateMirror`, KESL custom
+  source), Kaspersky Security Center (KESL), signed offline package, or "from central management" (the kiosk
+  pulls the same package from `<policy folder>/avpacks/<engine>.kmavpack`, or `fleet.avpack_url`).
+  Mirror and central sources update automatically every N hours (default 4); with them ClamAV's own
+  freshclam daemon is turned off so it cannot overwrite the organisation's database.
+- Packages: `kiosk-mav-avpack build|verify` (new tool). Ed25519-signed with the organisation key
+  (`fleet.trusted_public_keys`, purpose `kiosk-mav-avpack-v1`); every file hash-checked, no extra files,
+  engine must match, anti-rollback (newer than the last applied), ClamAV files re-checked with `sigtool`.
+  `PUT /api/scanners/{id}/update-settings`, `POST /api/scanners/{id}/update-pack`.
+- Helper: `kiosk-mav-av-update <engine> [--vendor | --mirror URL | --console | --from-dir DIR]`; the helper
+  daemon accepts only these modes and the folder must be under `/var/lib/kiosk-mav/av-packs/<engine>`.
+- Audit: `admin.scanner_update_source`, `scanner.update_pack_applied|rejected|failed`.
+- Upgrade: migration `0004_v22` adds `scanner_engines.update_json`.
+- Guide: new section "Antivirus update source"; inline `commands` render as code.
+
 ## 2.1.0
 
 **Allowed formats are set per role only**

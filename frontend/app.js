@@ -1546,6 +1546,7 @@ PAGES.engines = async (box) => {
           <div class="item-sub">${esc((presets.find((p) => p.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || e.engine_type)}
             · ${L("دیتابیس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
           ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(e.last_health_message)}</div>` : ""}
+          ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES()[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
         </div>
         <span class="item-end">${manageBtn(`data-eng="${e.id}"`)}</span>
       </div>`).join("")}</div>`
@@ -1557,6 +1558,7 @@ PAGES.engines = async (box) => {
     menu(b, [
       { label: L("بررسی سلامت", "Check health"), icon: "activity", run: () => engineAction(e, "health") },
       { label: L("به‌روزرسانی دیتابیس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
+      ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
       { label: L("ویرایش", "Edit"), icon: "sliders", run: () => engineSheet(e) },
       { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
@@ -1593,6 +1595,82 @@ async function engineAction(e, kind) {
     $(".sheet-body", s.el).innerHTML = body;
     drawPage();
   } catch (err) { $(".sheet-body", s.el).innerHTML = errorBlock(err); }
+}
+const UPDATE_SOURCES = () => ({
+  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک مستقیم از اینترنت از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود. کیوسک باید به اینترنت دسترسی داشته باشد.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access.")],
+  mirror: [L("آینه داخلی سازمان", "Company mirror"), L("یک سرور داخلی که نسخه‌ای از دیتابیس‌ها را نگه می‌دارد (مثلاً آینه ClamAV یا پوشه به‌روزرسانی کسپرسکی روی وب‌سرور داخلی).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror or a Kaspersky update folder on an internal web server).")],
+  console: [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), L("به‌روزرسانی از سرور مدیریت Kaspersky Security Center که این کیوسک در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
+  offline: [L("بسته آفلاین امضاشده", "Signed offline package"), L("برای شبکه بدون اینترنت: بسته‌ای که با kiosk-mav-avpack ساخته و با کلید سازمان امضا شده را همین‌جا بارگذاری کنید.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key.")],
+  central: [L("از مدیریت متمرکز", "From central management"), L("کیوسک همان بسته امضاشده را خودش از سرور مدیریت متمرکز دریافت می‌کند؛ کافی است بسته یک بار روی سرور منتشر شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
+});
+async function uploadForm(url, file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
+  if (!res.ok) { const d = data.detail; const err = new Error(typeof d === "string" ? d : d?.message || `HTTP ${res.status}`); err.status = res.status; throw err; }
+  return data;
+}
+function updateSourceSheet(e) {
+  const u = e.update || {};
+  const SRC = UPDATE_SOURCES();
+  const lastPack = u.last_pack ? L(`آخرین بسته: «${u.last_pack.label}» ساخته ${when(u.last_pack.created_at)}، اعمال ${when(u.last_pack.applied_at)}، کلید ${u.last_pack.key_id}`, `Last package: “${u.last_pack.label}” built ${when(u.last_pack.created_at)}, applied ${when(u.last_pack.applied_at)}, key ${u.last_pack.key_id}`) : "";
+  const s = sheet({
+    title: L(`منبع به‌روزرسانی «${e.name}»`, `Update source for “${e.name}”`), wide: true,
+    body: `<div class="choices" role="radiogroup" id="us-src">${u.sources.map((k) => `
+        <button type="button" class="choice" role="radio" data-src="${k}" aria-checked="${u.source === k}"><span class="c-icon">${ic({ vendor: "globe", mirror: "server", console: "dashboard", offline: "package", central: "link" }[k] || "download")}</span>
+          <span><span class="c-title">${esc(SRC[k][0])}</span><span class="c-text" style="display:block">${esc(SRC[k][1])}</span></span></button>`).join("")}</div>
+      <div id="us-mirror" class="stack" style="margin-top:16px">${field(L("نشانی آینه داخلی", "Mirror address"), `<input class="input ltr" id="us-url" maxlength="512" value="${esc(u.mirror_url || "")}" placeholder="${e.engine_type === "kesl" ? "http://ksc.corp.local/kesl-updates" : "http://av-mirror.corp.local/clamav"}" />`,
+        e.engine_type === "kesl" ? L("پوشه به‌روزرسانی کسپرسکی که روی یک وب‌سرور داخلی منتشر شده است (مثلاً خروجی Kaspersky Update Utility).", "A Kaspersky update folder published on an internal web server (for example Kaspersky Update Utility output).")
+          : L("سروری که فایل‌های main.cvd و daily.cvd و bytecode.cvd را منتشر می‌کند (مثلاً با cvdupdate). فقط http یا https.", "A server that publishes main.cvd, daily.cvd and bytecode.cvd (for example with cvdupdate). http or https only."))}</div>
+      <div id="us-interval" style="margin-top:12px">${field(L("به‌روزرسانی خودکار هر چند ساعت", "Update automatically every (hours)"), `<input class="input ltr" id="us-hours" type="number" min="0" max="168" value="${num(u.interval_hours ?? 4, { useGrouping: false })}" style="max-width:140px" />`, L("۰ یعنی فقط با دکمه «به‌روزرسانی دیتابیس».", "0 means only with the “Update database” button."))}</div>
+      <div id="us-offline" class="stack" style="margin-top:16px">
+        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("روی رایانه‌ای که به اینترنت یا آینه دسترسی دارد بسازید:", "Build it on a computer that can reach the internet or the mirror:")} <span class="mono ltr" style="display:block;margin-top:4px">kiosk-mav-avpack build --engine ${esc(e.engine_type)} --from ${e.engine_type === "kesl" ? "/srv/kesl-updates" : "/var/lib/clamav"} --key org.pem</span></div></div></div>
+        ${field(L("فایل بسته (.kmavpack)", "Package file (.kmavpack)"), `<input class="input" type="file" id="us-file" accept=".kmavpack,application/x-tar" />`, L("بسته فقط وقتی اعمال می‌شود که امضای کلید سازمان را داشته باشد، هیچ فایلی دست نخورده باشد و از بسته قبلی جدیدتر باشد.", "A package is applied only if it carries the organisation key's signature, no file was changed and it is newer than the previous one."))}
+        <div><button type="button" class="btn btn-secondary" id="us-upload">${ic("download")}<span>${L("بارگذاری و اعمال بسته", "Upload and apply package")}</span></button></div></div>
+      <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز تنظیم نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
+      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید عمومی سازمان تنظیم نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط با کلید عمومی مورد اعتماد پذیرفته می‌شوند. برای امنیت، این کلید فقط روی خود کیوسک در config.yaml (fleet.trusted_public_keys) وارد می‌شود، همان کلیدی که سیاست‌های مدیریت متمرکز را امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
+      ${lastPack ? `<p class="muted small" style="margin-top:12px">${esc(lastPack)}</p>` : ""}
+      ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
+      <div class="missing-line hidden" id="us-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+           <button type="button" class="btn btn-secondary" id="us-save">${L("ذخیره", "Save")}</button>
+           <button type="button" class="btn btn-primary" id="us-save-run">${ic("refresh")}<span>${L("ذخیره و به‌روزرسانی", "Save and update")}</span></button>`,
+  });
+  const pick = () => ($$("[data-src]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.src || "vendor";
+  const sync = () => {
+    const src = pick();
+    $("#us-mirror", s.el).classList.toggle("hidden", src !== "mirror");
+    $("#us-interval", s.el).classList.toggle("hidden", !["mirror", "central"].includes(src));
+    $("#us-offline", s.el).classList.toggle("hidden", src !== "offline");
+    $("#us-central", s.el).classList.toggle("hidden", src !== "central");
+    $("#us-save-run", s.el).classList.toggle("hidden", src === "offline");
+  };
+  $$("[data-src]", s.el).forEach((b) => b.addEventListener("click", () => { $$("[data-src]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); sync(); }));
+  sync();
+  const err = (m) => { const el = $("#us-err", s.el); el.textContent = m; el.classList.toggle("hidden", !m); };
+  const save = async () => {
+    await api(`/api/scanners/${e.id}/update-settings`, { method: "PUT", json: { source: pick(), mirror_url: val("us-url").trim(), interval_hours: Number(val("us-hours") || 0) } });
+  };
+  $("#us-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await save(); s.close(); toast(L("منبع به‌روزرسانی ذخیره شد.", "Update source saved."), "ok"); drawPage(); } catch (ex) { err(ex.message); }
+  }));
+  $("#us-save-run", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await save(); s.close(); engineAction(e, "update-db"); } catch (ex) { err(ex.message); }
+  }));
+  $("#us-upload", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و اعمال بسته…", "Checking and applying…"), async () => {
+    const f = $("#us-file", s.el).files[0];
+    if (!f) { err(L("فایل بسته را انتخاب کنید.", "Choose the package file.")); return; }
+    try {
+      if (pick() !== u.source) await save();
+      const r = await uploadForm(`/api/scanners/${e.id}/update-pack`, f);
+      s.close();
+      toast(L(`بسته «${r.pack?.label || ""}» اعمال شد.`, `Package “${r.pack?.label || ""}” applied.`), r.ok ? "ok" : "warn");
+      drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
 }
 function engineSheet(existing = null) {
   const presets = S.cache.presets || [];
@@ -2343,6 +2421,7 @@ PAGES.settings = async (box) => {
           <div class="b-text">${L("روشن کردن و کلیدهای مورد اعتماد فقط در config.yaml روی دستگاه تنظیم می‌شوند.", "Turning it on and the trusted keys are set only in config.yaml on the appliance.")}</div></div></div>
         <div class="card"><dl class="kv"><dt>${L("شناسه کیوسک", "Kiosk ID")}</dt><dd class="mono">${esc(fl.kiosk_id || "—")}</dd><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd>
           <dt>${L("کلیدهای مورد اعتماد", "Trusted keys")}</dt><dd>${num(fl.trusted_keys)}</dd><dt>${L("سیاست فعلی", "Applied policy")}</dt><dd class="mono">${esc(st.serial != null ? "#" + st.serial : "—")}</dd>
+          <dt>${L("بسته‌های به‌روزرسانی آنتی‌ویروس", "Antivirus update packages")}</dt><dd class="mono small">${esc(fl.avpack_url || "—")}</dd>
           <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></div>
         ${fl.enabled ? `<div><button type="button" class="btn btn-secondary" id="fl-poll">${ic("refresh")}<span>${L("الان دریافت کن", "Poll now")}</span></button></div>` : ""}
       </div>`;
@@ -2421,9 +2500,10 @@ function guideChapters() {
 }
 function guideSections() { return guideChapters().flatMap((c) => c.sections.map((s) => ({ c, s }))); }
 function guideFind(id) { return guideSections().find((x) => x.s.id === id) || null; }
-/* **bold** = a button name as on screen; [[id]] = link to another section. Everything else is escaped. */
+/* **bold** = a button name as on screen; `code` = a command; [[id]] = link to another section. Everything else is escaped. */
 function rich(text) {
   return esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, '<code class="g-code" dir="ltr">$1</code>') // a command to type, always left-to-right
     .replace(/\s*\(\[\[([a-z0-9-]+)\]\]\)/g, (m, id) => (guideFind(id) ? ` ([[${id}]])` : "")) // a link this person cannot open is dropped with its brackets
     .replace(/\[\[([a-z0-9-]+)\]\]/g, (m, id) => {
     const t = guideFind(id);
@@ -2651,6 +2731,7 @@ const SEARCH_INDEX = () => {
     set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
+    set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack آپدیت به روزرسانی آینه بسته آفلاین کنسول"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
