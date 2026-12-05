@@ -5,7 +5,9 @@
  * invented people, "If something goes wrong" lines, keywords for search, and `where` (the screen the
  * "Open" button goes to, with the spot it lights up). `pages` ties a section to screens, so the "?" button
  * in the top bar opens the section of the screen the person is on:
- *   "login", "kiosk:1".."kiosk:5", "history", "admin:<page>" or "admin:<page>:<tab>".
+ *   "login", "kiosk:1".."kiosk:5", "history", "mav" (2.5 web file check), "admin:<page>" or "admin:<page>:<tab>",
+ *   and for a page of one installation role "<role>:<page>[:<tab>]" (role = kiosk | central | mav).
+ * 2.5: `roles: [...]` on a chapter or section shows it only on installations of those roles (docs/GUIDE.md).
  * This file holds only what every user may read. Everything for administrators (admin chapters, admin
  * problems, "For administrators" notes on the sections below, admin words and admin quick links) lives in
  * backend/app/admin_guide.js, which the server sends only to a signed-in administrator
@@ -180,7 +182,7 @@
 
     /* ================================================================ transfer */
     {
-      id: "transfer", icon: "usb", color: "#059669", who: "all",
+      id: "transfer", icon: "usb", color: "#059669", who: "all", roles: ["kiosk"],
       title: T("انتقال فایل، قدم به قدم", "Transferring files, step by step"),
       intro: T("پنج قدم: حافظه، فایل‌ها، مقصد، بررسی، و اسکن و انتقال. هر قدم فقط یک سؤال می‌پرسد.", "Five steps: drive, files, destination, review, and scan & transfer. Each step asks one question."),
       sections: [
@@ -431,7 +433,7 @@
           keywords: T("انتقال های من سابقه تاریخچه رسید گزارش شناسه", "my transfers history receipt report id"),
         },
         {
-          id: "request-support", title: T("درخواست پشتیبانی", "Requesting support"),
+          id: "request-support", roles: ["kiosk"], title: T("درخواست پشتیبانی", "Requesting support"),
           summary: T("اگر گیر کرده‌اید، با یک دکمه به مدیر سیستم خبر دهید؛ حتی پیش از ورود.", "If you are stuck, tell the administrator with one button, even before signing in."),
           pages: [], where: { view: "kiosk", spot: "#support-btn" },
           steps: [
@@ -453,6 +455,49 @@
       ],
     },
 
+    /* ================================================================ web file check (2.5, role "mav") */
+    {
+      id: "mav-use", icon: "scan", color: "#7c3aed", who: "all", roles: ["mav"],
+      title: T("بررسی فایل با چند آنتی‌ویروس", "Checking a file with several antivirus engines"),
+      intro: T("فایل را در مرورگر بفرستید؛ چند آنتی‌ویروس هم‌زمان بررسی‌اش می‌کنند و نتیجه را می‌بینید.", "Send a file in the browser; several antivirus engines check it at once and you see the result."),
+      sections: [
+        {
+          id: "mav-scan", roles: ["mav"], title: T("فرستادن فایل برای بررسی", "Sending a file to be checked"),
+          summary: T("فایل را روی کادر رها کنید یا برای انتخاب بزنید؛ چند ثانیه بعد نتیجه در «فایل‌های من» است.", "Drop the file on the box or tap it to choose; a few seconds later the result is under “My files”."),
+          pages: ["mav"], where: { view: "kiosk", spot: "#mav-drop" },
+          steps: [
+            T("پس از ورود، صفحه **بررسی فایل** باز است.", "After signing in, the **Check a file** page is open."),
+            T("فایل را روی کادر **فایل را اینجا رها کنید یا برای انتخاب بزنید** بکشید یا روی آن بزنید و فایل را انتخاب کنید. هر بار حداکثر سه فایل.", "Drag the file onto **Drop a file here or tap to choose**, or tap it and choose the file. At most three files at a time."),
+            T("نوار پیشرفت فرستادن را نشان می‌دهد؛ بعد فایل با «در حال بررسی…» در **فایل‌های من** دیده می‌شود.", "A progress bar shows the upload; then the file shows under **My files** as “Checking…”."),
+            T("وقتی نتیجه آمد روی فایل بزنید تا رأی تک‌تک آنتی‌ویروس‌ها، اندازه و اثر انگشت SHA-256 آن را ببینید ([[mav-results]]).", "When the result is in, tap the file to see each engine's verdict, its size and its SHA-256 fingerprint ([[mav-results]])."),
+          ],
+          tips: [
+            T("فایل فقط برای بررسی روی سرور می‌ماند و بلافاصله پس از آن پاک می‌شود؛ نسخه خودتان را نگه دارید. فقط نام، اندازه، اثر انگشت و نتیجه ثبت می‌شود.", "The file stays on the server only for the check and is deleted right after; keep your own copy. Only the name, size, fingerprint and result are recorded."),
+            T("بزرگ‌ترین اندازه مجاز زیر کادر نوشته شده است.", "The largest allowed size is written under the box."),
+          ],
+          example: T("سارا پیوست ایمیل «فاکتور.zip» را پیش از باز کردن روی کادر رها کرد؛ ده ثانیه بعد نتیجه «پاک» بود.", "Sara dropped the email attachment “invoice.zip” on the box before opening it; ten seconds later the result was “Clean”."),
+          trouble: [
+            [T("«فایل از حد مجاز بزرگ‌تر است.»", "“The file is larger than allowed.”"), T("فایل را کوچک‌تر کنید (مثلاً جدا فشرده کنید) یا از مدیر بپرسید.", "Make the file smaller (for example split it) or ask your administrator.")],
+            [T("«سه فایل شما در حال بررسی است»", "“Three of your files are being checked”"), T("کمی صبر کنید تا یکی تمام شود.", "Wait a moment for one to finish.")],
+          ],
+          keywords: T("بررسی فایل اسکن آپلود آنتی ویروس ویروس پیوست ایمیل", "check file scan upload antivirus virus email attachment"),
+        },
+        {
+          id: "mav-results", roles: ["mav"], title: T("نتیجه بررسی یعنی چه؟", "What does the result mean?"),
+          summary: T("چهار نتیجه ممکن است؛ فقط «پاک» یعنی فایل را می‌شود باز کرد.", "There are four possible results; only “Clean” means the file may be opened."),
+          pages: [], where: { view: "kiosk" },
+          steps: [
+            T("**پاک**: هیچ آنتی‌ویروسی تهدیدی پیدا نکرد و تعداد بررسی‌ها کافی بود.", "**Clean**: no engine found a threat and enough engines checked it."),
+            T("**آلوده**: دست‌کم یک آنتی‌ویروس تهدید پیدا کرد. فایل را باز نکنید، پاکش کنید و به واحد امنیت خبر دهید.", "**Infected**: at least one engine found a threat. Do not open the file; delete it and tell your security team."),
+            T("**نامشخص**: بررسی کامل نشد (مثلاً یک آنتی‌ویروس خطا داد)، پس فایل پاک اعلام نمی‌شود. دوباره بفرستید.", "**Undecided**: the check did not complete (for example an engine failed), so the file is not called clean. Send it again."),
+            T("**بررسی ناکافی**: تعداد آنتی‌ویروس‌هایی که فایل را پاک دانستند کمتر از حد لازم بود. بعداً دوباره بفرستید یا از مدیر بپرسید.", "**Not enough checks**: fewer engines than required called the file clean. Send it again later or ask your administrator."),
+          ],
+          example: T("نتیجه فایل علی «آلوده» بود و یک آنتی‌ویروس نام تهدید را نوشته بود. علی فایل را پاک کرد و به واحد امنیت ایمیل زد.", "Ali's file came back “Infected” and one engine named the threat. Ali deleted the file and emailed the security team."),
+          keywords: T("نتیجه پاک آلوده نامشخص ناکافی رای آنتی ویروس", "result clean infected undecided not enough verdict antivirus"),
+        },
+      ],
+    },
+
     /* ================================================================ problems */
     {
       id: "problems", icon: "alert", color: "#b45309", who: "all",
@@ -460,7 +505,7 @@
       intro: T("رایج‌ترین گرفتاری‌ها و راه‌حلشان.", "The most common problems and how to solve them."),
       sections: [
         {
-          id: "p-paused", title: T("«انتقال فعلاً ممکن نیست»", "“Transfers are paused”"),
+          id: "p-paused", roles: ["kiosk"], title: T("«انتقال فعلاً ممکن نیست»", "“Transfers are paused”"),
           summary: T("آنتی‌ویروس‌های کیوسک آماده نیستند، پس هیچ فایلی منتقل نمی‌شود تا آماده شوند.", "The kiosk's antivirus engines are not ready, so no file is transferred until they are."),
           pages: [],
           steps: [
@@ -471,7 +516,7 @@
           keywords: T("انتقال ممکن نیست مسدود موتور آماده نیست", "transfers paused blocked engines not ready"),
         },
         {
-          id: "p-no-drive", title: T("حافظه پیدا نمی‌شود", "The drive doesn't appear"),
+          id: "p-no-drive", roles: ["kiosk"], title: T("حافظه پیدا نمی‌شود", "The drive doesn't appear"),
           summary: T("بیشتر وقت‌ها درگاه، کابل یا قالب حافظه مشکل دارد.", "Most of the time it's the port, the cable or the drive's format."),
           pages: [],
           steps: [
@@ -485,7 +530,7 @@
           keywords: T("حافظه پیدا نمی شود فلش شناسایی درگاه usb", "drive not found not detected usb port"),
         },
         {
-          id: "p-drive-unreadable", title: T("حافظه پیدا می‌شود ولی باز نمی‌شود", "The drive appears but won't open"),
+          id: "p-drive-unreadable", roles: ["kiosk"], title: T("حافظه پیدا می‌شود ولی باز نمی‌شود", "The drive appears but won't open"),
           summary: T("دلیل زیر همان حافظه نوشته شده است؛ بیشتر وقت‌ها قالب ناشناخته یا حافظه آسیب‌دیده است.", "The reason is written under the drive; most often an unknown format or a damaged drive."),
           pages: [],
           steps: [
@@ -498,7 +543,7 @@
           keywords: T("حافظه باز نمی شود پشتیبانی نمی شود فرمت نشده آسیب دیده قالب lvm zfs", "drive won't open not supported not formatted damaged format lvm zfs"),
         },
         {
-          id: "p-format", title: T("فایل من منتقل نشد یا کنار گذاشته شد", "My file was left out"),
+          id: "p-format", roles: ["kiosk"], title: T("فایل من منتقل نشد یا کنار گذاشته شد", "My file was left out"),
           summary: T("یا فرمتش برای نقش شما مجاز نیست، یا از سقف حجم و تعداد نقش بزرگ‌تر است.", "Either its format is not allowed for your role, or it is over your role's size or count limit."),
           pages: [],
           steps: [
@@ -513,7 +558,7 @@
           keywords: T("فرمت غیرمجاز منتقل نشد کنار گذاشته شد سقف حجم ماکرو محتوای فعال", "format not allowed left out skipped limit size macro active content"),
         },
         {
-          id: "p-disguised", title: T("«فایل جعلی پیدا شد»", "“A disguised file was found”"),
+          id: "p-disguised", roles: ["kiosk"], title: T("«فایل جعلی پیدا شد»", "“A disguised file was found”"),
           summary: T("اسم فایل با محتوای واقعی‌اش نمی‌خواند (مثلاً برنامه‌ای با نام عکس یا سند)؛ این نشانه حمله است.", "A file's name does not match its real content (a program named like a photo or document); this is a sign of attack."),
           pages: [],
           steps: [
@@ -526,7 +571,7 @@
           keywords: T("فایل جعلی پسوند تقلبی حمله spoof", "disguised fake extension spoof attack"),
         },
         {
-          id: "p-malware", title: T("«بدافزار پیدا شد»", "“Malware found”"),
+          id: "p-malware", roles: ["kiosk"], title: T("«بدافزار پیدا شد»", "“Malware found”"),
           summary: T("یکی از آنتی‌ویروس‌ها فایلی را آلوده شناخته است.", "One of the engines found an infected file."),
           pages: [],
           steps: [
@@ -572,6 +617,7 @@
     [T("SHA-256", "SHA-256"), T("اثرانگشت یکتای هر فایل؛ اگر یک بیت تغییر کند، عوض می‌شود. برای اطمینان از کپی بی‌نقص به کار می‌رود.", "A unique fingerprint of a file that changes if one bit changes. Used to prove the copy is exact.")],
     [T("CDR", "CDR"), T("بازسازی محتوا: عکس دوباره ساخته می‌شود تا هر چیز پنهانی در آن از بین برود.", "Content disarm and reconstruction: a photo is rebuilt so anything hidden in it is removed.")],
     [T("مانیفست امضاشده", "Signed manifest"), T("فایل _SCAN_MANIFEST.json کنار فایل‌های آرشیو، با امضای کیوسک؛ kiosk-mav-verify آن را بررسی می‌کند.", "The _SCAN_MANIFEST.json file next to archived files, signed by the kiosk; kiosk-mav-verify checks it.")],
+    [T("بررسی ناکافی", "Not enough checks"), T("وقتی تعداد آنتی‌ویروس‌هایی که فایل را پاک دانسته‌اند کمتر از حد لازم است؛ فایل پاک اعلام نمی‌شود.", "When fewer engines than required called the file clean; the file is not declared clean.")],
     [T("نشست", "Session"), T("از ورود تا خروج یک کاربر.", "One user's time from sign-in to sign-out.")],
     [T("کد راه‌اندازی", "Setup code"), T("کد ۱۶ حرفی یک‌بارمصرفی که نصب‌کننده چاپ می‌کند تا فقط کسی که کیوسک را نصب کرده بتواند مدیر اصلی را بسازد.", "The one-time 16-character code the installer prints, so only whoever installed the kiosk can create the first administrator.")],
     [T("ورود دومرحله‌ای (TOTP)", "Two-step sign-in (TOTP)"), T("علاوه بر رمز، کد ۶ رقمی‌ای که برنامه گوشی هر ۳۰ ثانیه می‌سازد؛ با اسکن یک کد QR راه‌اندازی می‌شود.", "Besides the password, a 6-digit code a phone app makes every 30 seconds; set up by scanning a QR code.")],
@@ -582,7 +628,7 @@
 
   /* "How do I…" list on the guide's first page (section ids). The admin list is in backend/app/admin_guide.js. */
   const QUICK = {
-    all: ["flow", "step-files", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
+    all: ["mav-scan", "mav-results", "flow", "step-files", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };

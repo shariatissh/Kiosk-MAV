@@ -4424,7 +4424,7 @@ async function drawConsoleSettings(box, tabsHtml) {
 }
 async function setupConsole(box) {
   const c = await api("/api/central/settings");
-  box.innerHTML = `<div class="stack" style="max-width:820px">${consoleSettingsForm(c)}
+  box.innerHTML = `<div class="stack">${consoleSettingsForm(c)}
     <div class="missing-line hidden" id="cs-err" role="alert"></div>
     <div><button type="button" class="btn btn-secondary" id="cs-save">${L("ذخیره", "Save")}</button></div>
     <div class="muted small">${L("دستگاه‌ها را پس از پایان راه‌اندازی، در «دستگاه‌ها › افزودن دستگاه» وصل می‌کنید.", "You connect devices after setup, under “Devices › Add device”.")}</div></div>`;
@@ -4443,7 +4443,7 @@ async function drawAgent(box, tabsHtml) {
     <dl class="kv" style="margin-top:8px"><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd><dt>${L("سیاست فعلی", "Applied policy")}</dt><dd class="mono">${esc(fl.state?.serial != null ? "#" + fl.state.serial : "—")}</dd>
     <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></details>` : "";
   if (!a.enrolled) {
-    box.innerHTML = `${head}<div class="stack" style="max-width:820px">
+    box.innerHTML = `${head}<div class="stack">
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه به کنسول مرکزی وصل نیست", "This device is not connected to a central console")}</div><div class="b-text">${L("همه تنظیمات محلی است. اتصال اختیاری است و مثل افزودن هاست به vCenter، پنل محلی را هم نگه می‌دارد مگر گروهش قفل داشته باشد.", "Every setting is local. Connecting is optional and, like adding a host to vCenter, keeps the local panel unless its group has lockdown.")}</div></div></div>
       <div class="card stack-sm">
         ${field(L("کد اتصال", "Connect code"), `<textarea class="textarea ltr mono" id="ag-code" rows="2" placeholder="kmav://console.example.local:8443/XXXX-XXXX-XXXX-XXXX#…" spellcheck="false"></textarea>`, L("در کنسول مرکزی: «دستگاه‌ها › افزودن دستگاه». کد یک‌بارمصرف است و اثر انگشت گواهی کنسول را دارد، پس دستگاه فقط به همان کنسول وصل می‌شود.", "In the central console: “Devices › Add device”. The code works once and carries the console's certificate fingerprint, so the device connects only to that console."))}
@@ -4462,7 +4462,7 @@ async function drawAgent(box, tabsHtml) {
   }
   const lk = a.lockdown_in_force;
   const labels = Object.fromEntries((a.managed_labels || []).map((x) => [x.key, L(x.fa, x.en)]));
-  box.innerHTML = `${head}<div class="stack" style="max-width:920px">
+  box.innerHTML = `${head}<div class="stack">
     <div class="banner ${a.last_error ? "warn" : "ok"}">${ic(a.last_error ? "alert" : "check-circle")}<div class="b-body"><div class="b-title">${L(`وصل به کنسول مرکزی ${a.console}`, `Connected to the central console ${a.console}`)}</div>
       <div class="b-text">${a.last_error ? esc(a.last_error) : L(`آخرین تماس: ${when(a.last_checkin) || "—"}. هر ${num(a.checkin_minutes)} دقیقه تماس می‌گیرد.`, `Last check-in: ${when(a.last_checkin) || "—"}. Checks in every ${a.checkin_minutes} minutes.`)}</div></div></div>
     ${a.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L(`پنل با کد اضطراری باز است تا ${when(a.override_until)}`, `The panel is open with an emergency code until ${when(a.override_until)}`)}</div>
@@ -4762,10 +4762,23 @@ function dropAdminGuide() {
   $$("#km-guide-admin").forEach((x) => x.remove());
 }
 const gt = (o) => (o ? (o[S.lang] || o.fa || "") : "");
+/* 2.5: a chapter or section can name the roles it is for (`roles: ["central"]`); and on a central console or web
+ * MAV server a section that points at a screen this role does not have (the transfer steps, a kiosk-only page or
+ * setup step) is left out, so each installation's guide only talks about what is on its screens. */
+function guideFits(x) {
+  const r = appRole();
+  if (x.roles && !x.roles.includes(r)) return false;
+  const w = x.where;
+  if (r === "kiosk" || !w) return true;
+  if (w.view === "kiosk" || w.view === "history") return r === "mav" && Boolean(x.roles);
+  if (w.view === "admin") return NAV().some((g) => g.items.some((i) => i[0] === w.page));
+  if (w.view === "setup" && w.step) return SETUP_STEPS().some((st) => st.id === w.step);
+  return true;
+}
 function guideChapters() {
   const admin = isAdmin();
-  return GD().chapters.filter((c) => admin || c.who !== "admin")
-    .map((c) => ({ ...c, sections: c.sections.filter((s) => admin || s.who !== "admin") }))
+  return GD().chapters.filter((c) => (admin || c.who !== "admin") && guideFits({ roles: c.roles }))
+    .map((c) => ({ ...c, sections: c.sections.filter((s) => (admin || s.who !== "admin") && guideFits(s)) }))
     .filter((c) => c.sections.length);
 }
 function guideSections() { return guideChapters().flatMap((c) => c.sections.map((s) => ({ c, s }))); }
@@ -4784,7 +4797,8 @@ function guideContext() {
   let keys = [];
   if (S.view === "setup") keys = [`setup:${S.setupStep || "welcome"}`, "setup"];
   else if (!S.user || S.view === "login") keys = ["login"];
-  else if (S.view === "admin") keys = [`admin:${S.admin}:${S.adminTab[S.admin] || ""}`, `admin:${S.admin}`];
+  else if (S.view === "admin") keys = [`${appRole()}:${S.admin}:${S.adminTab[S.admin] || ""}`, `${appRole()}:${S.admin}`, `admin:${S.admin}:${S.adminTab[S.admin] || ""}`, `admin:${S.admin}`];
+  else if (isMav() && (S.view === "kiosk" || S.view === "history")) keys = ["mav"];
   else if (S.view === "kiosk") keys = [`kiosk:${S.flow?.step || 1}`, "kiosk"];
   else if (S.view === "history") keys = ["history"];
   else if (S.view === "guide") return S.guide?.id || null;
@@ -4965,7 +4979,11 @@ function guideClicks(e) {
 const SEARCH_INDEX = () => {
   const P = Object.fromEntries(NAV().flatMap((g) => g.items.map(([id, icon, label]) => [id, { label, icon, group: g.title }])));
   const at = (page, tab) => P[page].label + (tab ? " › " + tab : "");
-  const set = (title, page, tab, tabLabel, spot, kw = "") => ({ kind: "setting", title, sub: at(page, tabLabel), icon: P[page].icon, kw, go: { page, tab, spot } });
+  // 2.5: an entry for a page this installation's role does not have is dropped (filter(Boolean) below)
+  const r = appRole();
+  const TAB_OK = { "settings:branding": r !== "central", "settings:console": r === "central", "settings:central": r !== "central", "settings:mav": r === "mav", "overview:": r === "kiosk" };
+  const fits = (page, tab) => P[page] && TAB_OK[`${page}:${tab || ""}`] !== false;
+  const set = (title, page, tab, tabLabel, spot, kw = "") => (fits(page, tab) ? { kind: "setting", title, sub: at(page, tabLabel), icon: P[page].icon, kw, go: { page, tab, spot } } : null);
   const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
@@ -4974,12 +4992,16 @@ const SEARCH_INDEX = () => {
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
     ["settings", "branding", L("ظاهر سازمان", "Branding"), "branding logo colour ظاهر لوگو رنگ"],
-    ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
+    ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"],
+    isCentral() ? ["settings", "console", L("تنظیمات کنسول", "Console settings"), "console address port check-in offline stale نشانی کنسول تماس"]
+      : ["settings", "central", L("کنسول مرکزی", "Central console"), "central console vcenter connect code lockdown fleet agent کنسول مرکزی اتصال قفل کد اتصال"],
+    isMav() ? ["settings", "mav", L("بررسی فایل", "File checks"), "mav upload size limit history حجم فایل سقف"] : null,
+    ["devices", "codes", L("کدهای اتصال", "Connect codes"), "connect code enroll token کد اتصال"],
     ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
     ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
     ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
     ["system", "terminal", L("ترمینال مدیر", "Admin terminal"), "shell terminal bash console ssh linux شل ترمینال لینوکس"],
-  ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
+  ].filter((x) => x && fits(x[0], x[1])).map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
   const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
   const G = L("عمومی", "General");
   const settings = [
@@ -5011,7 +5033,7 @@ const SEARCH_INDEX = () => {
     set(L("ورود با SSO روشن باشد", "SSO sign-in on"), "auth", "oidc", "SSO", "#oi-on", "sso oidc"),
     set(L("نام روی دکمه ورود", "Name on the sign-in button"), "auth", "oidc", "SSO", "#oi-name", "button label sso"),
     set("Issuer URL / Client ID", "auth", "oidc", "SSO", "#oi-issuer", "issuer client secret oidc"),
-    set(L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
+    set(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
     set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
     set(L("نام نمایشی و لوگوی سازمان", "Organisation name and logo"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-name", "branding logo brand name white label لوگو نام سازمان برند"),
     set(L("رنگ سازمان", "Organisation colour"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-color", "colour color theme accent رنگ تم"),
@@ -5019,7 +5041,15 @@ const SEARCH_INDEX = () => {
     set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
-    set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
+    isCentral() ? null : set(L("وصل شدن به کنسول مرکزی", "Connect to a central console"), "settings", "central", L("کنسول مرکزی", "Central console"), "#ag-code, #ag-checkin", "connect central console code vcenter enroll وصل اتصال کنسول مرکزی"),
+    isCentral() ? null : set(L("کد اضطراری قفل", "Lockdown emergency code"), "settings", "central", L("کنسول مرکزی", "Central console"), "#ag-emerg", "emergency unlock lockdown break glass کد اضطراری قفل باز کردن"),
+    set(L("افزودن دستگاه (کد اتصال)", "Add device (connect code)"), "devices", null, null, "#dv-add", "add device kiosk connect code enroll افزودن دستگاه کیوسک کد اتصال"),
+    set(L("گروه تازه و پروفایل تنظیمات", "New group and settings profile"), "groups", null, null, "#gr-add", "group profile lockdown strict normal exception users گروه پروفایل قفل"),
+    set(L("فایل‌های رسمی ClamAV برای دستگاه‌ها", "Official ClamAV files for the devices"), "avupdates", null, null, "[data-cvd]", "cvd main.cvd daily.cvd clamav update offline آپدیت"),
+    set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
+    set(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), "settings", "console", L("کنسول", "Console"), "#cs-addr", "address hostname ip public نشانی"),
+    set(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
+    set(L("بزرگ‌ترین فایل", "Largest file"), "settings", "mav", L("بررسی فایل", "File checks"), "#mv-max", "max upload size mb حجم"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
     set(L("شروع جلسه از راه دور", "Start a remote session"), "support", null, null, "#rs-start", "remote vnc support screen ریموت راه دور پشتیبانی صفحه"),
     set(L("عیب‌یابی کامل شبکه", "Full network check"), "system", "status", L("وضعیت", "Status"), "#sys-diagnose", "network down offline diagnose cable شبکه قطع وصل نیست عیب یابی"),
@@ -5048,7 +5078,7 @@ const SEARCH_INDEX = () => {
   // 2.4: while first-run setup is open its steps are searchable too
   const setupSteps = setupOpen() ? SETUP_STEPS().filter((x) => !x.pub).map((x) => ({ kind: "page", title: x.title, sub: L("راه‌اندازی اولیه", "First-run setup"), icon: x.icon,
     kw: `setup wizard first run راه اندازی اولیه ${x.id}`, go: { setup: x.id } })) : [];
-  return [...setupSteps, ...pages, ...tabsList, ...settings];
+  return [...setupSteps, ...pages, ...tabsList, ...settings.filter(Boolean)];
 };
 
 async function searchRecords() {

@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.5.0
+
+**Install roles and the central management console (vCenter/ESXi model, optional lockdown)** — see docs/CENTRAL.md
+- The installer asks one question: the **role** of this installation — kiosk (default), **central management console**
+  or **web file check server (MAV)**; `--role kiosk|central|mav` skips it, a non-interactive install is a kiosk, and
+  upgrades keep the current role (`deployment.role`, never changed from the web; `kiosk-mav-ctl role`). The console
+  skips USBGuard and the media packages, opens the device port 8443 and makes its certificates (`central-init`).
+- **Central console** (role central): overview, devices (state, engines and database age, compliance, alerts, rename,
+  group, re-apply, remove, delete), one-time **connect codes**, **groups with a settings profile** (allow-listed
+  policy, sign-in, SIEM, language, branding, support and system settings) and **optional lockdown per group**: off
+  (default; local changes reported as *not compliant*, re-apply or automatic remediation), normal (managed settings
+  locked, admin panel only on the device's own screen or for exception users, drift corrected), strict (panel closed
+  except exception users or an emergency code). Alerts (also audit/SIEM), antivirus packages for devices (.cvd or
+  signed .kmavpack, re-signed by the console), console settings, and a role-aware setup with a "Console address" step.
+- Trust: internal CA, device certificates over **mutual TLS** on port 8443 (nginx `kiosk-mav-agent.conf`), CA pinned by
+  the connect code's fingerprint, **signed desired state** with a monotonic serial, all-or-nothing apply against the
+  allow-list and the production lock, automatic certificate renewal.
+- Device side (kiosk and MAV): **Settings › Central console** (connect, status, managed settings with compliance,
+  check in now, leave), a lock screen when lockdown closes the panel, banners on pages whose settings the console
+  manages, and **emergency codes** (request/answer, works offline; open the panel 1–24 h or disconnect).
+- CLI: `kiosk-mav-ctl role`, `central-init`, `central-connect`, `central-status`, `central-leave`; status shows the role.
+- **Web MAV** (role mav): upload in the browser (progress, up to 3 GB), every engine checks the file in parallel with the
+  kiosk's fail-closed rules, per-engine verdicts; the file is deleted after the check. Admin overview, **Checked files**
+  report and **Settings › File checks** (`mav.max_upload_mb`, `mav.history_days`).
+- Health, setup steps, admin menu, guide and search follow the role. The system page says "server" off a kiosk.
+- nginx: the console's update uploads get the large-body location (they were limited to 2 MB).
+- Guide: new admin chapters `admin-central`, `admin-agent`, `admin-mav`, sections `setup-roles`, `setup-console`,
+  problems `p-agent-connect`, `p-device-offline`, public chapter `mav-use`; chapters/sections can name their roles.
+- Database migration `0005_v25` (central groups, devices, connect codes, alerts, check-ins; MAV scans). Config:
+  new `deployment`, `central`, `agent`, `mav` sections with safe defaults.
+
 ## 2.4.0
 
 **Step-by-step first-run setup in the browser; the installer asks nothing**
