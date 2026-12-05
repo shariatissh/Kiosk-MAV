@@ -281,6 +281,20 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> Current
 
 
 def require_admin(request: Request, user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    user = require_admin_identity(request, user)
+    # 2.5: a device in lockdown (managed by a central console) opens its admin panel only on its own screen
+    # (normal) or not at all (strict), except for the group's exception users or after an emergency code
+    from backend.app.central.agent import admin_lockdown_denial
+
+    denial = admin_lockdown_denial(user.username, is_local_kiosk_client(request))
+    if denial:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=denial)
+    return user
+
+
+def require_admin_identity(request: Request, user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    """An administrator (network, two-step and setup rules checked) without the 2.5 lockdown check: only for the
+    device's own "central console" status and emergency-code endpoints."""
     if not user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     cfg = get_config_manager().config.auth

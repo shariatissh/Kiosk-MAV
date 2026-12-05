@@ -35,6 +35,9 @@ from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
 from backend.app.storage.secure_router import router as secure_storage_router
 from backend.app.branding import router as branding_router
+from backend.app.central.agent import router as agent_admin_router
+from backend.app.central.console import agent_router as central_agent_router
+from backend.app.central.console import router as central_router
 from backend.app.setup import router as setup_router
 from backend.app.support import router as support_router
 from backend.app.system_router import router as system_router
@@ -108,12 +111,23 @@ async def lifespan(_app: FastAPI):
 
     if os.environ.get("KIOSK_MAV_DISABLE_AV_SCHEDULER") != "1":
         av_update_scheduler.start()
-    log.info("Kiosk-MAV %s started%s", __version__, " (DEV MODE)" if is_dev_mode() else "")
+    # 2.5: the central console watches its devices; a managed kiosk / MAV server checks in with its console
+    from backend.app.central.agent import agent_loop
+    from backend.app.central.monitor import monitor
+
+    cfg = get_config_manager().config
+    if cfg.deployment.role == "central" and os.environ.get("KIOSK_MAV_DISABLE_CENTRAL_MONITOR") != "1":
+        monitor.start()
+    if cfg.agent.enrolled:
+        agent_loop.start()
+    log.info("Kiosk-MAV %s (%s) started%s", __version__, cfg.deployment.role, " (DEV MODE)" if is_dev_mode() else "")
     try:
         yield
     finally:
         janitor.stop()
         fleet_agent.stop()
+        agent_loop.stop()
+        monitor.stop()
         av_update_scheduler.stop()
         shutdown_pool(wait=False)
 
@@ -248,6 +262,9 @@ def create_app() -> FastAPI:
     app.include_router(usb_router)
     app.include_router(transfers_router)
     app.include_router(admin_router)
+    app.include_router(central_router)
+    app.include_router(central_agent_router)
+    app.include_router(agent_admin_router)
 
     @app.get("/api/health")
     def health(request: Request):

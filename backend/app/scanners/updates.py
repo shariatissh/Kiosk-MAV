@@ -112,7 +112,10 @@ def pack_root() -> Path:
 
 
 def _trusted_keys() -> list[bytes]:
-    return [base64.b64decode(k) for k in get_config_manager().config.fleet.trusted_public_keys if k]
+    from backend.app.central.agent import pinned_pack_key
+
+    # 2.5: a device connected to a central console also trusts the console's key it pinned when it connected
+    return [base64.b64decode(k) for k in get_config_manager().config.fleet.trusted_public_keys if k] + pinned_pack_key()
 
 
 def _safe_rel(name: str, engine_type: str) -> list[str]:
@@ -256,9 +259,18 @@ def central_pack_url(engine_type: str) -> str:
 
 
 def fetch_central_pack(engine_type: str, dest: Path) -> None:
+    from backend.app.central import agent
+
+    if agent.is_enrolled():  # 2.5: from the central console this device is connected to (mutual TLS)
+        code = agent.download_pack(engine_type, dest, MAX_PACK_BYTES)
+        if code == 404:
+            raise PackRejected("کنسول مرکزی هنوز بسته‌ای برای این آنتی‌ویروس ندارد (در کنسول: به‌روزرسانی آنتی‌ویروس).")
+        if code != 200:
+            raise PackRejected(f"کنسول مرکزی بسته را نداد (پاسخ {code}).")
+        return
     url = central_pack_url(engine_type)
     if not url:
-        raise PackRejected("نشانی سرور مدیریت متمرکز تنظیم نشده است (تنظیمات › مدیریت متمرکز).")
+        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی سرور سیاست قدیمی هم تنظیم نشده است.")
     if url.startswith("file://"):
         src = Path(url[len("file://"):])
         if src.stat().st_size > MAX_PACK_BYTES:

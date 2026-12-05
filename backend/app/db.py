@@ -337,6 +337,102 @@ class AuditLog(Base):
     entry_hash: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
 
 
+class CentralGroup(Base):
+    """2.5 (central console): a group of devices that share one signed settings profile and lockdown mode."""
+
+    __tablename__ = "central_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    description: Mapped[str] = mapped_column(String(512), default="")
+    profile_json: Mapped[str] = mapped_column(Text, default="{}")  # {section: {key: value}} (central/profile.py)
+    lockdown: Mapped[str] = mapped_column(String(16), default="off")  # off | normal | strict
+    exception_users_json: Mapped[str] = mapped_column(Text, default="[]")
+    auto_remediate: Mapped[bool] = mapped_column(Boolean, default=False)
+    av_central_updates: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_by: Mapped[str] = mapped_column(String(128), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CentralDevice(Base):
+    """2.5 (central console): an enrolled kiosk or MAV server."""
+
+    __tablename__ = "central_devices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), default="")
+    role: Mapped[str] = mapped_column(String(16), default="kiosk")
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("central_groups.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)  # active | revoked
+    cert_fingerprint: Mapped[str] = mapped_column(String(64), default="", index=True)
+    # the certificate before the last renewal stays valid until it expires (a lost renewal answer locks nobody out)
+    prev_cert_fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    cert_not_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    enrolled_by: Mapped[str] = mapped_column(String(128), default="")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_ip: Mapped[str] = mapped_column(String(64), default="")
+    facts_json: Mapped[str] = mapped_column(Text, default="{}")  # the latest check-in
+    desired_serial: Mapped[int] = mapped_column(Integer, default=1)
+    applied_serial: Mapped[int] = mapped_column(Integer, default=0)
+    emergency_secret: Mapped[str] = mapped_column(Text, default="")  # encrypted with the vault key
+    notes: Mapped[str] = mapped_column(String(512), default="")
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str] = mapped_column(String(128), default="")
+
+
+class CentralConnectCode(Base):
+    """2.5 (central console): a one-time connect code an admin made for one new device."""
+
+    __tablename__ = "central_connect_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), default="")
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("central_groups.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open | used | cancelled
+    created_by: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    used_by_device: Mapped[str] = mapped_column(String(64), default="")
+
+
+class CentralAlert(Base):
+    """2.5 (central console): a problem on a device (or the console). One open alert per device and kind."""
+
+    __tablename__ = "central_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int | None] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"),
+                                                  nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    severity: Mapped[str] = mapped_column(String(16), default="warning")  # critical | warning | info
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open | acknowledged | resolved
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_by: Mapped[str] = mapped_column(String(128), default="")
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CentralCheckin(Base):
+    """2.5 (central console): check-in history (status only; the full facts stay on the device row)."""
+
+    __tablename__ = "central_checkins"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    ready: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(16), default="ok")
+    threats: Mapped[int] = mapped_column(Integer, default=0)
+    transfers: Mapped[int] = mapped_column(Integer, default=0)
+
+
 _engine = None
 _SessionLocal = None
 

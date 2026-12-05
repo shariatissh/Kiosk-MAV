@@ -252,6 +252,51 @@ class SetupConfig(BaseModel):
     completed_by: str = ""
 
 
+class DeploymentConfig(BaseModel):
+    """2.5: what this installation is. Chosen once by the installer (``install.sh`` asks, or ``--role``); the
+    web API never changes it. An upgraded installation without this section is a kiosk, as before.
+
+    * ``kiosk``   – the USB import kiosk (all earlier versions);
+    * ``central`` – the central management console: enrolls kiosks and MAV servers, signs their settings
+      profiles, monitors them, raises alerts and hands out antivirus updates. It scans nothing itself;
+    * ``mav``     – a web multi-antivirus scan service: users upload a file in the browser and see each
+      engine's verdict (the base the 2.6 MAV service and API are built on).
+    """
+
+    role: Literal["kiosk", "central", "mav"] = "kiosk"
+    role_set_at: str = ""
+
+
+class CentralConfig(BaseModel):
+    """2.5: settings of the central management console (role ``central``)."""
+
+    # the address kiosks use to reach the console ("" = this server's main IP address); shown in the connect code
+    public_address: str = Field(default="", max_length=253)
+    agent_port: int = Field(default=8443, ge=1, le=65535)
+    # how often enrolled devices check in; a device that misses ~3 check-ins is "offline"
+    checkin_minutes: int = Field(default=5, ge=1, le=60)
+    offline_after_minutes: int = Field(default=20, ge=3, le=1440)
+    # antivirus database older than this on a device raises an alert (the device's own policy still decides
+    # whether the engine is used)
+    stale_db_hours: int = Field(default=48, ge=6, le=720)
+    connect_code_hours: int = Field(default=24, ge=1, le=168)
+    device_cert_days: int = Field(default=365, ge=30, le=825)
+    # keep the per-device check-in history this long (alerts and audit records follow their own retention)
+    history_days: int = Field(default=30, ge=1, le=365)
+
+
+class AgentConfig(BaseModel):
+    """2.5: this kiosk / MAV server as a device managed by a central console (the "MAV Agent").
+
+    Written only by the agent itself (connect with a connect code, disconnect after the console revoked the
+    device or with an emergency code). Keys, certificate and pinned console keys live in <data_dir>/agent/."""
+
+    enrolled: bool = False
+    central_url: str = ""  # https://<console address>:<agent port>
+    device_id: str = ""
+    checkin_minutes: int = Field(default=5, ge=1, le=60)
+
+
 class AppConfig(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     policy: SecurityPolicyConfig = Field(default_factory=SecurityPolicyConfig)
@@ -263,6 +308,14 @@ class AppConfig(BaseModel):
     branding: BrandingConfig = Field(default_factory=BrandingConfig)
     system_console: SystemConsoleConfig = Field(default_factory=SystemConsoleConfig)
     setup: SetupConfig = Field(default_factory=SetupConfig)
+    deployment: DeploymentConfig = Field(default_factory=DeploymentConfig)
+    central: CentralConfig = Field(default_factory=CentralConfig)
+    agent: AgentConfig = Field(default_factory=AgentConfig)
+
+
+def deployment_role() -> str:
+    """kiosk | central | mav (2.5)."""
+    return get_config_manager().config.deployment.role
 
 
 def is_dev_mode() -> bool:
@@ -516,6 +569,11 @@ class ConfigManager:
         if section not in data:
             raise ValueError(f"Unknown config section: {section}")
         enforce_production_lock(section, data.get(section) or {}, values)
+        if section not in ("agent", "central", "deployment", "setup", "paths"):
+            # 2.5: under lockdown, settings a central console manages cannot be changed on the device
+            from backend.app.central.agent import check_local_change
+
+            check_local_change(section, data.get(section) or {}, values)
         if isinstance(data[section], dict):
             data[section].update(values)
         else:
