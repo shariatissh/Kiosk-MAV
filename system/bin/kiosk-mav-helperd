@@ -9,10 +9,12 @@ that re-validates its own arguments. Nothing is ever passed through a shell.
 
 from __future__ import annotations
 
+import fcntl
 import grp
 import json
 import os
 import pwd
+import re
 import signal
 import socket
 import socketserver
@@ -20,6 +22,7 @@ import struct
 import subprocess
 import sys
 import syslog
+import termios
 import threading
 
 SOCKET_DIR = "/run/kiosk-mav-helper"
@@ -43,8 +46,28 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "remote.start": (["/usr/local/bin/kiosk-mav-remote", "start"], 3, 4, 60),
     "remote.stop": (["/usr/local/bin/kiosk-mav-remote", "stop"], 0, 0, 30),
     "remote.status": (["/usr/local/bin/kiosk-mav-remote", "status"], 0, 0, 15),
+    # 2.3: system & network console (kiosk-mav-netctl re-validates every argument itself)
+    "net.status": (["/usr/local/sbin/kiosk-mav-netctl", "status"], 0, 0, 60),
+    "net.apply": (["/usr/local/sbin/kiosk-mav-netctl", "apply"], 6, 6, 240),
+    "net.confirm": (["/usr/local/sbin/kiosk-mav-netctl", "confirm"], 0, 0, 30),
+    "net.rollback": (["/usr/local/sbin/kiosk-mav-netctl", "rollback", "manual"], 0, 0, 240),
+    "net.ping": (["/usr/local/sbin/kiosk-mav-netctl", "ping"], 2, 2, 45),
+    "net.trace": (["/usr/local/sbin/kiosk-mav-netctl", "trace"], 1, 1, 90),
+    "sys.power": (["/usr/local/sbin/kiosk-mav-netctl", "power"], 1, 1, 30),
+    "sys.journal": (["/usr/local/sbin/kiosk-mav-netctl", "journal"], 0, 0, 120),
 }
-ARG_RULES = {"av.update": {"clamav", "kesl"}}
+ARG_RULES = {"av.update": {"clamav", "kesl"}, "sys.power": {"reboot", "poweroff"}}
+# 2.3: strict shapes for the system console (checked here AND again by kiosk-mav-netctl)
+_IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")
+_NETVAL_RE = re.compile(r"^(-|[0-9a-fA-F.:/,]{1,200})$")
+# 2.3: admin terminal. Only root's flag file turns it on; the helper then hands the web service the master side
+# of a new PTY on which /bin/login runs, so the OS itself asks for a Linux user and password (PAM). The web
+# service never starts a shell and never gets more rights than a login prompt on a local console.
+SHELL_FLAG = os.environ.get("KIOSK_MAV_SHELL_FLAG", "/etc/kiosk-mav/allow-admin-shell")
+LOGIN_BIN = "/bin/login"
+MAX_CONSOLES = 1
+_consoles: set[int] = set()
 # 2.2: the update source (the helper re-validates the URL / package folder itself)
 MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir"}}
 # 2.2: operations that receive a secret (BitLocker/LUKS/FileVault passphrase) on stdin. The secret is never
@@ -77,6 +100,15 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
     if op in MODE_RULES and len(args) > 1 and args[1] not in MODE_RULES[op]:
         return "argument not allowed"
     if op == "remote.start" and len(args) == 4 and args[3] != "web":  # 2.2.6: browser (noVNC) mode
+        return "argument not allowed"
+    if op == "net.apply":
+        iface, mode, cidr, gw, dns, secs = args
+        if (not _IFACE_RE.match(iface) or mode not in ("dhcp", "static") or not all(_NETVAL_RE.match(x) for x in (cidr, gw, dns))
+                or not secs.isdigit()):
+            return "argument not allowed"
+    if op in ("net.ping", "net.trace") and not _HOST_RE.match(args[0]):
+        return "argument not allowed"
+    if op == "net.ping" and not (args[1].isdigit() and 1 <= int(args[1]) <= 10):
         return "argument not allowed"
     if stdin is not None and (op not in STDIN_OPS or not stdin or len(stdin) > MAX_STDIN
                               or "\x00" in stdin or "\n" in stdin or "\r" in stdin):
@@ -113,6 +145,9 @@ class Handler(socketserver.StreamRequestHandler):
         except Exception:
             self._reply(64, stderr="malformed request")
             return
+        if op == "console.open":
+            self._console(uid, pid, args)
+            return
         problem = check_request(op, args, stdin)
         if problem:
             self._reply(64, stderr=problem)
@@ -136,6 +171,89 @@ class Handler(socketserver.StreamRequestHandler):
             self._reply(1, stderr=f"{op} failed: {exc}")
         finally:
             _slots.release()
+
+
+    def _console(self, uid: int, pid: int, args: list[str]) -> None:
+        """2.3: a login prompt on a new PTY; the master fd goes back over the socket (SCM_RIGHTS)."""
+        problem = check_console(args)
+        if problem:
+            self._reply(64, stderr=problem)
+            return
+        rows, cols = int(args[0]), int(args[1])
+        try:
+            master, child = open_login_pty(rows, cols)
+        except Exception as exc:  # noqa: BLE001
+            self._reply(1, stderr=f"console failed: {exc}")
+            return
+        _consoles.add(child)
+        syslog.syslog(syslog.LOG_WARNING, f"op=console.open uid={uid} pid={pid} login_pid={child}")
+        payload = json.dumps({"rc": 0, "stdout": f"pid={child}\n", "stderr": ""}).encode("utf-8") + b"\n"
+        try:
+            socket.send_fds(self.request, [payload], [master])
+        finally:
+            os.close(master)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:  # a zombie or a reused pid is not our login
+        with open(f"/proc/{pid}/stat", encoding="ascii") as fh:
+            return fh.read().split(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def check_console(args: list[str]) -> str | None:
+    if not os.path.exists(SHELL_FLAG):
+        return "the admin terminal is off (sudo kiosk-mav-ctl admin-shell on)"
+    if len(args) != 2 or not all(a.isdigit() and 1 <= int(a) <= 500 for a in args):
+        return "invalid arguments"
+    for p in list(_consoles):
+        if not _alive(p):
+            _consoles.discard(p)
+    if len(_consoles) >= MAX_CONSOLES:
+        return "a terminal is already open"
+    if not os.access(LOGIN_BIN, os.X_OK):
+        return "login is not installed"
+    return None
+
+
+def open_login_pty(rows: int, cols: int) -> tuple[int, int]:
+    """Returns (master fd, pid of /bin/login). Double fork: login is re-parented to init, the helper never waits."""
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    r, w = os.pipe()
+    first = os.fork()
+    if first == 0:  # pragma: no cover - runs in the child
+        try:
+            os.close(r)
+            os.close(master)
+            second = os.fork()
+            if second == 0:
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+                for fd in (0, 1, 2):
+                    os.dup2(slave, fd)
+                if slave > 2:
+                    os.close(slave)
+                os.close(w)
+                os.execve(LOGIN_BIN, [LOGIN_BIN], {"TERM": "xterm-256color", "LANG": "C.UTF-8",
+                                                   "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+            os.write(w, str(second).encode())
+        finally:
+            os._exit(0)
+    os.close(w)
+    os.close(slave)
+    os.waitpid(first, 0)
+    pid = int(os.read(r, 32) or b"0")
+    os.close(r)
+    if pid <= 0:
+        os.close(master)
+        raise RuntimeError("login did not start")
+    return master, pid
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

@@ -94,6 +94,30 @@ def _call_legacy(op: str, args: list[str], timeout: float, stdin: str | None = N
     return HelperResult(proc.returncode, proc.stdout or "", proc.stderr or "")
 
 
+def open_console(rows: int, cols: int, timeout: float = 15) -> tuple[int, int]:
+    """2.3: asks the helper for a login prompt on a new PTY. Returns (master fd, login pid).
+
+    The helper (root) starts /bin/login on the PTY and passes the master side over the socket with SCM_RIGHTS;
+    the person still has to sign in with a Linux account. Raises HelperUnavailable / RuntimeError."""
+    if not helper_daemon_available():
+        raise HelperUnavailable("The privileged helper is not running")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(HELPER_SOCKET)
+        sock.sendall(json.dumps({"op": "console.open", "args": [str(int(rows)), str(int(cols))]}).encode("utf-8") + b"\n")
+        data, fds, _flags, _addr = socket.recv_fds(sock, 65536, 1)
+    reply: dict[str, Any] = json.loads(data.decode("utf-8") or "{}")
+    if int(reply.get("rc", 1)) != 0 or not fds:
+        for fd in fds:
+            os.close(fd)
+        raise RuntimeError(str(reply.get("stderr") or "console refused"))
+    pid = 0
+    for line in str(reply.get("stdout", "")).splitlines():
+        if line.startswith("pid="):
+            pid = int(line[4:] or 0)
+    return fds[0], pid
+
+
 def run_privileged(op: str, args: list[str], timeout: float = 60, stdin: str | None = None) -> HelperResult:
     """Runs a named privileged operation. Raises HelperUnavailable if no helper is installed.
     ``stdin`` carries a secret (passphrase) to the helper; it is never part of the command line."""

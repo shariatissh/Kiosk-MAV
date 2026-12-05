@@ -160,6 +160,9 @@ class AuthConfig(BaseModel):
     admin_allowed_networks: list[str] = Field(default_factory=lambda: ["127.0.0.0/8", "::1/128"])
     # Operators use the physical kiosk only; set True to let non-admin users log in from the network.
     allow_remote_operator_login: bool = False
+    # 2.3: break-glass. At the kiosk's own screen (loopback) a LOCAL admin account can always sign in, even when
+    # "local accounts" is off (LDAP/SSO only) and the network is down. Never from the network.
+    local_admin_breakglass: bool = True
     ldap: LdapConfig = Field(default_factory=LdapConfig)
     oidc: OidcConfig = Field(default_factory=OidcConfig)
 
@@ -207,6 +210,23 @@ class RemoteSupportConfig(BaseModel):
     support_requests_per_hour: int = Field(default=6, ge=1, le=60)
 
 
+class SystemConsoleConfig(BaseModel):
+    """2.3: the local admin's System & network console. The admin terminal's master switch is root's flag file
+    (kiosk-mav-ctl admin-shell on), never config, so a web admin account alone cannot turn it on."""
+
+    # seconds a network change waits for "Keep" before it is undone automatically
+    network_rollback_seconds: int = Field(default=90, ge=30, le=600)
+    # changing IP / DNS from another computer (the kiosk's own screen is always allowed)
+    allow_remote_network_changes: bool = False
+    # restart / shut down from the admin panel (the kiosk screen and allowed admin networks)
+    allow_power_actions: bool = True
+    # extra hosts for the reachability check: "host:port", "https://host/..." (e.g. Kaspersky Security Center)
+    extra_targets: list[str] = Field(default_factory=list)
+    # admin terminal: closed after this much inactivity, and after this long in total
+    shell_idle_minutes: int = Field(default=10, ge=1, le=60)
+    shell_max_minutes: int = Field(default=60, ge=5, le=480)
+
+
 class FleetConfig(BaseModel):
     """Phase 4: centrally managed, Ed25519-signed policy bundles."""
 
@@ -241,6 +261,7 @@ class AppConfig(BaseModel):
     fleet: FleetConfig = Field(default_factory=FleetConfig)
     remote_support: RemoteSupportConfig = Field(default_factory=RemoteSupportConfig)
     branding: BrandingConfig = Field(default_factory=BrandingConfig)
+    system_console: SystemConsoleConfig = Field(default_factory=SystemConsoleConfig)
     setup: SetupConfig = Field(default_factory=SetupConfig)
 
 

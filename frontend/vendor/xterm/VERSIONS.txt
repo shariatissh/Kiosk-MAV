@@ -1,0 +1,4 @@
+Vendored for the offline admin terminal (2.3):
+@xterm/xterm 6.0.0 (lib/xterm.js, css/xterm.css)
+@xterm/addon-fit 0.11.0 (lib/addon-fit.js)
+from registry.npmjs.org, MIT licence (LICENSE-xterm-MIT.txt). Source maps removed.
