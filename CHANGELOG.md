@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.3.2
+
+**ClamAV updates on a kiosk the ClamAV servers refuse (seen on a real kiosk in Iran)**
+- The ClamAV CDN (`database.clamav.net`) answers HTTP 403 to Iran and some other countries and 429 to busy
+  networks; freshclam then waits ("cool-down", usually 24 h) and, while waiting, **exits with success**. The kiosk
+  showed "Update failed" with the contradictory text "update done but the engine is not healthy: database is stale".
+- The update helper now reads freshclam's output: a refusal or cool-down exits 30 with `KMAV-CDN-BLOCKED` and the
+  cool-down end. The panel says **"The ClamAV servers refuse the download"**, explains why trying again does not
+  help, shows until when freshclam waits and offers **Update source…** (company mirror or offline files).
+- A company-mirror run is no longer held back by the CDN's cool-down: the helper clears `freshclam.dat` once and
+  retries. A mirror that itself answers 403/429 is reported as "The company mirror refused the request".
+- The update result has four distinct titles: updated; refused by the CDN; failed; ran but the engine is still not
+  healthy (the source has an old database too). The **Full output** keeps the last 4,000 characters instead of
+  the first 1,000 (the old one cut the log before the useful lines).
+
+**Official ClamAV files without an organisation key** (Antivirus engines › Update source… › Offline package)
+- Upload `main.cvd`, `daily.cvd` and `bytecode.cvd` as they come from a cvdupdate mirror or another computer
+  (for example from a USB stick, through the panel on the admin's own computer). Every CVD carries Cisco Talos'
+  signature, checked with `sigtool` by the root helper before install; `.cld`/`.cud` (unsigned) and files older
+  than the installed database are refused. Audited as `scanner.update_cvd_*`.
+- nginx: uploads of `.kmavpack` and `.cvd` from another computer were cut at 2 MB (HTTP 413); these two endpoints
+  now take up to 3 GB.
+
+**Database version and age**
+- clamd answers `COMMAND UNAVAILABLE` to VERSION when clamd.conf has `EnableVersionCommand no`; that text was
+  stored and shown as the database version. The kiosk now reads the version from the database files' headers
+  (`ClamAV DB/<daily version>/<date>`) when clamd does not give it.
+- The signature age is taken from the build time in the database header (the file time only as a fallback), so a
+  freshly copied but old file no longer looks fresh.
+
+**Clearer "database too old" warning**
+- Antivirus engines: "Database too old: the newest signatures were built 73 hours ago (about 3 days), more than the
+  72-hour limit…", with **Update source…** and **Update database** buttons right under the engine.
+- Overview: a yellow banner names every engine held back only by an old database, says whether it stops
+  transfers and links to the engines page (`scanners_stale` in `/api/admin/overview`).
+
+**Guide** (admin, Persian and English): new problems "Database too old" and "The ClamAV servers refuse the
+download (403 / 429)"; the update-source section explains the CDN block, building a cvdupdate mirror, where the
+official .cvd files come from, the cool-down and the new errors; engines section explains the version and age;
+"For administrators" note on "Transfers are paused"; new words ".cvd file" and "CDN and cool-down".
+
 ## 2.3.1
 
 **The guide no longer tells users how to get round a rule**

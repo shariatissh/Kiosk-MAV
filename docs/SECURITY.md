@@ -42,6 +42,16 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   ClamAV database files are verified again with `sigtool --info`; KESL verifies Kaspersky's own signatures.
 - The root helper only takes package folders under `/var/lib/kiosk-mav/av-packs/<engine>` and only http(s)
   mirror URLs of a strict shape.
+- 2.3.2, official ClamAV files: with the offline source an admin may upload `*.cvd` files without an
+  organisation key. They are accepted only as `.cvd` (Cisco Talos signs every CVD; `.cld`/`.cud` are unsigned and
+  still need a signed package), with a valid `ClamAV-VDB` header, a version not older than the installed database
+  of the same name (anti-rollback) and no build date in the future. The backend stages them under
+  `av-packs/clamav/cvd-*`; the root helper verifies each with `sigtool --info` (Talos signature) before installing.
+  Uploads are audited (`scanner.update_cvd_applied|rejected|failed`). nginx allows bodies up to 3 GB only for
+  `/api/scanners/<id>/update-(pack|cvd)`; every other request keeps the 2 MB limit.
+- 2.3.2, CDN cool-down: a freshclam run that hit the ClamAV CDN's 403/429 or its cool-down exits 30 from the helper
+  instead of 0. A company-mirror run that meets the cool-down deletes `freshclam.dat` once (it holds only the
+  cool-down and a random UUID) and retries; vendor runs never clear it, so the CDN's rate limit is respected.
 
 ## Secure org storage (2.2)
 - An org drive is the only device the kiosk ever mounts writable. The root helper's `mount-rw` accepts only

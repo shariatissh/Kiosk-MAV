@@ -6,6 +6,14 @@
 * ``offline`` – a signed update package uploaded in the admin panel;
 * ``central`` – the same signed package, pulled from the central management (fleet) server.
 
+2.3.2: with the ``offline`` source, ClamAV also takes the official database files (main.cvd, daily.cvd,
+bytecode.cvd) as they are, without an organisation key: every .cvd carries Cisco Talos' digital signature,
+which the root helper checks with ``sigtool`` before anything is installed. Only .cvd is taken this way
+(.cld and .cud files are not signed by Talos; they still need a signed package), and a file older than the
+installed database of the same name is refused (anti-rollback, by the version in the CVD header).
+A freshclam run the ClamAV CDN refused (HTTP 403/429, or its cool-down) is reported as such
+(``code: "cdn_blocked"``) instead of as a generic failure, with what to do about it.
+
 Update package ("kmavpack", built and signed offline with ``kiosk-mav-avpack``): a tar(.gz) holding
 ``pack.json`` (schema, engine, created_at, label, files with SHA-256 and size), ``pack.sig`` (Ed25519 over
 pack.json, purpose ``kiosk-mav-avpack-v1``, a key in ``fleet.trusted_public_keys``) and ``files/...``.
@@ -44,6 +52,10 @@ MAX_PACK_FILES = 50_000
 DEFAULT_INTERVAL_HOURS = 4
 _URL_RE = re.compile(r"^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?(/[A-Za-z0-9._~%/+-]*)?$")
 _CLAMAV_FILE = re.compile(r"^[a-z0-9_-]{1,64}\.(cvd|cld|cud)$")
+_CVD_FILE = re.compile(r"^[a-z0-9_-]{1,64}\.cvd$")
+MAX_CVD_BYTES = 1024**3
+MAX_CVD_FILES = 10
+_COOLDOWN_RE = re.compile(r"KMAV-COOLDOWN-UNTIL (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
 _SAFE_PART = re.compile(r"^[A-Za-z0-9._@+-][A-Za-z0-9._@+ -]{0,199}$")
 _lock = threading.Lock()
 
@@ -69,7 +81,7 @@ def load_settings(raw: str | None) -> dict[str, Any]:
         data = {}
     if isinstance(data, dict):
         out.update({k: v for k, v in data.items() if k in ("source", "mirror_url", "interval_hours", "last_pack",
-                                                           "last_auto_run", "last_result")})
+                                                           "last_auto_run", "last_result", "last_cvd")})
     return out
 
 
@@ -268,6 +280,149 @@ def fetch_central_pack(engine_type: str, dest: Path) -> None:
                 if total > MAX_PACK_BYTES:
                     raise PackRejected("بسته بزرگ‌تر از حد مجاز است.")
                 out.write(chunk)
+
+
+# ------------------------------------------------------------------------- official ClamAV .cvd files
+def read_cvd_header(path: Path) -> dict[str, Any] | None:
+    """The 512-byte header of a ClamAV .cvd/.cld file: 'ClamAV-VDB:<date>:<version>:<sigs>:<flevel>:<md5>:
+    <dsig>:<builder>:<stime>'. Returns version, sigs, build time (UTC) or None if it is not a ClamAV database."""
+    try:
+        with path.open("rb") as f:
+            raw = f.read(512)
+    except OSError:
+        return None
+    text = raw.decode("ascii", errors="replace").rstrip("\x00 ").strip()
+    parts = text.split(":")
+    if len(parts) < 4 or parts[0] != "ClamAV-VDB":
+        return None
+    try:
+        version = int(parts[2])
+    except ValueError:
+        return None
+    built: datetime | None = None
+    if len(parts) >= 9:
+        try:
+            built = datetime.fromtimestamp(int(parts[8].strip()), tz=timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            built = None
+    if built is None:
+        try:  # "05 Dec 2026 07-30 +0000"
+            built = datetime.strptime(parts[1].strip(), "%d %b %Y %H-%M %z").astimezone(timezone.utc)
+        except ValueError:
+            built = None
+    try:
+        sigs = int(parts[3])
+    except ValueError:
+        sigs = 0
+    return {"version": version, "sigs": sigs, "built": built}
+
+
+def installed_cvd_version(db_dir: Path, base: str) -> int | None:
+    best = None
+    for ext in ("cvd", "cld"):
+        h = read_cvd_header(db_dir / f"{base}.{ext}")
+        if h and (best is None or h["version"] > best):
+            best = h["version"]
+    return best
+
+
+def stage_cvd_files(files: list[tuple[str, Path]], db_dir: Path) -> tuple[Path, list[dict[str, Any]]]:
+    """Checks uploaded official .cvd files (name, header, size, not older than installed) and stages them in
+    a fresh folder under the package root, for the root helper (which checks Talos' signature with sigtool)."""
+    if not files:
+        raise PackRejected("هیچ فایلی انتخاب نشده است. فایل‌های main.cvd، daily.cvd و bytecode.cvd را انتخاب کنید.")
+    if len(files) > MAX_CVD_FILES:
+        raise PackRejected(f"حداکثر {MAX_CVD_FILES} فایل در هر بار.")
+    seen: set[str] = set()
+    report: list[dict[str, Any]] = []
+    for name, path in files:
+        base_name = Path(name or "").name.lower()
+        if base_name.endswith((".cld", ".cud")):
+            raise PackRejected(f"«{base_name}» امضای دیجیتال ClamAV را ندارد و مستقیم پذیرفته نمی‌شود. فایل .cvd "
+                               "را از آینه (cvdupdate) بگیرید، یا با kiosk-mav-avpack بسته امضاشده بسازید.")
+        if not _CVD_FILE.match(base_name):
+            raise PackRejected(f"«{base_name[:80]}» فایل دیتابیس ClamAV نیست (فقط main.cvd، daily.cvd، bytecode.cvd و …).")
+        if base_name in seen:
+            raise PackRejected(f"«{base_name}» دو بار انتخاب شده است.")
+        seen.add(base_name)
+        if path.stat().st_size > MAX_CVD_BYTES:
+            raise PackRejected(f"«{base_name}» بزرگ‌تر از حد مجاز است.")
+        head = read_cvd_header(path)
+        if head is None:
+            raise PackRejected(f"«{base_name}» فایل دیتابیس ClamAV نیست یا خراب است.")
+        if head["built"] and (head["built"] - datetime.now(timezone.utc)).total_seconds() > 86400:
+            raise PackRejected(f"تاریخ ساخت «{base_name}» در آینده است (ساعت کیوسک را بررسی کنید).")
+        current = installed_cvd_version(db_dir, base_name[:-4])
+        if current is not None and head["version"] < current:
+            raise PackRejected(f"«{base_name}» (نسخه {head['version']}) از دیتابیس نصب‌شده (نسخه {current}) قدیمی‌تر است.")
+        report.append({"file": base_name, "version": head["version"], "sigs": head["sigs"],
+                       "built": head["built"].isoformat() if head["built"] else None, "installed": current})
+    root = pack_root() / "clamav"
+    root.mkdir(parents=True, exist_ok=True)
+    stage = root / f"cvd-{secrets.token_hex(6)}"
+    stage.mkdir(mode=0o750)
+    try:
+        for name, path in files:
+            shutil.copyfile(path, stage / Path(name).name.lower())
+    except Exception:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    return stage, report
+
+
+def apply_cvd_files(row: Any, files: list[tuple[str, Path]], actor: str) -> dict[str, Any]:
+    """Installs official ClamAV .cvd files (offline source, no organisation key needed)."""
+    from backend.app.audit import record_audit
+
+    if row.engine_type != "clamav":
+        raise PackRejected("فایل‌های .cvd فقط برای ClamAV است.")
+    try:
+        cfg = json.loads(row.config_json or "{}")
+    except (ValueError, AttributeError, TypeError):
+        cfg = {}
+    db_dir = Path((cfg or {}).get("db_dir") or "/var/lib/clamav")
+    try:
+        stage, report = stage_cvd_files(files, db_dir)
+    except PackRejected as exc:
+        record_audit(action="scanner.update_cvd_rejected", actor=actor, severity="WARNING",
+                     resource_type="scanner_engine", resource_id=str(row.id),
+                     details={"engine": row.name, "reason": str(exc)})
+        raise
+    try:
+        ok, out = run_helper("clamav", ["clamav", "--from-dir", str(stage)])
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    settings = load_settings(row.update_json)
+    if ok:
+        settings["last_cvd"] = {"files": report, "applied_at": datetime.now(timezone.utc).isoformat()}
+        row.update_json = json.dumps(settings)
+    record_audit(action="scanner.update_cvd_applied" if ok else "scanner.update_cvd_failed", actor=actor,
+                 severity="INFO" if ok else "WARNING", resource_type="scanner_engine", resource_id=str(row.id),
+                 details={"engine": row.name, "files": report, "output": out[-300:] if not ok else ""})
+    return {"ok": ok, "output": out, "files": report}
+
+
+# --------------------------------------------------------------------------------- result reading
+def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
+    """Recognises the failures an admin can act on. Returns {"code": ..., "until": ..., "message": ...} or {}."""
+    if engine_type != "clamav" or ok and "KMAV-CDN-BLOCKED" not in out:
+        return {}
+    text = out or ""
+    blocked = "KMAV-CDN-BLOCKED" in text or re.search(
+        r"error code (429|403)|on cool-down until|forbidden from downloading|rate limited or blocked", text, re.I)
+    if not blocked:
+        return {}
+    m = _COOLDOWN_RE.search(text) or re.search(r"cool-down until after: (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", text)
+    until = m.group(1) if m else ""
+    if "KMAV-CDN-BLOCKED mirror" in text:
+        return {"code": "mirror_refused", "until": until,
+                "message": "آینه داخلی درخواست را رد کرد (HTTP 403 یا 429). نشانی آینه و اجازه دسترسی این کیوسک به آن را "
+                           "بررسی کنید."}
+    return {"code": "cdn_blocked", "until": until,
+            "message": "سرورهای ClamAV (CDN) به این کیوسک دیتابیس نمی‌دهند (HTTP 403 یا 429). این سرورها نشانی‌های "
+                       "برخی کشورها، از جمله ایران، را مسدود می‌کنند؛ تکرار به‌روزرسانی کمکی نمی‌کند. منبع به‌روزرسانی را "
+                       "«آینه داخلی سازمان» یا «بسته آفلاین» (فایل‌های رسمی .cvd) کنید."
+                       + (f" freshclam تا {until} (به وقت کیوسک) دوباره تلاش نمی‌کند." if until else "")}
 
 
 # ------------------------------------------------------------------------------------------ running

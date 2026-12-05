@@ -129,13 +129,27 @@ def run_engine_db_update(engine_id: int, db: Session | None = None, actor: str =
             ok, out = updates.run_source_update(row, actor=actor)
             h = scanner.check_health()
             src = updates.load_settings(row.update_json).get("source", "vendor")
-            result = {"ok": ok and h.healthy, "supported": True, "source": src,
+            known = updates.classify_output(row.engine_type, ok, out)
+            if known:
+                ok = False
+            # 2.3.2: the message says what happened in this order: a known refusal (CDN block), a failed run,
+            # a run that worked but left the engine unhealthy (e.g. the source itself has an old database).
+            if known:
+                message = known["message"]
+            elif not ok:
+                message = out[:300] or "به‌روزرسانی انجام نشد."
+            elif not h.healthy:
+                message = f"به‌روزرسانی اجرا شد ولی موتور هنوز سالم نیست: {h.message}"
+            else:
+                message = f"دیتابیس {row.name} به‌روز شد."
+            result = {"ok": ok and h.healthy, "ran": ok, "supported": True, "source": src,
+                      "code": known.get("code", "") if known else "", "cooldown_until": known.get("until", "") if known else "",
                       "duration_ms": int((_time.monotonic() - t0) * 1000),
-                      "message": (f"دیتابیس {row.name} به‌روز شد." if ok and h.healthy
-                                  else out[:300] if not ok else f"به‌روزرسانی انجام شد ولی موتور سالم نیست: {h.message}"),
-                      "output": out[:1000], "health": h.to_dict()}
+                      "message": message,
+                      "output": out[-4000:] if len(out) > 4000 else out, "health": h.to_dict()}
             s = updates.load_settings(row.update_json)
-            s["last_result"] = {"ok": result["ok"], "at": datetime.now(timezone.utc).isoformat(), "message": result["message"][:300]}
+            s["last_result"] = {"ok": result["ok"], "at": datetime.now(timezone.utc).isoformat(), "message": result["message"][:400],
+                                "code": result["code"], "until": result["cooldown_until"]}
             row.update_json = json.dumps(s)
         else:
             result = scanner.update_database()
