@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.2
+
+**Network form and admin layout**
+- System & network › Network › Change: with **Automatic (DHCP)** the IP address, mask and gateway boxes could still be
+  edited (the global CSS did not hide `[hidden]` elements that have their own `display`). They are now hidden, the form
+  shows the current DHCP address instead, and the app never sends static values in DHCP mode. A global
+  `[hidden] { display: none !important; }` fixes the same flaw anywhere else.
+- Admin panel: the save bar no longer covers the end of the menu (it spans only the content column and its button lines
+  up with the content); the menu's scrollbar is thin and only shows while the pointer is over the menu; settings pages
+  use the full content width instead of a fixed 920 px column.
+
 ## 2.3.1
 
 **The guide no longer tells users how to get round a rule**

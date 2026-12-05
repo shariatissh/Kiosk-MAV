@@ -1866,7 +1866,7 @@ PAGES.policy = async (box) => {
     <span><span class="c-title" style="font-size:16px">${title}</span><span class="c-text" style="display:block">${text}</span></span></button>`;
   const draft = { ...p };
   box.innerHTML = `${pageHead(L("سیاست بررسی", "Scan policy"), L("کیوسک با فایل آلوده، جعلی یا غیرمجاز چه کند.", "What the kiosk does with infected, disguised or disallowed files."))}
-    <div class="stack" style="max-width:920px">
+    <div class="stack">
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("فرمت‌های مجاز برای هر نقش جداگانه تعیین می‌شود", "Allowed formats are set per role")}</div>
         <div class="b-text">${L("لیست سراسری فرمت‌ها حذف شده است؛ هر نقش فقط فرمت‌هایی را منتقل می‌کند که در «نقش‌ها و فرمت‌ها» برایش انتخاب شده.", "There is no global format list any more: each role transfers only the formats chosen for it in “Roles & formats”.")}</div></div>
         <button type="button" class="btn btn-secondary btn-sm" id="to-roles">${L("نقش‌ها و فرمت‌ها", "Roles & formats")}</button></div>
@@ -2623,7 +2623,7 @@ PAGES.auth = async (box) => {
       <div><button type="button" class="btn btn-secondary" id="oi-test">${ic("activity")}<span>${L("آزمایش تنظیمات", "Test settings")}</span></button></div>`;
   }
   box.innerHTML = `${pageHead(L("روش‌های ورود", "Sign-in methods"), L("کاربران با چه حسابی وارد کیوسک شوند.", "Which accounts can sign in to the kiosk."))}${t.html}
-    <div class="stack" style="max-width:920px">${body}</div>
+    <div class="stack">${body}</div>
     <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="au-save">${L("ذخیره", "Save")}</button></div></div>`;
   bindTabs(box, "auth");
   const ldap = () => !$("#ld-on") ? ld : Object.assign({}, ld, {
@@ -2992,15 +2992,17 @@ function networkSheet(i, n) {
         ${field(L("ماسک یا طول پیشوند", "Subnet mask or prefix"), `<input class="input ltr" id="nw-prefix" value="${esc(pre0 || "24")}" placeholder="24 / 255.255.255.0" />`)}
         <div class="span-2">${field(L("دروازه (Gateway)", "Gateway"), `<input class="input ltr" id="nw-gw" value="${esc(i.gateway || c.gateway || "")}" placeholder="192.168.10.1" inputmode="decimal" />`, L("معمولاً نشانی مودم یا روتر همان شبکه؛ باید داخل همان زیرشبکه باشد.", "Usually the router of the same network; it must be inside the same subnet."))}</div>
       </div>
+      <div id="nw-dhcp" class="banner info" ${mode === "dhcp" ? "" : "hidden"}>${ic("info")}<div class="b-body"><div class="b-text">${L("نشانی IP، ماسک و دروازه را سرور DHCP شبکه خودکار می‌دهد و اینجا نوشتنی نیست. برای نوشتن نشانی، «دستی (IP ثابت)» را انتخاب کنید.", "The IP address, mask and gateway come from the network's DHCP server and cannot be typed here. To type an address, choose “Manual (static IP)”.")}${i.ipv4[0] ? ` ${L("نشانی فعلی:", "Current address:")} <bdi class="mono">${esc(i.ipv4[0])}</bdi>` : ""}</div></div></div>
       ${field(L("سرورهای DNS (اختیاری)", "DNS servers (optional)"), `<input class="input ltr" id="nw-dns" value="${esc(dns0)}" placeholder="192.168.10.1, 10.0.0.53" />`, L("حداکثر سه نشانی، با کاما. خالی در حالت خودکار یعنی همان DNS که شبکه می‌دهد.", "Up to three addresses, comma separated. Empty with automatic means the DNS the network hands out."))}
       <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${L(`پس از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شد) تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک راه‌اندازی مجدد شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
       <div class="missing-line hidden" id="nw-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="nw-apply">${L("اعمال", "Apply")}</button>`,
   });
-  $$("[data-m]", s.el).forEach((b) => b.addEventListener("click", () => { mode = b.dataset.m; $$("[data-m]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); $("#nw-static", s.el).hidden = mode !== "static"; }));
+  $$("[data-m]", s.el).forEach((b) => b.addEventListener("click", () => { mode = b.dataset.m; $$("[data-m]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); $("#nw-static", s.el).hidden = mode !== "static"; $("#nw-dhcp", s.el).hidden = mode !== "dhcp"; }));
   $("#nw-apply", s.el).addEventListener("click", async (e) => {
     const err = $("#nw-err", s.el);
-    const body = { iface: i.name, mode, address: val("nw-addr").trim(), prefix: val("nw-prefix").trim(), gateway: val("nw-gw").trim(), dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean) };
+    const st = mode === "static";
+    const body = { iface: i.name, mode, address: st ? val("nw-addr").trim() : "", prefix: st ? val("nw-prefix").trim() : "", gateway: st ? val("nw-gw").trim() : "", dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean) };
     if (mode === "static" && (!body.address || !body.prefix)) { err.textContent = L("برای IP ثابت، نشانی IP و ماسک لازم است.", "A static IP needs the address and the mask."); err.classList.remove("hidden"); return; }
     if (!(await confirmSheet({ title: L("تنظیمات شبکه اعمال شود؟", "Apply the network settings?"), text: L("ارتباط شبکه چند ثانیه قطع می‌شود. اگر از رایانه دیگری وصل هستید، ممکن است با نشانی تازه دوباره وصل شوید.", "The network drops for a few seconds. If you are connected from another computer, you may need to reconnect at the new address."), confirm: L("اعمال", "Apply") }))) return;
     await busy(e.currentTarget, L("در حال اعمال…", "Applying…"), async () => {
@@ -3101,7 +3103,7 @@ async function sysMaint(box, top) {
   const sec = x.secure;
   const secLine = !sec ? L("برای حساب شما حافظه امن سازمانی تعیین نشده است («کاربران › حافظه امن سازمانی»).", "No secure org storage is assigned to your account (“Users › Secure org storage”).")
     : sec.available ? L(`مقصد: ${sec.label}`, `Destination: ${sec.label}`) : sec.reason;
-  box.innerHTML = `${top}<div class="stack" style="max-width:920px">
+  box.innerHTML = `${top}<div class="stack">
     <div class="card"><div class="row wrap" style="justify-content:space-between;align-items:flex-start">
       <div class="grow" style="min-width:240px"><div class="item-title">${L("خروجی گزارش عیب‌یابی", "Export a diagnostic report")}</div>
         <div class="item-sub">${L("یک فایل tar.gz با سلامت سیستم، وضعیت و تنظیمات شبکه، نتیجه بررسی دسترسی‌ها، رویدادهای اخیر و لاگ سرویس‌ها؛ بدون هیچ رمز یا کلیدی. برای واحد پشتیبانی یا شبکه.", "One tar.gz with system health, network status and settings, the reachability check, recent events and the service logs; no passwords or keys. For the support or network team.")}</div>
@@ -3175,7 +3177,7 @@ async function sysTerminal(box, top) {
   else if (!st.can_reauth) state = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("با این حساب ممکن نیست", "Not possible with this account")}</div><div class="b-text">${L("ترمینال به تأیید دوباره رمز نیاز دارد؛ با حساب محلی یا Active Directory وارد شوید.", "The terminal needs your password again; sign in with a local or Active Directory account.")}</div></div></div>`;
   else state = `<div class="banner ${st.active ? "warn" : "ok"}">${ic(st.active ? "alert" : "check")}<div class="b-body"><div class="b-title">${st.active ? L("یک ترمینال باز است", "A terminal is open") : L("ترمینال آماده است", "The terminal is ready")}</div><div class="b-text">${L(`پس از ${num(st.idle_minutes)} دقیقه بی‌کاری و حداکثر پس از ${num(st.max_minutes)} دقیقه بسته می‌شود.`, `It closes after ${st.idle_minutes} idle minutes and after ${st.max_minutes} minutes at most.`)}</div>
       <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="sh-open" ${st.active ? "disabled" : ""}>${ic("terminal", "ic-sm")}<span>${L("باز کردن ترمینال", "Open the terminal")}</span></button></div></div></div>`;
-  box.innerHTML = `${top}<div class="stack" style="max-width:920px">${state}
+  box.innerHTML = `${top}<div class="stack">${state}
     <div class="card"><div class="item-title">${L("چطور کار می‌کند", "How it works")}</div><ul class="small muted" style="margin:8px 0 0;padding-inline-start:20px;line-height:1.9">
       <li>${L("ابتدا رمز حساب ادمین خود را دوباره وارد می‌کنید.", "First you enter your admin password again.")}</li>
       <li>${L("سپس صفحه ورود خود لینوکس (login) باز می‌شود: با یک حساب کاربری لینوکس وارد شوید و برای کارهای مدیریتی از sudo استفاده کنید.", "Then Linux's own login prompt opens: sign in with a Linux user account and use sudo for administrative work.")}</li>
@@ -3253,7 +3255,7 @@ async function openTerminal(ticket) {
 /* ---- settings */
 async function sysSettings(box, top) {
   const c = await api("/api/admin/system/settings");
-  box.innerHTML = `${top}<div class="stack" style="max-width:920px">
+  box.innerHTML = `${top}<div class="stack">
     <div class="card"><div class="form-grid">
       ${field(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), `<div class="input-row"><input class="input ltr" type="number" min="30" max="600" id="sc-rb" value="${c.network_rollback_seconds}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`, L("اگر در این مدت «نگه‌داشتن» زده نشود، تنظیمات قبلی برمی‌گردد. ۳۰ تا ۶۰۰.", "If “Keep” is not tapped in this time, the previous settings come back. 30 to 600."))}
       ${field(L("بستن ترمینال پس از بی‌کاری", "Close the terminal after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="sc-idle" value="${c.shell_idle_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
@@ -3283,7 +3285,7 @@ PAGES.settings = async (box) => {
     const fl = await api("/api/admin/fleet");
     const st = fl.state || {};
     box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
-      <div class="stack" style="max-width:920px">
+      <div class="stack">
         <div class="banner ${fl.enabled ? "ok" : "info"}">${ic(fl.enabled ? "check" : "info")}<div class="b-body"><div class="b-title">${fl.enabled ? L("این کیوسک سیاست امضاشده را از مرکز می‌گیرد", "This kiosk takes signed policy from the centre") : L("مدیریت متمرکز خاموش است", "Central management is off")}</div>
           <div class="b-text">${L("روشن کردن و کلیدهای مورد اعتماد فقط در config.yaml روی دستگاه تنظیم می‌شوند.", "Turning it on and the trusted keys are set only in config.yaml on the appliance.")}</div></div></div>
         <div class="card"><dl class="kv"><dt>${L("شناسه کیوسک", "Kiosk ID")}</dt><dd class="mono">${esc(fl.kiosk_id || "—")}</dd><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd>
@@ -3300,7 +3302,7 @@ PAGES.settings = async (box) => {
   if (t.cur === "siem") {
     const s = data.siem;
     box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
-      <div class="stack" style="max-width:920px">
+      <div class="stack">
         <div class="group">${toggleRow("si-on", L("ارسال رویدادها به SIEM", "Send events to the SIEM"), L("هر رویداد ممیزی به‌صورت Syslog (RFC 5424) فرستاده می‌شود.", "Every audit event is sent as Syslog (RFC 5424)."), s.enabled)}</div>
         <div class="card"><div class="form-grid">
           ${field(L("پروتکل", "Protocol"), `<div class="seg" role="radiogroup" id="si-proto">${["tls", "tcp", "udp"].map((p) => `<button type="button" data-proto="${p}" aria-checked="${s.protocol === p}" role="radio">${p.toUpperCase()}</button>`).join("")}</div>`, L("TLS پیشنهادی است؛ UDP و TCP رویدادها را رمز نمی‌کنند.", "TLS is recommended; UDP and TCP send events unencrypted."))}
@@ -3331,7 +3333,7 @@ PAGES.settings = async (box) => {
   }
   const u = data.ui;
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
-    <div class="stack" style="max-width:920px">
+    <div class="stack">
       <div class="card"><div class="form-grid">
         ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("نام این دستگاه در درخواست‌های پشتیبانی و گزارش‌ها. اگر در «ظاهر سازمان» نام نمایشی نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
@@ -3389,7 +3391,7 @@ async function drawBranding(box, tabsHtml) {
   };
   const draw = () => {
     box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}
-      <div class="stack" style="max-width:1040px">
+      <div class="stack">
         <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("نام و لوگوی سازمان فقط در لایه عمومی دیده می‌شوند: صفحه ورود، صفحه‌های انتقال و عنوان مرورگر. در آن‌ها نام و نسخه محصول نشان داده نمی‌شود. پنل مدیریت و همه گزارش‌ها نام واقعی Kiosk-MAV را نگه می‌دارند. رنگ سازمان همه‌جا به کار می‌رود.", "The organisation's name and logo show on the public layer only: sign-in, transfer screens and the browser title, without the product name or version. The admin panel and all logs keep the real name Kiosk-MAV. The organisation colour applies everywhere.")}</div></div></div>
         <div class="brand-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;align-items:start">
           <div class="stack">
