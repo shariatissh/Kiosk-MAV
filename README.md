@@ -104,6 +104,7 @@ sudo kiosk-mav-ctl admin-shell on|off
 | Internal ClamAV Mirror (`cvdupdate`) | `TCP 80 / 443` | دریافت آفلاین آپدیت امضاهای ClamAV |
 | Active Directory / LDAPS | `TCP 636` | احراز هویت کاربران دامین |
 | OIDC / SSO Provider | `TCP 443` | ورود یکپارچه OAuth2/OIDC |
+| — (بدون شبکه) | — | ClamAV در ایران از CDN رسمی (`database.clamav.net`) دیتابیس نمی‌گیرد (HTTP 403). آینه داخلی (`cvdupdate`) یا بارگذاری فایل‌های رسمی `.cvd` در «آنتی‌ویروس‌ها › منبع به‌روزرسانی › بسته آفلاین» (۲.۳.۳) |
 | SIEM / Syslog Collector | `UDP/TCP 514` | ارسال لاگ‌های ممیزی و هشدار بدافزار |
 | رایانه‌های مدیران ← کیوسک (۲.۲، اختیاری) | `TCP 5900` | فقط برای حالت «برنامه VNC» (با TLS)؛ حالت مرورگر درگاه تازه‌ای نمی‌خواهد و از همان HTTPS می‌گذرد |
 

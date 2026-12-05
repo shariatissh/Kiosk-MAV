@@ -8,6 +8,13 @@
 #   kiosk-mav-av-update kesl --console                      Kaspersky Security Center (administration server)
 #   kiosk-mav-av-update <clamav|kesl> --from-dir <dir>      verified offline / central package, staged by
 #                                                           the backend under /var/lib/kiosk-mav/av-packs
+#
+# 2.3.3: freshclam exits 0 while it is on the ClamAV CDN's cool-down (after an HTTP 403 or 429; the CDN
+# blocks some countries, Iran among them, and rate-limits busy networks), so a blocked update used to be
+# reported as done. The output is now checked: a CDN refusal or cool-down prints a "KMAV-CDN-BLOCKED" line
+# (plus "KMAV-COOLDOWN-UNTIL <time>" when freshclam names one) and exits 30. The cool-down is kept in
+# freshclam.dat in the database folder and applies to every server, also a company mirror, so a mirror run
+# that hits it clears freshclam.dat once and retries (the mirror is not the CDN that set it).
 set -uo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
@@ -39,6 +46,29 @@ kesl_bin() {
   return 1
 }
 
+# Runs freshclam with the given arguments, echoes its output and leaves it in $FC_OUT; returns its exit code.
+FC_OUT=""
+run_freshclam() {
+  local rc
+  FC_OUT="$(freshclam --stdout --show-progress=no "$@" 2>&1)"
+  rc=$?
+  printf '%s\n' "$FC_OUT"
+  return $rc
+}
+
+# True if the last freshclam output says the server refused us (403/429) or we are on its cool-down.
+fc_blocked() {
+  grep -qiE "error code (429|403)|on cool-down until|forbidden from downloading|rate limited or blocked" <<<"$FC_OUT"
+}
+
+report_blocked() {
+  local until
+  until="$(grep -oiE "cool-down until after: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}" <<<"$FC_OUT" | tail -1 | sed -E 's/.*after: //')"
+  echo "KMAV-CDN-BLOCKED $1"
+  [[ -n "$until" ]] && echo "KMAV-COOLDOWN-UNTIL $until"
+  exit 30
+}
+
 clamd_reload() {
   if ! clamdscan --reload >/dev/null 2>&1; then
     systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon || die "clamd reload failed" 20
@@ -50,10 +80,13 @@ case "$ENGINE" in
     case "$MODE" in
       --vendor)
         systemctl stop clamav-freshclam 2>/dev/null
-        freshclam --stdout --show-progress=no
+        run_freshclam
         rc=$?
-        # the freshclam daemon keeps updating from the vendor between manual runs
+        # the freshclam daemon keeps updating from the vendor between manual runs (it checks at most
+        # once an hour and honours the CDN's cool-down by itself)
         systemctl enable --now clamav-freshclam 2>/dev/null
+        # 0 also while on cool-down: the output tells
+        fc_blocked && report_blocked vendor
         # freshclam: 0 = updated, 1 = already up to date; anything else is a failure.
         if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam failed with exit code $rc" "$rc"; fi
         clamd_reload
@@ -67,8 +100,16 @@ case "$ENGINE" in
         grep -vE '^[[:space:]]*(DatabaseMirror|PrivateMirror|DatabaseCustomURL|ScriptedUpdates|NotifyClamd)[[:space:]]' \
           /etc/clamav/freshclam.conf > "$conf" 2>/dev/null || true
         { echo "PrivateMirror $VALUE"; echo "ScriptedUpdates no"; } >> "$conf"
-        freshclam --stdout --show-progress=no --config-file="$conf"
+        run_freshclam --config-file="$conf"
         rc=$?
+        if grep -qiE "still on cool-down" <<<"$FC_OUT"; then
+          # the cool-down was set by the vendor CDN earlier; it must not stop the company mirror
+          echo "kiosk-mav-av-update: clearing the ClamAV CDN cool-down (freshclam.dat) for the company mirror"
+          rm -f -- "$CLAM_DB/freshclam.dat"
+          run_freshclam --config-file="$conf"
+          rc=$?
+        fi
+        fc_blocked && report_blocked mirror
         if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam (mirror $VALUE) failed with exit code $rc" "$rc"; fi
         clamd_reload
         ;;

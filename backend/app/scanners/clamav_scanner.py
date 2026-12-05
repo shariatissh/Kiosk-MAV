@@ -30,6 +30,33 @@ class ClamAvScanner(BaseScanner):
         sock.connect(sock_path)
         return sock
 
+    def _db_headers(self) -> dict[str, dict]:
+        """2.3.3: version and build time from the headers of the database files the kiosk can see."""
+        from backend.app.scanners.updates import read_cvd_header
+
+        db_dir = Path(self.config.get("db_dir", "/var/lib/clamav"))
+        out: dict[str, dict] = {}
+        for base in ("main", "daily", "bytecode"):
+            for ext in ("cld", "cvd"):
+                fp = db_dir / f"{base}.{ext}"
+                if not fp.exists():
+                    continue
+                h = read_cvd_header(fp)
+                if h and (base not in out or h["version"] > out[base]["version"]):
+                    out[base] = h
+        return out
+
+    def _clamd_version(self) -> str:
+        """clamd's VERSION reply, or "" if clamd refuses it. clamd answers "COMMAND UNAVAILABLE" when
+        clamd.conf has "EnableVersionCommand no"; that text used to be shown as the database version."""
+        try:
+            with self._connect_clamd() as sock:
+                sock.sendall(b"zVERSION\0")
+                data = sock.recv(1024).decode("utf-8", errors="replace").strip("\x00\r\n ")
+        except Exception:
+            return ""
+        return data if data.startswith("ClamAV ") else ""
+
     def _db_freshness(self) -> tuple[str, datetime | None, float | None]:
         db_dir = Path(self.config.get("db_dir", "/var/lib/clamav"))
         latest_mtime: float | None = None
@@ -40,15 +67,21 @@ class ClamAvScanner(BaseScanner):
                 if latest_mtime is None or mt > latest_mtime:
                     latest_mtime = mt
 
-        version = ""
-        try:
-            with self._connect_clamd() as sock:
-                sock.sendall(b"zVERSION\0")
-                data = sock.recv(1024).decode("utf-8", errors="replace").strip("\x00\r\n ")
-                version = data
-        except Exception:
-            pass
+        version = self._clamd_version()
+        heads = self._db_headers()
+        if not version and heads:
+            # same shape as clamd's own reply: "ClamAV <engine>/<daily version>/<daily date>"
+            daily = heads.get("daily") or next(iter(heads.values()))
+            built = daily.get("built")
+            version = f"ClamAV DB/{daily['version']}" + (f"/{built.strftime('%a %b %d %H:%M:%S %Y')}" if built else "")
 
+        # the age of the signatures is the build time of the newest database (daily) when its header is
+        # readable: a file copied or rewritten later must not look fresh. The file time is the fallback.
+        built_times = [h["built"] for h in heads.values() if h.get("built")]
+        if built_times:
+            dt = max(built_times)
+            age_h = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0)
+            return version, dt, age_h
         if latest_mtime is not None:
             dt = datetime.fromtimestamp(latest_mtime, tz=timezone.utc)
             age_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
