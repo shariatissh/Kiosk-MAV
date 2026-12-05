@@ -101,8 +101,10 @@ a { color: var(--tint-text); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- top bar (glass) ---------- */
+/* 3 columns (brand | section switch | actions): the Transfer/Admin switch stays in the exact centre in every
+   view, whatever buttons the actions column holds (Saeed: it must not jump from the middle to the side) */
 .topbar {
-  position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 12px;
+  position: sticky; top: 0; z-index: 40; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px;
   min-height: 64px; padding: 8px 20px; background: var(--glass);
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 0.5px solid var(--line);
@@ -140,7 +142,9 @@ a { color: var(--tint-text); }
 .img-slot .thumb.dark { background: #1c1c1e; }
 .brand-name { font-weight: 700; font-size: 17px; }
 .brand-sub { font-size: 12px; color: var(--label-2); }
-.top-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.top-switch { display: flex; justify-content: center; }
+@media (max-width: 1500px) { .top-actions .lbl-wide { display: none; } }
+.top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-inline-start: auto; min-width: max-content; justify-self: end; }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 12px; border-radius: 999px; background: var(--fill-2); min-height: 44px; }
 [dir="rtl"] .user-chip { padding: 4px 12px 4px 4px; }
 .avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--tint-10); color: var(--tint-text); display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; }
@@ -648,7 +652,7 @@ html.kiosk-display .gs-hint { display: none; }
   .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .topbar { padding: 8px 12px; }
+  .topbar { padding: 8px 12px; display: flex; }
   .brand-sub, .user-chip .u-text, .hide-sm { display: none; }
   .menu .show-sm { display: flex; }
   .top-actions { gap: 6px; }

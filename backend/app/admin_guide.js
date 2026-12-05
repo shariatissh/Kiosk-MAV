@@ -333,6 +333,7 @@
           pages: ["admin:overview"], where: { view: "admin", page: "overview", spot: "#ov-audit" },
           steps: [
             T("از **مدیریت** در نوار بالا وارد پنل شوید؛ **نمای کلی** اولین صفحه است.", "Open the panel with **Admin** in the top bar; **Overview** is the first page."),
+            T("دکمه **انتقال / مدیریت** همیشه وسط نوار بالاست و با هر بار زدن سر جایش می‌ماند. زبان و ظاهر روشن یا تیره برای مدیران در منوی نام شما (گوشه نوار بالا) است.", "The **Transfer / Admin** switch always sits in the middle of the top bar and stays put when you switch. For administrators, language and light or dark look are in the menu under your name (corner of the top bar)."),
             T("اگر بنر قرمز **انتقال‌ها فعلاً مسدودند** دیده شد، دلیلش در همان بنر است.", "If the red **Transfers are blocked** banner shows, the reason is in the banner."),
             T("چهار کاشی بالای صفحه: **آنتی‌ویروس سالم**، **فضای آزاد کار موقت**، **انتقال موفق** و **در قرنطینه**.", "The four tiles on top: **Healthy engines**, **Free scratch space**, **Completed transfers** and **In quarantine**."),
             T("**سلامت سیستم** هر بخش را با سالم یا مشکل نشان می‌دهد.", "**System health** shows each part as OK or Problem."),

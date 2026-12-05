@@ -330,12 +330,15 @@ function renderTop() {
       <button type="button" data-lang="fa" aria-pressed="${S.lang === "fa"}">فا</button>
       <button type="button" data-lang="en" aria-pressed="${S.lang === "en"}">EN</button></div>`;
   const sm = u ? " hide-sm" : ""; // on phones language and theme move into the account menu
+  // 2.5.1: an administrator always finds language and look in the account menu, so the top bar stays short and the
+  // Transfer/Admin switch can sit in the exact centre in every view
+  const inMenu = Boolean(u) && isAdmin();
   const themeBtn = `<button type="button" class="icon-btn${sm}" id="theme-btn" aria-label="${L("روشن یا تیره", "Light or dark")}" title="${L("روشن یا تیره", "Light or dark")}">${ic(currentDark() ? "sun" : "moon")}</button>`;
   const touchOn = touchMode();
   const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
   const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
   const inSetup = S.view === "setup" || (setupOpen() && Boolean(u) && isAdmin()); // also in the guide while setup is open
-  const supportBtn = S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
+  const supportBtn = S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm${isAdmin() ? " lbl-wide" : ""}">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
   const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
   if (u && isAdmin() && !inSetup && !isCentral()) {
@@ -352,21 +355,21 @@ function renderTop() {
       <div class="truncate"><div class="brand-name truncate">${esc(adminView ? "Kiosk-MAV" : S.siteName)}</div>
         <div class="brand-sub">${inSetup ? L("راه‌اندازی اولیه", "First-run setup") : isCentral() ? L("کنسول مدیریت مرکزی", "Central management console") : adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || (isMav() ? L("بررسی فایل با چند آنتی‌ویروس", "File check with several antivirus engines") : L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")))}</div></div>
     </div>
+    <div class="top-switch">${switcher}</div>
     <div class="top-actions">
-      ${switcher}
-      ${u && S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${u && S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span class="${isAdmin() ? "lbl-wide" : ""}">${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
       ${supportBtn}
       ${searchBtn}
       ${helpBtn}
       ${touchBtn}
-      ${langSeg}
-      ${themeBtn}
+      ${inMenu ? "" : langSeg}
+      ${inMenu ? "" : themeBtn}
       ${u ? `<button type="button" class="user-chip" id="user-chip" style="border:0;cursor:pointer;color:inherit" aria-label="${L("حساب کاربری", "Account")}">
           <span class="u-text" style="text-align:start"><div class="user-name">${esc(u.display_name || u.username)}</div><div class="user-role">${esc(roleName())}</div></span>
           <span class="avatar">${initials(u.display_name || u.username)}</span></button>` : ""}
     </div>`;
   $$("[data-lang]", t).forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
-  $("#theme-btn", t).addEventListener("click", () => setTheme(currentDark() ? "light" : "dark"));
+  if ($("#theme-btn", t)) $("#theme-btn", t).addEventListener("click", () => setTheme(currentDark() ? "light" : "dark"));
   $("#touch-btn", t).addEventListener("click", () => setTouch(!touchMode(), true));
   $("#help-btn", t).addEventListener("click", () => openGuide(guideContext()));
   if ($("#support-btn", t)) $("#support-btn", t).addEventListener("click", () => supportSheet());
@@ -377,8 +380,8 @@ function renderTop() {
     u.provider === "local" ? { label: L("تغییر رمز عبور", "Change password"), icon: "key", run: () => openPasswordChange(false) } : null,
     u.provider === "local" && !u.totp_enabled ? { label: L("فعال‌سازی ورود دومرحله‌ای", "Turn on two-step sign-in"), icon: "fingerprint", run: openTotpSetup } : null,
     { label: L("راهنما", "Guide"), icon: "book", run: () => openGuide(null) },
-    { label: S.lang === "fa" ? "English" : "فارسی", icon: "globe", run: () => setLang(S.lang === "fa" ? "en" : "fa"), cls: "show-sm" },
-    { label: currentDark() ? L("ظاهر روشن", "Light look") : L("ظاهر تیره", "Dark look"), icon: currentDark() ? "sun" : "moon", run: () => setTheme(currentDark() ? "light" : "dark"), cls: "show-sm" },
+    { label: S.lang === "fa" ? "English" : "فارسی", icon: "globe", run: () => setLang(S.lang === "fa" ? "en" : "fa"), cls: inMenu ? "" : "show-sm" },
+    { label: currentDark() ? L("ظاهر روشن", "Light look") : L("ظاهر تیره", "Dark look"), icon: currentDark() ? "sun" : "moon", run: () => setTheme(currentDark() ? "light" : "dark"), cls: inMenu ? "" : "show-sm" },
     "-",
     { label: L("خروج", "Sign out"), icon: "logout", danger: true, run: signOut },
   ]));

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.1
+
+**Top bar: the Transfer / Admin switch stays in the middle**
+- The section switch now has its own centre column in the top bar, so it no longer jumps from the middle to the side
+  when an administrator moves between Transfer and Admin (the two views have different buttons on the side).
+- For administrators, language and light/dark look moved into the menu under their name (as on phones), and the
+  "My transfers" / "Request support" buttons show only their icons below 1500 px, so the bar stays short.
+  Standard users still see language and look in the bar.
+- Guide (Persian and English): "Language, light and dark look" and the admin "Overview" section describe the new places.
+
 ## 2.5.0
 
 **Install roles and the central management console (vCenter/ESXi model, optional lockdown)** — see docs/CENTRAL.md

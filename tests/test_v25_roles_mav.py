@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import time
 
 import pytest
@@ -143,3 +144,13 @@ def test_installer_role_question(monkeypatch):
     assert installer.choose_role(installer.parse_args([])) == "mav"
     with pytest.raises(SystemExit):
         installer.parse_args(["--role", "server"])
+
+
+def test_topbar_switch_has_a_fixed_centre_column():
+    """2.5.1 (Saeed): the Transfer/Admin switch must not jump from the middle to the side when switching."""
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "frontend" / "app.js").read_text(encoding="utf-8")
+    css = (root / "frontend" / "styles.css").read_text(encoding="utf-8")
+    assert '<div class="top-switch">${switcher}</div>' in js
+    assert "grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr)" in css
+    assert "${inMenu ? \"\" : langSeg}" in js  # admins get language/look in the account menu
