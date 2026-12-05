@@ -679,3 +679,28 @@ html.kiosk-display .gs-hint { display: none; }
 .term-stage { flex: 1; min-height: 0; background: #0b0d12; padding: 8px; text-align: left; }
 .term-stage .xterm { height: 100%; }
 .power-overlay { align-items: center; justify-content: center; background: rgba(5, 8, 15, 0.94); }
+/* ---- 2.4 first-run setup console + two-step QR ---- */
+.setup .setup-intro { padding: 4px 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.setup .setup-intro .ng-title { padding: 0; font-size: 13px; color: var(--label); }
+.setup-meter { height: 6px; border-radius: 6px; background: var(--fill); overflow: hidden; }
+.setup-meter i { display: block; height: 100%; background: var(--tint); border-radius: 6px; transition: width .3s; }
+.setup .nav-item[disabled] { opacity: .45; cursor: not-allowed; }
+.setup .nav-item[aria-current="step"] { background: var(--tint-10); font-weight: 600; }
+.setup .nav-item .item-end .chip { padding: 0 6px; line-height: 18px; font-size: 11px; }
+.setup-head { align-items: flex-start; }
+.setup-head h1 { margin-top: 2px; }
+.setup-embed .page-head h1 { display: none; }
+.setup-embed .page-head p { display: none; }
+.setup-need { margin: 8px 0 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--label-2); }
+.pw-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; color: var(--err); }
+.pw-checks li { display: flex; align-items: center; gap: 6px; }
+.pw-checks li.ok { color: var(--ok); }
+.totp-enroll { display: flex; flex-direction: column; gap: 12px; }
+.totp-steps { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; }
+.totp-qr { align-self: center; width: min(240px, 70vw); aspect-ratio: 1; background: #fff; border-radius: 12px; padding: 6px; box-shadow: 0 0 0 1px var(--line); }
+.totp-qr svg { width: 100%; height: 100%; display: block; }
+.totp-key summary { cursor: pointer; }
+@media (max-width: 960px) {
+  .setup .sidebar { display: block; position: static; height: auto; border-inline-end: 0; border-bottom: .5px solid var(--line); padding: 12px 16px; }
+  .setup .sidebar .nav-group { display: none; } /* phones: the meter + "Step x of y" + Back/Next carry the flow */
+}

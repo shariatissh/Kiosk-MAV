@@ -84,7 +84,9 @@
           steps: [
             T("بالای صفحه روی نام خودتان بزنید.", "Tap your name at the top of the screen."),
             T("**تغییر رمز عبور** را بزنید، رمز فعلی و دو بار رمز تازه را بنویسید و ذخیره کنید.", "Tap **Change password**, type the current password and the new one twice, and save."),
-            T("برای ورود دومرحله‌ای **فعال‌سازی ورود دومرحله‌ای** را بزنید، کد QR یا کلید را در برنامه تأیید هویت گوشی (مثل Google Authenticator) وارد کنید و کد ۶ رقمی را بنویسید.", "For two-step sign-in tap **Turn on two-step sign-in**, add the QR code or key to an authenticator app on your phone (such as Google Authenticator) and type the 6-digit code."),
+            T("برای ورود دومرحله‌ای **فعال‌سازی ورود دومرحله‌ای** را بزنید. یک کد QR روی صفحه ظاهر می‌شود.", "For two-step sign-in tap **Turn on two-step sign-in**. A QR code appears on the screen."),
+            T("در برنامه تأیید هویت گوشی (Google Authenticator، Microsoft Authenticator یا هر برنامه TOTP) «افزودن حساب» و بعد اسکن کد QR را بزنید و دوربین را روی کد بگیرید.", "In an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or any TOTP app) choose “Add account”, then scan a QR code, and point the camera at the code."),
+            T("کد ۶ رقمی‌ای را که برنامه نشان می‌دهد در خانه پایین بنویسید و **فعال کن** را بزنید.", "Type the 6-digit code the app shows in the box below and tap **Turn on**."),
           ],
           tips: [
             T("رمز تازه: دست‌کم ۱۲ حرف، با سه نوع از حروف کوچک، بزرگ، عدد و نماد، و متفاوت با نام کاربری.", "New password: at least 12 characters using three of lower case, upper case, digits and symbols, and not the user name."),
@@ -96,8 +98,35 @@
           trouble: [
             [T("«تکرار رمز با رمز تازه یکی نیست.»", "“The two new passwords are different.”"), T("رمز تازه را دوباره با دقت در هر دو خانه بنویسید.", "Type the new password again carefully in both fields.")],
             [T("گوشی با برنامه تأیید هویت گم شده.", "I lost the phone with the authenticator app."), T("از مدیر سیستم بخواهید ورود دومرحله‌ای حسابتان را بازنشانی کند.", "Ask your administrator to reset two-step sign-in for your account.")],
+            [T("دوربین گوشی کد QR را نمی‌خواند.", "The phone camera does not read the QR code."), T("صفحه را روشن‌تر کنید و گوشی را کمی دورتر نگه دارید. اگر نشد، **دوربین ندارید؟ کلید را دستی وارد کنید** را بزنید و آن کلید ۳۲ حرفی را در برنامه بنویسید (گزینه «وارد کردن کلید»).", "Make the screen brighter and hold the phone a little further away. If it still fails, tap **No camera? Type the key instead** and type that 32-character key in the app (its “Enter a setup key” option).")],
+            [T("«کد نادرست است» با اینکه کد را درست زدم.", "“Invalid code” although I typed it right."), T("ساعت گوشی باید خودکار (از شبکه) تنظیم باشد؛ کد هر ۳۰ ثانیه عوض می‌شود، کد تازه را بزنید.", "The phone's clock must be set automatically (from the network); the code changes every 30 seconds, so type the new one.")],
           ],
-          keywords: T("تغییر رمز پسورد دو مرحله ای totp گوگل آتنتیکیتور امنیت", "change password two-step 2fa totp authenticator security"),
+          keywords: T("تغییر رمز پسورد دو مرحله ای totp گوگل آتنتیکیتور امنیت کد qr کیو آر اسکن دوربین", "change password two-step 2fa totp authenticator security qr code scan camera"),
+        },
+        {
+          id: "setup-start", title: T("راه‌اندازی اولیه کیوسک: شروع", "First-run setup of the kiosk: getting started"),
+          summary: T("کیوسک تازه‌نصب پیش از اولین ورود، صفحه «راه‌اندازی اولیه» را نشان می‌دهد: کد راه‌اندازی و ساختن مدیر اصلی.", "A freshly installed kiosk shows the “first-run setup” screen before anyone signs in: the setup code and creating the first administrator."),
+          pages: ["setup:welcome", "setup:admin", "setup"], where: { view: "setup", step: "welcome", spot: "#su-code" },
+          steps: [
+            T("نشانی کیوسک را که نصب‌کننده در پایان نصب چاپ کرده (مثل https://192.168.10.20/) در مرورگر رایانه‌ای در همان شبکه باز کنید، یا از صفحه خود کیوسک استفاده کنید. هشدار گواهی را یک بار بپذیرید.", "Open the kiosk address the installer printed at the end (such as https://192.168.10.20/) in a browser on a computer in the same network, or use the kiosk's own screen. Accept the certificate warning once."),
+            T("در **خوش آمدید** زبان را انتخاب کنید و **کد راه‌اندازی** ۱۶ حرفی را که نصب‌کننده چاپ کرده بنویسید (خط تیره و حروف کوچک و بزرگ مهم نیست) و **ادامه** را بزنید.", "In **Welcome** choose the language, type the 16-character **Setup code** the installer printed (dashes and upper or lower case do not matter) and tap **Continue**."),
+            T("در **مدیر اصلی** نام کاربری، نام نمایشی و دو بار رمز را بنویسید. فهرست زیر رمز، شرط‌هایی را که هنوز برآورده نشده‌اند قرمز نشان می‌دهد.", "In **First administrator** type the user name, display name and the password twice. The list under the password shows in red the rules not met yet."),
+            T("در **شبکه مدیریت** شبکه رایانه‌ای که با آن کار می‌کنید از پیش نوشته شده؛ آن را نگه دارید و اگر لازم است شبکه‌های دیگر را با ویرگول اضافه کنید.", "Under **Management network** the network of the computer you are using is filled in; keep it, and add other networks separated by commas if needed."),
+            T("**ساختن مدیر و ادامه** را بزنید. از اینجا به بعد با همین حساب وارد شده‌اید و گام‌های بعدی (ورود دومرحله‌ای با کد QR و بقیه) در همین صفحه ادامه پیدا می‌کنند.", "Tap **Create administrator and continue**. From here on you are signed in with this account, and the next steps (two-step sign-in with a QR code and the rest) continue on the same screen."),
+          ],
+          tips: [
+            T("کد راه‌اندازی فقط یک بار و تا ۷۲ ساعت کار می‌کند و پس از ۱۰ تلاش اشتباه باطل می‌شود. کسی که کیوسک را نصب کرده می‌تواند روی خود کیوسک کد تازه بگیرد.", "The setup code works once and for 72 hours, and is cancelled after 10 wrong tries. Whoever installed the kiosk can get a new one on the kiosk itself."),
+            T("وقتی مدیر اصلی ساخته شد، این صفحه عمومی برای همیشه بسته می‌شود؛ دیگر هیچ‌کس با کد نمی‌تواند مدیر بسازد.", "Once the first administrator exists this public screen closes for good; nobody can create an administrator with a code any more."),
+            T("تا راه‌اندازی تمام نشده، صفحه ورود پیام «راه‌اندازی کیوسک هنوز تمام نشده» را نشان می‌دهد و فقط مدیر می‌تواند وارد شود.", "Until setup is finished the sign-in screen says “The kiosk is still being set up” and only the administrator can sign in."),
+          ],
+          example: T("مهندس شبکه کیوسک را نصب کرد و کد DCE3-UYPX-SDJF-HGPA را به رضا داد. رضا از رایانه‌اش در شبکه 192.168.10.0/24 نشانی کیوسک را باز کرد، کد را زد، مدیر «reza.admin» را با رمز «Kiosk#Archive-2026» ساخت و به گام ورود دومرحله‌ای رسید.", "The network engineer installed the kiosk and gave Reza the code DCE3-UYPX-SDJF-HGPA. From his computer in 192.168.10.0/24 Reza opened the kiosk address, typed the code, created the administrator “reza.admin” with the password “Kiosk#Archive-2026” and reached the two-step sign-in step."),
+          trouble: [
+            [T("«کد درست نیست. … تلاش دیگر باقی است.»", "“Wrong code. … tries left.”"), T("کد را دوباره با دقت بنویسید؛ در کد حرف O و I و رقم 0 و 1 وجود ندارد.", "Type the code again carefully; codes never contain the letters O and I or the digits 0 and 1.")],
+            [T("«کد راه‌اندازی معتبری وجود ندارد»", "“There is no valid setup code”"), T("کد استفاده شده، منقضی شده یا باطل شده است. از کسی که کیوسک را نصب کرده بخواهید کد تازه بگیرد؛ فرمانش روی همین صفحه نوشته شده است.", "The code was used, expired or cancelled. Ask whoever installed the kiosk for a new one; the command is shown on this screen.")],
+            [T("«شبکه‌های مدیریت باید این رایانه را شامل شوند…»", "“The management networks must include this computer…”"), T("شبکه رایانه خودتان را از خانه **شبکه مدیریت** پاک نکنید (یا نشانی رایانه را مثل 192.168.10.7 اضافه کنید).", "Do not remove your own computer's network from **Management network** (or add the computer's address, such as 192.168.10.7).")],
+            [T("«مدیر از قبل وجود دارد. وارد شوید.»", "“An administrator already exists. Sign in.”"), T("مدیر اصلی قبلاً ساخته شده؛ با همان حساب در صفحه ورود وارد شوید تا راه‌اندازی ادامه پیدا کند.", "The first administrator already exists; sign in with that account on the sign-in screen to continue setup.")],
+          ],
+          keywords: T("راه اندازی اولیه نصب کد راه اندازی ستاپ ویزارد مدیر اصلی اولین بار کیوسک تازه", "first run setup install setup code wizard first administrator new kiosk"),
         },
         {
           id: "touch", title: T("حالت لمسی و صفحه‌کلید روی صفحه", "Touch mode and the on-screen keyboard"),
@@ -544,6 +573,8 @@
     [T("CDR", "CDR"), T("بازسازی محتوا: عکس دوباره ساخته می‌شود تا هر چیز پنهانی در آن از بین برود.", "Content disarm and reconstruction: a photo is rebuilt so anything hidden in it is removed.")],
     [T("مانیفست امضاشده", "Signed manifest"), T("فایل _SCAN_MANIFEST.json کنار فایل‌های آرشیو، با امضای کیوسک؛ kiosk-mav-verify آن را بررسی می‌کند.", "The _SCAN_MANIFEST.json file next to archived files, signed by the kiosk; kiosk-mav-verify checks it.")],
     [T("نشست", "Session"), T("از ورود تا خروج یک کاربر.", "One user's time from sign-in to sign-out.")],
+    [T("کد راه‌اندازی", "Setup code"), T("کد ۱۶ حرفی یک‌بارمصرفی که نصب‌کننده چاپ می‌کند تا فقط کسی که کیوسک را نصب کرده بتواند مدیر اصلی را بسازد.", "The one-time 16-character code the installer prints, so only whoever installed the kiosk can create the first administrator.")],
+    [T("ورود دومرحله‌ای (TOTP)", "Two-step sign-in (TOTP)"), T("علاوه بر رمز، کد ۶ رقمی‌ای که برنامه گوشی هر ۳۰ ثانیه می‌سازد؛ با اسکن یک کد QR راه‌اندازی می‌شود.", "Besides the password, a 6-digit code a phone app makes every 30 seconds; set up by scanning a QR code.")],
     [T("حالت لمسی", "Touch mode"), T("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه، روی همان صفحه‌ها.", "Bigger buttons and an on-screen keyboard, on the same screens.")],
     [T("LDAP / Active Directory", "LDAP / Active Directory"), T("فهرست کاربران شبکه سازمان؛ کاربران با همان نام و رمز شبکه وارد می‌شوند.", "The company's network user directory; users sign in with their network name and password.")],
     [T("SSO / OIDC", "SSO / OIDC"), T("ورود سازمانی یک‌جا: با حساب سازمان و بدون رمز جدا برای کیوسک.", "Single sign-on: with the company account, no separate kiosk password.")],

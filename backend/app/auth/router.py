@@ -78,6 +78,7 @@ class AuthConfigUpdate(BaseModel):
     session_ttl_minutes: int = Field(default=60, ge=5, le=1440)
     idle_timeout_minutes: int = Field(default=10, ge=1, le=240)
     local_admin_breakglass: bool | None = None  # 2.3; None = keep
+    require_totp_for_admins: bool | None = None  # 2.4: None = keep (older clients do not send it)
     ldap: LdapConfig
     ldap_bind_password: str | None = None
     oidc: OidcConfig
@@ -179,6 +180,10 @@ def login(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
         record_audit(action="auth.breakglass_login", actor=user.username, severity="WARNING", resource_type="auth",
                      source_ip=ip, details={"reason": "local admin at the kiosk screen while local accounts are off"}, db=db)
+    # 2.4: until first-run setup is finished only administrators may sign in (the kiosk is not ready for work)
+    if not user.is_admin and not get_config_manager().config.setup.completed:
+        raise HTTPException(status_code=403, detail={"code": "SETUP_NOT_FINISHED",
+                            "message": "This kiosk is still being set up. Try again when the administrator has finished."})
 
     # I18: operators work at the physical kiosk; only admins may sign in over the network (if allowed).
     if not is_local_kiosk_client(request):
@@ -274,7 +279,11 @@ def totp_setup(user: CurrentUser = Depends(get_current_user), db: Session = Depe
     secret = totp.new_secret()
     totp.store_secret(row, secret)
     db.commit()
-    return {"secret": secret, "otpauth_uri": totp.provisioning_uri(secret, row.username)}
+    uri = totp.provisioning_uri(secret, row.username)
+    from backend.app.auth.qr import qr_svg
+
+    # 2.4: a QR code to scan with the phone; the text key stays as a fallback for apps without a camera
+    return {"secret": secret, "otpauth_uri": uri, "qr_svg": qr_svg(uri)}
 
 
 @router.post("/totp/enable")
@@ -285,6 +294,12 @@ def totp_enable(payload: TotpVerify, user: CurrentUser = Depends(get_current_use
     if not totp.verify(row, payload.code):
         raise HTTPException(status_code=400, detail="Invalid code")
     row.totp_enabled = True
+    # 2.4: this session has just proved the second factor, so it counts as two-step verified (otherwise an
+    # administrator would have to sign out and in again before require_totp_for_admins lets them continue)
+    if user.session_id is not None:
+        sess = db.get(AuthSession, user.session_id)
+        if sess is not None:
+            sess.mfa_verified = True
     db.commit()
     revoke_sessions(db, user.username, "local", reason="mfa_enrolled", except_id=user.session_id)
     record_audit(action="auth.totp_enabled", actor=user.username, resource_type="user", resource_id=user.username, db=db)
@@ -351,6 +366,8 @@ def oidc_callback(code: str, state: str, request: Request, db: Session = Depends
     if rp is None:
         raise HTTPException(status_code=403, detail="Your account is not mapped to a valid role")
     user.is_admin = bool(rp.is_admin)
+    if not user.is_admin and not get_config_manager().config.setup.completed:
+        raise HTTPException(status_code=403, detail="This kiosk is still being set up")
     cfg = get_config_manager().config.auth
     if not is_local_kiosk_client(request):
         if not user.is_admin and not cfg.allow_remote_operator_login:
@@ -510,6 +527,7 @@ def get_auth_config(_admin: CurrentUser = Depends(require_admin)):
         "session_ttl_minutes": auth.session_ttl_minutes,
         "idle_timeout_minutes": auth.idle_timeout_minutes,
         "local_admin_breakglass": auth.local_admin_breakglass,
+        "require_totp_for_admins": auth.require_totp_for_admins,
         "ldap": auth.ldap.model_dump(),
         "ldap_has_bind_password": bool(cm.get_secret(auth.ldap.bind_password_secret)),
         "oidc": auth.oidc.model_dump(),
@@ -525,6 +543,10 @@ def update_auth_config(
     cm = get_config_manager()
     if not payload.local_enabled and not payload.ldap.enabled and not payload.oidc.enabled:
         raise HTTPException(status_code=400, detail="At least one authentication provider must remain enabled")
+    if payload.require_totp_for_admins and not cm.config.auth.require_totp_for_admins and not admin.mfa_verified:
+        # turning it on from a session without the second factor would lock this administrator out at once
+        raise HTTPException(status_code=400, detail={"code": "TOTP_FIRST", "message":
+                            "Turn on your own two-step sign-in (menu under your name) and sign in again first"})
     if payload.ldap_bind_password:
         cm.set_secret(payload.ldap.bind_password_secret, payload.ldap_bind_password)
     if payload.oidc_client_secret:
@@ -540,6 +562,7 @@ def update_auth_config(
             "oidc": payload.oidc.model_dump(),
             **({"local_admin_breakglass": payload.local_admin_breakglass}
                if payload.local_admin_breakglass is not None else {}),
+            **({} if payload.require_totp_for_admins is None else {"require_totp_for_admins": payload.require_totp_for_admins}),
         },
         )
     except ValueError as exc:
@@ -553,6 +576,7 @@ def update_auth_config(
             "ldap_enabled": payload.ldap.enabled,
             "oidc_enabled": payload.oidc.enabled,
             "local_admin_breakglass": get_config_manager().config.auth.local_admin_breakglass,
+            "require_totp_for_admins": cm.config.auth.require_totp_for_admins,
         },
     )
     return {"ok": True}

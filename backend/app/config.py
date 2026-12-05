@@ -240,6 +240,18 @@ class FleetConfig(BaseModel):
     avpack_url: str = ""
 
 
+class SetupConfig(BaseModel):
+    """2.4: first-run setup in the browser. ``completed`` defaults to True so an upgraded installation (whose
+    config.yaml has no ``setup`` section) never falls back into setup mode; only the base installer writes
+    ``completed: false``. The one-time setup code itself is NOT kept here (see backend/app/setup.py)."""
+
+    completed: bool = True
+    first_admin: str = ""  # local admin created by the setup claim ("" = not claimed yet)
+    started_at: str = ""
+    completed_at: str = ""
+    completed_by: str = ""
+
+
 class AppConfig(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     policy: SecurityPolicyConfig = Field(default_factory=SecurityPolicyConfig)
@@ -250,6 +262,7 @@ class AppConfig(BaseModel):
     remote_support: RemoteSupportConfig = Field(default_factory=RemoteSupportConfig)
     branding: BrandingConfig = Field(default_factory=BrandingConfig)
     system_console: SystemConsoleConfig = Field(default_factory=SystemConsoleConfig)
+    setup: SetupConfig = Field(default_factory=SetupConfig)
 
 
 def is_dev_mode() -> bool:

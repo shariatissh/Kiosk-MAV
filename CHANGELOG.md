@@ -1,7 +1,33 @@
 # Changelog
 
+## 2.4.0
+
+**Step-by-step first-run setup in the browser; the installer asks nothing**
+- `sudo ./install.sh` now does the base system only and asks no questions (packages, service account, helper daemon,
+  hardened units, USB lock-down, ClamAV preparation, TLS, services). At the end it prints the kiosk address and a
+  one-time **setup code**. Options: `--kiosk-screen [--touch] [--rotate …]`, `--no-usbguard`, `--classic` (the old
+  terminal wizard, which now marks setup as completed).
+- New **first-run setup** console in the web UI (11 steps, Persian/English, desktop/touch/phone): welcome + setup
+  code, first administrator (live password rules, management network pre-filled with the browser's network),
+  **two-step sign-in with a QR code** (required, before anything else), management network, name and look,
+  antivirus engines, scan policy, roles and formats, destinations, users and company sign-in, final check. Steps
+  4–10 embed the normal admin pages, so every setting is the same one the admin panel shows later. Each step shows
+  what is required and its status; the final check lists blockers and system health warnings.
+- Secure lock: one-time code (hashed, 72 h, 10 tries, root-only re-issue), public part closes after the claim,
+  Finish closes `/api/setup` for good (404). Users cannot sign in until setup is finished. See docs/SECURITY.md.
+- New CLI: `kiosk-mav-ctl setup-code`, `kiosk-mav-ctl setup-status`; `python -m backend.app.manage setup-code|setup-status`.
+- **QR code for every user's two-step sign-in**: the "Turn on two-step sign-in" sheet shows a scannable QR code (the
+  text key stays as a fallback under "No camera?"). In-house encoder, no new dependency (offline install).
+- Enabling two-step sign-in now marks the current session as verified (no sign-out needed before
+  `require_totp_for_admins` lets the administrator continue).
+- **Sign-in methods › General** gets **Two-step sign-in required for administrators** (`auth.require_totp_for_admins`,
+  previously config.yaml only); refused from a session without the second factor so nobody locks themselves out.
+- Guide: new public section `setup-start`, new admin chapter `admin-setup` (`setup-install`, `setup-first-admin`,
+  `setup-config`, `setup-finish`), updated `password` (QR) and notes; admin search finds setup steps while setup is open.
+- Config: new `setup` section (`completed` defaults to true, so upgrades are unaffected). No database migration.
 
 ## 2.3.3
+
 **ClamAV updates on a kiosk the ClamAV servers refuse (seen on a real kiosk in Iran)**
 - The ClamAV CDN (`database.clamav.net`) answers HTTP 403 to Iran and some other countries and 429 to busy
   networks; freshclam then waits ("cool-down", usually 24 h) and, while waiting, **exits with success**. The kiosk
@@ -42,6 +68,7 @@ official .cvd files come from, the cool-down and the new errors; engines section
 "For administrators" note on "Transfers are paused"; new words ".cvd file" and "CDN and cool-down".
 
 ## 2.3.2
+
 **Network form and admin layout**
 - System & network › Network › Change: with **Automatic (DHCP)** the IP address, mask and gateway boxes could still be
   edited (the global CSS did not hide `[hidden]` elements that have their own `display`). They are now hidden, the form

@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Kiosk-MAV Interactive Step-by-Step Ubuntu Enterprise Installer & Reconfigure Wizard."""
+"""Kiosk-MAV installer.
+
+2.4: by default the installer asks NO questions. It lays down the base system (packages, service account,
+helper daemon, hardened units, USB lock-down, TLS, services), then opens first-run setup and prints a one-time
+setup code. Everything else (first administrator with two-step sign-in, management network, antivirus engines,
+policy, roles and formats, destinations, sign-in methods) is done step by step in the browser setup console.
+
+    installer.py                       base install + open the setup console (default, used by install.sh)
+      --no-usbguard                    do not switch USBGuard on (e.g. remote install over a USB network adapter)
+      --kiosk-screen [--touch] [--rotate normal|left|right|inverted]   full-screen kiosk on the monitor
+    installer.py --classic             the old all-in-the-terminal wizard (no setup console)
+    installer.py --reconfigure         the terminal wizard without the package step (kiosk-mav-ctl reconfigure)
+"""
 
 from __future__ import annotations
 
@@ -561,7 +573,11 @@ def step_services_tls_siem() -> None:
         port = IntPrompt.ask("SIEM Port", default=cm.config.siem.port or 514)
         proto = Prompt.ask("Protocol (tls recommended: RFC 5425 on 6514)", choices=["tls", "tcp", "udp"], default=cm.config.siem.protocol)
         cm.update_section("siem", {"enabled": True, "host": host, "port": port, "protocol": proto})
+    tls_ownership_and_services()
 
+
+def tls_ownership_and_services() -> None:
+    """TLS certificate, file ownership and (re)start of the services. No questions."""
     # TLS Cert
     crt_path = Path("/etc/kiosk-mav/tls/kiosk-mav.crt")
     key_path = Path("/etc/kiosk-mav/tls/kiosk-mav.key")
@@ -583,7 +599,7 @@ def step_services_tls_siem() -> None:
         console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
 
     # Ownership: the service may rewrite config/secrets; credentials and TLS keys stay root-only.
-    for f in ("/etc/kiosk-mav/config.yaml", "/etc/kiosk-mav/secrets.json"):
+    for f in ("/etc/kiosk-mav/config.yaml", "/etc/kiosk-mav/secrets.json", "/etc/kiosk-mav/setup-code.json"):
         if Path(f).exists():
             run_cmd(["chown", "kiosk-mav:kiosk-mav", f], quiet=True)
             os.chmod(f, 0o600)
@@ -600,14 +616,136 @@ def step_services_tls_siem() -> None:
     console.print("[green]✓[/green] Kiosk-MAV systemd service and HTTPS Nginx proxy are running.")
 
 
+def base_usb_and_screen(args: argparse.Namespace) -> None:
+    """USB lock-down and (optionally) the full-screen kiosk monitor, without questions."""
+    udev_src = APP_ROOT / "system" / "udev" / "99-kiosk-mav-usb.rules"
+    shutil.copy2(udev_src, "/etc/udev/rules.d/99-kiosk-mav-usb.rules")
+    run_cmd(["udevadm", "control", "--reload-rules"], quiet=True)
+    console.print("[green]✓[/green] Desktop auto-mount of USB drives is blocked.")
+    if shutil.which("usbguard") and not args.no_usbguard:
+        run_cmd([str(APP_ROOT / "system" / "bin" / "kiosk-mav-usbguard-policy")], quiet=True)
+        console.print("[green]✓[/green] USBGuard on: the keyboard/mouse plugged in now + USB storage only (anti-BadUSB).")
+    elif args.no_usbguard:
+        console.print("[yellow]![/yellow] USBGuard left off (--no-usbguard). Turn it on later: sudo kiosk-mav-ctl usb-open-media")
+    if args.kiosk_screen:
+        kiosk_cmd = [str(APP_ROOT / "system" / "kiosk" / "kiosk-mav-kiosk"), "enable", "--rotate", args.rotate]
+        if args.touch:
+            kiosk_cmd.append("--touch")
+        run_cmd(kiosk_cmd, check=False)
+        get_config_manager().update_section("ui", {"kiosk_mode": True})
+        console.print("[green]✓[/green] Full-screen kiosk on the monitor (tty1); SSH stays available.")
+
+
+def base_clamav_prep() -> None:
+    """Root-only ClamAV preparation the browser cannot do: large-file limits, socket groups, services.
+    Signatures come later (online freshclam, an internal mirror, or an offline update package in the setup console)."""
+    if not Path("/etc/clamav/clamd.conf").exists():
+        console.print("[yellow]![/yellow] ClamAV is not installed; the setup console will show which engines are available.")
+        return
+    clamd_conf = Path("/etc/clamav/clamd.conf")
+    lines = clamd_conf.read_text(encoding="utf-8").splitlines()
+    tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
+    filtered = [ln for ln in lines if not any(ln.strip().startswith(k) for k in tuned_keys)]
+    filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
+    clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    run_cmd(["usermod", "-aG", "clamav", "kiosk-mav"], quiet=True)
+    run_cmd(["usermod", "-aG", "kiosk-mav", "clamav"], quiet=True)
+    run_cmd(["systemctl", "enable", "--now", "clamav-freshclam"], quiet=True)
+    run_cmd(["systemctl", "enable", "--now", "clamav-daemon"], quiet=True)
+    console.print("[green]✓[/green] ClamAV prepared (2 GB file limit, service account access).")
+
+
+def base_open_setup(db) -> str | None:
+    from backend.app.setup import open_setup
+
+    try:
+        return open_setup(db)
+    except RuntimeError as exc:
+        console.print(f"[yellow]![/yellow] Setup console not opened: {exc}.")
+        return None
+
+
+def finish_classic_setup() -> None:
+    """The terminal wizard did the whole setup: mark it completed so the browser setup console stays closed."""
+    from datetime import datetime, timezone
+
+    from backend.app.setup import code_file
+
+    get_config_manager().update_section("setup", {"completed": True, "completed_by": "terminal-wizard",
+                                                  "completed_at": datetime.now(timezone.utc).isoformat()})
+    if code_file().exists():
+        code_file().write_text("{}", encoding="utf-8")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Kiosk-MAV installer (base install + browser setup console)")
+    parser.add_argument("--reconfigure", action="store_true", help="terminal wizard without the package step")
+    parser.add_argument("--classic", action="store_true", help="the old all-in-the-terminal wizard")
+    parser.add_argument("--no-usbguard", action="store_true", help="do not switch USBGuard on")
+    parser.add_argument("--kiosk-screen", action="store_true", help="full-screen kiosk on the physical monitor")
+    parser.add_argument("--touch", action="store_true", help="touch screen: on-screen FA/EN keyboard")
+    parser.add_argument("--rotate", choices=["normal", "left", "right", "inverted"], default="normal")
+    return parser.parse_args(argv)
+
+
+def main_base(args: argparse.Namespace) -> None:
+    console.print(Panel.fit(
+        "[bold cyan]Kiosk-MAV — base installation[/bold cyan]\n"
+        "[white]No questions here: the rest is done step by step in the browser setup console.[/white]",
+        border_style="cyan"))
+    header(1, 4, "Packages, service account, helper daemon and hardened services")
+    install_os_packages()
+    ensure_system_user_and_dirs()
+    deploy_system_integration()
+    _env_for_root()
+    cm = get_config_manager(Path("/etc/kiosk-mav/config.yaml"))
+    cm.load()
+    init_db(cm.config.paths.database_url)
+    header(2, 4, "USB lock-down and antivirus preparation")
+    base_usb_and_screen(args)
+    base_clamav_prep()
+    header(3, 4, "Open the setup console")
+    db = get_session_factory()()
+    try:
+        code = base_open_setup(db)
+    finally:
+        db.close()
+    header(4, 4, "TLS certificate and services")
+    tls_ownership_and_services()
+    ip = get_primary_ip()
+    if code:
+        console.print(Panel(
+            "[bold green]Base installation complete.[/bold green]\n\n"
+            f"  1. On a computer in the same network open  [bold cyan]https://{ip}/[/bold cyan]\n"
+            "     (or use the kiosk's own screen). Accept the self-signed certificate warning once.\n"
+            f"  2. Type this one-time setup code:  [bold yellow]{code}[/bold yellow]\n"
+            "  3. Follow the steps: administrator + two-step sign-in, network, antivirus, policy,\n"
+            "     roles and formats, destinations, sign-in methods, final check.\n\n"
+            "  The code works once and for 72 hours. Lost it? [bold]sudo kiosk-mav-ctl setup-code[/bold]\n"
+            "  Setup closes itself for good when you press Finish.",
+            border_style="green"))
+    else:
+        console.print(Panel(f"[bold green]Base installation complete.[/bold green]  Admin panel: https://{ip}/",
+                            border_style="green"))
+
+
+def _env_for_root() -> None:
+    # Secrets written as root are encrypted with the vault key, like the service does.
+    os.environ.setdefault("KIOSK_MAV_SECRETS_KEY_FILE", "/etc/kiosk-mav/credentials/secrets_key")
+    os.environ.setdefault("KIOSK_MAV_MANIFEST_KEY_FILE", "/etc/kiosk-mav/credentials/manifest_signing_key")
+    os.environ["KIOSK_MAV_CONFIG"] = "/etc/kiosk-mav/config.yaml"
+    os.environ["KIOSK_MAV_SECRETS"] = "/etc/kiosk-mav/secrets.json"
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Kiosk-MAV Interactive Ubuntu Installer Wizard")
-    parser.add_argument("--reconfigure", action="store_true", help="Skip apt installation and reconfigure settings")
-    args = parser.parse_args()
+    args = parse_args()
 
     if os.geteuid() != 0:
         console.print("[bold red]Please run this wizard as root (sudo ./install.sh).[/bold red]")
         sys.exit(1)
+    if not (args.classic or args.reconfigure):
+        main_base(args)
+        return
 
     console.print(
         Panel.fit(
@@ -642,6 +780,7 @@ def main() -> None:
         step_authentication(db)
         step_destinations(db)
         step_services_tls_siem()
+        finish_classic_setup()
     finally:
         db.close()
 
