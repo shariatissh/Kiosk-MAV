@@ -159,7 +159,7 @@
           steps: [
             T("در نوار بالا **فا** یا **EN** را بزنید.", "Tap **فا** or **EN** in the top bar."),
             T("دکمه ماه یا خورشید ظاهر تیره یا روشن را انتخاب می‌کند.", "The moon or sun button picks the dark or light look."),
-            T("روی گوشی این دو گزینه در منوی نام شما هستند.", "On a phone both options are in the menu under your name."),
+            T("روی گوشی، و برای مدیران همیشه، این دو گزینه در منوی نام شما (بالای صفحه) هستند.", "On a phone, and always for administrators, both options are in the menu under your name (top of the screen)."),
           ],
           tips: [T("هر دو انتخاب فقط برای همین نشست است؛ نفر بعدی کیوسک را با زبان و ظاهر پیش‌فرض سازمان می‌بیند.", "Both choices last for this session only; the next person sees the kiosk in the organisation's default language and look.")],
           example: T("جان، همکار خارجی، روی کیوسک EN را می‌زند و همه صفحه‌ها چپ‌به‌راست و انگلیسی می‌شوند.", "John, a foreign colleague, taps EN on the kiosk and every screen turns English, left to right."),

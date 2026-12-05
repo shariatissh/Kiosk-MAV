@@ -333,9 +333,11 @@
           pages: ["admin:overview"], where: { view: "admin", page: "overview", spot: "#ov-audit" },
           steps: [
             T("از **مدیریت** در نوار بالا وارد پنل شوید؛ **نمای کلی** اولین صفحه است.", "Open the panel with **Admin** in the top bar; **Overview** is the first page."),
+            T("دکمه **انتقال / مدیریت** همیشه وسط نوار بالاست و با هر بار زدن سر جایش می‌ماند. زبان و ظاهر روشن یا تیره برای مدیران در منوی نام شما (گوشه نوار بالا) است.", "The **Transfer / Admin** switch always sits in the middle of the top bar and stays put when you switch. For administrators, language and light or dark look are in the menu under your name (corner of the top bar)."),
             T("اگر بنر قرمز **انتقال‌ها فعلاً مسدودند** دیده شد، دلیلش در همان بنر است.", "If the red **Transfers are blocked** banner shows, the reason is in the banner."),
             T("چهار کاشی بالای صفحه: **آنتی‌ویروس سالم**، **فضای آزاد کار موقت**، **انتقال موفق** و **در قرنطینه**.", "The four tiles on top: **Healthy engines**, **Free scratch space**, **Completed transfers** and **In quarantine**."),
-            T("**سلامت سیستم** هر بخش را با سالم یا مشکل نشان می‌دهد.", "**System health** shows each part as OK or Problem."),
+            T("**سلامت سیستم** هر بخش را با سالم یا مشکل نشان می‌دهد. کنار هر مشکل (و در بنر قرمز) دکمه **رفع مشکل** شما را مستقیم به صفحه‌ای می‌برد که مشکل آنجا حل می‌شود؛ با زدن هر کاشی هم صفحه همان کاشی باز می‌شود.", "**System health** shows each part as OK or Problem. Next to each problem (and in the red banner) a **Fix** button takes you straight to the screen where it is solved; tapping a tile opens that tile's screen."),
+            T("منوی کناری بر اساس کار چیده شده: **حفاظت فایل** (آنتی‌ویروس‌ها، سیاست بررسی، قرنطینه)، **انتقال** (نقش‌ها و فرمت‌ها، مقصدها، حافظه امن سازمانی)، **گزارش‌ها** و **مدیریت** (کاربران، روش‌های ورود، سیستم و شبکه، تنظیمات). بالای هر صفحه نام گروهش آمده است.", "The side menu is grouped by job: **File protection** (antivirus engines, scan policy, quarantine), **Transfer** (roles & formats, destinations, secure org storage), **Reports** and **Administration** (users, sign-in methods, system & network, settings). Each page shows its group above the title."),
             T("**حافظه‌هایی که کیوسک می‌خواند** نشان می‌دهد کدام قالب‌ها (APFS، BitLocker، NTFS و …) آماده‌اند و برای هر کدام که نیست، چه بسته‌ای باید نصب شود ([[drive-support]]).", "**Drives this kiosk can read** shows which formats (APFS, BitLocker, NTFS…) are ready and which package to install for any that is not ([[drive-support]])."),
             T("در **ابزارها**، **بررسی زنجیره رویدادها** نشان می‌دهد سوابق دست‌کاری نشده‌اند و **کلید عمومی امضای مانیفست** کلید لازم برای kiosk-mav-verify است.", "Under **Tools**, **Verify the event chain** shows the records were not altered and **Manifest signing key** is the key kiosk-mav-verify needs."),
           ],
@@ -350,7 +352,7 @@
           summary: T("درخواست‌های کمک کاربران را ببینید و در صورت نیاز صفحه کیوسک را امن و با زمان محدود از راه دور ببینید.", "See users' help requests and, when needed, view the kiosk screen remotely, securely and for a limited time."),
           pages: ["admin:support"], where: { view: "admin", page: "support" },
           steps: [
-            T("**پشتیبانی** را در بخش وضعیت باز کنید. درخواست‌های منتظر بالای فهرست‌اند؛ اگر درخواستی منتظر باشد، **نمای کلی** هم بنر زرد نشان می‌دهد.", "Open **Support** under Status. Waiting requests are at the top; when one is waiting, **Overview** shows a yellow banner too."),
+            T("**درخواست‌های پشتیبانی** را (زیر **نمای کلی** در منوی کناری) باز کنید. درخواست‌های منتظر بالای فهرست‌اند؛ اگر درخواستی منتظر باشد، **نمای کلی** هم بنر زرد نشان می‌دهد.", "Open **Support requests** (under **Overview** in the side menu). Waiting requests are at the top; when one is waiting, **Overview** shows a yellow banner too."),
             T("هر درخواست نشان می‌دهد چه کسی، کی، از کدام کیوسک و نشانی، در کدام صفحه و با چه پیام یا خطایی کمک خواسته است.", "Each request shows who asked, when, from which kiosk and address, on which screen and with what message or error."),
             T("پس از کمک، **رسیدگی شد** را بزنید.", "After helping, tap **Done**."),
             T("برای دیدن صفحه کیوسک: کنار درخواست **دیدن صفحه** یا بالای صفحه **شروع جلسه از راه دور** را بزنید، **روش اتصال** (**در مرورگر**، پیشنهادی، یا **برنامه VNC**)، **فقط مشاهده** یا **مشاهده و کنترل** و **مدت** را انتخاب کنید و **شروع** را بزنید.", "To see the kiosk screen: tap **View screen** next to the request or **Start a remote session** at the top, choose **In the browser** (suggested) or **VNC app**, **View only** or **View and control**, and the **Duration**, and tap **Start**."),
@@ -604,9 +606,9 @@
         {
           id: "secure-storage-admin", who: "admin", title: T("حافظه امن سازمانی کاربران", "Users' secure org storage"),
           summary: T("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده (فلش یا هارد) یا پوشه شخصی روی سرور سازمان.", "Give each user their own protected destination: a registered org drive (stick or disk) or a personal folder on a company server."),
-          pages: ["admin:users:secure"], where: { view: "admin", page: "users", tab: "secure", spot: "#reg-drive" },
+          pages: ["admin:securestore"], where: { view: "admin", page: "securestore", spot: "#reg-drive" },
           steps: [
-            T("در **کاربران** زبانه **حافظه امن سازمانی** را بزنید.", "In **Users**, tap the **Secure org storage** tab."),
+            T("در منوی کناری، گروه **انتقال**، **حافظه امن سازمانی** را باز کنید.", "In the side menu, group **Transfer**, open **Secure org storage**."),
             T("برای حافظه سازمانی: حافظه را به کیوسک وصل کنید، **ثبت حافظه سازمانی** را بزنید، آن را از فهرست انتخاب کنید، یک **نام حافظه** بنویسید (همان را روی برچسبش هم بنویسید) و **ثبت حافظه** را بزنید.", "For an org drive: plug it into the kiosk, tap **Register an org drive**, pick it from the list, type a **Drive name** (write the same on its sticker) and tap **Register drive**."),
             T("در **مقصد امن هر کاربر**، کنار کاربر **تعیین** (یا **تغییر**) را بزنید.", "Under **Each user's secure destination**, tap **Assign** (or **Change**) next to the user."),
             T("یکی را انتخاب کنید: **حافظه سازمانی ثبت‌شده** (و از فهرست، کدام حافظه) یا **پوشه شخصی روی سرور** (سرور و **پوشه شخصی**؛ پیش‌فرض {username}). زیر فرم دقیقاً نوشته می‌شود فایل‌ها کجا می‌روند.", "Pick one: **Registered org drive** (and which drive) or **Personal folder on a server** (the server and the **Personal folder**; {username} by default). Under the form you see exactly where files will go."),
@@ -712,7 +714,7 @@
           tips: [
             T("حساب سرویس مقصد فقط باید اجازه نوشتن داشته باشد، نه خواندن یا پاک کردن.", "The destination's service account should only be able to write, not read or delete."),
             T("با حذف مقصد، فایل‌هایی که قبلاً کپی شده‌اند سر جایشان می‌مانند.", "Deleting a destination leaves the files already copied where they are."),
-            T("حافظه امن سازمانی اینجا فهرست نمی‌شود؛ آن را در **کاربران › حافظه امن سازمانی** برای هر کاربر تعیین کنید. پوشه شخصی کاربران روی یکی از همین مقصدها ساخته می‌شود ([[secure-storage-admin]]).", "Secure org storage is not listed here; set it per user under **Users › Secure org storage**. Users' personal folders live on one of these destinations ([[secure-storage-admin]])."),
+            T("حافظه امن سازمانی اینجا فهرست نمی‌شود؛ آن را در **انتقال › حافظه امن سازمانی** برای هر کاربر تعیین کنید. پوشه شخصی کاربران روی یکی از همین مقصدها ساخته می‌شود ([[secure-storage-admin]]).", "Secure org storage is not listed here; set it per user under **Transfer › Secure org storage**. Users' personal folders live on one of these destinations ([[secure-storage-admin]])."),
           ],
           example: T("رضا مقصد SMB «آرشیو خبر» را روی \\\\nas01\\news با الگوی {date}/{project}_{transfer_id} می‌سازد؛ آزمایش اتصال «اتصال سالم» می‌دهد.", "Reza adds an SMB destination “News archive” on \\\\nas01\\news with the pattern {date}/{project}_{transfer_id}; Test connection says “Connected”."),
           trouble: [[T("«اتصال ناموفق»", "“Connection failed”"), T("[[p-dest]] را ببینید.", "See [[p-dest]].")]],
@@ -866,7 +868,7 @@
           ],
           example: T("واحد شبکه به رضا می‌گوید کیوسک باید IP ثابت 192.168.10.25/24 با دروازه 192.168.10.1 و DNS 10.0.0.53 بگیرد. رضا روی صفحه کیوسک این‌ها را وارد و **اعمال** می‌کند، **عیب‌یابی کامل شبکه** سبز می‌شود و **نگه‌داشتن تنظیمات تازه** را می‌زند. هفته بعد اشتباهاً دروازه را 192.168.11.1 می‌نویسد؛ کیوسک می‌گوید دروازه باید داخل همان زیرشبکه باشد.", "The network team tells Reza the kiosk needs the static IP 192.168.10.25/24 with gateway 192.168.10.1 and DNS 10.0.0.53. Reza enters them at the kiosk screen and taps **Apply**; **Full network check** turns green and he taps **Keep the new settings**. A week later he types the gateway 192.168.11.1 by mistake; the kiosk says the gateway must be inside the same subnet."),
           trouble: [
-            [T("«تغییر شبکه از رایانه دیگر خاموش است»", "“Network changes from another computer are off”"), T("روی صفحه خود کیوسک انجام دهید، یا در «سیستم و شبکه › تنظیمات» اجازه دهید.", "Do it at the kiosk's own screen, or allow it under “System & network › Settings”.")],
+            [T("«تغییر شبکه از رایانه دیگر خاموش است»", "“Network changes from another computer are off”"), T("روی صفحه خود کیوسک انجام دهید، یا در «سیستم و شبکه › قواعد ایمنی» اجازه دهید.", "Do it at the kiosk's own screen, or allow it under “System & network › Safety rules”.")],
             [T("«دروازه باید نشانی دیگری داخل همان زیرشبکه باشد»", "“The gateway must be another address inside the same subnet”"), T("ماسک یا دروازه را از واحد شبکه بپرسید؛ با /24 دروازه باید سه عدد اول IP را داشته باشد.", "Ask the network team for the mask or gateway; with /24 the gateway shares the first three numbers of the IP.")],
             [T("«تغییر دیگری منتظر تأیید است»", "“Another network change is waiting for confirmation”"), T("ابتدا تغییر قبلی را نگه دارید یا برگردانید (بنر زرد).", "Keep or undo the previous change first (yellow banner).")],
             [T("«مدیر شبکه پشتیبانی‌شده‌ای پیدا نشد»", "“No supported network manager found”"), T("کیوسک به NetworkManager یا netplan نیاز دارد (Ubuntu هر دو را دارد).", "The kiosk needs NetworkManager or netplan (Ubuntu has both).")],
@@ -910,15 +912,15 @@
           ],
           tips: [
             T("گزارش شامل سلامت سیستم، وضعیت و تنظیمات شبکه، نتیجه بررسی دسترسی‌ها (اگر روشن باشد)، تنظیمات کیوسک بدون هیچ رمز یا کلید، ۲۰۰۰ رویداد اخیر و لاگ سرویس‌ها و هشدارهای هسته است.", "The report holds system health, network status and settings, the reachability check (if on), the kiosk's settings without any password or key, the last 2000 events and the service logs and kernel warnings."),
-            T("حافظه امن را مدیر در «کاربران › حافظه امن سازمانی» به حساب شما می‌دهد ([[secure-storage-admin]]). پوشه شخصی روی سرور هم کار می‌کند، به شرط اینکه شبکه وصل باشد.", "The administrator gives your account its secure storage under “Users › Secure org storage” ([[secure-storage-admin]]). A personal folder on a server works too, as long as the network is up."),
+            T("حافظه امن را مدیر در «انتقال › حافظه امن سازمانی» به حساب شما می‌دهد ([[secure-storage-admin]]). پوشه شخصی روی سرور هم کار می‌کند، به شرط اینکه شبکه وصل باشد.", "The administrator gives your account its secure storage under “Transfer › Secure org storage” ([[secure-storage-admin]]). A personal folder on a server works too, as long as the network is up."),
             T("انتقال قطع‌شده با خاموش کردن، پس از روشن شدن مثل هر انتقال ناتمام برگردانده و ثبت می‌شود. پس از **راه‌اندازی مجدد** این صفحه خودش دوباره باز می‌شود؛ پس از **خاموش کردن** فقط دکمه پاور دستگاه آن را روشن می‌کند.", "A transfer cut off by a shutdown is rolled back and recorded like any unfinished transfer when the kiosk comes back. After **Restart** this page opens again by itself; after **Shut down** only the device's power button turns it on."),
             T("روی کیوسک با root: `sudo kiosk-mav-ctl diagnostics` همان گزارش را در /var/backups/kiosk-mav می‌سازد. ثبت‌ها: system.diagnostics_exported، system.reboot، system.poweroff.", "On the kiosk as root: `sudo kiosk-mav-ctl diagnostics` makes the same report in /var/backups/kiosk-mav. Logged as system.diagnostics_exported, system.reboot, system.poweroff."),
           ],
           example: T("کیوسک گاهی کند می‌شود. رضا فلش سازمانی‌اش را وصل می‌کند، **ذخیره روی حافظه امن من** را می‌زند و فایل kiosk-mav-diag-kiosk2-….tar.gz را برای پشتیبانی می‌فرستد. بعد، چون کسی کار نمی‌کند، **راه‌اندازی مجدد** را می‌زند.", "The kiosk is sometimes slow. Reza plugs in his org drive, taps **Save to my secure storage** and sends kiosk-mav-diag-kiosk2-….tar.gz to support. Then, since nobody is working, he taps **Restart**."),
           trouble: [
-            [T("«برای حساب شما حافظه امن سازمانی تعیین نشده است»", "“No secure org storage is assigned to your account”"), T("در «کاربران › حافظه امن سازمانی» یک حافظه یا پوشه به حساب خودتان بدهید، یا **دانلود در همین مرورگر** را بزنید.", "Assign a drive or folder to your own account under “Users › Secure org storage”, or tap **Download in this browser**.")],
+            [T("«برای حساب شما حافظه امن سازمانی تعیین نشده است»", "“No secure org storage is assigned to your account”"), T("در «انتقال › حافظه امن سازمانی» یک حافظه یا پوشه به حساب خودتان بدهید، یا **دانلود در همین مرورگر** را بزنید.", "Assign a drive or folder to your own account under “Transfer › Secure org storage”, or tap **Download in this browser**.")],
             [T("«حافظه سازمانی … وصل نیست»", "“Org drive … is not plugged in”"), T("همان حافظه ثبت‌شده را وصل کنید و چند ثانیه صبر کنید.", "Plug in that registered drive and wait a few seconds.")],
-            [T("«خاموش و راه‌اندازی مجدد از پنل مدیریت خاموش است»", "“Restart and shut down from the admin panel are off”"), T("در «سیستم و شبکه › تنظیمات» روشن کنید.", "Turn it on under “System & network › Settings”.")],
+            [T("«خاموش و راه‌اندازی مجدد از پنل مدیریت خاموش است»", "“Restart and shut down from the admin panel are off”"), T("در «سیستم و شبکه › قواعد ایمنی» روشن کنید.", "Turn it on under “System & network › Safety rules”.")],
           ],
           keywords: T("لاگ گزارش عیب یابی خروجی فلش حافظه امن پشتیبانی ری استارت راه اندازی مجدد خاموش", "logs diagnostic report export usb secure storage support bundle restart reboot shut down power off"),
         },
@@ -949,11 +951,11 @@
           keywords: T("ترمینال شل shell bash لینوکس خط فرمان کنسول sudo ssh root", "terminal shell bash linux command line console sudo ssh root"),
         },
         {
-          id: "system-settings", who: "admin", title: T("تنظیمات سیستم و شبکه", "System & network settings"),
+          id: "system-settings", who: "admin", title: T("قواعد ایمنی سیستم و شبکه", "System & network safety rules"),
           summary: T("فرصت تأیید تغییر شبکه، تغییر از راه دور، اجازه خاموش کردن، مقصدهای بیشتر برای بررسی و محدودیت ترمینال.", "Time to keep a network change, remote changes, power permission, more targets to check and terminal limits."),
           pages: ["admin:system:sysset"], where: { view: "admin", page: "system", tab: "sysset", spot: "#sc-targets" },
           steps: [
-            T("**سیستم و شبکه** › زبانه **تنظیمات**.", "**System & network** › tab **Settings**."),
+            T("**سیستم و شبکه** › زبانه **قواعد ایمنی**.", "**System & network** › tab **Safety rules**."),
             T("**فرصت تأیید تغییر شبکه**: چند ثانیه تا بازگشت خودکار (۳۰ تا ۶۰۰، پیش‌فرض ۹۰).", "**Time to keep a network change**: seconds until the automatic undo (30 to 600, default 90)."),
             T("**تغییر شبکه از رایانه دیگر** (پیشنهاد: خاموش) و **راه‌اندازی مجدد و خاموش کردن از پنل** (پیش‌فرض روشن).", "**Network changes from another computer** (suggested: off) and **Restart and shut down from the panel** (on by default)."),
             T("**مقصدهای دیگر برای بررسی دسترسی**: هر خط یک host:port یا https://… مثل کنسول Kaspersky Security Center یا سرور زمان (حداکثر ۳۰).", "**Other targets for the reachability check**: one host:port or https://… per line, such as the Kaspersky Security Center console or a time server (at most 30)."),

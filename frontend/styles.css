@@ -101,8 +101,10 @@ a { color: var(--tint-text); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- top bar (glass) ---------- */
+/* 3 columns (brand | section switch | actions): the Transfer/Admin switch stays in the exact centre in every
+   view, whatever buttons the actions column holds (Saeed: it must not jump from the middle to the side) */
 .topbar {
-  position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 12px;
+  position: sticky; top: 0; z-index: 40; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px;
   min-height: 64px; padding: 8px 20px; background: var(--glass);
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 0.5px solid var(--line);
@@ -140,7 +142,13 @@ a { color: var(--tint-text); }
 .img-slot .thumb.dark { background: #1c1c1e; }
 .brand-name { font-weight: 700; font-size: 17px; }
 .brand-sub { font-size: 12px; color: var(--label-2); }
-.top-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.top-switch { display: flex; justify-content: center; }
+@media (max-width: 1400px) {
+  .top-actions .lbl-wide { display: none; }
+  /* with the label hidden the button looks like the other round icon buttons */
+  .top-actions .btn-plain:has(.lbl-wide) { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: var(--fill-2); color: var(--label); justify-content: center; }
+}
+.top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-inline-start: auto; min-width: max-content; justify-self: end; }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 12px; border-radius: 999px; background: var(--fill-2); min-height: 44px; }
 [dir="rtl"] .user-chip { padding: 4px 12px 4px 4px; }
 .avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--tint-10); color: var(--tint-text); display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; }
@@ -295,6 +303,11 @@ a { color: var(--tint-text); }
 .kpi .k-label { font-size: 13px; color: var(--label-2); }
 .kpi .k-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.3; }
 .kpi .k-hint { font-size: 13px; color: var(--label-2); }
+/* 2.5.1: overview tiles open the screen behind them */
+.kpi-link { border: 0; font: inherit; color: inherit; text-align: start; width: 100%; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+.kpi-link:hover { box-shadow: var(--shadow-pop); transform: translateY(-1px); }
+.b-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+.item-end .btn-sm + .chip, .item-end .btn-sm { margin-inline-end: 8px; }
 .kpi.err .k-value { color: var(--err); } .kpi.warn .k-value { color: var(--warn); } .kpi.ok .k-value { color: var(--ok); }
 
 /* tables in a card */
@@ -435,12 +448,16 @@ details.fold .fold-body { border-top: 0.5px solid var(--line); }
 /* ---------- admin ---------- */
 .admin { display: grid; grid-template-columns: 272px minmax(0, 1fr); min-height: calc(100vh - 64px); }
 .sidebar { position: sticky; top: 64px; align-self: start; height: calc(100vh - 64px); overflow-y: auto; padding: 16px 12px 24px; border-inline-end: 0.5px solid var(--line); background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
-.nav-group { margin-bottom: 18px; }
+.nav-group { margin-bottom: 14px; }
+.nav-group:first-child { padding-bottom: 12px; border-bottom: 0.5px solid var(--line); }
+/* 2.5.1: where am I – the menu group above the page title */
+.crumb { font-size: 12px; font-weight: 600; color: var(--label-3); margin-bottom: 6px; display: flex; gap: 6px; align-items: center; }
+.crumb span { opacity: .6; }
 .nav-group .ng-title { font-size: 12px; font-weight: 600; color: var(--label-3); padding: 0 12px 6px; }
-.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 12px; border-radius: 12px; border: 0; background: transparent; cursor: pointer; text-align: start; font-weight: 500; color: var(--label); }
+.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 5px 12px; border-radius: 10px; border: 0; background: transparent; cursor: pointer; text-align: start; font-weight: 500; color: var(--label); }
 .nav-item:hover { background: var(--fill-2); }
 .nav-item[aria-current="page"] { background: var(--tint-10); color: var(--tint-text); font-weight: 700; }
-.nav-item .n-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff; flex: none; }
+.nav-item .n-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: #fff; flex: none; }
 .nav-item .n-icon .ic { width: 17px; height: 17px; }
 .nav-item .n-badge { margin-inline-start: auto; }
 .admin-main { padding: 28px 32px 80px; min-width: 0; }
@@ -556,6 +573,7 @@ html.kiosk-display .btn { min-height: 56px; padding: 0 22px; font-size: 17px; }
 html.kiosk-display .btn-sm { min-height: 48px; font-size: 15px; }
 html.kiosk-display .btn-lg { min-height: 64px; padding: 0 28px; font-size: 19px; }
 html.kiosk-display .icon-btn { width: 52px; height: 52px; }
+html.kiosk-display .nav-item { min-height: 48px; }
 html.kiosk-display .seg button { min-height: 44px; padding: 0 16px; font-size: 15px; }
 html.kiosk-display .group > .item { min-height: 64px; padding: 12px 18px; }
 html.kiosk-display .input, html.kiosk-display .select { min-height: 56px; font-size: 17px; }
@@ -648,7 +666,7 @@ html.kiosk-display .gs-hint { display: none; }
   .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .topbar { padding: 8px 12px; }
+  .topbar { padding: 8px 12px; display: flex; }
   .brand-sub, .user-chip .u-text, .hide-sm { display: none; }
   .menu .show-sm { display: flex; }
   .top-actions { gap: 6px; }
