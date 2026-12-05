@@ -89,6 +89,8 @@ def _update_view(row: ScannerEngine) -> dict[str, Any]:
         "sources": list(updates.ENGINE_SOURCES.get(row.engine_type, ("vendor",))),
         "last_pack": s.get("last_pack"),
         "last_result": s.get("last_result"),
+        "last_cvd": s.get("last_cvd"),
+        "accepts_cvd": row.engine_type == "clamav",
         "central_url": updates.central_pack_url(row.engine_type) if updates.supports_sources(row.engine_type) else "",
         "trusted_keys": len(get_config_manager().config.fleet.trusted_public_keys or []),
     }
@@ -331,6 +333,53 @@ def api_upload_update_pack(
     if not res["ok"]:
         raise HTTPException(status_code=502, detail=f"بسته معتبر بود ولی اعمال نشد: {res['output'][-300:]}")
     return {"ok": health.healthy, "pack": res["pack"], "health": health.to_dict(), "update": _update_view(row)}
+
+
+@router.post("/{engine_id}/update-cvd")
+def api_upload_cvd_files(
+    engine_id: int,
+    files: list[UploadFile] = File(...),
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """2.3.3: installs the official ClamAV database files (main.cvd, daily.cvd, bytecode.cvd) as they are, for a
+    kiosk that cannot reach the ClamAV CDN. Talos' own signature on each file is checked by the root helper."""
+    row = db.get(ScannerEngine, engine_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Engine not found")
+    if row.engine_type != "clamav":
+        raise HTTPException(status_code=400, detail="فایل‌های .cvd فقط برای ClamAV است.")
+    if len(files) > updates.MAX_CVD_FILES:
+        raise HTTPException(status_code=400, detail=f"حداکثر {updates.MAX_CVD_FILES} فایل در هر بار.")
+    root = updates.pack_root()
+    root.mkdir(parents=True, exist_ok=True)
+    tmpdir = root / f".cvd-upload-{secrets.token_hex(6)}"
+    tmpdir.mkdir(mode=0o750)
+    saved: list[tuple[str, Any]] = []
+    try:
+        for i, up in enumerate(files):
+            dest = tmpdir / f"{i}.bin"
+            total = 0
+            with dest.open("wb") as out:
+                while chunk := up.file.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > updates.MAX_CVD_BYTES:
+                        raise HTTPException(status_code=413, detail=f"«{up.filename}» بزرگ‌تر از حد مجاز است.")
+                    out.write(chunk)
+            saved.append((up.filename or "", dest))
+        try:
+            res = updates.apply_cvd_files(row, saved, admin.username)
+        except updates.PackRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        db.commit()
+    finally:
+        import shutil
+
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    health = refresh_engine_health(engine_id, db=db)
+    if not res["ok"]:
+        raise HTTPException(status_code=502, detail=f"فایل‌ها نصب نشدند: {res['output'][-300:]}")
+    return {"ok": health.healthy, "files": res["files"], "health": health.to_dict(), "update": _update_view(row)}
 
 
 @router.post("/{engine_id}/update-db")

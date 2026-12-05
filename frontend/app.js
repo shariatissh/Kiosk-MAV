@@ -1936,6 +1936,7 @@ PAGES.overview = async (box) => {
       ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div></div></div>` : ""}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`هسته ${esc(k.kernel)} وصله نشده است`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
         <div class="b-text">${esc((k.findings || []).filter((x) => x.state !== "patched" && x.state !== "not_affected").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
+      ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`دیتابیس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} کهنه است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("موتور الزامی با دیتابیس کهنه سالم حساب نمی‌شود و انتقال‌ها را متوقف می‌کند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("این موتور تا به‌روز شدن در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
       ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
       <div class="kpis">
         <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></div>
@@ -2012,6 +2013,26 @@ function readDynFields(fields, prefix = "cfg") {
 /* ---------------------------------------------------------------- antivirus engines */
 function healthKind(st) { return st === "healthy" ? "ok" : st === "degraded" ? "warn" : st === "unknown" || !st ? "" : "err"; }
 function healthLabel(st) { return ({ healthy: L("سالم", "Healthy"), degraded: L("ناقص", "Degraded"), unhealthy: L("خراب", "Unhealthy"), unknown: L("بررسی نشده", "Not checked") })[st] || st || L("بررسی نشده", "Not checked"); }
+/* 2.3.3: the engine health texts the backend stores in English, said in the admin's language with what to do. */
+function engineHealthText(e) {
+  const m = String(e.last_health_message || "");
+  let x = m.match(/database is stale \(([\d.]+)h old > (\d+)h limit\)/i);
+  if (x) {
+    const age = Number(x[1]), lim = Number(x[2]);
+    const days = age >= 48 ? L(` (حدود ${num(Math.round(age / 24))} روز)`, ` (about ${Math.round(age / 24)} days)`) : "";
+    return L(`دیتابیس کهنه است: آخرین امضاها ${num(Math.round(age))} ساعت پیش ساخته شده‌اند${days}، بیشتر از حد مجاز ${num(lim)} ساعت. تا به‌روز نشود این موتور سالم حساب نمی‌شود.`,
+      `Database too old: the newest signatures were built ${Math.round(age)} hours ago${days}, more than the ${lim}-hour limit. The engine is not counted as healthy until it is updated.`);
+  }
+  if (/signature files not found/i.test(m)) return L("فایل‌های دیتابیس ClamAV پیدا نشد؛ یک بار دیتابیس را به‌روز کنید یا فایل‌های رسمی را بارگذاری کنید.", "No ClamAV database files were found; update the database once or upload the official files.");
+  if (/signature age could not be determined/i.test(m)) return L("سن دیتابیس معلوم نشد؛ clamd نسخه را نمی‌دهد و فایل‌های دیتابیس روی همین دستگاه نیستند.", "The database age is unknown: clamd does not report its version and the database files are not on this machine.");
+  if (/clamd unreachable/i.test(m)) return L(`سرویس ClamAV (clamd) پاسخ نمی‌دهد: ${m.replace(/^clamd unreachable:\s*/i, "")}`, m);
+  return m;
+}
+function isStale(e) { return /database is stale|signature files not found/i.test(String(e.last_health_message || "")); }
+function cdnBlockedText(until) {
+  return L(`سرورهای ClamAV (CDN) به این کیوسک دیتابیس نمی‌دهند (HTTP 403 یا 429). این سرورها نشانی‌های برخی کشورها، از جمله ایران، را مسدود می‌کنند و تکرار کمکی نمی‌کند. «منبع به‌روزرسانی…» را «آینه داخلی سازمان» کنید، یا «بسته آفلاین» و فایل‌های رسمی .cvd را بارگذاری کنید.${until ? ` freshclam تا ${until} (به وقت کیوسک) دوباره تلاش نمی‌کند.` : ""}`,
+    `The ClamAV servers (CDN) refuse to give this kiosk the database (HTTP 403 or 429). They block some countries, Iran among them, and trying again does not help. Set “Update source…” to “Company mirror”, or choose “Offline package” and upload the official .cvd files.${until ? ` freshclam will not try again before ${until} (kiosk time).` : ""}`);
+}
 PAGES.engines = async (box) => {
   const [presets, engines] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners")]);
   S.cache.presets = presets;
@@ -2029,7 +2050,9 @@ PAGES.engines = async (box) => {
             ${e.required ? stateChip("tint", L("الزامی", "Required")) : stateChip("", L("مشورتی", "Advisory"))}</div>
           <div class="item-sub">${esc((presets.find((p) => p.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || e.engine_type)}
             · ${L("دیتابیس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
-          ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(e.last_health_message)}</div>` : ""}
+          ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(engineHealthText(e))}</div>` : ""}
+          ${e.enabled && e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor" ? `<div class="item-sub" style="color:var(--warn)">${ic("alert", "ic-sm")} ${esc(cdnBlockedText(e.update.last_result.until))}</div>` : ""}
+          ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی دیتابیس", "Update database")}</span></button></div>` : ""}
           ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES()[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
         </div>
         <span class="item-end">${manageBtn(`data-eng="${e.id}"`)}</span>
@@ -2037,6 +2060,8 @@ PAGES.engines = async (box) => {
     : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("بدون آنتی‌ویروس هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}`;
   $("#add-engine").addEventListener("click", () => engineSheet());
   const a2 = $("#add-engine-2"); if (a2) a2.addEventListener("click", () => engineSheet());
+  $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", () => updateSourceSheet(engines.find((x) => x.id === Number(b.dataset.engSrc)))));
+  $$("[data-eng-upd]", box).forEach((b) => b.addEventListener("click", () => engineAction(engines.find((x) => x.id === Number(b.dataset.engUpd)), "update-db")));
   $$("[data-eng]", box).forEach((b) => b.addEventListener("click", () => {
     const e = engines.find((x) => x.id === Number(b.dataset.eng));
     menu(b, [
@@ -2069,22 +2094,37 @@ async function engineAction(e, kind) {
         <dt>${L("فایل سالم", "Clean file")}</dt><dd>${esc(r.clean_test?.verdict)} (${num(r.clean_test?.duration_ms)} ms)</dd>
         <dt>EICAR</dt><dd>${esc(r.eicar_test?.verdict)} <span class="mono">${esc(r.eicar_test?.threat_name || "")}</span> (${num(r.eicar_test?.duration_ms)} ms)</dd></dl>`;
     } else if (kind === "update-db") {
-      body = `<div class="banner ${r.ok ? "ok" : "err"}">${ic(r.ok ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.ok ? L("دیتابیس به‌روز شد", "Database updated") : L("به‌روزرسانی انجام نشد", "Update failed")}</div><div class="b-text">${esc(r.message || "")}</div></div></div>
+      // 2.3.3: four outcomes, each with its own title: updated; refused by the ClamAV CDN; the run failed;
+      // the run worked but the engine is still not healthy (e.g. the source itself has an old database).
+      const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused";
+      const ran = r.ran !== undefined ? r.ran : r.ok;
+      const title = r.ok ? L("دیتابیس به‌روز شد", "Database updated")
+        : r.code === "cdn_blocked" ? L("سرورهای ClamAV دیتابیس نمی‌دهند", "The ClamAV servers refuse the download")
+        : r.code === "mirror_refused" ? L("آینه داخلی درخواست را رد کرد", "The company mirror refused the request")
+        : ran ? L("به‌روزرسانی اجرا شد ولی موتور هنوز سالم نیست", "The update ran but the engine is still not healthy")
+        : L("به‌روزرسانی انجام نشد", "Update failed");
+      const text = r.code === "cdn_blocked" ? cdnBlockedText(r.cooldown_until)
+        : r.code === "mirror_refused" ? L("آینه داخلی با HTTP 403 یا 429 جواب داد. نشانی آینه و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
+        : ran && !r.ok ? engineHealthText({ last_health_message: r.health?.message || "" }) : (r.message || "");
+      body = `<div class="banner ${r.ok ? "ok" : blocked || ran ? "warn" : "err"}">${ic(r.ok ? "check" : blocked || ran ? "alert" : "octagon")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div></div></div>
+        ${!r.ok && (e.update?.sources || []).length > 1 ? `<div style="margin:12px 0"><button type="button" class="btn btn-secondary" id="ea-src">${ic("download")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button></div>` : ""}
         <dl class="kv"><dt>${L("نسخه", "Version")}</dt><dd class="mono">${esc(r.last_db_version || "—")}</dd><dt>${L("زمان", "Time")}</dt><dd>${esc(when(r.last_db_updated_at))}</dd></dl>
         ${r.output ? `<details><summary class="muted small" style="cursor:pointer">${L("خروجی کامل", "Full output")}</summary><pre class="pre" style="margin-top:8px">${esc(r.output)}</pre></details>` : ""}`;
     } else {
       const st = r.status || r.last_health_status;
-      body = `<div class="banner ${healthKind(st) || "info"}">${ic(st === "healthy" ? "check" : "alert")}<div class="b-body"><div class="b-title">${healthLabel(st)}</div><div class="b-text">${esc(r.message || r.last_health_message || "")}</div></div></div>`;
+      body = `<div class="banner ${healthKind(st) || "info"}">${ic(st === "healthy" ? "check" : "alert")}<div class="b-body"><div class="b-title">${healthLabel(st)}</div><div class="b-text">${esc(engineHealthText({ last_health_message: r.message || r.last_health_message || "" }))}</div></div></div>`;
     }
     $(".sheet-body", s.el).innerHTML = body;
+    const srcBtn = $("#ea-src", s.el);
+    if (srcBtn) srcBtn.addEventListener("click", () => { s.close(); updateSourceSheet(e); });
     drawPage();
   } catch (err) { $(".sheet-body", s.el).innerHTML = errorBlock(err); }
 }
 const UPDATE_SOURCES = () => ({
-  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک مستقیم از اینترنت از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود. کیوسک باید به اینترنت دسترسی داشته باشد.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access.")],
+  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک مستقیم از اینترنت از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود. کیوسک باید به اینترنت دسترسی داشته باشد. سرورهای ClamAV نشانی‌های ایران و چند کشور دیگر را مسدود می‌کنند؛ آنجا آینه داخلی یا بسته آفلاین را انتخاب کنید.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access. The ClamAV servers block Iran and some other countries; there, choose a company mirror or an offline package.")],
   mirror: [L("آینه داخلی سازمان", "Company mirror"), L("یک سرور داخلی که نسخه‌ای از دیتابیس‌ها را نگه می‌دارد (مثلاً آینه ClamAV یا پوشه به‌روزرسانی کسپرسکی روی وب‌سرور داخلی).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror or a Kaspersky update folder on an internal web server).")],
   console: [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), L("به‌روزرسانی از سرور مدیریت Kaspersky Security Center که این کیوسک در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
-  offline: [L("بسته آفلاین امضاشده", "Signed offline package"), L("برای شبکه بدون اینترنت: بسته‌ای که با kiosk-mav-avpack ساخته و با کلید سازمان امضا شده را همین‌جا بارگذاری کنید.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key.")],
+  offline: [L("بسته آفلاین", "Offline package"), L("برای شبکه بدون اینترنت: بسته‌ای که با kiosk-mav-avpack ساخته و با کلید سازمان امضا شده، یا برای ClamAV فایل‌های رسمی main.cvd و daily.cvd و bytecode.cvd را همین‌جا بارگذاری کنید.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key or, for ClamAV, the official main.cvd, daily.cvd and bytecode.cvd files.")],
   central: [L("از مدیریت متمرکز", "From central management"), L("کیوسک همان بسته امضاشده را خودش از سرور مدیریت متمرکز دریافت می‌کند؛ کافی است بسته یک بار روی سرور منتشر شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
 });
 async function uploadForm(url, file) {
@@ -2113,11 +2153,18 @@ function updateSourceSheet(e) {
       <div id="us-offline" class="stack" style="margin-top:16px">
         <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("روی رایانه‌ای که به اینترنت یا آینه دسترسی دارد بسازید:", "Build it on a computer that can reach the internet or the mirror:")} <span class="mono ltr" style="display:block;margin-top:4px">kiosk-mav-avpack build --engine ${esc(e.engine_type)} --from ${e.engine_type === "kesl" ? "/srv/kesl-updates" : "/var/lib/clamav"} --key org.pem</span></div></div></div>
         ${field(L("فایل بسته (.kmavpack)", "Package file (.kmavpack)"), `<input class="input" type="file" id="us-file" accept=".kmavpack,application/x-tar" />`, L("بسته فقط وقتی اعمال می‌شود که امضای کلید سازمان را داشته باشد، هیچ فایلی دست نخورده باشد و از بسته قبلی جدیدتر باشد.", "A package is applied only if it carries the organisation key's signature, no file was changed and it is newer than the previous one."))}
-        <div><button type="button" class="btn btn-secondary" id="us-upload">${ic("download")}<span>${L("بارگذاری و اعمال بسته", "Upload and apply package")}</span></button></div></div>
+        <div><button type="button" class="btn btn-secondary" id="us-upload">${ic("download")}<span>${L("بارگذاری و اعمال بسته", "Upload and apply package")}</span></button></div>
+        ${u.accepts_cvd ? `<div class="card" style="padding:14px;margin-top:8px" id="us-cvd">
+          <div class="c-title" style="font-weight:600">${L("یا: فایل‌های رسمی ClamAV (.cvd)، بدون کلید سازمان", "Or: the official ClamAV files (.cvd), no organisation key")}</div>
+          <p class="muted small" style="margin:6px 0 10px">${L("فایل‌های main.cvd، daily.cvd و bytecode.cvd را از آینه سازمان (cvdupdate) یا از رایانه‌ای که به سرورهای ClamAV دسترسی دارد بیاورید (مثلاً روی فلش و از رایانه خودتان در پنل). هر فایل امضای دیجیتال Cisco Talos را دارد و پیش از نصب بررسی می‌شود؛ فایل قدیمی‌تر از دیتابیس فعلی و فایل‌های .cld و .cud (که امضا ندارند) پذیرفته نمی‌شوند.", "Bring main.cvd, daily.cvd and bytecode.cvd from the company mirror (cvdupdate) or from a computer that can reach the ClamAV servers (for example on a USB stick, through the panel from your own computer). Each file carries Cisco Talos' digital signature, which is checked before install; a file older than the current database and .cld/.cud files (which are not signed) are refused.")}</p>
+          ${field(L("فایل‌های .cvd", ".cvd files"), `<input class="input" type="file" id="us-cvd-files" multiple accept=".cvd" />`)}
+          <div><button type="button" class="btn btn-secondary" id="us-cvd-upload">${ic("download")}<span>${L("بارگذاری و نصب فایل‌ها", "Upload and install files")}</span></button></div>
+          ${u.last_cvd ? `<p class="muted small" style="margin-top:8px">${L("آخرین نصب", "Last install")}: ${esc((u.last_cvd.files || []).map((f) => `${f.file} v${f.version}`).join("، "))} (${esc(when(u.last_cvd.applied_at))})</p>` : ""}
+        </div>` : ""}</div>
       <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز تنظیم نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
       ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید عمومی سازمان تنظیم نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط با کلید عمومی مورد اعتماد پذیرفته می‌شوند. برای امنیت، این کلید فقط روی خود کیوسک در config.yaml (fleet.trusted_public_keys) وارد می‌شود، همان کلیدی که سیاست‌های مدیریت متمرکز را امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
       ${lastPack ? `<p class="muted small" style="margin-top:12px">${esc(lastPack)}</p>` : ""}
-      ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
+      ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.code === "cdn_blocked" ? cdnBlockedText(u.last_result.until) : u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
       <div class="missing-line hidden" id="us-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
            <button type="button" class="btn btn-secondary" id="us-save">${L("ذخیره", "Save")}</button>
@@ -2143,6 +2190,24 @@ function updateSourceSheet(e) {
   }));
   $("#us-save-run", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try { await save(); s.close(); engineAction(e, "update-db"); } catch (ex) { err(ex.message); }
+  }));
+  const cvdBtn = $("#us-cvd-upload", s.el);
+  if (cvdBtn) cvdBtn.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی امضا و نصب…", "Checking signatures and installing…"), async () => {
+    const fl = [...($("#us-cvd-files", s.el).files || [])];
+    if (!fl.length) { err(L("فایل‌های .cvd را انتخاب کنید.", "Choose the .cvd files.")); return; }
+    try {
+      if (pick() !== u.source) await save();
+      const fd = new FormData();
+      fl.forEach((f) => fd.append("files", f));
+      const res = await fetch(`/api/scanners/${e.id}/update-cvd`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+      const txt = await res.text();
+      let data = {};
+      try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
+      if (!res.ok) { const d = data.detail; throw new Error(typeof d === "string" ? d : d?.message || (res.status === 413 ? L("فایل برای سرور وب بزرگ است.", "The file is too large for the web server.") : `HTTP ${res.status}`)); }
+      s.close();
+      toast(data.ok ? L("فایل‌های ClamAV نصب شد و موتور سالم است.", "The ClamAV files were installed and the engine is healthy.") : L(`فایل‌ها نصب شد ولی موتور هنوز سالم نیست: ${engineHealthText({ last_health_message: data.health?.message || "" })}`, `The files were installed but the engine is still not healthy: ${data.health?.message || ""}`), data.ok ? "ok" : "warn");
+      drawPage();
+    } catch (ex) { err(ex.message); }
   }));
   $("#us-upload", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و اعمال بسته…", "Checking and applying…"), async () => {
     const f = $("#us-file", s.el).files[0];
@@ -4157,7 +4222,7 @@ const SEARCH_INDEX = () => {
     set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
     set(L("ورود اضطراری ادمین محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
-    set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack آپدیت به روزرسانی آینه بسته آفلاین کنسول"),
+    set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack cvd main.cvd daily.cvd cvdupdate 403 429 cdn blocked آپدیت به روزرسانی آینه بسته آفلاین کنسول فایل رسمی مسدود دیتابیس کهنه"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
