@@ -68,6 +68,36 @@ PYEOF
       off) rm -f /etc/kiosk-mav/allow-remote-support; /usr/local/bin/kiosk-mav-remote stop >/dev/null 2>&1 || true; echo "Remote support is off and any running session was ended." ;;
       *)   if [ -e /etc/kiosk-mav/allow-remote-support ]; then echo "on"; else echo "off"; fi ;;
     esac ;;
+  admin-shell)
+    need_root
+    case "${1:-status}" in
+      on)  install -m 0644 /dev/null /etc/kiosk-mav/allow-admin-shell; echo "The admin terminal is allowed. An administrator at the kiosk's own screen can open it in the admin panel (System & network > Terminal) after re-entering their password; it shows a Linux login prompt, so a Linux account is still needed. Never available from the network." ;;
+      off) rm -f /etc/kiosk-mav/allow-admin-shell; echo "The admin terminal is off (an open one closes within a few seconds)." ;;
+      *)   if [ -e /etc/kiosk-mav/allow-admin-shell ]; then echo "on"; else echo "off"; fi ;;
+    esac ;;
+  network)
+    need_root
+    case "${1:-status}" in
+      status) /usr/local/sbin/kiosk-mav-netctl status | python3 -m json.tool; echo; ip -br addr; ip route | grep default || echo "no default route" ;;
+      undo)   exec /usr/local/sbin/kiosk-mav-netctl rollback manual ;;
+      keep)   exec /usr/local/sbin/kiosk-mav-netctl confirm ;;
+      *) echo "usage: kiosk-mav-ctl network [status|undo|keep]" >&2; exit 64 ;;
+    esac ;;
+  diagnostics)
+    need_root
+    OUT="${1:-/var/backups/kiosk-mav}"; install -d -m 0700 "$OUT"
+    (cd "$APP_DIR" && KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
+       KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key "$PY" - "$OUT" <<'PYEOF'
+import sys
+from pathlib import Path
+from backend.app.sysdiag import build_bundle
+name, data, _ = build_bundle("root (kiosk-mav-ctl)")
+out = Path(sys.argv[1]) / name
+out.write_bytes(data)
+out.chmod(0o600)
+print(f"Diagnostic bundle saved to: {out} (no passwords or keys inside)")
+PYEOF
+    ) ;;
   usb-diagnose) need_root; exec /usr/local/bin/kiosk-mav-usb-diagnose ;;
   usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
@@ -101,6 +131,9 @@ Usage: kiosk-mav-ctl <command>
   selftest               post-install acceptance tests (+ kiosk display lock-down checks)
   external-nvme on|off   allow NVMe drives in Thunderbolt/USB4 enclosures (USB enclosures always work)
   remote-support on|off  allow time-limited remote support (VNC with TLS) started from the admin panel
+  admin-shell on|off     allow the admin terminal (Linux login prompt) at the kiosk's own screen
+  network [status|undo|keep]  network settings, undo / keep a change made in the admin panel
+  diagnostics [DIR]      save a diagnostic bundle (no secrets) to DIR (default /var/backups/kiosk-mav)
   host-check             kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell), USB authorization
   upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
   rollback [backup-dir]  return to the previous version (schema downgraded, data kept)

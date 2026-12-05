@@ -142,6 +142,8 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usb-diagnose" /usr/lo
 ln -sfn /opt/kiosk-mav/current/system/kiosk/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-kiosk
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-netctl" /usr/local/sbin/kiosk-mav-netctl
+install -d -m 0700 -o root -g root /var/lib/kiosk-mav-netctl
 install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 if [ -f "$REL/system/udev/99-kiosk-mav-usb.rules" ] && [ -d /etc/udev/rules.d ]; then
@@ -202,9 +204,10 @@ done
 # 7. systemd units ---------------------------------------------------------------------------------------
 install -m 0644 "$REL/system/systemd/kiosk-mav.service" /etc/systemd/system/kiosk-mav.service
 install -m 0644 "$REL/system/systemd/kiosk-mav-helperd.service" /etc/systemd/system/kiosk-mav-helperd.service
+install -m 0644 "$REL/system/systemd/kiosk-mav-net-guard.service" /etc/systemd/system/kiosk-mav-net-guard.service
 systemctl daemon-reload
-systemctl enable kiosk-mav-helperd.service kiosk-mav.service >/dev/null 2>&1
-say "systemd units installed (kiosk-mav-helperd, kiosk-mav)"
+systemctl enable kiosk-mav-helperd.service kiosk-mav.service kiosk-mav-net-guard.service >/dev/null 2>&1
+say "systemd units installed (kiosk-mav-helperd, kiosk-mav, kiosk-mav-net-guard)"
 
 # 8. nginx -----------------------------------------------------------------------------------------------
 [ "$SKIP_NGINX" = 0 ] && install_nginx

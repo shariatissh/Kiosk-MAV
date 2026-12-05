@@ -10,6 +10,25 @@ cd Kiosk-MAV && sudo ./install.sh         # interactive setup wizard
 A new installation creates a **new manifest signing key**; pin it again on the archive side
 (`sudo kiosk-mav-ctl signing-key`). Keep `/root/kiosk-mav-final-backup-*.tar.gz` until you are sure.
 
+# Upgrading 2.2.x → 2.3.0
+
+```bash
+tar -xzf kiosk-mav-2.3.0.tar.gz && cd kiosk-mav-2.3.0
+sudo ./upgrade.sh --check && sudo ./upgrade.sh
+```
+
+- **No database migration.** New config section `system_console` and `auth.local_admin_breakglass` (default on)
+  get their defaults on load.
+- **New system files** (installed by the upgrade, removed again by a rollback): `/usr/local/sbin/kiosk-mav-netctl`,
+  `kiosk-mav-net-guard.service` (enabled; only runs when an unconfirmed network change exists),
+  `/var/lib/kiosk-mav-netctl` (root, 0700). `kiosk-mav-helperd` gains the `net.*`, `sys.*` and `console.open`
+  operations and is restarted by the upgrade.
+- **Nothing to download**: ping/tracepath/iproute2/systemd are part of Ubuntu; xterm.js is in the package.
+  `traceroute` is used when installed, `tracepath` otherwise.
+- The admin terminal stays **off**; turn it on only if you need it: `sudo kiosk-mav-ctl admin-shell on`.
+- Make sure every kiosk has at least one **local admin account** (`sudo kiosk-mav-ctl create-admin NAME`): it is
+  the way in when the network is down.
+
 # Upgrading 2.x → 2.2.0
 
 ```bash
