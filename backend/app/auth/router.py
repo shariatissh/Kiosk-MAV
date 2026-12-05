@@ -34,7 +34,7 @@ from backend.app.auth.security import (
     set_session_cookies,
     verify_password,
 )
-from backend.app.config import LdapConfig, OidcConfig, get_config_manager
+from backend.app.config import AuthConfig, LdapConfig, OidcConfig, get_config_manager
 from backend.app.db import AuthSession, RoleProfile, User, get_db
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -93,6 +93,13 @@ class LdapTestRequest(BaseModel):
 class OidcTestRequest(BaseModel):
     oidc: OidcConfig
 
+
+
+def users_may_sign_in_remotely(auth_cfg: AuthConfig) -> bool:
+    """Standard users sign in at the kiosk's own screen only, unless ``auth.allow_remote_operator_login`` is on.
+    2.5.2: a web MAV server exists so that people check files from their own computers, so on the ``mav`` role
+    standard users may always sign in over the network (administrators still need the management networks)."""
+    return bool(auth_cfg.allow_remote_operator_login) or get_config_manager().config.deployment.role == "mav"
 
 def _user_payload(user: CurrentUser, token: str, csrf: str) -> dict:
     return {
@@ -190,7 +197,7 @@ def login(
 
     # I18: operators work at the physical kiosk; only admins may sign in over the network (if allowed).
     if not is_local_kiosk_client(request):
-        if not user.is_admin and not cfg.allow_remote_operator_login:
+        if not user.is_admin and not users_may_sign_in_remotely(cfg):
             raise HTTPException(status_code=403, detail="Operator sign-in is only allowed at the kiosk terminal")
         if user.is_admin and not ip_in_networks(ip, cfg.admin_allowed_networks):
             raise HTTPException(status_code=403, detail="Admin sign-in is not permitted from this network")
@@ -373,7 +380,7 @@ def oidc_callback(code: str, state: str, request: Request, db: Session = Depends
         raise HTTPException(status_code=403, detail="This kiosk is still being set up")
     cfg = get_config_manager().config.auth
     if not is_local_kiosk_client(request):
-        if not user.is_admin and not cfg.allow_remote_operator_login:
+        if not user.is_admin and not users_may_sign_in_remotely(cfg):
             raise HTTPException(status_code=403, detail="Operator sign-in is only allowed at the kiosk terminal")
         if user.is_admin and not ip_in_networks(ip, cfg.admin_allowed_networks):
             raise HTTPException(status_code=403, detail="Admin sign-in is not permitted from this network")
