@@ -154,3 +154,17 @@ def test_topbar_switch_has_a_fixed_centre_column():
     assert '<div class="top-switch">${switcher}</div>' in js
     assert "grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr)" in css
     assert "${inMenu ? \"\" : langSeg}" in js  # admins get language/look in the account menu
+
+
+def test_251_menu_regroup_and_secure_storage_page():
+    """2.5.1: menus grouped by job; secure org storage is its own page under Transfer (kiosk only)."""
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "frontend" / "app.js").read_text(encoding="utf-8")
+    guide = (root / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
+    assert '["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]' in js
+    assert "PAGES.securestore = " in js
+    assert '["secure", L("حافظه امن سازمانی"' not in js  # no longer a Users tab
+    assert 'where: { view: "admin", page: "securestore", spot: "#reg-drive" }' in guide
+    assert "Users › Secure org storage" not in guide and "کاربران › حافظه امن سازمانی" not in guide
+    assert '["sysset", L("قواعد ایمنی", "Safety rules")]' in js
+    assert 'data-open-page="engines"' in js and "fixBtn(key)" in js

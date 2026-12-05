@@ -1883,25 +1883,28 @@ function renderSetupDone(main) {
 
 /* ==================================================================================== admin panel */
 const NAV = () => (isCentral() ? CENTRAL_NAV() : isMav() ? MAV_NAV() : KIOSK_NAV());
+/* 2.5.1 navigation: grouped by the job the administrator is doing (Saeed asked for clearer menus and categories).
+   The first group has no title (daily look); every page id is unchanged, so guide links and search still work. */
 const KIOSK_NAV = () => [
-  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("پشتیبانی", "Support")]] },
-  { title: L("امنیت", "Security"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
-  { title: L("دسترسی", "Access"), color: "#059669", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
-  { title: L("خروجی", "Output"), color: "#b45309", items: [["destinations", "server", L("مقصدها", "Destinations")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
+  { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
   { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
-  { title: L("سیستم", "System"), color: "#6b7280", items: [["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const PAGES = {};
 
 function renderAdmin(main) {
   const nav = NAV();
-  const navHtml = nav.map((g) => `<div class="nav-group"><div class="ng-title">${esc(g.title)}</div>${g.items.map(([id, icon, label]) =>
+  const navHtml = nav.map((g) => `<div class="nav-group">${g.title ? `<div class="ng-title">${esc(g.title)}</div>` : ""}${g.items.map(([id, icon, label]) =>
     `<button type="button" class="nav-item" data-page="${id}" ${S.admin === id ? 'aria-current="page"' : ""}><span class="n-icon" style="background:${g.color}">${ic(icon)}</span><span>${esc(label)}</span></button>`).join("")}</div>`).join("");
   const current = nav.flatMap((g) => g.items).find((i) => i[0] === S.admin) || nav[0].items[0];
+  const curGroup = nav.find((g) => g.items.includes(current)) || nav[0];
   main.innerHTML = `<div class="admin">
     <nav class="sidebar" aria-label="${L("بخش‌های مدیریت", "Admin sections")}">${navHtml}</nav>
     <main class="admin-main" id="admin-main">
       <div class="mobile-nav"><button type="button" class="btn btn-secondary" id="mnav">${ic("menu")}<span>${esc(current[2])}</span></button></div>
+      ${curGroup.title ? `<div class="crumb" aria-hidden="true">${esc(curGroup.title)}<span>›</span>${esc(current[2])}</div>` : ""}
       <div id="page"></div>
     </main></div>`;
   $$("[data-page]", main).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.page)));
@@ -1957,24 +1960,28 @@ PAGES.overview = async (box) => {
   const bad = checks.filter(([, v]) => !v.ok);
   const H = HEALTH();
   const k = h?.checks?.kernel_usb_cves;
+  // 2.5.1: every problem leads straight to the screen that fixes it (one tap from the overview)
+  const FIX = { engines: "engines", scratch_disk: "system", sandbox: "system", privileged_helper: "system", database: "system", deep_validation: "system", secrets_encryption: "system" };
+  const fixBtn = (key) => FIX[key] ? `<button type="button" class="btn btn-secondary btn-sm" data-open-page="${FIX[key]}">${L("رفع مشکل", "Fix")}${ic("chev-left", "ic-sm flip")}</button>` : "";
+  const firstFix = bad.map(([key]) => key).find((key) => FIX[key]);
   box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("وضعیت کیوسک در یک نگاه", "The kiosk at a glance"))}
     <div class="stack">
-      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div></div></div>` : ""}
+      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div>${firstFix ? `<div class="b-actions">${fixBtn(firstFix)}</div>` : ""}</div></div>` : ""}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`هسته ${esc(k.kernel)} وصله نشده است`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
         <div class="b-text">${esc((k.findings || []).filter((x) => x.state !== "patched" && x.state !== "not_affected").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
       ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`دیتابیس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} کهنه است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("موتور الزامی با دیتابیس کهنه سالم حساب نمی‌شود و انتقال‌ها را متوقف می‌کند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("این موتور تا به‌روز شدن در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
       ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
       <div class="kpis">
-        <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></div>
-        <div class="kpi ${o.scratch_disk.used_percent > 85 ? "warn" : ""}"><div class="k-label">${L("فضای آزاد کار موقت", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></div>
-        <div class="kpi"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div><div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر تهدید متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></div>
-        <div class="kpi ${o.quarantine_count ? "err" : ""}"><div class="k-label">${L("در قرنطینه", "In quarantine")}</div><div class="k-value">${num(o.quarantine_count)}</div><div class="k-hint">${o.quarantine_count ? L("نیاز به بررسی", "Needs a look") : L("خالی", "Empty")}</div></div>
+        <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
+        <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد کار موقت", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
+        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div><div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر تهدید متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
+        <button type="button" class="kpi kpi-link ${o.quarantine_count ? "err" : ""}" data-open-page="quarantine"><div class="k-label">${L("در قرنطینه", "In quarantine")}</div><div class="k-value">${num(o.quarantine_count)}</div><div class="k-hint">${o.quarantine_count ? L("نیاز به بررسی", "Needs a look") : L("خالی", "Empty")}</div></button>
       </div>
       <div class="cols">
         <div><div class="section-title">${L("سلامت سیستم", "System health")}</div>
           <div class="group">${checks.map(([key, v]) => `<div class="item"><span class="item-icon ${v.ok ? "ok" : "err"}">${ic(v.ok ? "check" : "x", "ic-sm")}</span>
             <div class="grow"><div class="item-title">${esc((H[key] || [key])[0])}</div><div class="item-sub">${esc((H[key] || ["", ""])[1])}</div></div>
-            <span class="item-end">${stateChip(v.ok ? "ok" : "err", v.ok ? L("سالم", "OK") : L("مشکل", "Problem"))}</span></div>`).join("")}
+            <span class="item-end">${v.ok ? "" : fixBtn(key)}${stateChip(v.ok ? "ok" : "err", v.ok ? L("سالم", "OK") : L("مشکل", "Problem"))}</span></div>`).join("")}
             <div class="item"><span class="item-icon ${o.usbguard.active ? "ok" : "warn"}">${ic("usb", "ic-sm")}</span><div class="grow"><div class="item-title">USBGuard</div><div class="item-sub">${esc(o.usbguard.message || "")}</div></div>
               <span class="item-end">${stateChip(o.usbguard.active ? "ok" : "warn", o.usbguard.active ? L("فعال", "On") : L("غیرفعال", "Off"))}</span></div>
           </div></div>
@@ -2614,9 +2621,8 @@ function customFormatSheet() {
 
 /* ---------------------------------------------------------------- users & sessions */
 PAGES.users = async (box) => {
-  const t = tabs("users", [["users", L("کاربران", "Users")], ["secure", L("حافظه امن سازمانی", "Secure org storage")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
+  const t = tabs("users", [["users", L("کاربران", "Users")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
   if (t.cur === "sessions") return drawSessions(box, t.html);
-  if (t.cur === "secure") return drawSecureStorage(box, t.html);
   const [users, roles] = await Promise.all([api("/api/auth/users"), api("/api/admin/roles")]);
   S.cache.roles = roles;
   const roleLabel = (n) => (roles.find((r) => r.name === n) || {}).display_name || n;
@@ -2795,6 +2801,8 @@ function remoteDetailsSheet(res) {
 }
 
 /* ---- secure org storage (2.2) ---- */
+// 2.5.1: its own page under Transfer (it was a tab of Users); only a kiosk has it
+PAGES.securestore = (box) => (appRole() === "kiosk" ? drawSecureStorage(box, "") : PAGES.overview(box));
 async function drawSecureStorage(box, tabsHtml) {
   const ov = await api("/api/admin/secure-storage");
   const drives = ov.drives.filter((d) => !d.retired);
@@ -2803,7 +2811,7 @@ async function drawSecureStorage(box, tabsHtml) {
   ov.assignments.forEach((a) => { if (!people.some((p) => p.username === a.username)) people.push({ username: a.username, display: a.username, active: true, external: true }); });
   const storageText = (a) => !a ? L("ندارد", "None")
     : a.kind === "drive" ? L(`حافظه سازمانی «${a.label}»`, `Org drive “${a.label}”`) : L(`پوشه شخصی: ${a.label}`, `Personal folder: ${a.label}`);
-  box.innerHTML = `${pageHead(L("کاربران", "Users"), L("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان. فقط همان کاربر آن را در قدم «مقصد» می‌بیند.", "Give each user their own protected destination: a registered org drive or a personal folder on a company server. Only that user sees it in the Destination step."),
+  box.innerHTML = `${pageHead(L("حافظه امن سازمانی", "Secure org storage"), L("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان. فقط همان کاربر آن را در قدم «مقصد» می‌بیند.", "Give each user their own protected destination: a registered org drive or a personal folder on a company server. Only that user sees it in the Destination step."),
     `<button type="button" class="btn btn-primary" id="reg-drive">${ic("plus")}<span>${L("ثبت حافظه سازمانی", "Register an org drive")}</span></button>`)}
     ${tabsHtml}
     <h2 class="section-title">${L("حافظه‌های سازمانی", "Org drives")}</h2>
@@ -2827,7 +2835,7 @@ async function drawSecureStorage(box, tabsHtml) {
       <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-assign="${esc(p.username)}">${a ? L("تغییر", "Change") : L("تعیین", "Assign")}</button></span></div>`; }).join("")}</div>
     <p class="muted small" style="margin-top:12px">${L("کاربر LDAP یا SSO که هنوز وارد نشده را هم می‌توانید با نام کاربری‌اش تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet, by user name.")}
       <button type="button" class="btn btn-quiet btn-sm" id="assign-other">${L("تعیین با نام کاربری…", "Assign by user name…")}</button></p>`;
-  bindTabs(box, "users");
+  if (tabsHtml) bindTabs(box, "users");
   $("#reg-drive").addEventListener("click", () => registerDriveSheet(ov));
   $$("[data-assign]", box).forEach((b) => b.addEventListener("click", () => assignSecureSheet(ov, b.dataset.assign)));
   $("#assign-other").addEventListener("click", () => assignSecureSheet(ov, ""));
@@ -3298,7 +3306,7 @@ PAGES.quarantine = async (box) => {
  * ping / traceroute, reachability of everything the kiosk depends on, diagnostic export, restart / shut down
  * and the admin terminal. Everything works without the network; every action is audited on the server. */
 const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["tools", L("عیب‌یابی", "Troubleshoot")],
-  ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("تنظیمات", "Settings")]];
+  ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("قواعد ایمنی", "Safety rules")]];
 const SERVICE_NAMES = () => ({
   "kiosk-mav": L("سرویس اصلی Kiosk-MAV", "Kiosk-MAV service"), "kiosk-mav-helperd": L("سرویس کمکی سیستم", "System helper"),
   "kiosk-mav-display": L("نمایشگر کیوسک", "Kiosk display"), nginx: L("وب‌سرور (HTTPS)", "Web server (HTTPS)"),
@@ -3556,7 +3564,7 @@ async function sysTools(box, top) {
 async function sysMaint(box, top) {
   const [x, h] = await Promise.all([api("/api/admin/system/export"), api("/api/admin/system/health")]);
   const sec = x.secure;
-  const secLine = !sec ? L("برای حساب شما حافظه امن سازمانی تعیین نشده است («کاربران › حافظه امن سازمانی»).", "No secure org storage is assigned to your account (“Users › Secure org storage”).")
+  const secLine = !sec ? L("برای حساب شما حافظه امن سازمانی تعیین نشده است («انتقال › حافظه امن سازمانی»).", "No secure org storage is assigned to your account (“Transfer › Secure org storage”).")
     : sec.available ? L(`مقصد: ${sec.label}`, `Destination: ${sec.label}`) : sec.reason;
   box.innerHTML = `${top}<div class="stack">
     <div class="card"><div class="row wrap" style="justify-content:space-between;align-items:flex-start">
@@ -3931,19 +3939,14 @@ function isCentral() { return appRole() === "central"; }
 function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
-  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
-  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و پروفایل‌ها", "Groups & profiles")]] },
-  { title: L("آنتی‌ویروس", "Antivirus"), color: "#e11d48", items: [["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
-  { title: L("دسترسی", "Access"), color: "#0369a1", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
-  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
-  { title: L("سیستم", "System"), color: "#6b7280", items: [["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و پروفایل‌ها", "Groups & profiles")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
+  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
-  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")]] },
-  { title: L("امنیت", "Security"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")]] },
-  { title: L("دسترسی", "Access"), color: "#059669", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
-  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
-  { title: L("سیستم", "System"), color: "#6b7280", items: [["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")]] },
+  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 
 /* A signed-in user who is not an administrator has nothing to do on a central console. */
@@ -4980,7 +4983,7 @@ function guideClicks(e) {
  * lights up), live records (users, roles, formats, destinations, engines, transfers) and guide sections.
  * A new admin page, tab or setting is added to SEARCH_INDEX in the same change. */
 const SEARCH_INDEX = () => {
-  const P = Object.fromEntries(NAV().flatMap((g) => g.items.map(([id, icon, label]) => [id, { label, icon, group: g.title }])));
+  const P = Object.fromEntries(NAV().flatMap((g) => g.items.map(([id, icon, label]) => [id, { label, icon, group: g.title || L("وضعیت", "Status") }])));
   const at = (page, tab) => P[page].label + (tab ? " › " + tab : "");
   // 2.5: an entry for a page this installation's role does not have is dropped (filter(Boolean) below)
   const r = appRole();
@@ -4990,7 +4993,6 @@ const SEARCH_INDEX = () => {
   const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
-    ["users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "secure storage org drive personal folder حافظه امن سازمانی فلش سازمانی پوشه شخصی"],
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
@@ -5053,6 +5055,7 @@ const SEARCH_INDEX = () => {
     set(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), "settings", "console", L("کنسول", "Console"), "#cs-addr", "address hostname ip public نشانی"),
     set(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
     set(L("بزرگ‌ترین فایل", "Largest file"), "settings", "mav", L("بررسی فایل", "File checks"), "#mv-max", "max upload size mb حجم"),
+    set(L("حافظه امن سازمانی", "Secure org storage"), "securestore", null, null, "#reg-drive", "secure storage org drive personal folder حافظه امن سازمانی فلش سازمانی پوشه شخصی"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
     set(L("شروع جلسه از راه دور", "Start a remote session"), "support", null, null, "#rs-start", "remote vnc support screen ریموت راه دور پشتیبانی صفحه"),
     set(L("عیب‌یابی کامل شبکه", "Full network check"), "system", "status", L("وضعیت", "Status"), "#sys-diagnose", "network down offline diagnose cable شبکه قطع وصل نیست عیب یابی"),
@@ -5062,18 +5065,18 @@ const SEARCH_INDEX = () => {
     set(L("راه‌اندازی مجدد کیوسک", "Restart the kiosk"), "system", "maint", L("نگه‌داری", "Maintenance"), "#pw-reboot", "restart reboot ری استارت راه اندازی مجدد"),
     set(L("خاموش کردن کیوسک", "Shut the kiosk down"), "system", "maint", L("نگه‌داری", "Maintenance"), "#pw-off", "shutdown power off خاموش"),
     set(L("باز کردن ترمینال", "Open the terminal"), "system", "terminal", L("ترمینال", "Terminal"), "#sh-open", "shell terminal bash شل ترمینال"),
-    set(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-rb", "rollback undo confirm timeout بازگشت خودکار"),
-    set(L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-remote", "remote network change از راه دور"),
-    set(L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-power", "power reboot allow"),
-    set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
+    set(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-rb", "rollback undo confirm timeout بازگشت خودکار"),
+    set(L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-remote", "remote network change از راه دور"),
+    set(L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-power", "power reboot allow"),
+    set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
     set(L("ورود اضطراری ادمین محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack cvd main.cvd daily.cvd cvdupdate 403 429 cdn blocked آپدیت به روزرسانی آینه بسته آفلاین کنسول فایل رسمی مسدود دیتابیس کهنه"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
-    set(L("ثبت حافظه سازمانی", "Register an org drive"), "users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
-    set(L("مقصد امن هر کاربر", "Each user's secure destination"), "users", "secure", L("حافظه امن سازمانی", "Secure org storage"), "[data-assign]", "assign secure storage personal folder user تعیین پوشه شخصی کاربر"),
+    set(L("ثبت حافظه سازمانی", "Register an org drive"), "securestore", null, null, "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
+    set(L("مقصد امن هر کاربر", "Each user's secure destination"), "securestore", null, null, "[data-assign]", "assign secure storage personal folder user تعیین پوشه شخصی کاربر"),
     set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
     set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
     set(L("کلید عمومی امضای مانیفست", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),

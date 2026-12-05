@@ -92,7 +92,7 @@ def api_list_destinations(
         q = q.filter(StorageDestination.enabled.is_(True))
     rows = q.order_by(StorageDestination.is_default.desc(), StorageDestination.id.asc()).all()
     secure_rows = [r for r in rows if r.driver == SECURE_DRIVER]
-    rows = [r for r in rows if r.driver != SECURE_DRIVER]  # managed under Users › Secure storage, not here
+    rows = [r for r in rows if r.driver != SECURE_DRIVER]  # managed under Transfer › Secure org storage, not here
     if not is_admin:
         role_pol = get_effective_role_policy(user.role, db=db)
         if role_pol.allowed_destination_ids:

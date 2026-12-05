@@ -2,11 +2,29 @@
 
 ## 2.5.1
 
+**Clearer admin menus, categories and flows** (Saeed: menus, placement, categories and flows needed a more
+professional, user-friendly design)
+- The side menu is grouped by the job at hand and fits on one screen without scrolling: an untitled daily group
+  (Overview, Support requests), **File protection** (antivirus engines, scan policy, quarantine), **Transfer** (roles
+  & formats, destinations, secure org storage), **Reports** (transfers, file checks, system events) and
+  **Administration** (users, sign-in methods, system & network, settings). The central console and the file check
+  server use the same scheme (Devices + Administration; File protection + Administration). Items are more compact;
+  touch mode keeps large targets.
+- Every page shows "group › page" above its title.
+- **Secure org storage** moved from a tab of Users to its own page under Transfer (it is a destination, not an
+  account setting). It is no longer shown on the central console or the file check server, which have no USB drives.
+- System & network: the tab "Settings" is now **Safety rules** (network-change rollback time, remote changes, power,
+  reachability targets), so it no longer reads like a second Settings page.
+- Overview: each health problem and the red "Transfers are blocked" banner have a **Fix** button that opens the
+  screen where the problem is solved; the four tiles open their screens (engines, system, transfers, quarantine).
+- Guide (Persian and English) and the admin search follow every move (secure storage, safety rules, support
+  requests, overview steps); page ids are unchanged, so existing guide links keep working.
+
 **Top bar: the Transfer / Admin switch stays in the middle**
 - The section switch now has its own centre column in the top bar, so it no longer jumps from the middle to the side
   when an administrator moves between Transfer and Admin (the two views have different buttons on the side).
 - For administrators, language and light/dark look moved into the menu under their name (as on phones), and the
-  "My transfers" / "Request support" buttons show only their icons below 1500 px, so the bar stays short.
+  "My transfers" / "Request support" buttons show only their icons (as round buttons) below 1400 px, so the bar stays short.
   Standard users still see language and look in the bar.
 - Guide (Persian and English): "Language, light and dark look" and the admin "Overview" section describe the new places.
 
