@@ -279,7 +279,7 @@ def _progress(admin: CurrentUser, db: Session) -> dict[str, Any]:
     users = db.query(User).filter(User.is_active.is_(True)).count()
     health = collect_health()
     mgmt = [n for n in cfg.auth.admin_allowed_networks if n not in LOOPBACK]
-    steps = {
+    steps: dict[str, dict[str, Any]] = {
         "admin": {"ok": True, "username": admin.username},
         "totp": {"ok": bool(local and local.totp_enabled) or admin.provider != "local", "required": True},
         "access": {"ok": True, "networks": mgmt},
