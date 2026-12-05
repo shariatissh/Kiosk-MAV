@@ -342,7 +342,7 @@ def api_upload_cvd_files(
     admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """2.3.2: installs the official ClamAV database files (main.cvd, daily.cvd, bytecode.cvd) as they are, for a
+    """2.3.3: installs the official ClamAV database files (main.cvd, daily.cvd, bytecode.cvd) as they are, for a
     kiosk that cannot reach the ClamAV CDN. Talos' own signature on each file is checked by the root helper."""
     row = db.get(ScannerEngine, engine_id)
     if row is None:

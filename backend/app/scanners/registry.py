@@ -132,7 +132,7 @@ def run_engine_db_update(engine_id: int, db: Session | None = None, actor: str =
             known = updates.classify_output(row.engine_type, ok, out)
             if known:
                 ok = False
-            # 2.3.2: the message says what happened in this order: a known refusal (CDN block), a failed run,
+            # 2.3.3: the message says what happened in this order: a known refusal (CDN block), a failed run,
             # a run that worked but left the engine unhealthy (e.g. the source itself has an old database).
             if known:
                 message = known["message"]

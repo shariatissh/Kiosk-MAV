@@ -546,3 +546,14 @@ def test_installer_ships_the_console(env_ctx):
     assert "boot-check" in guard and "ConditionPathExists=/var/lib/kiosk-mav-netctl/pending.json" in guard
     for f in ("xterm.js", "xterm.css", "addon-fit.js", "LICENSE-xterm-MIT.txt"):
         assert (ROOT / "frontend/vendor/xterm" / f).is_file()  # offline: nothing is fetched at run time
+
+
+def test_layout_hidden_and_width_rules():
+    """2.3.2: [hidden] beats display rules (DHCP hides the static fields); admin pages use the full width."""
+    root = Path(__file__).resolve().parents[1]
+    css = (root / "frontend" / "styles.css").read_text(encoding="utf-8")
+    js = (root / "frontend" / "app.js").read_text(encoding="utf-8")
+    assert "[hidden] { display: none !important; }" in css
+    assert ".admin .actionbar { inset-inline-start: 272px;" in css
+    assert "max-width:920px" not in js
+    assert 'id="nw-dhcp"' in js and '$("#nw-dhcp", s.el).hidden = mode !== "dhcp"' in js

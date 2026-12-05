@@ -9,7 +9,7 @@
 #   kiosk-mav-av-update <clamav|kesl> --from-dir <dir>      verified offline / central package, staged by
 #                                                           the backend under /var/lib/kiosk-mav/av-packs
 #
-# 2.3.2: freshclam exits 0 while it is on the ClamAV CDN's cool-down (after an HTTP 403 or 429; the CDN
+# 2.3.3: freshclam exits 0 while it is on the ClamAV CDN's cool-down (after an HTTP 403 or 429; the CDN
 # blocks some countries, Iran among them, and rate-limits busy networks), so a blocked update used to be
 # reported as done. The output is now checked: a CDN refusal or cool-down prints a "KMAV-CDN-BLOCKED" line
 # (plus "KMAV-COOLDOWN-UNTIL <time>" when freshclam names one) and exits 30. The cool-down is kept in

@@ -31,7 +31,7 @@ class ClamAvScanner(BaseScanner):
         return sock
 
     def _db_headers(self) -> dict[str, dict]:
-        """2.3.2: version and build time from the headers of the database files the kiosk can see."""
+        """2.3.3: version and build time from the headers of the database files the kiosk can see."""
         from backend.app.scanners.updates import read_cvd_header
 
         db_dir = Path(self.config.get("db_dir", "/var/lib/clamav"))

@@ -6,7 +6,7 @@
 * ``offline`` – a signed update package uploaded in the admin panel;
 * ``central`` – the same signed package, pulled from the central management (fleet) server.
 
-2.3.2: with the ``offline`` source, ClamAV also takes the official database files (main.cvd, daily.cvd,
+2.3.3: with the ``offline`` source, ClamAV also takes the official database files (main.cvd, daily.cvd,
 bytecode.cvd) as they are, without an organisation key: every .cvd carries Cisco Talos' digital signature,
 which the root helper checks with ``sigtool`` before anything is installed. Only .cvd is taken this way
 (.cld and .cud files are not signed by Talos; they still need a signed package), and a file older than the

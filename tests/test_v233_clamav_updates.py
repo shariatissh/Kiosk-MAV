@@ -1,4 +1,4 @@
-"""2.3.2: ClamAV updates on a kiosk the ClamAV CDN refuses (HTTP 403/429, e.g. from Iran).
+"""2.3.3: ClamAV updates on a kiosk the ClamAV CDN refuses (HTTP 403/429, e.g. from Iran).
 
 * freshclam exits 0 while on the CDN's cool-down; the helper now reports it (exit 30, KMAV-CDN-BLOCKED) and the
   backend says what happened and what to do instead of "update done but the engine is not healthy";

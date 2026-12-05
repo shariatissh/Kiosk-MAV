@@ -93,7 +93,7 @@ def api_admin_overview(
         "scanners_total": len(engines),
         "scanners_enabled": sum(1 for e in engines if e.enabled),
         "scanners_healthy": sum(1 for e in engines if e.enabled and e.last_health_status == "healthy"),
-        # 2.3.2: engines held back only by an old signature database, for the overview's "update" banner
+        # 2.3.3: engines held back only by an old signature database, for the overview's "update" banner
         "scanners_stale": [{"id": e.id, "name": e.name, "required": e.required} for e in engines
                            if e.enabled and e.last_health_status != "healthy"
                            and "database is stale" in (e.last_health_message or "")],
