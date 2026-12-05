@@ -593,6 +593,10 @@ html.kiosk-display .btn:active:not(:disabled), html.kiosk-display .group > butto
 .g-example { margin-top: 16px; padding: 16px; border-radius: var(--r-tile); border: 1.5px dashed var(--line); background: var(--surface); }
 .g-ex-label { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 700; color: var(--label-2); margin-bottom: 6px; }
 .g-example p { margin: 0; line-height: 1.7; font-size: 15px; }
+.g-admin { margin-top: 16px; padding: 14px 16px; border-radius: var(--r-tile); border-inline-start: 3px solid var(--tint-text); background: var(--tint-5, var(--tint-10)); }
+.g-admin ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 6px; }
+.g-admin li { line-height: 1.7; font-size: 15px; }
+.g-admin strong { color: var(--label); font-weight: 700; }
 .g-pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 28px; }
 .g-pager .btn { max-width: 48%; min-width: 0; }
 .guide-back { position: fixed; z-index: 45; top: 76px; inset-inline-end: 16px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px;

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.3.1
+
+**The guide no longer tells users how to get round a rule**
+- The in-app guide had the administrators' chapters and hints ("ask the admin to change X under Settings ›
+  General", `kiosk-mav-ctl` commands) in the same static `frontend/guide.js` every user, even on the sign-in
+  screen, downloads. The client hid admin sections, but the text was in the file and in the guide search.
+- Now `frontend/guide.js` holds only what every user may read; user-facing texts say "ask your administrator"
+  without naming the screen, setting or command. Everything for administrators (admin chapters, the admin
+  problems, admin words, admin "How do I…" links and new **For administrators** notes under the user sections,
+  e.g. which setting is behind a rule) lives in `backend/app/admin_guide.js`, outside the static folder.
+- `GET /api/guide/admin.js` sends it only to an administrator who passes the same checks as the admin API (admin
+  role, management network, two-step sign-in if required), with `Cache-Control: no-store`. The app loads it after an
+  administrator signs in, merges it into the guide and its search, and forgets it on sign-out, so the next person on
+  a shared kiosk gets the public guide only. Nothing changes for administrators: they see the full guide as before, including the 2.3.0 chapter
+  "System, network and troubleshooting" and its problem, which moved to the admin file with their words.
+- Tests (`tests/test_guide_roles.py`): anonymous and operator requests are refused, the static mount cannot reach the
+  file, the public guide contains no admin section, link, command or admin screen path, and both files fit together.
+
 ## 2.3.0
 
 **System & network console for the local administrator** (admin panel › System › System & network)

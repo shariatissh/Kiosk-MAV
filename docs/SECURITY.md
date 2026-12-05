@@ -91,6 +91,14 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - Red is refused as the organisation colour so it never competes with threat warnings. Remote clients no longer
   see the product name or version in `/api/health`.
 
+## In-app guide (2.3.1)
+
+- `frontend/guide.js` (static, readable before sign-in) holds only what every user may read. The administrators'
+  guide (`backend/app/admin_guide.js`: admin chapters, which setting or command is behind a rule) is outside the
+  static folder and served only by `GET /api/guide/admin.js` behind `require_admin`, with `Cache-Control: no-store`;
+  the app drops it on sign-out. A user therefore cannot learn from the guide, its search or the static files what to
+  ask an administrator to change to get round a rule. `tests/test_guide_roles.py` enforces this.
+
 ## System & network console (2.3)
 - Admin only (live role, admin networks, 2FA if required); every action is audited (`system.*`,
   `auth.breakglass_login`, `admin.system_console_settings_updated`) and goes to the SIEM.
