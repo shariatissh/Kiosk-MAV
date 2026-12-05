@@ -1,0 +1,537 @@
+#!/usr/bin/python3 -I
+"""Kiosk-MAV system console helper (2.3): network settings with automatic rollback, ping, traceroute,
+power actions and the diagnostic journal. Installed to /usr/local/sbin/kiosk-mav-netctl (root:root 0755) and
+called only by kiosk-mav-helperd (named operations, validated arguments, no shell) or by root.
+
+Network changes are never left half-done:
+  * one change at a time; the previous configuration is backed up first;
+  * the new one must be confirmed ("keep") within N seconds, otherwise a systemd timer restores the backup on its
+    own, even if the web service is gone (``kiosk-mav-net-rollback.timer``);
+  * a change that is still unconfirmed at boot (power loss, crash) is rolled back by kiosk-mav-net-guard.service.
+
+Supported network back ends: NetworkManager (nmcli) and netplan (systemd-networkd). Anything else is refused.
+
+Usage (root):
+  kiosk-mav-netctl status                         JSON: back end, per-interface configuration, pending change
+  kiosk-mav-netctl apply IFACE dhcp|static CIDR|- GATEWAY|- DNS1,DNS2|- SECONDS
+  kiosk-mav-netctl confirm                        keep the pending change
+  kiosk-mav-netctl rollback [timeout|boot|manual] restore the configuration from before the pending change
+  kiosk-mav-netctl boot-check                     roll back a change that was never confirmed (systemd, at boot)
+  kiosk-mav-netctl ping HOST COUNT
+  kiosk-mav-netctl trace HOST
+  kiosk-mav-netctl power reboot|poweroff          in 4 seconds (so the caller still gets its answer)
+  kiosk-mav-netctl journal                        recent logs of the kiosk's services and kernel warnings
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import syslog
+import time
+from pathlib import Path
+
+STATE_DIR = Path(os.environ.get("KIOSK_MAV_NETCTL_STATE", "/var/lib/kiosk-mav-netctl"))
+NETPLAN_DIR = Path(os.environ.get("KIOSK_MAV_NETPLAN_DIR", "/etc/netplan"))
+OWN_NETPLAN = "90-kiosk-mav.yaml"
+ROLLBACK_UNIT = "kiosk-mav-net-rollback"
+SELF = "/usr/local/sbin/kiosk-mav-netctl"
+IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.\-:]{0,252})$")
+ADDR_KEYS = ("dhcp4", "dhcp4-overrides", "addresses", "routes", "gateway4", "nameservers")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+JOURNAL_UNITS = ("kiosk-mav", "kiosk-mav-helperd", "kiosk-mav-display", "kiosk-mav-net-guard", ROLLBACK_UNIT, "nginx",
+                 "NetworkManager", "systemd-networkd", "systemd-resolved", "systemd-timesyncd", "chrony",
+                 "clamav-daemon", "clamav-freshclam", "usbguard", "kesl")
+MAX_JOURNAL = 900_000
+
+
+class NetError(Exception):
+    pass
+
+
+def log(msg: str) -> None:
+    try:
+        syslog.openlog("kiosk-mav-netctl", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
+        syslog.syslog(syslog.LOG_NOTICE, msg)
+    except Exception:
+        pass
+
+
+def run(argv: list[str], timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess:
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=ENV, shell=False)
+    if check and proc.returncode != 0:
+        raise NetError((proc.stderr or proc.stdout or f"{argv[0]} failed").strip()[:400])
+    return proc
+
+
+# ------------------------------------------------------------------------------------------- validation
+def valid_iface(name: str) -> str:
+    if not IFACE_RE.match(name or "") or name in (".", "..") or name == "lo":
+        raise NetError("invalid interface name")
+    return name
+
+
+def valid_host(host: str) -> str:
+    """A host name or an IPv4/IPv6 address. Never starts with '-' (no option injection)."""
+    h = (host or "").strip()
+    try:
+        return str(ipaddress.ip_address(h))
+    except ValueError:
+        pass
+    if not HOST_RE.match(h) or ".." in h or h.endswith("-") or len(h) > 253:
+        raise NetError("invalid host name or address")
+    return h
+
+
+def validate_change(mode: str, cidr: str, gateway: str, dns: str) -> dict:
+    """Same rules as the web service (backend/app/sysdiag.validate_network_change), checked again here."""
+    if mode not in ("dhcp", "static"):
+        raise NetError("mode must be dhcp or static")
+    out: dict = {"mode": mode, "cidr": "", "gateway": "", "dns": []}
+    if dns not in ("", "-"):
+        for item in dns.split(","):
+            try:
+                addr = ipaddress.ip_address(item.strip())
+            except ValueError:
+                raise NetError(f"invalid DNS server {item!r}") from None
+            if addr.is_unspecified or addr.is_multicast:
+                raise NetError(f"invalid DNS server {item!r}")
+            out["dns"].append(str(addr))
+        if len(out["dns"]) > 3:
+            raise NetError("at most three DNS servers")
+    if mode == "dhcp":
+        return out
+    try:
+        iface = ipaddress.ip_interface(cidr)
+    except ValueError:
+        raise NetError("invalid address/prefix (example: 192.168.10.25/24)") from None
+    if iface.version != 4:
+        raise NetError("only IPv4 static addresses are supported")
+    net = iface.network
+    if iface.ip in (net.network_address, net.broadcast_address) and net.prefixlen < 31:
+        raise NetError("the address is the network or broadcast address of its subnet")
+    if iface.ip.is_loopback or iface.ip.is_multicast or iface.ip.is_unspecified or iface.ip.is_link_local:
+        raise NetError("this address cannot be used on a network interface")
+    if not 8 <= net.prefixlen <= 32:
+        raise NetError("prefix length must be between 8 and 32")
+    out["cidr"] = str(iface)
+    if gateway not in ("", "-"):
+        try:
+            gw = ipaddress.ip_address(gateway)
+        except ValueError:
+            raise NetError("invalid gateway address") from None
+        if gw.version != 4 or gw not in net or gw == iface.ip:
+            raise NetError("the gateway must be another address inside the same subnet")
+        out["gateway"] = str(gw)
+    return out
+
+
+# --------------------------------------------------------------------------------------------- back ends
+def nm_active() -> bool:
+    if not shutil.which("nmcli"):
+        return False
+    return run(["systemctl", "is-active", "--quiet", "NetworkManager"], check=False).returncode == 0
+
+
+def nm_device(iface: str) -> tuple[str, str]:
+    """(state, connection name) of a device as NetworkManager sees it; ("", "") when unknown."""
+    out = run(["nmcli", "-t", "-e", "no", "-f", "DEVICE,STATE,CONNECTION", "device"], check=False).stdout
+    for line in out.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) == 3 and parts[0] == iface:
+            return parts[1], ("" if parts[2] == "--" else parts[2])
+    return "", ""
+
+
+def nm_managed(iface: str) -> bool:
+    state, _ = nm_device(iface)
+    return bool(state) and not state.startswith("unmanaged")
+
+
+def backend_for(iface: str | None = None) -> str:
+    if nm_active() and (iface is None or nm_managed(iface)):
+        return "networkmanager"
+    if shutil.which("netplan") and NETPLAN_DIR.is_dir():
+        return "netplan"
+    if nm_active():
+        return "networkmanager"
+    return "none"
+
+
+NM_FIELDS = ("ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns", "ipv4.ignore-auto-dns")
+
+
+def nm_read(con: str) -> dict:
+    out = run(["nmcli", "-t", "-e", "no", "-f", ",".join(NM_FIELDS), "connection", "show", con]).stdout
+    vals: dict = {}
+    for line in out.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            vals[k.strip()] = v.strip()
+    return vals
+
+
+def nm_write(con: str, vals: dict) -> None:
+    args = ["nmcli", "connection", "modify", con]
+    method = vals.get("ipv4.method") or "auto"
+    args += ["ipv4.method", method]
+    args += ["ipv4.addresses", vals.get("ipv4.addresses", "") if method == "manual" else ""]
+    args += ["ipv4.gateway", vals.get("ipv4.gateway", "") if method == "manual" else ""]
+    args += ["ipv4.dns", vals.get("ipv4.dns", "")]
+    args += ["ipv4.ignore-auto-dns", vals.get("ipv4.ignore-auto-dns", "no") or "no"]
+    run(args)
+
+
+def nm_apply(iface: str, change: dict) -> dict:
+    _state, con = nm_device(iface)
+    created = False
+    if not con:
+        con = f"kiosk-mav-{iface}"
+        run(["nmcli", "connection", "add", "type", "ethernet", "ifname", iface, "con-name", con, "autoconnect", "yes"])
+        created = True
+    backup = {"backend": "networkmanager", "iface": iface, "connection": con, "created": created,
+              "values": {} if created else nm_read(con)}
+    dns = ",".join(change["dns"])
+    vals = {"ipv4.method": "manual" if change["mode"] == "static" else "auto",
+            "ipv4.addresses": change["cidr"], "ipv4.gateway": change["gateway"], "ipv4.dns": dns,
+            "ipv4.ignore-auto-dns": "yes" if dns and change["mode"] == "dhcp" else "no"}
+    try:
+        nm_write(con, vals)
+        run(["nmcli", "connection", "up", con], timeout=90)
+    except Exception:
+        nm_restore(backup)
+        raise
+    return backup
+
+
+def nm_restore(backup: dict) -> None:
+    con = backup["connection"]
+    if backup.get("created"):
+        run(["nmcli", "connection", "delete", con], check=False)
+        return
+    nm_write(con, backup.get("values") or {})
+    run(["nmcli", "connection", "up", con], timeout=90, check=False)
+
+
+def _yaml():
+    try:
+        import yaml  # python3-yaml ships with netplan / cloud-init on Ubuntu
+    except ImportError:
+        raise NetError("python3-yaml is missing; netplan files cannot be edited") from None
+    return yaml
+
+
+def _netplan_files() -> list[Path]:
+    return sorted(p for p in NETPLAN_DIR.glob("*.yaml") if p.is_file())
+
+
+def netplan_definition(doc: dict, iface: str) -> tuple[str | None, dict | None]:
+    eth = ((doc or {}).get("network") or {}).get("ethernets") or {}
+    for key, val in eth.items():
+        if key == iface or (isinstance(val, dict) and val.get("set-name") == iface):
+            return key, (val if isinstance(val, dict) else {})
+    return None, None
+
+
+def netplan_new_definition(old: dict | None, change: dict) -> dict:
+    """Keeps everything about the interface (match, set-name, mtu, IPv6 ...) and replaces only the IPv4 part."""
+    new = {k: v for k, v in (old or {}).items() if k not in ADDR_KEYS}
+    if change["mode"] == "dhcp":
+        new["dhcp4"] = True
+        if change["dns"]:
+            new["dhcp4-overrides"] = {"use-dns": False}
+    else:
+        new["dhcp4"] = False
+        new["addresses"] = [change["cidr"]]
+        if change["gateway"]:
+            new["routes"] = [{"to": "default", "via": change["gateway"]}]
+    if change["dns"]:
+        new["nameservers"] = {"addresses": list(change["dns"])}
+    return new
+
+
+def netplan_plan(files: dict[str, str], iface: str, change: dict) -> dict[str, str]:
+    """Pure function (tested): the netplan directory after the change. ``files`` maps file name -> text."""
+    yaml = _yaml()
+    out = dict(files)
+    found: dict | None = None
+    found_key: str | None = None
+    for name in sorted(files):
+        if name == OWN_NETPLAN:
+            continue
+        doc = yaml.safe_load(files[name]) or {}
+        key, val = netplan_definition(doc, iface)
+        if key is None:
+            continue
+        found, found_key = val, key
+        del doc["network"]["ethernets"][key]
+        if not doc["network"]["ethernets"]:
+            del doc["network"]["ethernets"]
+        out[name] = yaml.safe_dump(doc, sort_keys=False)
+    own = yaml.safe_load(files.get(OWN_NETPLAN, "")) or {}
+    own_key, own_val = netplan_definition(own, iface)
+    if own_key is not None:
+        found, found_key = own_val, own_key
+        del own["network"]["ethernets"][own_key]
+    own.setdefault("network", {}).setdefault("version", 2)
+    own["network"].setdefault("ethernets", {})[found_key or iface] = netplan_new_definition(found, change)
+    out[OWN_NETPLAN] = "# Written by Kiosk-MAV (admin panel > System & network). Earlier files: see backups.\n" + \
+        yaml.safe_dump(own, sort_keys=False)
+    return out
+
+
+def netplan_apply(iface: str, change: dict) -> dict:
+    files = {p.name: p.read_text(encoding="utf-8") for p in _netplan_files()}
+    backup_dir = STATE_DIR / "netplan-backup"
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    backup_dir.mkdir(parents=True, mode=0o700)
+    for name, text in files.items():
+        (backup_dir / name).write_text(text, encoding="utf-8")
+    plan = netplan_plan(files, iface, change)
+    backup = {"backend": "netplan", "iface": iface, "files": sorted(files)}
+    try:
+        _netplan_write(plan)
+        run(["netplan", "generate"], timeout=60)
+        run(["netplan", "apply"], timeout=120)
+    except Exception:
+        netplan_restore(backup)
+        raise
+    return backup
+
+
+def _netplan_write(files: dict[str, str]) -> None:
+    for p in _netplan_files():
+        if p.name not in files:
+            p.unlink()
+    for name, text in files.items():
+        p = NETPLAN_DIR / name
+        tmp = p.with_name("." + name + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(p)
+
+
+def netplan_restore(backup: dict) -> None:
+    backup_dir = STATE_DIR / "netplan-backup"
+    files = {p.name: p.read_text(encoding="utf-8") for p in sorted(backup_dir.glob("*.yaml"))}
+    _netplan_write(files)
+    run(["netplan", "generate"], timeout=60, check=False)
+    run(["netplan", "apply"], timeout=120, check=False)
+
+
+# ----------------------------------------------------------------------------------------- pending change
+def pending_path() -> Path:
+    return STATE_DIR / "pending.json"
+
+
+def read_pending() -> dict | None:
+    try:
+        return json.loads(pending_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_pending(doc: dict | None) -> None:
+    p = pending_path()
+    if doc is None:
+        p.unlink(missing_ok=True)
+        return
+    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(p)
+
+
+def stop_timer() -> None:
+    run(["systemctl", "stop", f"{ROLLBACK_UNIT}.timer"], check=False)
+    run(["systemctl", "reset-failed", f"{ROLLBACK_UNIT}.timer", f"{ROLLBACK_UNIT}.service"], check=False)
+
+
+def schedule_rollback(seconds: int) -> None:
+    stop_timer()
+    run(["systemd-run", f"--unit={ROLLBACK_UNIT}", f"--on-active={seconds}", "--timer-property=AccuracySec=1s",
+         "--description=Kiosk-MAV: undo an unconfirmed network change", SELF, "rollback", "timeout"])
+
+
+def cmd_apply(iface: str, mode: str, cidr: str, gateway: str, dns: str, seconds: str) -> int:
+    iface = valid_iface(iface)
+    if not Path(f"/sys/class/net/{iface}").exists() and not os.environ.get("KIOSK_MAV_NETCTL_TEST"):
+        raise NetError(f"no network interface {iface}")
+    if not seconds.isdigit() or not 30 <= int(seconds) <= 600:
+        raise NetError("the confirmation time must be 30-600 seconds")
+    change = validate_change(mode, cidr, gateway, dns)
+    if read_pending() is not None:
+        raise NetError("another network change is waiting for confirmation; keep it or undo it first")
+    backend = backend_for(iface)
+    if backend == "none":
+        raise NetError("neither NetworkManager nor netplan manages the network on this system")
+    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    backup = nm_apply(iface, change) if backend == "networkmanager" else netplan_apply(iface, change)
+    deadline = int(time.time()) + int(seconds)
+    write_pending({"iface": iface, "change": change, "backup": backup, "deadline": deadline, "created": int(time.time())})
+    try:
+        schedule_rollback(int(seconds))
+    except Exception as exc:
+        do_rollback("timer-failed")
+        raise NetError(f"automatic undo could not be scheduled, the change was undone: {exc}") from None
+    log(f"network change on {iface}: {json.dumps(change)}; undone automatically in {seconds}s unless kept")
+    print(json.dumps({"ok": True, "backend": backend, "deadline": deadline}))
+    return 0
+
+
+def do_rollback(reason: str) -> bool:
+    doc = read_pending()
+    stop_timer()
+    if doc is None:
+        return False
+    backup = doc.get("backup") or {}
+    try:
+        if backup.get("backend") == "networkmanager":
+            nm_restore(backup)
+        elif backup.get("backend") == "netplan":
+            netplan_restore(backup)
+    finally:
+        write_pending(None)
+        (STATE_DIR / "last-rollback.json").write_text(json.dumps({"at": int(time.time()), "reason": reason,
+                                                                  "iface": doc.get("iface")}), encoding="utf-8")
+    log(f"network change on {doc.get('iface')} undone ({reason})")
+    return True
+
+
+def cmd_confirm() -> int:
+    doc = read_pending()
+    stop_timer()
+    if doc is None:
+        print(json.dumps({"ok": False, "message": "nothing to keep"}))
+        return 3
+    write_pending(None)
+    shutil.rmtree(STATE_DIR / "netplan-backup", ignore_errors=True)
+    log(f"network change on {doc.get('iface')} kept")
+    print(json.dumps({"ok": True}))
+    return 0
+
+
+def cmd_status() -> int:
+    backend = backend_for()
+    ifaces: dict = {}
+    names = sorted(p.name for p in Path("/sys/class/net").iterdir() if p.name != "lo") if Path("/sys/class/net").is_dir() else []
+    for name in names:
+        info: dict = {"backend": backend_for(name)}
+        try:
+            if info["backend"] == "networkmanager":
+                state, con = nm_device(name)
+                info.update(nm_state=state, connection=con)
+                if con:
+                    v = nm_read(con)
+                    info.update(mode="static" if v.get("ipv4.method") == "manual" else "dhcp",
+                                addresses=[a for a in v.get("ipv4.addresses", "").split(",") if a],
+                                gateway=v.get("ipv4.gateway", ""), dns=[d for d in v.get("ipv4.dns", "").split(",") if d])
+            elif info["backend"] == "netplan":
+                yaml = _yaml()
+                for p in _netplan_files():
+                    key, val = netplan_definition(yaml.safe_load(p.read_text(encoding="utf-8")) or {}, name)
+                    if key is not None:
+                        routes = val.get("routes") or []
+                        gw = next((r.get("via", "") for r in routes if isinstance(r, dict) and r.get("to") in ("default", "0.0.0.0/0")), val.get("gateway4", ""))
+                        info.update(mode="dhcp" if val.get("dhcp4") else "static", addresses=val.get("addresses") or [],
+                                    gateway=gw, dns=(val.get("nameservers") or {}).get("addresses") or [], file=p.name)
+        except Exception as exc:
+            info["error"] = str(exc)[:200]
+        ifaces[name] = info
+    last = None
+    try:
+        last = json.loads((STATE_DIR / "last-rollback.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    pend = read_pending()
+    print(json.dumps({"backend": backend, "interfaces": ifaces, "last_rollback": last,
+                      "pending": ({k: pend[k] for k in ("iface", "change", "deadline", "created")} if pend else None)}))
+    return 0
+
+
+def cmd_ping(host: str, count: str) -> int:
+    host = valid_host(host)
+    if not count.isdigit() or not 1 <= int(count) <= 10:
+        raise NetError("count must be 1-10")
+    proc = run(["ping", "-n", "-c", count, "-W", "2", host], timeout=40, check=False)
+    sys.stdout.write(proc.stdout + proc.stderr)
+    return proc.returncode
+
+
+def cmd_trace(host: str) -> int:
+    host = valid_host(host)
+    if shutil.which("traceroute"):
+        argv = ["traceroute", "-n", "-q", "1", "-w", "2", "-m", "20", host]
+    elif shutil.which("tracepath"):
+        argv = ["tracepath", "-n", "-m", "20", host]
+    else:
+        raise NetError("neither traceroute nor tracepath is installed")
+    proc = run(argv, timeout=75, check=False)
+    sys.stdout.write(proc.stdout + proc.stderr)
+    return proc.returncode
+
+
+def cmd_power(action: str) -> int:
+    if action not in ("reboot", "poweroff"):
+        raise NetError("action must be reboot or poweroff")
+    run(["systemctl", "stop", "kiosk-mav-power.timer"], check=False)
+    proc = run(["systemd-run", "--unit=kiosk-mav-power", "--on-active=4", "--timer-property=AccuracySec=1s",
+                "/usr/bin/systemctl", action], check=False)
+    if proc.returncode != 0:
+        run(["shutdown", "-r" if action == "reboot" else "-P", "+0"])
+    log(f"{action} requested")
+    print(json.dumps({"ok": True, "action": action}))
+    return 0
+
+
+def cmd_journal() -> int:
+    parts: list[str] = []
+    args = ["journalctl", "--no-pager", "-o", "short-iso", "-n", "4000"]
+    for u in JOURNAL_UNITS:
+        args += ["-u", u]
+    parts.append("===== services (journalctl) =====\n" + run(args, timeout=60, check=False).stdout)
+    parts.append("===== kernel warnings (journalctl -k -p warning) =====\n" +
+                 run(["journalctl", "--no-pager", "-o", "short-iso", "-k", "-p", "warning", "-n", "800"], timeout=60, check=False).stdout)
+    parts.append("===== failed units =====\n" + run(["systemctl", "--failed", "--no-pager"], check=False).stdout)
+    text = "\n".join(parts)
+    if len(text.encode("utf-8")) > MAX_JOURNAL:
+        text = text.encode("utf-8")[-MAX_JOURNAL:].decode("utf-8", "ignore")
+    sys.stdout.write(text)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0 and not os.environ.get("KIOSK_MAV_NETCTL_TEST"):
+        print("kiosk-mav-netctl must run as root", file=sys.stderr)
+        return 1
+    cmd, args = (argv[0] if argv else "help"), argv[1:]
+    table = {"status": (cmd_status, 0), "apply": (cmd_apply, 6), "confirm": (cmd_confirm, 0), "ping": (cmd_ping, 2),
+             "trace": (cmd_trace, 1), "power": (cmd_power, 1), "journal": (cmd_journal, 0)}
+    try:
+        if cmd in ("rollback", "boot-check"):
+            reason = "boot" if cmd == "boot-check" else (args[0] if args and args[0] in ("timeout", "boot", "manual") else "manual")
+            done = do_rollback(reason)
+            print(json.dumps({"ok": True, "rolled_back": done}))
+            return 0
+        if cmd not in table or len(args) != table[cmd][1]:
+            print(__doc__, file=sys.stderr)
+            return 64
+        return table[cmd][0](*args)
+    except NetError as exc:
+        print(f"kiosk-mav-netctl: {exc}", file=sys.stderr)
+        return 2
+    except subprocess.TimeoutExpired as exc:
+        print(f"kiosk-mav-netctl: {exc.cmd[0]} timed out", file=sys.stderr)
+        return 124
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,14 @@
+[Unit]
+Description=Kiosk-MAV: undo a network change that was never confirmed (power loss or crash during the countdown)
+Documentation=file:///opt/kiosk-mav/current/docs/SECURITY.md
+After=NetworkManager.service systemd-networkd.service
+Before=kiosk-mav.service
+ConditionPathExists=/var/lib/kiosk-mav-netctl/pending.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kiosk-mav-netctl boot-check
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

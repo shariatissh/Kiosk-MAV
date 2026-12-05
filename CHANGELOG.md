@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.3.0
+
+**System & network console for the local administrator** (admin panel › System › System & network)
+- For a kiosk that is cut off: sign in with a local admin at the kiosk's own screen and see health, network and
+  services; fix the network; find out what is unreachable; export a report; restart or shut down.
+- **Status**: CPU, memory, disks, temperature, uptime, the state of every kiosk service, the clock and NTP
+  sync, plus a one-line network verdict with "Full network check".
+- **Network**: every card with link, IP, gateway, DNS, MAC, speed and how it is configured; change between
+  automatic (DHCP) and a static IPv4 address, gateway and DNS (validated: gateway inside the subnet, no network/
+  broadcast address, ≤3 DNS). A change must be **kept** within 90 s (configurable) or it is undone by a systemd
+  timer, even if the browser, the connection or the power is lost (`kiosk-mav-net-guard.service` at boot).
+  NetworkManager and netplan are supported; netplan keeps the card's other settings (match, set-name, MTU,
+  IPv6). From another computer changes are off by default.
+- **Troubleshoot**: ping and traceroute (as root through the helper, strict host check) and a **reachability
+  check** of everything the kiosk depends on, taken from its own settings: antivirus update sources (vendor,
+  company mirror, central; KSC via "other targets"), central management, SIEM, LDAP, SSO, SMB/SFTP/NFS
+  destinations and extra targets. DNS → TCP → TLS with a plain-language reason, and one sentence that says where
+  the chain breaks (cable, gateway, DNS, a service).
+- **Maintenance**: a diagnostic bundle (tar.gz; health, network, reachability, redacted config, recent events,
+  service journal; no passwords or keys) saved to the admin's own **secure org storage** (or downloaded), with
+  SHA-256; restart / shut down with confirmation and a second question while transfers run.
+- **Admin terminal**: off by default; root turns it on with `kiosk-mav-ctl admin-shell on`; only at the kiosk's
+  own screen; password again (one-time ticket); opens Linux's own **login prompt** on a PTY (the helper passes the
+  PTY to the web service, which never starts a shell); idle and total time limits; audited. xterm.js vendored.
+- **Break-glass sign-in**: a local admin can always sign in at the kiosk screen, even when local accounts are off
+  (LDAP/SSO only) and the network is down (`auth.local_admin_breakglass`, on by default, switch in Sign-in
+  methods › General; audited as `auth.breakglass_login`). Never from the network.
+- Every action is audited (`system.network_changed/kept/rolled_back`, `system.ping`, `system.traceroute`,
+  `system.reachability_checked`, `system.reboot/poweroff`, `system.diagnostics_exported`, `system.shell_*`).
+- CLI: `kiosk-mav-ctl network status|undo|keep`, `kiosk-mav-ctl diagnostics [DIR]`, `kiosk-mav-ctl admin-shell on|off`.
+- Guide: new chapter "System, network and troubleshooting" (six sections) and "The kiosk's network is down"
+  in Problems, in Persian and English; admin search knows every new screen and setting.
+
 ## 2.2.9
 
 **Mouse pointer invisible in remote support**

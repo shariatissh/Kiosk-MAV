@@ -734,17 +734,18 @@
         },
         {
           id: "auth-general", who: "admin", title: T("روش‌های ورود: عمومی", "Sign-in methods: general"),
-          summary: T("ورود با حساب محلی، طول نشست و خروج خودکار پس از بی‌کاری.", "Local accounts, session length and sign-out after idle."),
+          summary: T("ورود با حساب محلی، ورود اضطراری ادمین محلی، طول نشست و خروج خودکار پس از بی‌کاری.", "Local accounts, emergency local admin sign-in, session length and sign-out after idle."),
           pages: ["admin:auth", "admin:auth:general"], where: { view: "admin", page: "auth", tab: "general", spot: "#au-idle" },
           steps: [
             T("**روش‌های ورود** را باز کنید؛ زبانه **عمومی**.", "Open **Sign-in methods**, tab **General**."),
             T("**ورود با حساب محلی**: حساب‌هایی که در «کاربران» ساخته می‌شوند.", "**Local accounts**: the accounts made under “Users”."),
+            T("**ورود اضطراری ادمین محلی روی صفحه کیوسک** (پیشنهاد: روشن): اگر حساب محلی خاموش باشد و شبکه یا سرور AD در دسترس نباشد، ادمین محلی باز هم روی صفحه خود کیوسک وارد می‌شود؛ هرگز از شبکه ([[system-console]]).", "**Emergency local admin sign-in at the kiosk screen** (suggested: on): if local accounts are off and the network or AD server is unreachable, a local admin can still sign in at the kiosk's own screen; never from the network ([[system-console]])."),
             T("**بیشترین طول نشست** و **خروج خودکار پس از بی‌کاری** را به دقیقه بنویسید.", "Set **Longest session** and **Sign out after idle** in minutes."),
             T("**ذخیره** را بزنید.", "Tap **Save**."),
           ],
           tips: [T("روی کیوسک مشترک بی‌کاری را کوتاه نگه دارید (مثلاً ۵ تا ۱۰ دقیقه)؛ وسط انتقال هرگز کسی خارج نمی‌شود.", "Keep idle short on a shared kiosk (for example 5 to 10 minutes); nobody is signed out during a transfer.")],
           example: T("رضا خروج خودکار را از ۱۵ به ۵ دقیقه کم می‌کند چون کیوسک در راهروی شلوغ است.", "Reza lowers sign-out after idle from 15 to 5 minutes because the kiosk stands in a busy corridor."),
-          keywords: T("روش ورود حساب محلی طول نشست بیکاری تایم اوت", "sign-in methods local accounts session length idle timeout"),
+          keywords: T("روش ورود حساب محلی طول نشست بیکاری تایم اوت ورود اضطراری ادمین محلی شبکه قطع", "sign-in methods local accounts session length idle timeout break glass emergency local admin network down"),
         },
         {
           id: "ldap", who: "admin", title: T("ورود با Active Directory (LDAP)", "Sign-in with Active Directory (LDAP)"),
@@ -902,6 +903,159 @@
       ],
     },
 
+    /* ================================================================ system & network (2.3) */
+    {
+      id: "admin-sysnet", icon: "activity", color: "#0f766e", who: "admin",
+      title: T("سیستم، شبکه و عیب‌یابی", "System, network and troubleshooting"),
+      intro: T("وقتی شبکه بالا نمی‌آید یا پنل از راه دور باز نمی‌شود: روی صفحه خود کیوسک با ادمین محلی وارد شوید، وضعیت را ببینید، شبکه را درست کنید، دسترسی‌ها را بسنجید و گزارش بگیرید.", "When the network does not come up or the panel cannot be reached remotely: sign in with a local admin at the kiosk's own screen, see the state, fix the network, test what is reachable and export a report."),
+      sections: [
+        {
+          id: "system-console", who: "admin", title: T("سیستم و شبکه در یک نگاه", "System and network at a glance"),
+          summary: T("سلامت پردازنده، حافظه، دیسک، سرویس‌ها، ساعت و وضعیت شبکه؛ حتی وقتی شبکه قطع است.", "CPU, memory, disk, services, clock and network state, even when the network is down."),
+          pages: ["admin:system", "admin:system:status"], where: { view: "admin", page: "system", tab: "status", spot: "#sys-netline" },
+          steps: [
+            T("اگر شبکه قطع است، کنار خود کیوسک بروید و با **حساب ادمین محلی** وارد شوید (حساب‌هایی که در «کاربران» ساخته شده‌اند، نه حساب Active Directory). روی صفحه خود کیوسک این کار به شبکه نیازی ندارد.", "If the network is down, go to the kiosk and sign in with a **local admin account** (one made under “Users”, not an Active Directory account). At the kiosk's own screen this needs no network."),
+            T("**مدیریت** › **سیستم و شبکه** را باز کنید؛ زبانه **وضعیت**.", "Open **Admin** › **System & network**, tab **Status**."),
+            T("بنر بالا می‌گوید شبکه وصل است یا نه، با نشانی IP، **دروازه** و DNS. **عیب‌یابی کامل شبکه** همه چیز را از کابل تا سرویس‌ها می‌سنجد ([[system-tools]]).", "The banner at the top says whether the network is connected, with the IP address, **gateway** and DNS. **Full network check** tests everything from the cable to the services ([[system-tools]])."),
+            T("کارت‌های **پردازنده**، **حافظه (RAM)**، **دیسک داده** و **روشن از** وضعیت دستگاه را نشان می‌دهند؛ زرد یعنی بالای ۸۰ تا ۹۰ درصد.", "The **CPU**, **Memory (RAM)**, **Data disk** and **Up for** cards show the device's state; yellow means above 80 to 90 percent."),
+            T("**سرویس‌ها**: سرویس اصلی کیوسک، سرویس کمکی سیستم، نمایشگر، وب‌سرور، آنتی‌ویروس‌ها، USBGuard و شبکه. قرمز یعنی خطا یا متوقف.", "**Services**: the kiosk service, the system helper, the display, the web server, the antivirus engines, USBGuard and networking. Red means failed or stopped."),
+            T("**ساعت و سیستم**: ساعت کیوسک، همگام بودن با ساعت شبکه (NTP)، نام دستگاه، سیستم‌عامل و نسخه.", "**Time and system**: the kiosk clock, whether it is in sync with network time (NTP), host name, operating system and version."),
+          ],
+          tips: [
+            T("اگر در «روش‌های ورود» حساب محلی خاموش است (فقط LDAP یا SSO)، **ورود اضطراری ادمین محلی روی صفحه کیوسک** (پیش‌فرض روشن) باز هم اجازه می‌دهد ادمین محلی روی صفحه خود کیوسک وارد شود؛ هرگز از شبکه. این ورود با عنوان auth.breakglass_login ثبت می‌شود ([[auth-general]]).", "If local accounts are off under “Sign-in methods” (LDAP or SSO only), **Emergency local admin sign-in at the kiosk screen** (on by default) still lets a local admin sign in at the kiosk's own screen; never from the network. It is logged as auth.breakglass_login ([[auth-general]])."),
+            T("همیشه دست‌کم یک حساب ادمین محلی با رمز قوی داشته باشید. اگر رمزش فراموش شد، روی کیوسک با root: `sudo kiosk-mav-ctl create-admin NAME`", "Always keep at least one local admin account with a strong password. If its password is forgotten, on the kiosk as root: `sudo kiosk-mav-ctl create-admin NAME`"),
+            T("ساعت نادرست کد دومرحله‌ای، گواهی‌های TLS و به‌روزرسانی آنتی‌ویروس را خراب می‌کند؛ اگر «همگام با ساعت شبکه» «خیر» است، سرور زمان سازمان را در دسترس قرار دهید.", "A wrong clock breaks two-step codes, TLS certificates and antivirus updates; if “In sync with network time” says “No”, make the company time server reachable."),
+          ],
+          example: T("صبح شنبه کیوسک ساختمان ۲ از شبکه دیده نمی‌شود. رضا کریمی کنار کیوسک با حساب محلی «kiosk-admin» وارد می‌شود. بنر قرمز می‌گوید «شبکه وصل نیست» و کارت enp1s0 «کابل وصل نیست». کابل از پریز جدا شده بود؛ وصلش می‌کند و بنر سبز می‌شود.", "On Saturday morning the kiosk in building 2 cannot be reached. Reza Karimi signs in at the kiosk with the local account “kiosk-admin”. The red banner says “The network is not connected” and card enp1s0 shows “No cable”. The cable had come out of the wall socket; he plugs it back and the banner turns green."),
+          trouble: [
+            [T("حساب Active Directory وارد نمی‌شود چون شبکه قطع است.", "The Active Directory account cannot sign in because the network is down."), T("با حساب ادمین محلی وارد شوید؛ حساب سازمانی به سرور AD نیاز دارد.", "Sign in with a local admin account; a company account needs the AD server.")],
+            [T("«سرویس کمکی سیستم در دسترس نیست»", "“The system helper is not available”"), T("روی کیوسک: sudo systemctl restart kiosk-mav-helperd — بدون آن تغییر شبکه، خاموش کردن و گزارش سیستم کار نمی‌کند.", "On the kiosk: sudo systemctl restart kiosk-mav-helperd — without it changing the network, power and the system journal do not work.")],
+            [T("سرویس اصلی کیوسک «خطا» است و صفحه کیوسک هم باز نمی‌شود.", "The kiosk service is “Failed” and the kiosk screen does not open either."), T("با Ctrl+Alt+F2 (اگر نمایشگر کیوسک اجازه دهد) یا SSH وارد شوید و `sudo kiosk-mav-ctl status` و `sudo kiosk-mav-ctl diagnostics` را اجرا کنید.", "Log in with Ctrl+Alt+F2 (if the kiosk display allows it) or SSH and run `sudo kiosk-mav-ctl status` and `sudo kiosk-mav-ctl diagnostics`.")],
+          ],
+          keywords: T("سیستم شبکه وضعیت سلامت cpu رم دیسک سرویس ساعت ntp شبکه قطع ادمین محلی ورود اضطراری", "system network status health cpu ram memory disk services clock ntp network down local admin break glass emergency"),
+        },
+        {
+          id: "system-network", who: "admin", title: T("دیدن و تغییر تنظیمات شبکه", "Seeing and changing the network settings"),
+          summary: T("IP، دروازه و DNS هر کارت شبکه را ببینید و بین خودکار (DHCP) و IP ثابت عوض کنید؛ اگر ارتباط قطع شد، خودکار برمی‌گردد.", "See each network card's IP, gateway and DNS and switch between automatic (DHCP) and a static IP; if the connection drops, it comes back by itself."),
+          pages: ["admin:system:network"], where: { view: "admin", page: "system", tab: "network", spot: "[data-iface]" },
+          steps: [
+            T("**سیستم و شبکه** › زبانه **شبکه**. هر کارت شبکه با وضعیت (**وصل**، **کابل وصل، بدون IP** یا **کابل وصل نیست**)، روش (**خودکار (DHCP)** یا **دستی (IP ثابت)**)، IP، **دروازه**، DNS و MAC دیده می‌شود.", "**System & network** › tab **Network**. Each network card shows its state (**Connected**, **Cable in, no address** or **No cable**), method (**Automatic (DHCP)** or **Manual (static IP)**), IP, **Gateway**, DNS and MAC."),
+            T("کنار کارت **تغییر** را بزنید.", "Tap **Change** next to the card."),
+            T("**روش گرفتن نشانی** را انتخاب کنید. برای **دستی (IP ثابت)**، **نشانی IP**، **ماسک یا طول پیشوند** (مثلاً 24 یا 255.255.255.0) و **دروازه (Gateway)** را بنویسید.", "Choose **How it gets an address**. For **Manual (static IP)** enter the **IP address**, the **Subnet mask or prefix** (for example 24 or 255.255.255.0) and the **Gateway**."),
+            T("در صورت نیاز **سرورهای DNS (اختیاری)** را با کاما بنویسید (حداکثر سه). در حالت خودکار، خالی یعنی همان DNS که شبکه می‌دهد.", "If needed enter **DNS servers (optional)**, comma separated (at most three). With automatic, empty means the DNS the network hands out."),
+            T("**اعمال** را بزنید و تأیید کنید. شبکه چند ثانیه قطع و دوباره وصل می‌شود.", "Tap **Apply** and confirm. The network drops for a few seconds and comes back."),
+            T("بنر زرد با شمارش معکوس ظاهر می‌شود. اگر شبکه درست کار می‌کند (مثلاً **عیب‌یابی کامل شبکه** سبز است) **نگه‌داشتن تنظیمات تازه** را بزنید. اگر نه، **برگرداندن تنظیمات قبلی** را بزنید یا صبر کنید تا خودش برگردد.", "A yellow banner with a countdown appears. If the network works (for example **Full network check** is green) tap **Keep the new settings**. If not, tap **Undo now** or just wait for it to come back by itself."),
+          ],
+          tips: [
+            T("بازگشت خودکار را خود سیستم‌عامل انجام می‌دهد (یک تایمر systemd)، پس حتی اگر صفحه بسته شود، ارتباط شما قطع شود یا برق برود و کیوسک دوباره روشن شود، تنظیمات تأییدنشده برمی‌گردد. مدت آن در «تنظیمات» این صفحه است (پیش‌فرض ۹۰ ثانیه) ([[system-settings]]).", "The automatic undo is done by the operating system itself (a systemd timer), so even if the page closes, your connection drops or the power fails and the kiosk restarts, unconfirmed settings come back. Its length is under “Settings” on this page (90 seconds by default) ([[system-settings]])."),
+            T("برای امنیت، تغییر شبکه پیش‌فرض فقط روی صفحه خود کیوسک ممکن است؛ از رایانه دیگر فقط وقتی «تغییر شبکه از رایانه دیگر» روشن باشد.", "For safety, network changes are only possible at the kiosk's own screen by default; from another computer only when “Network changes from another computer” is on."),
+            T("کیوسک دروازه را بررسی می‌کند: باید داخل همان زیرشبکه IP باشد. نشانی شبکه و broadcast پذیرفته نمی‌شود. فعلاً IP ثابت فقط IPv4 است؛ IPv6 دست نمی‌خورد.", "The kiosk checks the gateway: it must be inside the IP's subnet. The network and broadcast addresses are refused. Static IPs are IPv4 only for now; IPv6 is left as it is."),
+            T("NetworkManager و netplan (systemd-networkd) پشتیبانی می‌شوند. با netplan، تنظیم در /etc/netplan/90-kiosk-mav.yaml نوشته می‌شود و بقیه تنظیمات کارت (مثل MTU و IPv6) حفظ می‌شود. هر تغییر، نگه‌داشتن و برگرداندن ثبت می‌شود (system.network_changed، system.network_kept، system.network_rolled_back).", "NetworkManager and netplan (systemd-networkd) are supported. With netplan the setting is written to /etc/netplan/90-kiosk-mav.yaml and the card's other settings (such as MTU and IPv6) are kept. Every change, keep and undo is logged (system.network_changed, system.network_kept, system.network_rolled_back)."),
+            T("روی کیوسک با root: `sudo kiosk-mav-ctl network status`، `sudo kiosk-mav-ctl network undo` و `sudo kiosk-mav-ctl network keep`.", "On the kiosk as root: `sudo kiosk-mav-ctl network status`, `sudo kiosk-mav-ctl network undo` and `sudo kiosk-mav-ctl network keep`."),
+          ],
+          example: T("واحد شبکه به رضا می‌گوید کیوسک باید IP ثابت 192.168.10.25/24 با دروازه 192.168.10.1 و DNS 10.0.0.53 بگیرد. رضا روی صفحه کیوسک این‌ها را وارد و **اعمال** می‌کند، **عیب‌یابی کامل شبکه** سبز می‌شود و **نگه‌داشتن تنظیمات تازه** را می‌زند. هفته بعد اشتباهاً دروازه را 192.168.11.1 می‌نویسد؛ کیوسک می‌گوید دروازه باید داخل همان زیرشبکه باشد.", "The network team tells Reza the kiosk needs the static IP 192.168.10.25/24 with gateway 192.168.10.1 and DNS 10.0.0.53. Reza enters them at the kiosk screen and taps **Apply**; **Full network check** turns green and he taps **Keep the new settings**. A week later he types the gateway 192.168.11.1 by mistake; the kiosk says the gateway must be inside the same subnet."),
+          trouble: [
+            [T("«تغییر شبکه از رایانه دیگر خاموش است»", "“Network changes from another computer are off”"), T("روی صفحه خود کیوسک انجام دهید، یا در «سیستم و شبکه › تنظیمات» اجازه دهید.", "Do it at the kiosk's own screen, or allow it under “System & network › Settings”.")],
+            [T("«دروازه باید نشانی دیگری داخل همان زیرشبکه باشد»", "“The gateway must be another address inside the same subnet”"), T("ماسک یا دروازه را از واحد شبکه بپرسید؛ با /24 دروازه باید سه عدد اول IP را داشته باشد.", "Ask the network team for the mask or gateway; with /24 the gateway shares the first three numbers of the IP.")],
+            [T("«تغییر دیگری منتظر تأیید است»", "“Another network change is waiting for confirmation”"), T("ابتدا تغییر قبلی را نگه دارید یا برگردانید (بنر زرد).", "Keep or undo the previous change first (yellow banner).")],
+            [T("«مدیر شبکه پشتیبانی‌شده‌ای پیدا نشد»", "“No supported network manager found”"), T("کیوسک به NetworkManager یا netplan نیاز دارد (Ubuntu هر دو را دارد).", "The kiosk needs NetworkManager or netplan (Ubuntu has both).")],
+            [T("پس از اعمال، از رایانه خودم به پنل دسترسی ندارم.", "After applying I cannot reach the panel from my computer."), T("کاری نکنید؛ پس از شمارش معکوس تنظیمات قبلی برمی‌گردد و دوباره وصل می‌شوید. برای IP تازه، پنل را با نشانی تازه باز کنید و «نگه‌داشتن» را بزنید.", "Do nothing; after the countdown the previous settings come back and you can reconnect. For a new IP, open the panel at the new address and tap “Keep”.")],
+          ],
+          keywords: T("شبکه آی پی ip ثابت استاتیک dhcp خودکار دروازه گیت وی gateway dns ماسک کارت شبکه برگشت تایید", "network ip static dhcp automatic gateway dns mask subnet prefix interface ethernet rollback undo keep netplan networkmanager"),
+        },
+        {
+          id: "system-tools", who: "admin", title: T("پینگ، مسیریابی و بررسی دسترسی‌ها", "Ping, traceroute and the reachability check"),
+          summary: T("با یک دکمه ببینید زنجیره از کجا قطع است: کابل، دروازه، DNS، منابع به‌روزرسانی آنتی‌ویروس، کنسول مرکزی و بقیه سرویس‌ها.", "With one button see where the chain breaks: cable, gateway, DNS, antivirus update sources, central console and the other services."),
+          pages: ["admin:system:tools"], where: { view: "admin", page: "system", tab: "tools", spot: "#rc-run" },
+          steps: [
+            T("**سیستم و شبکه** › زبانه **عیب‌یابی** (یا **عیب‌یابی کامل شبکه** در زبانه وضعیت).", "**System & network** › tab **Troubleshoot** (or **Full network check** on the Status tab)."),
+            T("در **بررسی دسترسی‌ها**، **بررسی کن** را بزنید. چند ثانیه بعد یک جمله می‌گوید مشکل کجاست، مثلاً «DNS کار نمی‌کند» یا «همه چیز در دسترس است».", "Under **Reachability check**, tap **Check now**. A few seconds later one sentence says where the problem is, for example “DNS is not working” or “Everything is reachable”."),
+            T("زیرش، **شبکه محلی** (کابل و IP، دروازه، DNS) و هر سرویس با **در دسترس** یا **ناموفق** و دلیلش آمده است: **منابع به‌روزرسانی آنتی‌ویروس**، **کنسول مرکزی (مدیریت متمرکز)**، SIEM، **ورود سازمانی**، **مقصدها** و **مقصدهای دیگر**.", "Below it, **Local network** (cable and IP, gateway, DNS) and each service with **Reachable** or **Failed** and the reason: **Antivirus update sources**, **Central console (central management)**, SIEM, **Company sign-in**, **Destinations** and **Other targets**."),
+            T("برای یک مقصد خاص، نام یا IP را در **پینگ و مسیریابی (traceroute)** بنویسید (یا روی **دروازه** یا **DNS** زیر کادر بزنید) و **پینگ** یا **مسیریابی** را بزنید.", "For one host, type its name or IP under **Ping and traceroute** (or tap **Gateway** or **DNS** below the box) and tap **Ping** or **Traceroute**."),
+          ],
+          tips: [
+            T("دلیل‌ها به زبان ساده‌اند: «نام پیدا نشد» یعنی DNS؛ «سرور جواب نداد یا پورت بسته است» یعنی دیوار آتش یا سرور خاموش؛ «اتصال امن برقرار نشد» یعنی گواهی یا ساعت کیوسک.", "The reasons are plain: “Name not found” means DNS; “The server did not answer or the port is closed” means a firewall or a server that is off; “The secure connection failed” means the certificate or the kiosk clock."),
+            T("بررسی فقط نام را پیدا می‌کند، وصل می‌شود و در صورت HTTPS دست می‌دهد؛ هیچ چیزی دانلود یا فرستاده نمی‌شود. مقصدها از تنظیمات خود کیوسک می‌آیند: منبع به‌روزرسانی هر آنتی‌ویروس (سرور سازنده، آینه داخلی یا مرکز)، مدیریت متمرکز، SIEM، LDAP، SSO و مقصدهای SMB/SFTP/NFS.", "The check only resolves the name, connects and, for HTTPS, does the handshake; nothing is downloaded or sent. The targets come from the kiosk's own settings: each engine's update source (vendor, company mirror or central), central management, SIEM, LDAP, SSO and SMB/SFTP/NFS destinations."),
+            T("نشانی کنسول کسپرسکی (KSC) در تنظیمات کیوسک نیست؛ آن را در «تنظیمات › مقصدهای دیگر» بنویسید، مثلاً ksc.example.local:13000 ([[system-settings]]).", "The Kaspersky Security Center address is not in the kiosk's settings; add it under “Settings › Other targets”, for example ksc.example.local:13000 ([[system-settings]])."),
+            T("ممکن است دروازه فقط پینگ را بسته باشد؛ اگر بقیه موارد سبزند، جای نگرانی نیست. پینگ حداکثر ۱۰ بسته و مسیریابی حداکثر ۲۰ گام است. همه بررسی‌ها ثبت می‌شوند (system.reachability_checked، system.ping، system.traceroute).", "The gateway may only block ping; if everything else is green, there is nothing to worry about. Ping sends at most 10 packets and traceroute goes at most 20 hops. Every check is logged (system.reachability_checked, system.ping, system.traceroute)."),
+          ],
+          example: T("آنتی‌ویروس کیوسک «دیتابیس قدیمی» نشان می‌دهد. رضا **بررسی کن** را می‌زند: شبکه محلی سبز است ولی «ClamAV (database.clamav.net): سرور جواب نداد یا پورت 443 بسته است». به واحد شبکه می‌گوید پورت 443 را برای کیوسک باز کنند، یا منبع به‌روزرسانی را آینه داخلی کند ([[update-sources]]).", "The kiosk's antivirus shows an “old database”. Reza taps **Check now**: the local network is green but “ClamAV (database.clamav.net): The server did not answer or port 443 is closed”. He asks the network team to open port 443 for the kiosk, or switches the update source to the company mirror ([[update-sources]])."),
+          trouble: [
+            [T("«کابل شبکه وصل نیست یا کارت شبکه نشانی ندارد»", "“No network cable, or the network card has no address”"), T("کابل و چراغ پورت را ببینید؛ در حالت خودکار سرور DHCP باید جواب دهد، یا IP ثابت بدهید ([[system-network]]).", "Check the cable and the port light; with automatic the DHCP server must answer, or set a static IP ([[system-network]]).")],
+            [T("«DNS کار نمی‌کند»", "“DNS is not working”"), T("نشانی DNS را پینگ کنید؛ اگر جواب نداد، DNS درست را در «شبکه» وارد کنید.", "Ping the DNS address; if it does not answer, enter the right DNS under “Network”.")],
+            [T("«نام یا نشانی مقصد درست نیست»", "“The host name or address is not valid”"), T("فقط نام یا IP بنویسید، بدون http:// یا فاصله؛ مثال: 192.168.10.1 یا update.example.local", "Type only a name or IP, without http:// or spaces; for example 192.168.10.1 or update.example.local")],
+          ],
+          keywords: T("پینگ تریس روت مسیریابی دسترسی عیب یابی شبکه dns دروازه آپدیت آنتی ویروس کنسول مرکزی ksc دیوار آتش پورت", "ping traceroute tracepath reachability diagnose network dns gateway antivirus update central console ksc firewall port"),
+        },
+        {
+          id: "system-maint", who: "admin", title: T("گزارش عیب‌یابی، راه‌اندازی مجدد و خاموش کردن", "Diagnostic report, restart and shut down"),
+          summary: T("یک فایل کامل برای واحد پشتیبانی روی حافظه امن خودتان بگیرید و کیوسک را امن ری‌استارت یا خاموش کنید.", "Save one complete file for the support team to your own secure storage, and restart or shut down the kiosk safely."),
+          pages: ["admin:system:maint"], where: { view: "admin", page: "system", tab: "maint", spot: "#dx-secure" },
+          steps: [
+            T("**سیستم و شبکه** › زبانه **نگه‌داری**.", "**System & network** › tab **Maintenance**."),
+            T("حافظه امن سازمانی خودتان (فلشی که برای حساب شما ثبت شده) را به کیوسک وصل کنید. زیر **خروجی گزارش عیب‌یابی** نام آن و «مقصد» دیده می‌شود.", "Plug in your own secure org storage (the drive registered for your account). Its name shows under **Export a diagnostic report** as “Destination”."),
+            T("**ذخیره روی حافظه امن من** را بزنید. گزارش در پوشه Kiosk-MAV/Diagnostics با اثرانگشت SHA-256 نوشته می‌شود. از رایانه دیگر می‌توانید **دانلود در همین مرورگر** را بزنید.", "Tap **Save to my secure storage**. The report is written to the Kiosk-MAV/Diagnostics folder with its SHA-256 fingerprint. From another computer you can tap **Download in this browser**."),
+            T("برای راه‌اندازی مجدد یا خاموش کردن، **راه‌اندازی مجدد** یا **خاموش کردن** را بزنید و تأیید کنید. اگر انتقالی در حال اجراست، دوباره پرسیده می‌شود.", "To restart or shut down, tap **Restart** or **Shut down** and confirm. If a transfer is running you are asked again."),
+          ],
+          tips: [
+            T("گزارش شامل سلامت سیستم، وضعیت و تنظیمات شبکه، نتیجه بررسی دسترسی‌ها (اگر روشن باشد)، تنظیمات کیوسک بدون هیچ رمز یا کلید، ۲۰۰۰ رویداد اخیر و لاگ سرویس‌ها و هشدارهای هسته است.", "The report holds system health, network status and settings, the reachability check (if on), the kiosk's settings without any password or key, the last 2000 events and the service logs and kernel warnings."),
+            T("حافظه امن را مدیر در «کاربران › حافظه امن سازمانی» به حساب شما می‌دهد ([[secure-storage-admin]]). پوشه شخصی روی سرور هم کار می‌کند، به شرط اینکه شبکه وصل باشد.", "The administrator gives your account its secure storage under “Users › Secure org storage” ([[secure-storage-admin]]). A personal folder on a server works too, as long as the network is up."),
+            T("انتقال قطع‌شده با خاموش کردن، پس از روشن شدن مثل هر انتقال ناتمام برگردانده و ثبت می‌شود. پس از **راه‌اندازی مجدد** این صفحه خودش دوباره باز می‌شود؛ پس از **خاموش کردن** فقط دکمه پاور دستگاه آن را روشن می‌کند.", "A transfer cut off by a shutdown is rolled back and recorded like any unfinished transfer when the kiosk comes back. After **Restart** this page opens again by itself; after **Shut down** only the device's power button turns it on."),
+            T("روی کیوسک با root: `sudo kiosk-mav-ctl diagnostics` همان گزارش را در /var/backups/kiosk-mav می‌سازد. ثبت‌ها: system.diagnostics_exported، system.reboot، system.poweroff.", "On the kiosk as root: `sudo kiosk-mav-ctl diagnostics` makes the same report in /var/backups/kiosk-mav. Logged as system.diagnostics_exported, system.reboot, system.poweroff."),
+          ],
+          example: T("کیوسک گاهی کند می‌شود. رضا فلش سازمانی‌اش را وصل می‌کند، **ذخیره روی حافظه امن من** را می‌زند و فایل kiosk-mav-diag-kiosk2-….tar.gz را برای پشتیبانی می‌فرستد. بعد، چون کسی کار نمی‌کند، **راه‌اندازی مجدد** را می‌زند.", "The kiosk is sometimes slow. Reza plugs in his org drive, taps **Save to my secure storage** and sends kiosk-mav-diag-kiosk2-….tar.gz to support. Then, since nobody is working, he taps **Restart**."),
+          trouble: [
+            [T("«برای حساب شما حافظه امن سازمانی تعیین نشده است»", "“No secure org storage is assigned to your account”"), T("در «کاربران › حافظه امن سازمانی» یک حافظه یا پوشه به حساب خودتان بدهید، یا **دانلود در همین مرورگر** را بزنید.", "Assign a drive or folder to your own account under “Users › Secure org storage”, or tap **Download in this browser**.")],
+            [T("«حافظه سازمانی … وصل نیست»", "“Org drive … is not plugged in”"), T("همان حافظه ثبت‌شده را وصل کنید و چند ثانیه صبر کنید.", "Plug in that registered drive and wait a few seconds.")],
+            [T("«خاموش و راه‌اندازی مجدد از پنل مدیریت خاموش است»", "“Restart and shut down from the admin panel are off”"), T("در «سیستم و شبکه › تنظیمات» روشن کنید.", "Turn it on under “System & network › Settings”.")],
+          ],
+          keywords: T("لاگ گزارش عیب یابی خروجی فلش حافظه امن پشتیبانی ری استارت راه اندازی مجدد خاموش", "logs diagnostic report export usb secure storage support bundle restart reboot shut down power off"),
+        },
+        {
+          id: "admin-terminal", who: "admin", title: T("ترمینال مدیر (shell لینوکس)", "Admin terminal (Linux shell)"),
+          summary: T("برای کارهایی که در پنل نیست، صفحه ورود خود لینوکس روی صفحه کیوسک؛ پیش‌فرض خاموش و فقط با اجازه root.", "For work the panel does not cover, Linux's own login prompt on the kiosk screen; off by default and only with root's permission."),
+          pages: ["admin:system:terminal"], where: { view: "admin", page: "system", tab: "terminal", spot: "#sh-open" },
+          steps: [
+            T("یک بار، کسی که روی خود کیوسک دسترسی root دارد اجرا کند: `sudo kiosk-mav-ctl admin-shell on` (و برای خاموش کردن `off`).", "Once, someone with root on the kiosk itself runs: `sudo kiosk-mav-ctl admin-shell on` (and `off` to turn it off)."),
+            T("روی صفحه خود کیوسک، **سیستم و شبکه** › زبانه **ترمینال** › **باز کردن ترمینال** را بزنید.", "At the kiosk's own screen, tap **System & network** › tab **Terminal** › **Open the terminal**."),
+            T("رمز حساب ادمین خود (و اگر فعال است کد دومرحله‌ای) را دوباره وارد کنید و **ادامه** را بزنید.", "Enter your admin password again (and the two-step code if it is on) and tap **Continue**."),
+            T("صفحه ورود لینوکس (login) باز می‌شود: با یک حساب کاربری لینوکس وارد شوید و برای کارهای مدیریتی sudo بزنید.", "Linux's login prompt opens: sign in with a Linux user account and use sudo for administrative work."),
+            T("کارتان که تمام شد exit بزنید یا **بستن ترمینال** را بزنید.", "When you are done type exit or tap **Close the terminal**."),
+          ],
+          tips: [
+            T("چرا این‌قدر محدود؟ shell یعنی کنترل کامل دستگاه؛ اگر برنامه وب خودش shell باز می‌کرد، یک رمز ادمین لو رفته یا یک باگ در برنامه برابر با گرفتن کل کیوسک بود. برای همین: روشن کردن فقط با root، فقط روی صفحه خود کیوسک (هرگز از شبکه)، تأیید دوباره رمز، و برنامه فقط یک صفحه ورود لینوکس نشان می‌دهد؛ خود سیستم‌عامل حساب لینوکس را می‌خواهد.", "Why so limited? A shell means full control of the device; if the web app opened a shell itself, one leaked admin password or a bug in the app would mean losing the whole kiosk. So: only root can turn it on, only at the kiosk's own screen (never from the network), your password again, and the app only shows a Linux login prompt; the operating system itself asks for a Linux account."),
+            T("پس از بی‌کاری (پیش‌فرض ۱۰ دقیقه) و حداکثر پس از مدت تعیین‌شده (پیش‌فرض ۶۰ دقیقه) بسته می‌شود؛ هم‌زمان فقط یک ترمینال. اگر root آن را خاموش کند، ترمینال باز هم در چند ثانیه بسته می‌شود.", "It closes after inactivity (10 minutes by default) and at the latest after the set length (60 minutes by default); only one terminal at a time. If root turns it off, an open terminal closes within seconds."),
+            T("باز و بسته شدن ثبت می‌شود (system.shell_opened، system.shell_closed، system.shell_reauth_failed). خود فرمان‌ها را برنامه ذخیره نمی‌کند (ممکن است رمز داشته باشند)؛ اگر لازم است، auditd یا pam_tty_audit سیستم‌عامل را روشن کنید.", "Opening and closing are logged (system.shell_opened, system.shell_closed, system.shell_reauth_failed). The app does not store the commands themselves (they may contain passwords); turn on the OS's auditd or pam_tty_audit if you need that."),
+            T("برای کار از راه دور، SSH سازمان (با کلید) راه درست است، نه این ترمینال. ورود SSO دوباره قابل تأیید نیست؛ با حساب محلی یا Active Directory وارد شوید. به صفحه‌کلید فیزیکی نیاز دارد.", "For remote work your company's SSH (with keys) is the right tool, not this terminal. An SSO sign-in cannot be re-confirmed; sign in with a local or Active Directory account. It needs a physical keyboard."),
+          ],
+          example: T("پشتیبان سازنده از رضا می‌خواهد خروجی یک فرمان را بفرستد. رضا که root دارد `sudo kiosk-mav-ctl admin-shell on` را اجرا کرده، روی صفحه کیوسک ترمینال را باز می‌کند، رمزش را دوباره می‌زند، با حساب لینوکس «rkarimi» وارد می‌شود، فرمان را اجرا می‌کند و بعد ترمینال را می‌بندد و آن را با `off` خاموش می‌کند.", "The vendor's support asks Reza for the output of a command. Reza, who has root, has run `sudo kiosk-mav-ctl admin-shell on`; he opens the terminal at the kiosk screen, enters his password again, signs in with the Linux account “rkarimi”, runs the command, closes the terminal and turns it off with `off`."),
+          trouble: [
+            [T("«ترمینال مدیر خاموش است»", "“The admin terminal is off”"), T("روی کیوسک با root: sudo kiosk-mav-ctl admin-shell on", "On the kiosk as root: sudo kiosk-mav-ctl admin-shell on")],
+            [T("«ترمینال فقط روی صفحه خود کیوسک باز می‌شود»", "“The terminal only opens at the kiosk's own screen”"), T("کنار کیوسک بروید؛ از راه دور از SSH استفاده کنید.", "Go to the kiosk; remotely use SSH.")],
+            [T("«یک ترمینال دیگر باز است»", "“Another terminal is open”"), T("ترمینال قبلی را ببندید یا تا بسته شدن خودکارش صبر کنید.", "Close the other terminal or wait until it closes by itself.")],
+            [T("در صفحه login، حساب لینوکس رد می‌شود.", "At the login prompt the Linux account is refused."), T("این حساب خود سیستم‌عامل است (نه حساب کیوسک)؛ از مدیر سرور بخواهید یک حساب لینوکس با sudo برایتان بسازد.", "This is an operating-system account (not a kiosk account); ask the server administrator to create a Linux account with sudo for you.")],
+          ],
+          keywords: T("ترمینال شل shell bash لینوکس خط فرمان کنسول sudo ssh root", "terminal shell bash linux command line console sudo ssh root"),
+        },
+        {
+          id: "system-settings", who: "admin", title: T("تنظیمات سیستم و شبکه", "System & network settings"),
+          summary: T("فرصت تأیید تغییر شبکه، تغییر از راه دور، اجازه خاموش کردن، مقصدهای بیشتر برای بررسی و محدودیت ترمینال.", "Time to keep a network change, remote changes, power permission, more targets to check and terminal limits."),
+          pages: ["admin:system:sysset"], where: { view: "admin", page: "system", tab: "sysset", spot: "#sc-targets" },
+          steps: [
+            T("**سیستم و شبکه** › زبانه **تنظیمات**.", "**System & network** › tab **Settings**."),
+            T("**فرصت تأیید تغییر شبکه**: چند ثانیه تا بازگشت خودکار (۳۰ تا ۶۰۰، پیش‌فرض ۹۰).", "**Time to keep a network change**: seconds until the automatic undo (30 to 600, default 90)."),
+            T("**تغییر شبکه از رایانه دیگر** (پیشنهاد: خاموش) و **راه‌اندازی مجدد و خاموش کردن از پنل** (پیش‌فرض روشن).", "**Network changes from another computer** (suggested: off) and **Restart and shut down from the panel** (on by default)."),
+            T("**مقصدهای دیگر برای بررسی دسترسی**: هر خط یک host:port یا https://… مثل کنسول Kaspersky Security Center یا سرور زمان (حداکثر ۳۰).", "**Other targets for the reachability check**: one host:port or https://… per line, such as the Kaspersky Security Center console or a time server (at most 30)."),
+            T("**بستن ترمینال پس از بی‌کاری** و **بیشترین مدت ترمینال** به دقیقه، سپس **ذخیره**.", "**Close the terminal after idle** and **Longest terminal session** in minutes, then **Save**."),
+          ],
+          tips: [T("کلید روشن کردن ترمینال عمداً اینجا نیست؛ فقط root روی خود کیوسک ([[admin-terminal]]). ذخیره با admin.system_console_settings_updated ثبت می‌شود.", "The switch that turns the terminal on is deliberately not here; only root on the kiosk itself ([[admin-terminal]]). Saving is logged as admin.system_console_settings_updated.")],
+          example: T("کیوسک‌ها با کنسول KSC به‌روز می‌شوند. رضا ksc.corp.local:13000 را در **مقصدهای دیگر** می‌نویسد تا **بررسی دسترسی‌ها** آن را هم بسنجد.", "The kiosks update through a KSC console. Reza adds ksc.corp.local:13000 under **Other targets** so the **Reachability check** tests it too."),
+          trouble: [[T("«مقصد … درست نیست»", "“Target … is not valid”"), T("به شکل host:port (مثل ksc.example.local:13000) یا https://نام/ بنویسید.", "Write host:port (like ksc.example.local:13000) or https://name/.")]],
+          keywords: T("تنظیمات سیستم شبکه بازگشت خودکار مقصد دیگر ksc خاموش کردن ترمینال", "system network settings rollback time other targets ksc power terminal limits"),
+        },
+      ],
+    },
+
     /* ================================================================ problems */
     {
       id: "problems", icon: "alert", color: "#b45309", who: "all",
@@ -995,8 +1149,9 @@
             T("بعد از چند تلاش ناموفق، چند دقیقه صبر کنید.", "After several failed attempts, wait a few minutes."),
             T("اگر باز هم نشد، از مدیر بخواهید رمز تازه بگذارد یا حسابتان را فعال کند ([[users]]). **درخواست پشتیبانی** در نوار بالا بدون ورود هم کار می‌کند ([[request-support]]).", "If it still fails, ask your administrator to set a new password or activate your account ([[users]]). **Request support** in the top bar works without signing in too ([[request-support]])."),
           ],
+          tips: [T("مدیران: اگر شبکه یا سرور Active Directory قطع است، حساب سازمانی وارد نمی‌شود؛ روی صفحه خود کیوسک با حساب ادمین محلی وارد شوید ([[system-console]]).", "Administrators: if the network or the Active Directory server is down, company accounts cannot sign in; sign in with a local admin account at the kiosk's own screen ([[system-console]]).")],
           example: T("نیما صفحه‌کلید فارسی را روشن گذاشته بود؛ با EN روی صفحه‌کلید روی صفحه، وارد شد.", "Nima had left the keyboard in Persian; with EN on the on-screen keyboard he got in."),
-          keywords: T("ورود نمی شود رمز فراموش قفل", "can't sign in forgot password locked"),
+          keywords: T("ورود نمی شود رمز فراموش قفل شبکه قطع ادمین محلی", "can't sign in forgot password locked network down local admin"),
         },
         {
           id: "p-engine", who: "admin", title: T("آنتی‌ویروس «خراب» یا «ناقص» است", "An engine is “Unhealthy” or “Degraded”"),
@@ -1022,6 +1177,20 @@
           ],
           example: T("رمز حساب سرویس NAS عوض شده بود. رضا رمز تازه را در مقصد گذاشت و اتصال سالم شد.", "The NAS service account's password had changed. Reza entered the new one and the connection worked."),
           keywords: T("مقصد اتصال ناموفق smb sftp دسترسی", "destination connection failed smb sftp permission"),
+        },
+        {
+          id: "p-network", who: "admin", title: T("شبکه کیوسک بالا نمی‌آید یا پنل از راه دور باز نمی‌شود", "The kiosk's network is down or the panel cannot be reached remotely"),
+          summary: T("روی صفحه خود کیوسک با ادمین محلی وارد شوید و «عیب‌یابی کامل شبکه» را بزنید.", "Sign in with a local admin at the kiosk's own screen and tap “Full network check”."),
+          pages: [], where: { view: "admin", page: "system", tab: "status", spot: "#sys-diagnose" },
+          steps: [
+            T("کنار کیوسک بروید و با **حساب ادمین محلی** وارد شوید ([[system-console]]).", "Go to the kiosk and sign in with a **local admin account** ([[system-console]])."),
+            T("**مدیریت** › **سیستم و شبکه** › **عیب‌یابی کامل شبکه** را بزنید؛ جمله بالا می‌گوید زنجیره از کجا قطع است ([[system-tools]]).", "Tap **Admin** › **System & network** › **Full network check**; the sentence at the top says where the chain breaks ([[system-tools]])."),
+            T("کابل قطع: کابل و پریز را بررسی کنید. IP یا دروازه یا DNS اشتباه: در زبانه **شبکه** درست کنید ([[system-network]]). یک سرویس خاص ناموفق: دلیلش (DNS، پورت بسته، گواهی) را به واحد شبکه بدهید.", "Cable out: check the cable and socket. Wrong IP, gateway or DNS: fix it on the **Network** tab ([[system-network]]). One service failing: give its reason (DNS, closed port, certificate) to the network team."),
+            T("اگر شبکه درست است ولی از رایانه خودتان پنل باز نمی‌شود، نشانی رایانه شما باید در شبکه‌های مجاز مدیر باشد: `sudo kiosk-mav-ctl admin-networks`", "If the network is fine but the panel does not open from your computer, your computer's address must be in the admin networks: `sudo kiosk-mav-ctl admin-networks`"),
+            T("برای پشتیبانی، **نگه‌داری** › **ذخیره روی حافظه امن من** ([[system-maint]]).", "For support, **Maintenance** › **Save to my secure storage** ([[system-maint]])."),
+          ],
+          example: T("پس از جابه‌جایی کیوسک به طبقه دیگر، پنل از راه دور باز نمی‌شود. رضا روی کیوسک می‌بیند «دروازه به پینگ جواب نمی‌دهد» و IP قدیمی طبقه قبل است؛ روش را خودکار (DHCP) می‌کند، **نگه‌داشتن** را می‌زند و پنل دوباره از رایانه‌اش باز می‌شود.", "After the kiosk moves to another floor, the panel cannot be reached. At the kiosk Reza sees “The gateway does not answer ping” and the old floor's IP; he switches to automatic (DHCP), taps **Keep** and the panel opens from his computer again."),
+          keywords: T("شبکه قطع وصل نمی شود پنل باز نمی شود از راه دور ip dns دروازه کابل", "network down not connecting panel unreachable remote ip dns gateway cable"),
         },
         {
           id: "p-kernel", who: "admin", title: T("«هسته وصله نشده است»", "“Kernel is not patched”"),
@@ -1070,6 +1239,14 @@
     [T("جلسه از راه دور", "Remote session"), T("دیدن (و در صورت اجازه کار با) صفحه کیوسک از رایانه مدیر، با رمز یک‌بارمصرف و زمان محدود؛ روی کیوسک نوار هشدار دیده می‌شود.", "Seeing (and, if allowed, using) the kiosk screen from the admin's computer, with a one-time password and a time limit; the kiosk shows a warning bar.")],
     [T("نام نمایشی", "Display name"), T("نام سازمان که در صفحه‌های کاربران به جای نام محصول دیده می‌شود؛ پنل مدیریت و گزارش‌ها نام واقعی را نگه می‌دارند.", "The organisation's name shown on user screens instead of the product name; the admin panel and reports keep the real name.")],
     [T("کنتراست", "Contrast"), T("تفاوت روشنایی متن و زمینه‌اش. دست‌کم ۴٫۵ به ۱ لازم است تا متن برای همه خوانا باشد.", "The difference in brightness between text and its background. At least 4.5:1 is needed so everyone can read it.")],
+    [T("DHCP / IP ثابت", "DHCP / static IP"), T("دو روش گرفتن نشانی شبکه: خودکار از سرور شبکه (DHCP)، یا نشانی دستی که واحد شبکه می‌دهد.", "Two ways to get a network address: automatically from the network's server (DHCP), or a manual address the network team gives you.")],
+    [T("دروازه (Gateway)", "Gateway"), T("دستگاهی (معمولاً روتر) که کیوسک از طریق آن به شبکه‌های دیگر می‌رسد؛ باید داخل همان زیرشبکه باشد.", "The device (usually a router) the kiosk reaches other networks through; it must be in the same subnet.")],
+    [T("DNS", "DNS"), T("سروری که نام‌ها (مثل update.example.local) را به نشانی IP تبدیل می‌کند.", "The server that turns names (such as update.example.local) into IP addresses.")],
+    [T("ماسک / طول پیشوند", "Subnet mask / prefix"), T("اندازه زیرشبکه؛ 24 همان 255.255.255.0 است.", "The size of the subnet; 24 is the same as 255.255.255.0.")],
+    [T("پینگ و مسیریابی", "Ping and traceroute"), T("پینگ می‌پرسد «آنجا هستی؟»؛ مسیریابی نشان می‌دهد بسته از چه دستگاه‌هایی می‌گذرد و کجا گم می‌شود.", "Ping asks “are you there?”; traceroute shows which devices a packet passes and where it gets lost.")],
+    [T("بازگشت خودکار", "Automatic undo"), T("اگر تغییر شبکه به‌موقع «نگه داشته» نشود، تنظیمات قبلی خودش برمی‌گردد تا کیوسک از دسترس خارج نماند.", "If a network change is not “kept” in time, the previous settings come back by themselves so the kiosk is never left unreachable.")],
+    [T("ادمین محلی / ورود اضطراری", "Local admin / emergency sign-in"), T("حساب مدیری که روی خود کیوسک ساخته شده و بدون شبکه و سرور AD کار می‌کند؛ روی صفحه کیوسک همیشه می‌تواند وارد شود.", "An admin account made on the kiosk itself that works without the network or AD server; it can always sign in at the kiosk screen.")],
+    [T("ترمینال (shell)", "Terminal (shell)"), T("خط فرمان لینوکس برای کارهای پیشرفته؛ در کیوسک فقط با اجازه root، روی صفحه خود کیوسک و با حساب لینوکس.", "The Linux command line for advanced work; on the kiosk only with root's permission, at the kiosk's own screen and with a Linux account.")],
     [T("قرنطینه", "Quarantine"), T("جای امن و رمزنگاری‌شده برای فایل‌های آلوده یا جعلی، که بعد از مدتی خودش پاک می‌شود.", "A safe, encrypted place for infected or disguised files, emptied automatically after a while.")],
     [T("آنتی‌ویروس (موتور)", "Antivirus engine"), T("برنامه‌ای که فایل را بررسی می‌کند و رأی «سالم» یا «آلوده» می‌دهد.", "A program that checks a file and gives a “clean” or “infected” verdict.")],
     [T("الزامی / مشورتی", "Required / Advisory"), T("اگر موتور الزامی سالم نباشد انتقال‌ها متوقف می‌شوند؛ موتور مشورتی فقط نظر می‌دهد.", "If a required engine is not healthy transfers stop; an advisory engine only gives an opinion.")],
@@ -1091,7 +1268,7 @@
   /* "How do I…" list on the guide's first page (section ids). */
   const QUICK = {
     all: ["flow", "step-files", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
-    admin: ["support", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
+    admin: ["support", "system-console", "system-network", "system-tools", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };

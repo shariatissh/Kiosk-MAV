@@ -38,8 +38,13 @@ POLICY_PURPOSE = "kiosk-mav-policy-v1"
 HEARTBEAT_PURPOSE = "kiosk-mav-heartbeat-v1"
 SCHEMA = "kiosk-mav-policy/1"
 ALLOWED_SECTIONS = {"policy", "siem", "ui", "auth"}
-# identity wiring stays a local decision; file formats are a per-role setting (2.1), there is no global list
-FORBIDDEN_KEYS = {"auth": {"ldap", "oidc", "local_enabled"}, "policy": {"allowed_extensions"}}
+# identity wiring stays a local decision; file formats are a per-role setting (2.1), there is no global list.
+# 2.3: the local break-glass login and remote network changes are on-site security decisions too.
+FORBIDDEN_KEYS = {
+    "auth": {"ldap", "oidc", "local_enabled", "local_admin_breakglass"},
+    "policy": {"allowed_extensions"},
+    "system_console": {"allow_remote_network_changes"},
+}
 MAX_BUNDLE = 256 * 1024
 
 
