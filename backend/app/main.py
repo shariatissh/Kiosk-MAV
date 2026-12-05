@@ -39,6 +39,9 @@ from backend.app.support import router as support_router
 from backend.app.usb.router import router as usb_router
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+# The administrators' part of the in-app guide. Deliberately outside FRONTEND_DIR so /static never serves it:
+# only GET /api/guide/admin.js does, behind require_admin (a user must not learn which setting to change).
+ADMIN_GUIDE = Path(__file__).resolve().parent / "admin_guide.js"
 _STARTED = time.time()
 
 CSP = (
@@ -253,6 +256,12 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/health")
     def admin_health(_admin: CurrentUser = Depends(require_admin)):
         return collect_health()
+
+    @app.get("/api/guide/admin.js")
+    def admin_guide(_admin: CurrentUser = Depends(require_admin)):
+        # no-store/private: a shared kiosk's browser must not keep it for the next (non-admin) user
+        return Response(ADMIN_GUIDE.read_bytes(), media_type="text/javascript; charset=utf-8",
+                        headers={"Cache-Control": "no-store, private", "Vary": "Cookie"})
 
     @app.get("/metrics")
     def metrics(request: Request):

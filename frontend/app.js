@@ -552,6 +552,7 @@ function signedIn(me) {
   S.user = me;
   S.idleMin = Number(me.idle_timeout_minutes) || 10;
   startIdleWatch();
+  loadAdminGuide();
   S.view = "kiosk";
   S.flow = null;
   render();
@@ -567,6 +568,7 @@ function resetSession() {
   pending(false);
   Object.assign(S, { user: null, view: "login", flow: null, cache: {}, admin: "overview", adminTab: {}, guide: null, guideBack: null, guideFrom: null });
   $$("#guide-back").forEach((x) => x.remove());
+  dropAdminGuide(); // the next person on a shared kiosk must not get the administrators' guide
   stopIdleWatch();
 }
 function signedOut(msg) {
@@ -3038,8 +3040,44 @@ async function drawBranding(box, tabsHtml) {
  * Content in guide.js (window.KMGuide, docs/GUIDE.md). Three links tie it to the screens, as in 360 home:
  * "?" in the top bar opens the section of the current screen (`pages`), "Go to this screen" opens the
  * section's `where` and lights up its spot with a "Back to the guide" capsule, and the admin search lists
- * guide sections next to settings. Operators see only the chapters that are not `who: "admin"`. */
-const GD = () => window.KMGuide || { chapters: [], words: [], quick: { all: [], admin: [] } };
+ * guide sections next to settings.
+ * Only what every user may read is in guide.js. The administrators' part (backend/app/admin_guide.js:
+ * admin chapters and problems, "For administrators" notes, admin words and quick links) is never a static
+ * file: the server sends it only to an administrator (GET /api/guide/admin.js, same checks as the admin
+ * API). It is loaded after an administrator signs in, merged here, and dropped again on sign-out. */
+let guideMerged = null; // { a: window.KMGuideAdmin it was built from, g: merged guide }
+const GD = () => {
+  const base = window.KMGuide || { chapters: [], words: [], quick: { all: [] } };
+  const a = isAdmin() ? window.KMGuideAdmin : null;
+  if (!a) return base;
+  if (guideMerged && guideMerged.a === a) return guideMerged.g;
+  const chapters = base.chapters.map((c) => ({
+    ...c,
+    sections: [...c.sections, ...((a.append || {})[c.id] || [])].map((s) => ((a.notes || {})[s.id] ? { ...s, admin: a.notes[s.id] } : s)),
+  }));
+  const at = chapters.findIndex((c) => c.id === a.before);
+  chapters.splice(at < 0 ? chapters.length : at, 0, ...(a.chapters || []));
+  const g = { chapters, words: [...base.words, ...(a.words || [])], quick: { all: base.quick.all || [], admin: a.quick || [] } };
+  guideMerged = { a, g };
+  return g;
+};
+function loadAdminGuide() {
+  if (!isAdmin() || window.KMGuideAdmin || $("#km-guide-admin")) return;
+  const sc = document.createElement("script");
+  sc.id = "km-guide-admin";
+  sc.src = `/api/guide/admin.js?v=${Date.now()}`; // never from a cache a later user could reach
+  sc.onload = () => {
+    if (!isAdmin()) { dropAdminGuide(); return; } // signed out while it was loading
+    if (S.view === "guide") render();
+  };
+  sc.onerror = () => sc.remove(); // e.g. outside the management network: the public guide stays
+  document.head.appendChild(sc);
+}
+function dropAdminGuide() {
+  window.KMGuideAdmin = undefined;
+  guideMerged = null;
+  $$("#km-guide-admin").forEach((x) => x.remove());
+}
 const gt = (o) => (o ? (o[S.lang] || o.fa || "") : "");
 function guideChapters() {
   const admin = isAdmin();
@@ -3129,7 +3167,7 @@ function guideScore(x, words) {
   const s = x.s;
   const parts = [
     [fold(gt(s.title)), 6], [fold((s.keywords?.fa || "") + " " + (s.keywords?.en || "")), 4], [fold(gt(s.summary)), 3],
-    [fold([...(s.steps || []), ...(s.tips || []), s.example].map(gt).join(" ") + " " + (s.trouble || []).map((r) => gt(r[0]) + " " + gt(r[1])).join(" ")), 1],
+    [fold([...(s.steps || []), ...(s.tips || []), ...(s.admin || []), s.example].map(gt).join(" ") + " " + (s.trouble || []).map((r) => gt(r[0]) + " " + gt(r[1])).join(" ")), 1],
   ];
   let total = 0;
   for (const w of words) {
@@ -3172,6 +3210,8 @@ function renderGuide(main) {
         ${(s.steps || []).length ? `<div class="section-title">${L("قدم به قدم", "Step by step")}</div>
           <ol class="g-steps">${s.steps.map((st, n) => `<li><span class="g-n">${num(n + 1)}</span><span>${rich(gt(st))}</span></li>`).join("")}</ol>` : ""}
         ${(s.tips || []).length ? `<div class="g-tips">${s.tips.map((t) => `<div class="g-tip">${ic("bulb", "ic-sm")}<span>${rich(gt(t))}</span></div>`).join("")}</div>` : ""}
+        ${(s.admin || []).length ? `<div class="g-admin"><div class="g-ex-label">${ic("key", "ic-sm")}<span>${L("برای مدیر سیستم", "For administrators")}</span></div>
+          <ul>${s.admin.map((t) => `<li>${rich(gt(t))}</li>`).join("")}</ul></div>` : ""}
         ${s.example ? `<div class="g-example"><div class="g-ex-label">${ic("user", "ic-sm")}<span>${L("مثال", "Example")}</span></div><p>${rich(gt(s.example))}</p></div>` : ""}
         ${(s.trouble || []).length ? `<div class="section-title">${L("اگر چیزی درست کار نکرد", "If something goes wrong")}</div>
           <div class="group">${s.trouble.map(([p, f]) => `<div class="item no-icon"><div class="grow"><div class="item-title">${rich(gt(p))}</div><div class="item-sub" style="white-space:normal">${rich(gt(f))}</div></div></div>`).join("")}</div>` : ""}
@@ -3184,7 +3224,7 @@ function renderGuide(main) {
     html = `${crumbs([])}${pageHead(esc(gt(chapter.title)), esc(gt(chapter.intro)))}
       <div class="group">${chapter.sections.map((s) => sectionRow({ c: chapter, s })).join("")}</div>`;
   } else {
-    const quick = [...GD().quick.all, ...(isAdmin() ? GD().quick.admin : [])].map(guideFind).filter(Boolean);
+    const quick = [...GD().quick.all, ...(isAdmin() ? GD().quick.admin || [] : [])].map(guideFind).filter(Boolean);
     html = `${pageHead(L("راهنمای کیوسک", "Kiosk guide"), L("هر کار، قدم به قدم و با مثال. در هر صفحه دکمه ؟ بالای صفحه راهنمای همان صفحه را باز می‌کند.", "Every task step by step, with examples. On any screen, the ? button at the top opens the guide for that screen."))}
       <div class="g-search">${searchField("g-q", L("جستجو در راهنما، مثلاً فرمت، رمز یا قرنطینه", "Search the guide, e.g. format, password or quarantine"), g.q)}</div>
       <div id="g-results"></div>

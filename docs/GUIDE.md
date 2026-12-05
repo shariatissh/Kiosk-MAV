@@ -7,7 +7,9 @@ guide: short sections written for people who are not technical, each tied to the
 
 | What | Where |
 | --- | --- |
-| All guide text (Persian + English) | `frontend/guide.js` (`window.KMGuide`) |
+| Guide text every user may read (Persian + English) | `frontend/guide.js` (`window.KMGuide`, static) |
+| Guide text for administrators only (Persian + English) | `backend/app/admin_guide.js` (`window.KMGuideAdmin`), served only by `GET /api/guide/admin.js` |
+| Loading, merging and dropping the admin part | `loadAdminGuide`, `GD`, `dropAdminGuide` in `frontend/app.js` |
 | Guide view, "?" button, "Go to this screen", "Back to the guide" | `renderGuide`, `guideContext`, `guideGo`, `renderGuideBack` in `frontend/app.js` |
 | Admin search (pages, settings, records, guide) | `openSearch`, `SEARCH_INDEX`, `searchAll` in `frontend/app.js` |
 | Styles | "guide" and "admin search" blocks in `frontend/styles.css` |
@@ -28,15 +30,37 @@ guide: short sections written for people who are not technical, each tied to the
     lights up). Not shown when the person cannot open that screen.
   - `pages`: the screens whose "?" opens this section: `"login"`, `"kiosk"`, `"kiosk:1"`…`"kiosk:5"`,
     `"history"`, `"admin:<page>"`, `"admin:<page>:<tab>"` (the most specific match wins).
-  - `who: "admin"`: shown only to administrators (also hides `[[links]]` to it for operators).
+  - `who: "admin"`: marks every admin chapter and section (second line of defence in the client filter).
+  - `admin` (filled in by the app from `notes` in `admin_guide.js`): the **For administrators** box under a public
+    section.
 - `[[section-id]]` in any text becomes a link to that section.
 - `` `command` `` in any text is shown as a left-to-right code span (commands an administrator types).
 - `WORDS` is the dictionary page; `QUICK` the "How do I…" list on the first page.
 
+## Two files: what users may read and what only administrators get
+
+A user must not be able to learn from the guide which setting, screen or command would get round a rule (for
+example "ask the admin to turn on X under Settings"). So the guide is split on the server, not only hidden in the UI:
+
+- `frontend/guide.js` is a static file anyone can fetch, even on the sign-in screen. It holds only what every user
+  may read. Never name an admin screen, setting, command or `[[admin-section]]` in it; write "ask your
+  administrator" / «به مدیر سیستم بگویید».
+- `backend/app/admin_guide.js` holds the admin chapters (`chapters`, placed before the chapter named in `before`),
+  admin sections added to a public chapter (`append`, e.g. the admin problems), **For administrators** notes under
+  public sections (`notes`: the setting or command behind a user-facing rule goes here), admin `words` and admin
+  `quick` links. It is outside `frontend/`, so `/static` never serves it; `GET /api/guide/admin.js` sends it only
+  through `require_admin` (admin role, management network, two-step sign-in if required) with `no-store`.
+- The app loads it after an administrator signs in (`loadAdminGuide`), merges it into the guide, the "?" button and
+  the guide search (`GD`), and forgets it on sign-out (`dropAdminGuide`). If the request is refused (e.g. outside
+  the management network) the administrator simply sees the public guide.
+- Section ids are unique across both files. `tests/test_guide_roles.py` checks the split; run it after every guide
+  change.
+
 ## Rules
 
 1. A new screen, setting or renamed button updates its guide section in the same PR, in both languages.
-   An admin page, tab or setting is also added to `SEARCH_INDEX` (with its spot).
+   An admin page, tab or setting is also added to `SEARCH_INDEX` (with its spot), and its guide text goes into
+   `backend/app/admin_guide.js`, never `frontend/guide.js`.
 2. Write for a person in a hurry: the outcome first, one action per step, the exact button names, no engine
    codes. Persian is the default language; the English text uses the English screen names.
 3. Every section has an example. Use invented people only.
