@@ -12,6 +12,11 @@
     python -m backend.app.manage create-admin USER  # create/reset a local admin (password from stdin)
     python -m backend.app.manage setup-code         # 2.4: open first-run setup / issue a new one-time setup code
     python -m backend.app.manage setup-status       # 2.4: "open" or "completed"
+    python -m backend.app.manage role               # 2.5: kiosk | central | mav
+    python -m backend.app.manage central-init       # 2.5: central console CA + agent-port certificate (once)
+    python -m backend.app.manage central-connect CODE  # 2.5: connect this kiosk / MAV server to a central console
+    python -m backend.app.manage central-status     # 2.5: connection to the central console (JSON)
+    python -m backend.app.manage central-leave      # 2.5: root-only way back to fully local (any lockdown)
 
 The vault key is read from ``KIOSK_MAV_SECRETS_KEY_FILE`` (default /etc/kiosk-mav/credentials/secrets_key)
 and the signing key from ``KIOSK_MAV_MANIFEST_KEY_FILE`` (default /etc/kiosk-mav/credentials/manifest_signing_key),
@@ -46,6 +51,91 @@ def _give_to_service(path) -> None:
     if os.geteuid() == 0 and os.path.exists(path):
         os.chown(path, pw.pw_uid, pw.pw_gid)
         os.chmod(path, 0o600)
+
+
+def _central_init(cm, force: bool = False) -> int:
+    """2.5: the central console's CA, agent-port certificate and nginx secret (root, once; idempotent)."""
+    if cm.config.deployment.role != "central":
+        print(f"this installation is not a central console (role: {cm.config.deployment.role})", file=sys.stderr)
+        return 1
+    from backend.app.central import ca
+
+    res = ca.init(force=force)
+    d = ca.central_dir()
+    if os.geteuid() == 0:
+        try:
+            import grp
+
+            gid = grp.getgrnam("kiosk-mav").gr_gid
+        except KeyError:
+            gid = 0
+        os.chown(d, 0, gid)
+        os.chmod(d, 0o750)  # noqa: S103 - root + the service's group only
+        # the service reads (never writes) the CA key (encrypted with the vault key) and the agent secret;
+        # nginx (root) reads the agent-port key and the secret include file
+        for name, mode, group in (("ca.crt", 0o644, 0), ("ca.key", 0o640, gid), ("agent-secret", 0o640, gid),
+                                  ("agent-server.crt", 0o644, 0), ("agent-server.key", 0o600, 0),
+                                  ("nginx-agent.conf", 0o600, 0)):
+            p = d / name
+            if p.exists():
+                os.chown(p, 0, group)
+                os.chmod(p, mode)
+    print(f"central CA {res['status']}; SHA-256 fingerprint {res['fingerprint']}")
+    return 0
+
+
+def _agent_files_to_service() -> None:
+    """Files the CLI (root) wrote under the agent directory belong to the service account, like the service's own."""
+    from backend.app.central import agent
+
+    if os.geteuid() != 0:
+        return
+    try:
+        import pwd
+
+        pw = pwd.getpwnam("kiosk-mav")
+    except KeyError:
+        return
+    d = agent.agent_dir()
+    if not d.exists():
+        return
+    for p in [d, *d.rglob("*")]:
+        os.chown(p, pw.pw_uid, pw.pw_gid)
+
+
+def _agent_cmd(cm, cmd: str, args: list[str]) -> int:
+    """2.5: the device side of the central console from the shell (root). The web service is restarted by
+    kiosk-mav-ctl afterwards so it reads the new connection."""
+    os.environ["KIOSK_MAV_DISABLE_AGENT"] = "1"  # no background loop inside this short-lived process
+    from backend.app.db import init_db
+
+    init_db(cm.config.paths.database_url)
+    from backend.app.central import agent
+
+    if cmd == "central-status":
+        print(json.dumps(agent._status_view(), indent=2, ensure_ascii=False))
+        return 0
+    actor = "root@" + (os.environ.get("SUDO_USER") or "console")
+    try:
+        if cmd == "central-connect":
+            if len(args) != 1:
+                print("usage: central-connect 'kmav://host:8443/CODE#fingerprint'", file=sys.stderr)
+                return 2
+            res = agent.connect(args[0], actor)
+            print(f"connected to {res['console']} as {res['device_id']}")
+        else:
+            # root on the device itself always wins over lockdown (like the ESXi DCUI); audited as CRITICAL
+            from backend.app.audit import record_audit
+
+            record_audit(action="agent.root_leave", actor=actor, severity="CRITICAL", resource_type="agent")
+            res = agent.leave(actor, emergency=True)
+            print("left the central console" + ("" if res.get("console_told") else " (the console could not be told)"))
+    except agent.AgentError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        _agent_files_to_service()
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -95,6 +185,14 @@ def main(argv: list[str]) -> int:
         rev = downgrade_to(create_engine(cm.config.paths.database_url), argv[1])
         print(f"database schema now at {rev or 'Kiosk-MAV 1.0.0 (unversioned)'}")
         return 0
+
+    if cmd == "role":
+        print(cm.config.deployment.role)
+        return 0
+    if cmd == "central-init":
+        return _central_init(cm, force="--force" in argv[1:])
+    if cmd in ("central-connect", "central-status", "central-leave"):
+        return _agent_cmd(cm, cmd, argv[1:])
 
     init_db(cm.config.paths.database_url)
     if cmd == "active-transfers":

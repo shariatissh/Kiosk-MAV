@@ -50,6 +50,34 @@
           keywords: T("نصب install.sh کد راه اندازی setup-code setup-status بدون سوال کیوسک تازه classic reconfigure kesl", "install install.sh setup code setup-code setup-status no questions new kiosk classic reconfigure kesl"),
         },
         {
+          id: "setup-roles", who: "admin", title: T("نقش نصب: کیوسک، کنسول مرکزی یا سرور بررسی فایل", "Install role: kiosk, central console or file check server"),
+          summary: T("نصب‌کننده فقط یک سؤال می‌پرسد: این دستگاه چه نقشی دارد. بسته یکی است؛ نقش تعیین می‌کند چه صفحه‌ها و سرویس‌هایی فعال باشند.", "The installer asks one question only: what this machine is for. The package is the same; the role decides which screens and services are on."),
+          pages: [], where: null,
+          steps: [
+            T("`sudo ./install.sh` را اجرا کنید و یکی را انتخاب کنید: **۱ کیوسک** (انتقال فایل از حافظه بیرونی؛ پیش‌فرض)، **۲ کنسول مدیریت مرکزی** (مدیریت کیوسک‌ها؛ بدون انتقال و آنتی‌ویروس)، **۳ سرور بررسی فایل تحت وب** (کاربران فایل را در مرورگر می‌فرستند).", "Run `sudo ./install.sh` and choose: **1 Kiosk** (file transfer from external drives; the default), **2 Central management console** (manages kiosks; no transfers or antivirus), **3 Web file check server** (users send files in the browser)."),
+            T("بدون پرسش: `sudo ./install.sh --role kiosk|central|mav`. نصب بدون صفحه‌کلید (مثلاً با اسکریپت) و هر ارتقا همیشه نقش فعلی را نگه می‌دارد (نصب‌های قبل از ۲٫۵ کیوسک‌اند).", "Without the question: `sudo ./install.sh --role kiosk|central|mav`. An install without a keyboard (for example from a script) and every upgrade keep the current role (installations from before 2.5 are kiosks)."),
+            T("بقیه کار مثل همیشه در **راه‌اندازی اولیه** مرورگر است؛ گام‌ها بر اساس نقش‌اند (کنسول گام «نشانی کنسول» دارد و آنتی‌ویروس و مقصد ندارد؛ سرور بررسی فایل نقش‌ها و مقصد ندارد).", "The rest is in the browser's **first-run setup** as always; the steps depend on the role (the console has a “Console address” step and no antivirus or destinations; the file check server has no roles or destinations)."),
+          ],
+          tips: [
+            T("نقش از وب عوض نمی‌شود. `sudo kiosk-mav-ctl role` نقش فعلی را نشان می‌دهد؛ برای نقش دیگر دستگاه را از نو نصب کنید.", "The role is never changed from the web. `sudo kiosk-mav-ctl role` shows the current role; reinstall the machine for another role."),
+            T("کنسول مرکزی USBGuard و بسته‌های بررسی رسانه را نصب نمی‌کند و درگاه 8443 (mTLS، فقط برای دستگاه‌ها) را باز می‌کند؛ نصب‌کننده گواهی‌های کنسول را هم می‌سازد.", "The central console does not install USBGuard or the media checking packages, and opens port 8443 (mTLS, for devices only); the installer also makes the console's certificates."),
+          ],
+          example: T("واحد فناوری روی یک ماشین مجازی `sudo ./install.sh --role central` را اجرا کرد و روی ۱۲ کیوسک نصب عادی را؛ بعد کیوسک‌ها را با کد اتصال به کنسول وصل کرد ([[central-connect]]).", "The IT team ran `sudo ./install.sh --role central` on a virtual machine and the normal install on 12 kiosks, then connected the kiosks to the console with connect codes ([[central-connect]])."),
+          keywords: T("نقش نصب کیوسک کنسول مرکزی mav سرور بررسی فایل role install", "install role kiosk central console mav file check server role install"),
+        },
+        {
+          id: "setup-console", who: "admin", roles: ["central"], title: T("راه‌اندازی کنسول: نشانی برای دستگاه‌ها", "Console setup: the address for devices"),
+          summary: T("در گام «نشانی کنسول» نام یا IP ثابتی را بدهید که کیوسک‌ها کنسول را با آن می‌بینند.", "In the “Console address” step give the fixed name or IP the kiosks reach the console at."),
+          pages: ["setup:console"], where: { view: "setup", step: "console" },
+          steps: [
+            T("**نشانی کنسول برای دستگاه‌ها** را بنویسید (مثلاً kmav-console.corp.local) و **ذخیره** را بزنید؛ خالی بماند، نشانی اصلی سرور به کار می‌رود.", "Type **Console address for devices** (for example kmav-console.corp.local) and tap **Save**; left empty, the server's main address is used."),
+            T("بقیه تنظیم‌ها پیش‌فرض خوبی دارند و بعداً در **تنظیمات › کنسول** هم هستند ([[central-settings]]).", "The other settings have good defaults and are later under **Settings › Console** too ([[central-settings]])."),
+            T("«مرجع گواهی کنسول: آماده» یعنی گام کامل است. اگر «ساخته نشده» است، روی سرور `sudo kiosk-mav-ctl central-init` را بزنید.", "“Console certificate authority: Ready” means the step is complete. If it says “Missing”, run `sudo kiosk-mav-ctl central-init` on the server."),
+          ],
+          example: T("رضا «kmav-console.corp.local» را نوشت و ذخیره کرد؛ گام تیک سبز گرفت.", "Reza typed “kmav-console.corp.local” and saved; the step got a green tick."),
+          keywords: T("راه اندازی کنسول نشانی گواهی central-init", "console setup address certificate central-init"),
+        },
+        {
           id: "setup-first-admin", who: "admin", title: T("راه‌اندازی: ورود دومرحله‌ای و شبکه مدیریت", "Setup: two-step sign-in and management network"),
           summary: T("مدیر اصلی پیش از هر گام دیگر باید ورود دومرحله‌ای را با اسکن کد QR فعال کند؛ بعد شبکه‌هایی که مدیران از آن کار می‌کنند.", "Before any other step the first administrator turns on two-step sign-in by scanning a QR code; then the networks administrators work from."),
           pages: ["setup:totp", "setup:access"], where: { view: "setup", step: "totp" },
@@ -116,6 +144,180 @@
             [T("کاربران پیام «این کیوسک هنوز در حال راه‌اندازی است» می‌گیرند.", "Users get “This kiosk is still being set up”."), T("راه‌اندازی تمام نشده؛ وارد شوید و **پایان راه‌اندازی** را بزنید.", "Setup is not finished; sign in and tap **Finish setup**.")],
           ],
           keywords: T("پایان راه اندازی بررسی نهایی قفل اتمام آماده دومرحله ای اجباری مدیران", "finish setup final check lock complete ready two-step required administrators"),
+        },
+      ],
+    },
+    /* ================================================================ admin: central console (2.5, role "central") */
+    {
+      id: "admin-central", icon: "server", color: "#1d5bd6", who: "admin", roles: ["central"],
+      title: T("کنسول مدیریت مرکزی", "Central management console"),
+      intro: T("یک‌جا دیدن و مدیریت همه کیوسک‌ها و سرورهای بررسی فایل؛ مثل vCenter برای هاست‌های ESXi. قفل (lockdown) اختیاری است.", "See and manage every kiosk and file check server in one place, like vCenter for ESXi hosts. Lockdown is optional."),
+      sections: [
+        {
+          id: "central-intro", who: "admin", roles: ["central"], title: T("کنسول مرکزی چیست و چطور کار می‌کند", "What the central console is and how it works"),
+          summary: T("دستگاه‌ها خودشان هر چند دقیقه با کنسول تماس می‌گیرند، وضعیتشان را می‌فرستند و پروفایل گروهشان را می‌گیرند؛ کنسول هیچ‌وقت به دستگاه وصل نمی‌شود.", "Devices call the console every few minutes, send their state and take their group's profile; the console never connects to a device."),
+          pages: ["central:overview"], where: { view: "admin", page: "overview" },
+          steps: [
+            T("**نمای کلی** تعداد دستگاه‌های آنلاین، هشدارهای باز، دیتابیس‌های کهنه و تهدیدهای ۲۴ ساعت گذشته را نشان می‌دهد. روی هر دستگاه در **نیاز به توجه** بزنید تا جزئیاتش باز شود.", "**Overview** shows how many devices are online, open alerts, old databases and threats in the last 24 hours. Tap a device under **Needs attention** to open its details."),
+            T("دستگاه تازه را با **افزودن دستگاه** وصل کنید ([[central-connect]]).", "Connect a new device with **Add device** ([[central-connect]])."),
+            T("دستگاه‌ها را در **گروه‌ها و پروفایل‌ها** گروه‌بندی کنید؛ هر گروه پروفایل تنظیمات و سطح قفل خودش را دارد ([[central-groups]]، [[central-lockdown]]).", "Put devices into groups under **Groups & profiles**; each group has its own settings profile and lockdown level ([[central-groups]], [[central-lockdown]])."),
+            T("هشدارها در **هشدارها** و در SIEM سازمان دیده می‌شوند ([[central-alerts]]).", "Alerts show under **Alerts** and in the company SIEM ([[central-alerts]])."),
+          ],
+          tips: [
+            T("ارتباط یک‌طرفه است: هر دستگاه با گواهی دیجیتال خودش (mTLS) فقط به درگاه 8443 کنسول وصل می‌شود. پس در دیوار آتش فقط کافی است درگاه 8443 از شبکه کیوسک‌ها به کنسول باز باشد.", "The link is one-way: each device connects with its own certificate (mTLS) to the console's port 8443 only. In the firewall, only port 8443 from the kiosks' network to the console needs to be open."),
+            T("پروفایلی که کنسول می‌فرستد با کلید کنسول امضا شده و شماره ترتیبی دارد؛ دستگاه پروفایل جعلی، قدیمی یا تنظیمی بیرون از فهرست مجاز را نمی‌پذیرد.", "The profile the console sends is signed with the console's key and numbered; a device refuses a forged or older profile, or any setting outside the allowed list."),
+            T("اگر کنسول خاموش یا قطع باشد، کیوسک‌ها با آخرین تنظیماتشان کار می‌کنند؛ فقط پایش و تغییر از مرکز متوقف می‌شود.", "If the console is off or unreachable, kiosks keep working with their last settings; only monitoring and central changes stop."),
+            T("کنسول خودش فایل منتقل یا اسکن نمی‌کند؛ پس صفحه انتقال، آنتی‌ویروس‌ها، نقش‌ها و مقصدها در آن نیست.", "The console itself neither transfers nor scans files, so it has no transfer screen, antivirus engines, roles or destinations."),
+          ],
+          example: T("واحد فناوری سازمان ۱۲ کیوسک در سه ساختمان دارد. صبح‌ها رضا فقط نمای کلی کنسول را نگاه می‌کند: «۱۲ از ۱۲ آنلاین، ۰ هشدار».", "The company's IT team has 12 kiosks in three buildings. Each morning Reza only checks the console's overview: “12 of 12 online, 0 alerts”."),
+          keywords: T("کنسول مرکزی vcenter esxi مدیریت متمرکز ناوگان دستگاه ها نمای کلی", "central console vcenter esxi central management fleet devices overview"),
+        },
+        {
+          id: "central-connect", who: "admin", roles: ["central"], title: T("افزودن دستگاه با کد اتصال", "Adding a device with a connect code"),
+          summary: T("کنسول یک کد اتصال یک‌بارمصرف می‌سازد؛ مدیر کیوسک آن را در کیوسک می‌چسباند و تمام.", "The console makes a one-time connect code; the kiosk's administrator pastes it on the kiosk, and that is all."),
+          pages: ["central:devices", "central:devices:codes", "central:devices:list"], where: { view: "admin", page: "devices", spot: "#dv-add" },
+          steps: [
+            T("در **دستگاه‌ها** دکمه **افزودن دستگاه** را بزنید.", "In **Devices** tap **Add device**."),
+            T("اگر خواستید **نام دستگاه** و **گروه** را انتخاب کنید (گروه را بعداً هم می‌شود عوض کرد) و **ساختن کد اتصال** را بزنید.", "If you like, choose the **Device name** and **Group** (the group can be changed later) and tap **Make connect code**."),
+            T("کد را با **کپی** بردارید. در پنل مدیریت کیوسک به **تنظیمات › کنسول مرکزی** بروید، کد را در **کد اتصال** بچسبانید و **وصل شدن** را بزنید ([[agent-connect]]).", "Copy the code with **Copy**. In the kiosk's admin panel open **Settings › Central console**, paste it in **Connect code** and tap **Connect** ([[agent-connect]])."),
+            T("چند ثانیه بعد دستگاه در فهرست **دستگاه‌ها** با وضعیت «آنلاین» دیده می‌شود.", "A few seconds later the device shows in **Devices** as “Online”."),
+          ],
+          tips: [
+            T("کد فقط یک بار و تا زمانی که گفته شده (پیش‌فرض ۲۴ ساعت) کار می‌کند و خود کد فقط همان لحظه نشان داده می‌شود. کدهای ساخته‌شده و استفاده‌شده در تب **کدهای اتصال** هستند؛ کد استفاده‌نشده را آنجا **لغو** کنید.", "A code works once and until its expiry (24 hours by default), and the code itself is shown only at that moment. Made and used codes are on the **Connect codes** tab; **Cancel** an unused one there."),
+            T("انتهای کد (پس از #) اثر انگشت گواهی همین کنسول است. کیوسک فقط به کنسولی با همین گواهی وصل می‌شود؛ پس کسی در شبکه نمی‌تواند خودش را جای کنسول جا بزند.", "The end of the code (after #) is this console's certificate fingerprint. The kiosk connects only to a console with that certificate, so nobody on the network can pretend to be the console."),
+            T("روی خود کیوسک با خط فرمان هم می‌شود وصل شد: `sudo kiosk-mav-ctl central-connect 'kmav://…'`.", "On the kiosk itself you can also connect from the command line: `sudo kiosk-mav-ctl central-connect 'kmav://…'`."),
+            T("نشانی داخل کد همان **نشانی کنسول برای دستگاه‌ها** در [[central-settings]] است.", "The address in the code is the **Console address for devices** in [[central-settings]]."),
+          ],
+          example: T("رضا برای کیوسک لابی ساختمان ۲ کد ساخت و گروه «شعب» را انتخاب کرد، کد را در پیام امن برای همکارش فرستاد و او در پنل کیوسک چسباند. یک دقیقه بعد کیوسک در کنسول آنلاین بود.", "Reza made a code for the Building 2 lobby kiosk with the group “Branches”, sent it to his colleague in a secure message and the colleague pasted it in the kiosk panel. A minute later the kiosk was online in the console."),
+          trouble: [
+            [T("دکمه ساختن کد می‌گوید «گواهی‌های کنسول ساخته نشده‌اند»", "Making a code says “The console certificates are missing”"), T("روی سرور کنسول `sudo kiosk-mav-ctl central-init` را بزنید.", "On the console server run `sudo kiosk-mav-ctl central-init`.")],
+            [T("کیوسک می‌گوید کنسول در دسترس نیست", "The kiosk says the console cannot be reached"), T("[[p-agent-connect]] را ببینید.", "See [[p-agent-connect]].")],
+          ],
+          keywords: T("افزودن دستگاه کد اتصال enroll ثبت کیوسک جدید وصل کردن توکن", "add device connect code enroll register new kiosk join token"),
+        },
+        {
+          id: "central-devices", who: "admin", roles: ["central"], title: T("دستگاه‌ها: وضعیت، سازگاری و حذف", "Devices: state, compliance and removal"),
+          summary: T("هر دستگاه با وضعیت ارتباط، آنتی‌ویروس‌ها، پروفایل و هشدارهایش؛ از همین‌جا گروهش را عوض یا آن را حذف کنید.", "Each device with its connection state, antivirus engines, profile and alerts; change its group or remove it from here."),
+          pages: [], where: { view: "admin", page: "devices" },
+          steps: [
+            T("در **دستگاه‌ها** با جستجو و انتخاب گروه فهرست را کوتاه کنید و روی یک دستگاه بزنید.", "In **Devices**, narrow the list with search and the group filter, and tap a device."),
+            T("در برگه دستگاه **نام**، **گروه** و **یادداشت** را عوض و **ذخیره** کنید؛ پروفایل گروه تازه در تماس بعدی دستگاه اعمال می‌شود.", "On the device sheet change **Name**, **Group** and **Notes** and tap **Save**; the new group's profile applies at the device's next check-in."),
+            T("ستون **پروفایل**: «همگام» یعنی دستگاه آخرین پروفایل را گرفته؛ «در انتظار» یعنی هنوز تماس نگرفته؛ «ناسازگار» یعنی کسی روی خود دستگاه تنظیم مدیریت‌شده‌ای را عوض کرده.", "The **Profile** column: “In sync” means the device has the latest profile; “Pending” means it has not checked in yet; “Not compliant” means someone changed a managed setting on the device itself."),
+            T("برای دستگاه ناسازگار **برگرداندن به پروفایل** (یا **کارهای بیشتر › اعمال دوباره پروفایل**) را بزنید.", "For a non-compliant device tap **Put back to the profile** (or **More › Apply the profile again**)."),
+            T("**کارهای بیشتر › حذف از کنسول** دستگاه را مثل جدا کردن هاست از vCenter رها می‌کند: در تماس بعدی کاملاً محلی می‌شود، قفلش برداشته می‌شود و گواهی‌اش دیگر پذیرفته نمی‌شود. سابقه‌اش در تب **حذف‌شده‌ها** می‌ماند تا **پاک کردن سابقه** را بزنید.", "**More › Remove from the console** releases the device like removing a host from vCenter: at its next check-in it becomes fully local, its lockdown ends and its certificate is no longer accepted. Its record stays on the **Removed** tab until you tap **Delete the record**."),
+          ],
+          tips: [
+            T("حالت‌های ارتباط: «آنلاین»، «بی‌ارتباط» (پس از زمان تعیین‌شده در [[central-settings]] بدون تماس)، «هنوز تماس نگرفته».", "Connection states: “Online”, “Offline” (no check-in for the time set in [[central-settings]]), “Not yet seen”."),
+            T("گواهی هر دستگاه یک سال اعتبار دارد و دستگاه خودش پیش از پایان آن را تمدید می‌کند.", "Each device certificate is valid for a year and the device renews it itself before it ends."),
+            T("دستگاه بدون گروه فقط پایش می‌شود و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."),
+          ],
+          example: T("در کنسول، کیوسک «انبار» ناسازگار بود: کسی روی خودش «خروج خودکار پس از بی‌کاری» را ۶۰ دقیقه کرده بود. رضا «برگرداندن به پروفایل» را زد و پنج دقیقه بعد ستون پروفایل «همگام» شد.", "In the console the “Warehouse” kiosk was not compliant: someone had set “Sign out after inactivity” to 60 minutes on it. Reza tapped “Put back to the profile” and five minutes later the Profile column said “In sync”."),
+          keywords: T("دستگاه وضعیت آنلاین بی ارتباط ناسازگار همگام حذف گروه گواهی", "device state online offline not compliant in sync remove group certificate"),
+        },
+        {
+          id: "central-groups", who: "admin", roles: ["central"], title: T("گروه‌ها و پروفایل تنظیمات", "Groups and settings profiles"),
+          summary: T("پروفایل گروه می‌گوید کدام تنظیم‌ها روی همه دستگاه‌های گروه یکسان باشند؛ بقیه تنظیم‌ها محلی می‌مانند.", "A group's profile says which settings are the same on all its devices; every other setting stays local."),
+          pages: ["central:groups"], where: { view: "admin", page: "groups", spot: "#gr-add" },
+          steps: [
+            T("در **گروه‌ها و پروفایل‌ها** دکمه **گروه تازه** را بزنید (یا روی گروهی بزنید تا ویرایش شود).", "In **Groups & profiles** tap **New group** (or tap a group to edit it)."),
+            T("**نام گروه** و در صورت تمایل **توضیح** را بنویسید و سطح **قفل** را انتخاب کنید ([[central-lockdown]]).", "Type the **Group name** and, if you like, a **Description**, and choose the **Lockdown** level ([[central-lockdown]])."),
+            T("در **پروفایل تنظیمات** هر بخش را باز کنید و جلوی هر تنظیمی که باید از مرکز بیاید تیک **مدیریت** را بزنید و مقدارش را بدهید. تنظیم بدون تیک روی دستگاه‌ها دست نمی‌خورد.", "Under **Settings profile** open each section, tick **Manage** next to each setting that should come from the centre and give its value. A setting without the tick is left alone on the devices."),
+            T("در صورت نیاز **برگرداندن خودکار تغییرات محلی** و **به‌روزرسانی آنتی‌ویروس از این کنسول** را روشن کنید و **ذخیره و اعمال** را بزنید. همه دستگاه‌های گروه در تماس بعدی پروفایل تازه را می‌گیرند.", "If needed turn on **Put local changes back automatically** and **Antivirus updates from this console**, and tap **Save and apply**. All the group's devices take the new profile at their next check-in."),
+          ],
+          tips: [
+            T("تنظیم‌هایی که می‌شود مدیریت کرد: سیاست بررسی (رفتار با فایل آلوده یا جعلی، حداقل موتور و رأی، CDR، مدت نگه‌داری)، ورود و نشست (ورود دومرحله‌ای مدیران، مدت‌ها، قفل حساب، طول رمز، شبکه‌های مدیریت)، SIEM، زبان، نام نمایشی سازمان، مدت پشتیبانی از راه دور و دو تنظیم سیستم.", "Settings that can be managed: scan policy (infected or disguised files, minimum engines and verdicts, CDR, retention), sign-in and sessions (admin two-step sign-in, times, account lock-out, password length, management networks), SIEM, language, organisation display name, remote support length and two system settings."),
+            T("عمداً قابل مدیریت از مرکز نیستند: اتصال Active Directory و SSO، ورود اضطراری ادمین محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "Deliberately not manageable from the centre: Active Directory and SSO wiring, the local admin's emergency sign-in, remote network changes, the antivirus engines' details, roles and destinations."),
+            T("در **شبکه‌های مدیریت** صفحه خود دستگاه همیشه مجاز می‌ماند و پروفایل نمی‌تواند آن را بردارد؛ شبکه رایانه‌های مدیران را هم بگذارید.", "Under **Management networks** the device's own screen always stays allowed and a profile cannot remove it; include your administrators' network too."),
+            T("حذف گروه دستگاه‌هایش را بدون گروه می‌کند: قفل برداشته می‌شود و تنظیم‌ها همان که هست می‌ماند.", "Deleting a group leaves its devices without a group: lockdown ends and the settings stay as they are."),
+          ],
+          example: T("گروه «شعب» با قفل خاموش ساخته شد؛ «با فایل آلوده چه شود» روی «توقف کل انتقال» و «خروج خودکار پس از بی‌کاری» روی ۵ دقیقه مدیریت شد. بقیه تنظیم‌های هر شعبه دست‌نخورده ماند.", "The group “Branches” was made with lockdown off; “When a file is infected” was managed as “Stop the whole transfer” and “Sign out after inactivity” as 5 minutes. Every other setting in each branch stayed as it was."),
+          trouble: [
+            [T("«… cannot be managed centrally» یا خطای مقدار", "“… cannot be managed centrally” or a value error"), T("مقدار بیرون از بازه مجاز است (مثلاً عدد خیلی بزرگ) یا نشانی شبکه نادرست است؛ پیام می‌گوید کدام تنظیم.", "The value is outside the allowed range (for example a number too large) or a network address is wrong; the message names the setting.")],
+            [T("دستگاه پروفایل را نپذیرفت (هشدار بحرانی)", "The device refused the profile (critical alert)"), T("معمولاً دستگاه نسخه قدیمی‌تری دارد که آن تنظیم را نمی‌شناسد؛ دستگاه را ارتقا دهید. دستگاه تا آن موقع با تنظیم‌های قبلی کار می‌کند.", "Usually the device runs an older version that does not know that setting; upgrade it. Until then it keeps its previous settings.")],
+          ],
+          keywords: T("گروه پروفایل تنظیمات مدیریت شده سیاست مرکزی یکسان بدون تیک", "group profile settings managed central policy same tick"),
+        },
+        {
+          id: "central-lockdown", who: "admin", roles: ["central"], title: T("قفل (lockdown): خاموش، عادی، سخت‌گیرانه", "Lockdown: off, normal, strict"),
+          summary: T("مثل lockdown در ESXi و اختیاری: پیش‌فرض خاموش است و پنل محلی کیوسک کامل کار می‌کند.", "Like ESXi lockdown, and optional: it is off by default and the kiosk's local panel works fully."),
+          pages: [], where: { view: "admin", page: "groups" },
+          steps: [
+            T("**خاموش** (پیش‌فرض): مدیر محلی همه‌چیز را می‌تواند عوض کند. اگر تنظیم مدیریت‌شده‌ای را عوض کند، کنسول دستگاه را «ناسازگار با پروفایل» نشان می‌دهد؛ شما **برگرداندن به پروفایل** را می‌زنید یا گروه را روی **برگرداندن خودکار** می‌گذارید.", "**Off** (default): the local administrator can change everything. If they change a managed setting, the console shows the device as “not compliant”; you tap **Put back to the profile** or set the group to **Put local changes back automatically**."),
+            T("**عادی**: تنظیم‌های مدیریت‌شده روی دستگاه قفل‌اند و پنل مدیریت دستگاه فقط روی صفحه خود دستگاه باز می‌شود (مثل DCUI در ESXi)، نه از شبکه. تغییر دستی فایل‌ها هم در تماس بعدی برگردانده می‌شود.", "**Normal**: managed settings are locked on the device and its admin panel opens only on the device's own screen (like the ESXi DCUI), not over the network. Manual file changes are also put back at the next check-in."),
+            T("**سخت‌گیرانه**: پنل مدیریت دستگاه حتی روی صفحه خودش بسته است؛ فقط **کاربران استثنا** یا کسی با **کد اضطراری** از همین کنسول آن را باز می‌کند ([[central-emergency]]).", "**Strict**: the device's admin panel is closed even on its own screen; only **Exception users**, or someone with an **emergency code** from this console, can open it ([[central-emergency]])."),
+            T("در **کاربران استثنا** نام کاربری مدیرانی را بنویسید که با هر قفلی از هر جای مجاز وارد پنل دستگاه شوند.", "In **Exception users** type the user names of administrators who may open the device panel from any allowed place under any lockdown."),
+          ],
+          tips: [
+            T("کاربران عادی کیوسک هیچ تفاوتی نمی‌بینند؛ قفل فقط پنل مدیریت دستگاه را محدود می‌کند.", "Ordinary kiosk users see no difference; lockdown only limits the device's admin panel."),
+            T("دستگاهی که از کنسول حذف شود یا با کد اضطراری جدا شود، بی‌درنگ کاملاً محلی و بدون قفل است.", "A device removed from the console or disconnected with an emergency code is at once fully local, with no lockdown."),
+            T("root روی خود دستگاه همیشه بر قفل مقدم است: `sudo kiosk-mav-ctl central-leave` (با رویداد بحرانی در گزارش‌ها).", "root on the device itself always outranks lockdown: `sudo kiosk-mav-ctl central-leave` (logged as a critical event)."),
+          ],
+          example: T("کیوسک‌های «سالن خبر» در دسترس عموم‌اند؛ رضا گروهشان را روی «عادی» گذاشت تا از شبکه کسی نتواند پنل آن‌ها را باز کند، ولی تکنسین پشت خود کیوسک بتواند.", "The “Newsroom” kiosks are in a public area; Reza set their group to “Normal” so nobody can open their panel over the network, but a technician at the kiosk itself still can."),
+          keywords: T("قفل lockdown esxi dcui سخت گیرانه عادی خاموش کاربر استثنا", "lockdown esxi dcui strict normal off exception users"),
+        },
+        {
+          id: "central-emergency", who: "admin", roles: ["central"], title: T("کد اضطراری برای یک دستگاه", "An emergency code for a device"),
+          summary: T("وقتی پنل دستگاهی قفل است یا دستگاه به کنسول نمی‌رسد، کنسول برای کد درخواست همان دستگاه کد پاسخ می‌سازد؛ حتی تلفنی.", "When a device's panel is locked or it cannot reach the console, the console answers that device's request code with an answer code, even over the phone."),
+          pages: [], where: { view: "admin", page: "devices" },
+          steps: [
+            T("از کسی که پشت دستگاه است بخواهید روی صفحه قفل (یا **تنظیمات › کنسول مرکزی**) **کد اضطراری › گرفتن کد درخواست** را بزند و کد ۸ حرفی و نام دستگاه را به شما بگوید.", "Ask the person at the device to tap **Emergency code › Get a request code** on the lock screen (or **Settings › Central console**) and read you the 8-character code and the device name."),
+            T("در کنسول روی همان دستگاه بزنید و **کارهای بیشتر › کد اضطراری برای این دستگاه** را بزنید.", "In the console tap that device and choose **More › Emergency code for this device**."),
+            T("**کد درخواست دستگاه** را بنویسید، **کار** را انتخاب کنید: **باز کردن پنل** (برای ۱ تا ۲۴ ساعت) یا **جدا کردن از کنسول**، **دلیل** را بنویسید و **ساختن کد پاسخ** را بزنید.", "Type **The device's request code**, choose the **Action**: **Open the panel** (for 1 to 24 hours) or **Disconnect**, write the **Reason** and tap **Make the answer code**."),
+            T("کد پاسخ (مثل U02-XXXX-XXXX-XXXX) را به او بگویید تا در **کد پاسخ** بنویسد و **تأیید کد** را بزند.", "Read the answer code (like U02-XXXX-XXXX-XXXX) to them to type under **Answer code** and tap **Use the code**."),
+          ],
+          tips: [
+            T("کد پاسخ فقط برای همان دستگاه و همان کد درخواست کار می‌کند؛ کد درخواست ۳۰ دقیقه اعتبار و ۵ بار تلاش دارد. دستگاه برای بررسی آن به شبکه نیاز ندارد.", "The answer works only for that device and that request code; a request code is valid 30 minutes and allows 5 tries. The device needs no network to check it."),
+            T("هر کد پاسخ با دلیل و نام شما به‌عنوان رویداد بحرانی ثبت و به SIEM فرستاده می‌شود؛ باز بودن پنل هم تا پایانش هشدار می‌دهد.", "Every answer code is logged with the reason and your name as a critical event and sent to the SIEM; an open panel also raises an alert until it ends."),
+          ],
+          example: T("شبکه ساختمان ۳ قطع شد و کیوسک آن با قفل سخت‌گیرانه به کنسول نمی‌رسید. تکنسین کد «NX5K-J7DT» را تلفنی خواند؛ رضا کد پاسخ «باز کردن پنل برای ۲ ساعت» را ساخت و برایش خواند.", "Building 3's network went down and its kiosk, under strict lockdown, could not reach the console. The technician read “NX5K-J7DT” over the phone; Reza made an “open the panel for 2 hours” answer and read it back."),
+          keywords: T("کد اضطراری باز کردن قفل break glass کد درخواست کد پاسخ جدا کردن", "emergency code unlock break glass request code answer code disconnect"),
+        },
+        {
+          id: "central-alerts", who: "admin", roles: ["central"], title: T("هشدارها و ارسال به SIEM", "Alerts and the SIEM"),
+          summary: T("کنسول از روی تماس دستگاه‌ها هشدار می‌سازد؛ هشدار وضعیت خودش بسته می‌شود و رویداد با «دیدم».", "The console raises alerts from the devices' check-ins; a state alert closes itself, an event closes with “Seen”."),
+          pages: ["central:alerts"], where: { view: "admin", page: "alerts" },
+          steps: [
+            T("در **هشدارها** فهرست هشدارهای باز را با سطح (بحرانی، هشدار، اطلاع) و دستگاه ببینید؛ روی نام دستگاه بزنید تا جزئیاتش باز شود.", "In **Alerts** see the open alerts with their level (critical, warning, info) and device; tap the device name to open its details."),
+            T("هشدارهای بحرانی: دستگاه بی‌ارتباط، دستگاه آماده کار نیست، دستگاه پروفایل را نپذیرفت. هشدار: دیتابیس آنتی‌ویروس کهنه، آنتی‌ویروس ناسالم، ناسازگار با پروفایل، باز بودن پنل با کد اضطراری، نزدیک بودن پایان گواهی، هسته بدون وصله USB، درخواست پشتیبانی منتظر.", "Critical: device offline, device not ready, device refused the profile. Warning: old antivirus database, unhealthy engine, not compliant, panel open with an emergency code, certificate ending soon, kernel without the USB patches, a support request waiting."),
+            T("رویدادها (تهدید پیدا و متوقف شد، تغییر محلی برگردانده شد، دستگاه جدا شد) با **دیدم** بسته می‌شوند. هشدار وضعیت وقتی مشکل رفع شود خودش «برطرف‌شده» می‌شود.", "Events (a threat found and stopped, a local change put back, a device left) close with **Seen**. A state alert becomes “Resolved” by itself when the problem is gone."),
+          ],
+          tips: [
+            T("هر هشدار به‌عنوان رویداد ممیزی هم ثبت می‌شود و اگر ارسال به SIEM در **تنظیمات › SIEM** کنسول روشن باشد، به SIEM سازمان می‌رود.", "Every alert is also recorded as an audit event and, if forwarding is on under the console's **Settings › SIEM**, goes to the company SIEM."),
+            T("زمان «بی‌ارتباط» و «دیتابیس کهنه» در [[central-settings]] تعیین می‌شود.", "The “offline” and “old database” times are set in [[central-settings]]."),
+          ],
+          example: T("ساعت ۲ بامداد کیوسک «پذیرش» قطع شد؛ پس از ۲۰ دقیقه هشدار بحرانی «دستگاه بی‌ارتباط است» در SIEM سازمان دیده شد و شیفت شب پیگیری کرد.", "At 2 a.m. the “Reception” kiosk went down; after 20 minutes the critical alert “The device is offline” showed in the company SIEM and the night shift followed up."),
+          keywords: T("هشدار alert بحرانی siem پایش مانیتورینگ بی ارتباط دیدم", "alert critical siem monitoring offline seen acknowledge"),
+        },
+        {
+          id: "central-updates", who: "admin", roles: ["central"], title: T("به‌روزرسانی آنتی‌ویروس از کنسول", "Antivirus updates from the console"),
+          summary: T("بسته به‌روزرسانی را یک بار به کنسول بدهید؛ دستگاه‌های گروه‌هایی که «به‌روزرسانی از این کنسول» دارند خودشان آن را می‌گیرند.", "Give the console an update package once; the devices of groups set to “updates from this console” take it themselves."),
+          pages: ["central:avupdates"], where: { view: "admin", page: "avupdates" },
+          steps: [
+            T("در **به‌روزرسانی آنتی‌ویروس** برای ClamAV **فایل‌های رسمی .cvd** را بزنید و main.cvd، daily.cvd و bytecode.cvd را انتخاب کنید.", "In **Antivirus updates**, for ClamAV tap **Official .cvd files** and choose main.cvd, daily.cvd and bytecode.cvd."),
+            T("برای Kaspersky (یا ClamAV) **بسته امضاشده .kmavpack** را بزنید؛ بسته باید با یکی از **کلیدهای عمومی سازمان** پایین صفحه امضا شده باشد.", "For Kaspersky (or ClamAV) tap **Signed .kmavpack**; the package must be signed with one of the **Organisation public keys** at the bottom of the page."),
+            T("در گروه دستگاه‌ها **به‌روزرسانی آنتی‌ویروس از این کنسول** را روشن کنید ([[central-groups]]). دستگاه‌ها در تماس بعدی منبع به‌روزرسانی را روی «کنسول مرکزی» می‌گذارند.", "Turn on **Antivirus updates from this console** in the devices' group ([[central-groups]]). At their next check-in the devices set their update source to “central console”."),
+          ],
+          tips: [
+            T("امضای Talos فایل‌های .cvd بررسی می‌شود و نسخه قدیمی‌تر از نسخه کنسول پذیرفته نمی‌شود. کنسول بسته را با کلید خودش دوباره امضا می‌کند و دستگاه‌ها هنگام اتصال همین کلید را گرفته‌اند.", "The .cvd files' Talos signature is checked and a version older than the console's is refused. The console re-signs the package with its own key, which devices pinned when they connected."),
+            T("ClamAV در ایران از CDN رسمی 403 می‌گیرد؛ فایل‌ها را روی رایانه‌ای با دسترسی (مثلاً با cvdupdate) بگیرید و اینجا بفرستید ([[p-clamav-cdn]]).", "In Iran ClamAV's official CDN answers 403; get the files on a computer with access (for example with cvdupdate) and send them here ([[p-clamav-cdn]])."),
+          ],
+          example: T("هر صبح رضا سه فایل .cvd تازه را از سرور پراکسی‌دار سازمان برمی‌دارد و به کنسول می‌دهد؛ ۱۲ کیوسک بدون اینترنت تا ظهر به‌روزند.", "Each morning Reza takes three fresh .cvd files from the company's proxied server and gives them to the console; the 12 kiosks without internet are up to date by noon."),
+          keywords: T("به روزرسانی آپدیت آنتی ویروس cvd kmavpack کلید امضا آفلاین مرکزی", "update antivirus cvd kmavpack key signature offline central"),
+        },
+        {
+          id: "central-settings", who: "admin", roles: ["central"], title: T("تنظیمات کنسول", "Console settings"),
+          summary: T("نشانی‌ای که دستگاه‌ها کنسول را با آن می‌بینند، فاصله تماس، زمان «بی‌ارتباط» و «کهنه» و نگه‌داری سابقه.", "The address devices reach the console at, the check-in interval, the “offline” and “old” times and how long history is kept."),
+          pages: ["central:settings:console", "setup:console"], where: { view: "admin", page: "settings", tab: "console", spot: "#cs-addr" },
+          steps: [
+            T("در **تنظیمات › کنسول**، **نشانی کنسول برای دستگاه‌ها** را نام یا IP ثابتی بگذارید که از شبکه کیوسک‌ها دیده می‌شود. خالی بماند، نشانی اصلی سرور به کار می‌رود.", "In **Settings › Console** set **Console address for devices** to a fixed name or IP the kiosks' network can reach. Left empty, the server's main address is used."),
+            T("**فاصله تماس دستگاه‌ها** (پیش‌فرض ۵ دقیقه)، **بی‌ارتباط حساب شدن پس از** (دست‌کم دو برابر آن)، **کهنه بودن دیتابیس آنتی‌ویروس پس از**، **اعتبار پیش‌فرض کد اتصال** و **نگه‌داری سابقه تماس‌ها** را تنظیم و **ذخیره** کنید.", "Set **Device check-in interval** (5 minutes by default), **Count as offline after** (at least twice that), **Antivirus database old after**, **Default connect code validity** and **Keep check-in history**, and tap **Save**."),
+          ],
+          tips: [
+            T("عوض کردن نشانی کنسول دستگاه‌های وصل را جدا نمی‌کند: گواهی کنسول به نام ثابت central.kiosk-mav.internal صادر شده و دستگاه‌ها با همان نام بررسی‌اش می‌کنند. فقط کدهای اتصال تازه نشانی جدید را دارند؛ دستگاه‌های وصل را دوباره وصل کنید اگر نشانی قبلی دیگر کار نمی‌کند.", "Changing the console address does not disconnect connected devices: the console certificate is issued to the fixed name central.kiosk-mav.internal and devices check that name. Only new connect codes carry the new address; reconnect connected devices if the old address no longer works."),
+            T("مرجع گواهی کنسول را نصب‌کننده می‌سازد. اگر نیست: `sudo kiosk-mav-ctl central-init`. `--force` آن را از نو می‌سازد و همه دستگاه‌ها باید دوباره وصل شوند.", "The installer makes the console's certificate authority. If it is missing: `sudo kiosk-mav-ctl central-init`. `--force` makes it anew and every device must be connected again."),
+          ],
+          example: T("رضا نشانی کنسول را «kmav-console.corp.local» گذاشت تا اگر IP سرور عوض شد فقط DNS عوض شود.", "Reza set the console address to “kmav-console.corp.local”, so a change of server IP only needs a DNS change."),
+          keywords: T("تنظیمات کنسول نشانی پورت 8443 فاصله تماس بی ارتباط کهنه central-init", "console settings address port 8443 check-in interval offline old central-init"),
         },
       ],
     },
@@ -764,10 +966,123 @@
         },
       ],
     },
+    /* ================================================================ admin: connecting this device to a central console (2.5) */
+    {
+      id: "admin-agent", icon: "link", color: "#0f766e", who: "admin", roles: ["kiosk", "mav"],
+      title: T("اتصال به کنسول مرکزی", "Connecting to a central console"),
+      intro: T("اتصال اختیاری است؛ دستگاه وصل‌شده پایش می‌شود و پروفایل گروهش را می‌گیرد، و قفل فقط اگر گروهش داشته باشد.", "Connecting is optional; a connected device is monitored and takes its group's profile, and lockdown only if its group has it."),
+      sections: [
+        {
+          id: "agent-connect", who: "admin", roles: ["kiosk", "mav"], title: T("وصل شدن، وضعیت و جدا شدن", "Connecting, status and leaving"),
+          summary: T("کد اتصال کنسول را در «تنظیمات › کنسول مرکزی» بچسبانید؛ همین.", "Paste the console's connect code under “Settings › Central console”; that is all."),
+          pages: ["admin:settings:central", "mav:settings:central"], where: { view: "admin", page: "settings", tab: "central", spot: "#ag-code, #ag-checkin" },
+          steps: [
+            T("از مدیر کنسول مرکزی کد اتصال بگیرید (در کنسول: **دستگاه‌ها › افزودن دستگاه**).", "Get a connect code from the central console's administrator (in the console: **Devices › Add device**)."),
+            T("در **تنظیمات › کنسول مرکزی** کد را در **کد اتصال** بچسبانید و **وصل شدن** را بزنید.", "Under **Settings › Central console** paste it in **Connect code** and tap **Connect**."),
+            T("پس از اتصال همین صفحه کنسول، گروه، سطح قفل، تنظیم‌هایی که کنسول مدیریت می‌کند و آخرین تماس را نشان می‌دهد. **الان تماس بگیر** بی‌درنگ با کنسول تماس می‌گیرد.", "Once connected, the same page shows the console, group, lockdown level, the settings the console manages and the last check-in. **Check in now** calls the console straight away."),
+            T("**جدا شدن از کنسول** دستگاه را کاملاً محلی می‌کند (فقط وقتی قفل خاموش است؛ با قفل، کنسول دستگاه را حذف می‌کند یا کد اضطراری لازم است).", "**Leave the console** makes the device fully local (only while lockdown is off; under lockdown the console removes the device, or an emergency code is needed)."),
+          ],
+          tips: [
+            T("بالای صفحه‌هایی که تنظیمشان از کنسول می‌آید (سیاست بررسی، روش‌های ورود، تنظیمات، سیستم و شبکه) یک نوار می‌گوید کدام تنظیم‌ها مدیریت‌شده‌اند.", "Pages whose settings come from the console (Scan policy, Sign-in methods, Settings, System & network) show a bar on top naming the managed settings."),
+            T("با قفل خاموش می‌شود تنظیم مدیریت‌شده را اینجا عوض کرد؛ کنسول آن را «ناسازگار» نشان می‌دهد و ممکن است برگرداند. همان تنظیم در همین صفحه با علامت زرد و مقدار محلی و پروفایل دیده می‌شود.", "With lockdown off a managed setting can be changed here; the console shows it as “not compliant” and may put it back. That setting shows on this page with a yellow mark and both values."),
+            T("خط فرمان: `sudo kiosk-mav-ctl central-connect 'kmav://…'`، `sudo kiosk-mav-ctl central-status` و `sudo kiosk-mav-ctl central-leave`.", "Command line: `sudo kiosk-mav-ctl central-connect 'kmav://…'`, `sudo kiosk-mav-ctl central-status` and `sudo kiosk-mav-ctl central-leave`."),
+            T("سیاست امضاشده قدیمی نسخه ۲٫۰ (اگر در config.yaml روشن باشد) زیر همین صفحه نشان داده می‌شود.", "The older signed policy of version 2.0 (if turned on in config.yaml) is shown at the bottom of this page."),
+          ],
+          example: T("همکار رضا کد را در پنل کیوسک لابی چسباند و «وصل شدن» را زد. صفحه نوشت «وصل به کنسول مرکزی kmav-console:8443، گروه: شعب».", "Reza's colleague pasted the code in the lobby kiosk's panel and tapped “Connect”. The page said “Connected to the central console kmav-console:8443, group: Branches”."),
+          trouble: [[T("اتصال انجام نشد", "Connecting failed"), T("[[p-agent-connect]] را ببینید.", "See [[p-agent-connect]].")]],
+          keywords: T("کنسول مرکزی اتصال وصل شدن کد اتصال جدا شدن وضعیت تماس agent", "central console connect connect code leave status check-in agent"),
+        },
+        {
+          id: "agent-lockdown", who: "admin", roles: ["kiosk", "mav"], title: T("وقتی دستگاه قفل است", "When the device is in lockdown"),
+          summary: T("با قفل «عادی» پنل فقط روی صفحه خود دستگاه باز می‌شود؛ با «سخت‌گیرانه» فقط برای کاربران استثنا یا با کد اضطراری.", "Under “Normal” lockdown the panel opens only on the device's own screen; under “Strict” only for exception users or with an emergency code."),
+          pages: [], where: { view: "admin", page: "settings", tab: "central" },
+          steps: [
+            T("اگر به‌جای صفحه مدیریت «این دستگاه از کنسول مرکزی مدیریت می‌شود» دیدید، گروه دستگاه قفل دارد. تنظیم‌ها را در کنسول مرکزی عوض کنید.", "If you see “This device is managed by a central console” instead of an admin page, the device's group has lockdown. Change settings in the central console."),
+            T("قفل «عادی»: پشت خود دستگاه (صفحه کیوسک) وارد شوید؛ آنجا پنل باز است ولی تنظیم‌های مدیریت‌شده قفل‌اند.", "“Normal”: sign in at the device itself (the kiosk screen); the panel is open there, but managed settings are locked."),
+            T("قفل «سخت‌گیرانه» یا کنسول در دسترس نیست: **کد اضطراری** را بزنید ([[agent-emergency]]).", "“Strict”, or the console cannot be reached: tap **Emergency code** ([[agent-emergency]])."),
+          ],
+          tips: [
+            T("کاربران عادی کیوسک هیچ تفاوتی نمی‌بینند؛ قفل فقط پنل مدیریت را محدود می‌کند.", "Ordinary kiosk users see no difference; lockdown only limits the admin panel."),
+            T("در قفل، تنظیم‌های مدیریت‌شده اگر در فایل‌ها هم دستی عوض شوند، در تماس بعدی به پروفایل برمی‌گردند و کنسول از آن باخبر می‌شود.", "Under lockdown, managed settings changed by hand in the files too are put back at the next check-in, and the console is told."),
+            T("root روی خود دستگاه همیشه می‌تواند دستگاه را جدا کند: `sudo kiosk-mav-ctl central-leave` (رویداد بحرانی ثبت می‌شود).", "root on the device itself can always disconnect it: `sudo kiosk-mav-ctl central-leave` (a critical event is logged)."),
+          ],
+          example: T("مریم از رایانه‌اش پنل کیوسک «سالن خبر» را باز کرد و صفحه قفل را دید (قفل عادی). پشت خود کیوسک وارد شد و مشکل را رفع کرد.", "Maryam opened the “Newsroom” kiosk's panel from her computer and saw the lock screen (Normal lockdown). She signed in at the kiosk itself and fixed the problem."),
+          keywords: T("قفل lockdown صفحه قفل مدیریت مرکزی بسته پنل باز نمی شود", "lockdown lock screen managed centrally panel closed will not open"),
+        },
+        {
+          id: "agent-emergency", who: "admin", roles: ["kiosk", "mav"], title: T("کد اضطراری روی دستگاه", "The emergency code on the device"),
+          summary: T("کد درخواست بگیرید، به مدیر کنسول بگویید، کد پاسخ را بنویسید؛ بدون شبکه هم کار می‌کند.", "Get a request code, tell the console's administrator, type the answer code; it works without a network too."),
+          pages: [], where: { view: "admin", page: "settings", tab: "central", spot: "#ag-emerg" },
+          steps: [
+            T("روی صفحه قفل یا در **تنظیمات › کنسول مرکزی** دکمه **کد اضطراری** و بعد **گرفتن کد درخواست** را بزنید.", "On the lock screen or under **Settings › Central console** tap **Emergency code**, then **Get a request code**."),
+            T("کد ۸ حرفی و نام دستگاه را به مدیر کنسول مرکزی بگویید (تلفن کافی است).", "Tell the central console's administrator the 8-character code and the device name (a phone call is enough)."),
+            T("کد پاسخی را که می‌گوید در **کد پاسخ** بنویسید و **تأیید کد** را بزنید. بسته به کد، پنل برای چند ساعت باز می‌شود یا دستگاه از کنسول جدا و کاملاً محلی می‌شود.", "Type the answer code they give you under **Answer code** and tap **Use the code**. Depending on the code, the panel opens for some hours or the device leaves the console and becomes fully local."),
+            T("پنل باز را هر وقت خواستید با **بستن همین حالا** در **تنظیمات › کنسول مرکزی** دوباره زیر قفل ببرید.", "Put an open panel back under lockdown any time with **Close it now** under **Settings › Central console**."),
+          ],
+          tips: [
+            T("کد درخواست ۳۰ دقیقه اعتبار و ۵ بار تلاش دارد؛ بعد کد تازه بگیرید. هر استفاده به‌عنوان رویداد بحرانی ثبت می‌شود.", "A request code is valid 30 minutes and allows 5 tries; then get a new one. Every use is logged as a critical event."),
+          ],
+          example: T("تکنسین ساختمان ۳ کد «NX5K-J7DT» را تلفنی برای رضا خواند و کد پاسخ U02-… را نوشت؛ پنل برای ۲ ساعت باز شد.", "Building 3's technician read “NX5K-J7DT” to Reza over the phone and typed the answer U02-…; the panel opened for 2 hours."),
+          keywords: T("کد اضطراری کد درخواست کد پاسخ باز کردن قفل جدا شدن بدون شبکه", "emergency code request code answer code unlock disconnect no network"),
+        },
+      ],
+    },
+    /* ================================================================ admin: web MAV server (2.5, role "mav") */
+    {
+      id: "admin-mav", icon: "scan", color: "#7c3aed", who: "admin", roles: ["mav"],
+      title: T("سرور بررسی فایل (MAV تحت وب)", "File check server (web MAV)"),
+      intro: T("کاربران فایل را در مرورگر می‌فرستند و چند آنتی‌ویروس هم‌زمان آن را بررسی می‌کنند؛ پایه سرویس MAV نسخه ۲٫۶.", "Users send a file in the browser and several antivirus engines check it at once; the base of the 2.6 MAV service."),
+      sections: [
+        {
+          id: "mav-admin", who: "admin", roles: ["mav"], title: T("راه‌اندازی و گزارش سرور بررسی فایل", "Running and reporting on the file check server"),
+          summary: T("آنتی‌ویروس‌ها و سیاست همان کیوسک‌اند؛ هر بررسی با رأی تک‌تک موتورها ثبت می‌شود و خود فایل نگه داشته نمی‌شود.", "Engines and policy are the same as on a kiosk; every check is recorded with each engine's verdict, and the file itself is not kept."),
+          pages: ["mav:overview", "mav:mavscans", "mav:settings:mav"], where: { view: "admin", page: "mavscans" },
+          steps: [
+            T("آنتی‌ویروس‌ها را در **آنتی‌ویروس‌ها** اضافه و آزمایش کنید ([[engines]]) و حداقل موتور و رأی را در **سیاست بررسی** تعیین کنید ([[policy]]).", "Add and test the engines under **Antivirus engines** ([[engines]]) and set the minimum engines and verdicts under **Scan policy** ([[policy]])."),
+            T("کاربران را در **کاربران** بسازید یا Active Directory و SSO را وصل کنید؛ هر کاربر واردشده می‌تواند فایل بفرستد.", "Create users under **Users** or connect Active Directory and SSO; every signed-in user can send files."),
+            T("**فایل‌های بررسی‌شده** همه بررسی‌ها را با کاربر، زمان، SHA-256 و رأی هر موتور نشان می‌دهد؛ با نام فایل یا SHA-256 جستجو و با نتیجه فیلتر کنید.", "**Checked files** shows every check with the user, time, SHA-256 and each engine's verdict; search by file name or SHA-256 and filter by result."),
+            T("در **تنظیمات › بررسی فایل**، **بزرگ‌ترین فایل** (تا ۳۰۷۲ مگابایت) و **نگه‌داری سابقه بررسی‌ها** را تعیین کنید.", "Under **Settings › File checks** set the **Largest file** (up to 3072 MB) and **Keep check records**."),
+          ],
+          tips: [
+            T("قاعده‌ها همان کیوسک است: یک تشخیص یعنی «آلوده»؛ خطای موتور الزامی یعنی «نامشخص»؛ کمتر از حداقل رأی «پاک» یعنی «بررسی ناکافی». فایلی که بررسی کامل نشده هرگز «پاک» اعلام نمی‌شود.", "The rules are the kiosk's: one detection means “Infected”; a required engine's error means “Undecided”; fewer clean verdicts than the minimum means “Not enough checks”. A file whose check did not complete is never called clean."),
+            T("پیش از هر بررسی همان شرط‌های ایمنی کیوسک (موتور سالم کافی، دیتابیس به‌روز) چک می‌شود؛ اگر برقرار نباشد بررسی با دلیل رد می‌شود.", "Before each check the kiosk's safety conditions (enough healthy engines, up-to-date databases) are checked; if they fail the check is refused with the reason."),
+            T("فایل فقط تا پایان بررسی روی سرور می‌ماند و بلافاصله پاک می‌شود. هر بررسی آلوده رویداد بحرانی در گزارش‌ها و SIEM است. هر کاربر هم‌زمان حداکثر ۳ فایل در حال بررسی دارد.", "The file stays on the server only until the check ends and is then deleted. Every infected result is a critical event in the logs and the SIEM. Each user can have at most 3 files being checked at once."),
+          ],
+          example: T("واحد مالی فایل‌های پیوست ایمیل را پیش از باز کردن به سرور بررسی فایل می‌دهد. رضا هر هفته در «فایل‌های بررسی‌شده» نتیجه «آلوده» را فیلتر می‌کند.", "The finance team sends email attachments to the file check server before opening them. Each week Reza filters “Infected” in “Checked files”."),
+          keywords: T("mav اسکن تحت وب سرور بررسی فایل چند آنتی ویروس آپلود گزارش", "mav web scan file check server multi antivirus upload report"),
+        },
+      ],
+    },
   ];
 
   /* Admin problems, added to the end of the public "If something goes wrong" chapter. */
   const PROBLEMS = [
+        {
+          id: "p-agent-connect", who: "admin", roles: ["kiosk", "mav"], title: T("دستگاه به کنسول مرکزی وصل نمی‌شود", "The device does not connect to the central console"),
+          summary: T("پیام خطای «وصل شدن» می‌گوید کدام مرحله شکست خورد.", "The error under “Connect” says which part failed."),
+          pages: [], where: { view: "admin", page: "settings", tab: "central" },
+          steps: [
+            T("«کنسول مرکزی در … در دسترس نیست»: از این دستگاه درگاه 8443 کنسول باز نیست. در **سیستم و شبکه › عیب‌یابی › بررسی دسترسی‌ها** نشانی کنسول را با درگاه 8443 به **مقصدهای دیگر** اضافه و آزمایش کنید ([[system-tools]]). دیوار آتش میان دو شبکه را بررسی کنید.", "“The central console at … cannot be reached”: port 8443 of the console is not open from this device. Under **System & network › Troubleshoot › Reachability check** add the console address with port 8443 to **Other targets** and test ([[system-tools]]). Check the firewall between the networks."),
+            T("«گواهی کنسول با کد اتصال نمی‌خواند»: کد مال کنسول دیگری است، کنسول گواهی‌اش را از نو ساخته، یا کسی میان راه است. اتصال عمداً انجام نمی‌شود؛ کد تازه از همان کنسول بگیرید و اگر تکرار شد به واحد امنیت خبر دهید.", "“The console certificate does not match the connect code”: the code belongs to another console, the console made its certificate anew, or someone is in the middle. The connection is refused on purpose; get a new code from that console and, if it happens again, tell your security team."),
+            T("«کنسول مرکزی کد اتصال را نپذیرفت»: کد اشتباه، منقضی، لغوشده یا قبلاً استفاده‌شده است؛ کد تازه بسازید. پس از ۲۰ تلاش ناموفق در ساعت از یک نشانی، کنسول موقتاً تلاش‌ها را نمی‌پذیرد.", "“The central console did not accept the connect code”: the code is wrong, expired, cancelled or already used; make a new one. After 20 failed tries an hour from one address, the console refuses tries for a while."),
+            T("«این دستگاه همین حالا به یک کنسول مرکزی وصل است»: اول **جدا شدن از کنسول** را بزنید.", "“This device is already connected to a central console”: tap **Leave the console** first."),
+          ],
+          tips: [T("دستگاهی که قبلاً وصل بوده ولی آخرین تماسش خطا دارد، پیام خطا را بالای **تنظیمات › کنسول مرکزی** نشان می‌دهد؛ دلیل‌های رایج: کنسول خاموش است، دستگاه از کنسول حذف شده، یا ساعت دستگاه بسیار نادرست است.", "A device that was connected but whose last check-in failed shows the error at the top of **Settings › Central console**; common reasons: the console is off, the device was removed from the console, or the device clock is far off.")],
+          example: T("کیوسک ساختمان ۲ خطای «در دسترس نیست» داد. بررسی دسترسی نشان داد درگاه 8443 بسته است؛ واحد شبکه قانون دیوار آتش را اضافه کرد و اتصال انجام شد.", "The Building 2 kiosk said “cannot be reached”. The reachability check showed port 8443 closed; the network team added the firewall rule and the kiosk connected."),
+          keywords: T("وصل نمی شود کنسول مرکزی خطا 8443 گواهی نمی خواند کد پذیرفته نشد", "cannot connect central console error 8443 certificate mismatch code refused"),
+        },
+        {
+          id: "p-device-offline", who: "admin", roles: ["central"], title: T("دستگاه در کنسول «بی‌ارتباط» است", "A device shows “Offline” in the console"),
+          summary: T("دستگاه در زمان تعیین‌شده با کنسول تماس نگرفته است.", "The device has not called the console in the set time."),
+          pages: [], where: { view: "admin", page: "devices" },
+          steps: [
+            T("ببینید دستگاه روشن است و شبکه دارد (روی خود دستگاه **سیستم و شبکه**).", "Check that the device is on and has a network (**System & network** on the device itself)."),
+            T("روی دستگاه **تنظیمات › کنسول مرکزی** را باز کنید؛ اگر خطای آخرین تماس آنجاست، [[p-agent-connect]] را ببینید. **الان تماس بگیر** را بزنید.", "On the device open **Settings › Central console**; if the last check-in error is there, see [[p-agent-connect]]. Tap **Check in now**."),
+            T("اگر دستگاه روی خودش «به کنسول وصل نیست» می‌گوید، کسی آن را جدا کرده؛ رویداد agent.disconnected در گزارش‌های دستگاه دلیل را دارد. در کنسول آن را حذف و با کد تازه دوباره وصل کنید.", "If the device itself says it is not connected, someone disconnected it; the agent.disconnected event in the device's logs has the reason. Remove it in the console and connect it again with a new code."),
+          ],
+          example: T("کیوسک «پذیرش» شب بی‌ارتباط شد؛ صبح معلوم شد برق اتاق قطع بوده. پس از روشن شدن، هشدار خودش «برطرف‌شده» شد.", "The “Reception” kiosk went offline at night; in the morning it turned out the room had lost power. Once it was on again, the alert became “Resolved” by itself."),
+          keywords: T("بی ارتباط آفلاین دستگاه تماس نمی گیرد کنسول", "offline device not checking in console"),
+        },
         {
           id: "p-engine", who: "admin", title: T("آنتی‌ویروس «خراب» یا «ناقص» است", "An engine is “Unhealthy” or “Degraded”"),
           summary: T("سرویس موتور در دسترس نیست یا دیتابیسش قدیمی است.", "The engine's service is unreachable or its database is old."),
@@ -871,7 +1186,7 @@
       T("مدیرها فقط از دستگاه کیوسک و از «رنج IP مدیریت» که هنگام نصب داده شده می‌توانند وارد پنل مدیریت شوند. اگر رایانه شما بیرون از آن رنج است، روی کیوسک `sudo kiosk-mav-ctl admin-networks 192.168.101.0/24` و بعد `sudo kiosk-mav-ctl restart` را اجرا کنید (به‌جای رنج مثال، رنج شبکه مدیریت خودتان را بنویسید).", "Admins may open the admin panel only from the kiosk itself and from the “management IP range” given at installation. If your computer is outside that range, run `sudo kiosk-mav-ctl admin-networks 192.168.101.0/24` and then `sudo kiosk-mav-ctl restart` on the kiosk (use your own management network instead of the example)."),
       T("روش‌های ورود (Active Directory، SSO) در [[auth-general]]، [[ldap]] و [[oidc]] تنظیم می‌شوند.", "Sign-in methods (Active Directory, SSO) are set up in [[auth-general]], [[ldap]] and [[oidc]]."),
     ],
-    "setup-start": [T("نصب، کد راه‌اندازی، گزینه‌های نصب و بقیه گام‌ها: [[setup-install]]، [[setup-first-admin]]، [[setup-config]] و [[setup-finish]].", "Installation, the setup code, install options and the remaining steps: [[setup-install]], [[setup-first-admin]], [[setup-config]] and [[setup-finish]].")],
+    "setup-start": [T("نقش نصب، کد راه‌اندازی، گزینه‌های نصب و بقیه گام‌ها: [[setup-roles]]، [[setup-install]]، [[setup-first-admin]]، [[setup-config]] و [[setup-finish]].", "The install role, the setup code, install options and the remaining steps: [[setup-roles]], [[setup-install]], [[setup-first-admin]], [[setup-config]] and [[setup-finish]].")],
     "password": [
       T("اینکه همه مدیران باید ورود دومرحله‌ای داشته باشند در [[auth-general]] تعیین می‌شود (هنگام راه‌اندازی در [[setup-finish]]).", "Whether every administrator must use two-step sign-in is set in [[auth-general]] (during setup in [[setup-finish]])."),
       T("رمز تازه برای کاربر محلی: منوی **مدیریت** همان کاربر › **رمز تازه** ([[users]]).", "A new password for a local user: that user's **Manage** menu › **Set a new password** ([[users]])."),
@@ -906,6 +1221,14 @@
 
   /* Admin words (added to the words page for administrators). */
   const WORDS = [
+    [T("کنسول مدیریت مرکزی", "Central management console"), T("نصبی از Kiosk-MAV با نقش «کنسول» که کیوسک‌ها و سرورهای بررسی فایل را یک‌جا پایش و مدیریت می‌کند؛ مثل vCenter.", "A Kiosk-MAV installation with the “console” role that monitors and manages kiosks and file check servers in one place, like vCenter.")],
+    [T("کد اتصال", "Connect code"), T("کد یک‌بارمصرفی که کنسول می‌سازد تا یک دستگاه به آن وصل شود؛ اثر انگشت گواهی کنسول را هم دارد.", "A one-time code the console makes so a device can connect to it; it also carries the console's certificate fingerprint.")],
+    [T("پروفایل گروه", "Group profile"), T("تنظیم‌هایی که کنسول روی همه دستگاه‌های یک گروه یکسان نگه می‌دارد.", "The settings the console keeps the same on all devices of a group.")],
+    [T("قفل (lockdown)", "Lockdown"), T("محدود کردن پنل مدیریت خود دستگاه وقتی از کنسول مدیریت می‌شود: خاموش، عادی یا سخت‌گیرانه؛ اختیاری.", "Limiting a device's own admin panel while the console manages it: off, normal or strict; optional.")],
+    [T("کاربر استثنا", "Exception user"), T("مدیری که با هر سطح قفل می‌تواند پنل دستگاه را باز کند.", "An administrator who can open the device panel under any lockdown level.")],
+    [T("کد اضطراری", "Emergency code"), T("کد پاسخ کنسول به کد درخواست یک دستگاه که پنلش را چند ساعت باز می‌کند یا آن را از کنسول جدا می‌کند؛ بدون شبکه کار می‌کند.", "The console's answer to a device's request code that opens its panel for some hours or disconnects it; works without a network.")],
+    [T("ناسازگار با پروفایل", "Not compliant"), T("دستگاهی که تنظیم مدیریت‌شده‌اش روی خودش عوض شده است.", "A device whose managed setting was changed on the device itself.")],
+    [T("mTLS (گواهی دوطرفه)", "mTLS (mutual TLS)"), T("هم کنسول و هم دستگاه با گواهی دیجیتال خود را ثابت می‌کنند؛ دستگاه بدون گواهی معتبر به کنسول راه ندارد.", "Both the console and the device prove themselves with a certificate; a device without a valid one cannot reach the console.")],
     [T("فرمت سفارشی", "Custom format"), T("فرمتی که مدیر برای فایل اختصاصی یک مشتری با پسوند و امضای ابتدای فایل تعریف می‌کند.", "A format the administrator defines for a customer's own file, by extension and leading signature.")],
     [T("بسته به‌روزرسانی (kmavpack)", "Update package (kmavpack)"), T("فایلی با دیتابیس تازه آنتی‌ویروس که با کلید سازمان امضا شده و برای کیوسک بدون اینترنت به کار می‌رود.", "A file with a fresh antivirus database, signed with the organisation's key, for kiosks without internet.")],
     [T("فایل .cvd", ".cvd file"), T("فایل رسمی دیتابیس ClamAV (main، daily، bytecode) که امضای دیجیتال Cisco Talos را دارد؛ کیوسک آن را بدون کلید سازمان می‌پذیرد.", "An official ClamAV database file (main, daily, bytecode) carrying Cisco Talos' digital signature; the kiosk takes it without the organisation key.")],
@@ -936,6 +1259,6 @@
     append: { problems: PROBLEMS },
     notes: NOTES,
     words: WORDS,
-    quick: ["setup-install", "support", "system-console", "system-network", "system-tools", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
+    quick: ["setup-roles", "central-connect", "central-groups", "central-lockdown", "agent-connect", "mav-admin", "setup-install", "support", "system-console", "system-network", "system-tools", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
   };
 })();

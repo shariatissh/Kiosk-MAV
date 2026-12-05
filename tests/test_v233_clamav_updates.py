@@ -269,8 +269,14 @@ echo "daily.cvd updated from mirror"; exit 0'''
 
 def test_nginx_lets_av_update_uploads_through():
     conf = (ROOT / "system/nginx/kiosk-mav.conf").read_text()
-    m = re.search(r"location ~ \^/api/scanners/\[0-9\]\+/update-\(pack\|cvd\)\$ \{([^}]*)\}", conf)
-    assert m and "client_max_body_size 3g" in m.group(1)
+    m = re.search(r"location ~ (\S+) \{([^}]*)\}", conf[conf.index("update-(pack|cvd)") - 40:])
+    assert m and "client_max_body_size 3g" in m.group(2)
+    big = re.compile(m.group(1))
+    # 2.5: the central console's package uploads share the same large-body location
+    for path in ("/api/scanners/3/update-pack", "/api/scanners/3/update-cvd",
+                 "/api/central/updates/clamav/cvd", "/api/central/updates/kaspersky/pack"):
+        assert big.match(path), path
+    assert not big.match("/api/scanners/3/update-pack/x") and not big.match("/api/central/devices")
     assert "client_max_body_size 2m" in conf  # everything else stays small
 
 

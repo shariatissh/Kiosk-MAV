@@ -1,0 +1,869 @@
+"""2.5: the central management console (installation role ``central``).
+
+Two routers:
+
+* ``/api/central/...`` – the console's admin panel (devices, connect codes, groups and their signed settings
+  profiles with optional lockdown, alerts, antivirus updates, emergency codes, console settings);
+* ``/api/agent/v1/...`` – what devices call. Only reachable through nginx's agent port (``central.agent_port``,
+  8443), which checks the device's client certificate against the console's CA and adds a secret header that
+  only it knows; the application checks that secret, re-checks the certificate and looks the device up by the
+  certificate's fingerprint. The main HTTPS port (443) answers 404 for ``/api/agent/``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import shutil
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from backend.app.audit import record_audit
+from backend.app.auth.security import CurrentUser, client_ip, require_admin
+from backend.app.central import ca as caf
+from backend.app.central import monitor, packs, profile
+from backend.app.central import state as st
+from backend.app.config import get_config_manager
+from backend.app.db import (
+    CentralAlert, CentralCheckin, CentralConnectCode, CentralDevice, CentralGroup, get_db)
+
+CODE_ALPHABET = st.CODE_ALPHABET
+_DEVICE_ID_RE = re.compile(r"^kmav-[a-z0-9]{8,32}$")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    return None if dt is None else (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+
+
+def _iso(dt: datetime | None) -> str:
+    dt = _aware(dt)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else ""
+
+
+def is_central() -> bool:
+    return get_config_manager().config.deployment.role == "central"
+
+
+def require_central() -> None:
+    if not is_central():
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def central_admin(_c: None = Depends(require_central), admin: CurrentUser = Depends(require_admin)) -> CurrentUser:
+    return admin
+
+
+def next_serial(db: Session) -> int:
+    from sqlalchemy import func
+
+    return int(db.query(func.max(CentralDevice.desired_serial)).scalar() or 0) + 1
+
+
+def _code_hash(code: str) -> str:
+    return hashlib.sha256(("kiosk-mav-connect:" + st.normalize(code)).encode("ascii")).hexdigest()
+
+
+def console_address() -> str:
+    cfg = get_config_manager().config.central
+    if cfg.public_address:
+        return cfg.public_address
+    return primary_ip()
+
+
+def primary_ip() -> str:
+    """The address of the interface that holds the default route (no packet is sent)."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))  # TEST-NET-1: never routed, only selects the outgoing interface
+        return str(s.getsockname()[0])
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+# ================================================================================================ agent API
+agent_router = APIRouter(prefix="/api/agent/v1", tags=["central-agent-api"])
+_enroll_failures: dict[str, list[float]] = {}
+ENROLL_FAILURES_PER_HOUR = 20
+
+
+def _via_agent_port(request: Request) -> None:
+    require_central()
+    secret = caf.agent_secret()
+    got = request.headers.get("x-kmav-agent-secret", "")
+    if not secret or not hmac.compare_digest(got.encode(), secret.encode()):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def agent_device(request: Request, db: Session = Depends(get_db)) -> CentralDevice:
+    _via_agent_port(request)
+    if request.headers.get("x-kmav-client-verify") != "SUCCESS":
+        raise HTTPException(status_code=401, detail={"code": "NO_CLIENT_CERT", "message": "client certificate required"})
+    try:
+        cert = caf.verify_device_cert(request.headers.get("x-kmav-client-cert", ""))
+    except caf.CAError as exc:
+        raise HTTPException(status_code=401, detail={"code": "BAD_CLIENT_CERT", "message": str(exc)}) from exc
+    fp = caf.fingerprint(cert)
+    dev = db.query(CentralDevice).filter(CentralDevice.device_id == caf.cert_device_id(cert)).first()
+    if dev is None or dev.status != "active":
+        raise HTTPException(status_code=403, detail={"code": "DEVICE_REMOVED", "message": "this device was removed from the console"})
+    if not hmac.compare_digest(fp, dev.cert_fingerprint) and not (dev.prev_cert_fingerprint and hmac.compare_digest(fp, dev.prev_cert_fingerprint)):
+        raise HTTPException(status_code=401, detail={"code": "OLD_CLIENT_CERT", "message": "certificate replaced"})
+    return dev
+
+
+@agent_router.get("/ca")
+def agent_ca():
+    require_central()
+    return PlainTextResponse(caf.ca_pem(), media_type="application/x-pem-file")
+
+
+class EnrollIn(BaseModel):
+    code: str = Field(..., min_length=16, max_length=24)
+    csr: str = Field(..., min_length=100, max_length=8000)
+    facts: dict[str, Any] = Field(default_factory=dict)
+
+
+def _throttle(ip: str) -> None:
+    now = time.time()
+    tries = [t for t in _enroll_failures.get(ip, []) if now - t < 3600]
+    _enroll_failures[ip] = tries
+    if len(tries) >= ENROLL_FAILURES_PER_HOUR:
+        raise HTTPException(status_code=429, detail={"code": "TOO_MANY", "message": "Too many wrong connect codes; try again in an hour"})
+
+
+@agent_router.post("/enroll")
+def agent_enroll(payload: EnrollIn, request: Request, db: Session = Depends(get_db)):
+    _via_agent_port(request)
+    ip = client_ip(request)
+    _throttle(ip)
+    row = db.query(CentralConnectCode).filter(CentralConnectCode.code_hash == _code_hash(payload.code)).first()
+    exp = _aware(row.expires_at) if row else None
+    if row is None or row.status != "open" or exp is None or exp < _now():
+        _enroll_failures.setdefault(ip, []).append(time.time())
+        record_audit(action="central.connect_refused", actor="anonymous", severity="WARNING", resource_type="central_device",
+                     source_ip=ip, details={"reason": "unknown" if row is None else ("expired" if exp and exp < _now() else row.status)})
+        raise HTTPException(status_code=403, detail={"code": "CODE_REFUSED", "message":
+                            "کد اتصال نادرست، منقضی یا قبلاً استفاده‌شده است. در کنسول مرکزی کد تازه بسازید."})
+    facts = {k: payload.facts.get(k) for k in ("hostname", "role", "name", "version") if isinstance(payload.facts.get(k), str)}
+    device_id = "kmav-" + secrets.token_hex(8)
+    try:
+        cert = caf.sign_device_csr(payload.csr, device_id, get_config_manager().config.central.device_cert_days)
+    except caf.CAError as exc:
+        raise HTTPException(status_code=400, detail={"code": "BAD_CSR", "message": str(exc)}) from exc
+    secret = st.new_secret()
+    cm = get_config_manager()
+    role = facts.get("role") if facts.get("role") in ("kiosk", "mav") else "kiosk"
+    dev = CentralDevice(device_id=device_id, name=(row.name or facts.get("name") or facts.get("hostname") or device_id)[:128],
+                        role=role, group_id=row.group_id, status="active", cert_fingerprint=caf.fingerprint(cert),
+                        cert_not_after=cert.not_valid_after_utc, enrolled_at=_now(), enrolled_by=row.created_by,
+                        last_ip=ip, facts_json=json.dumps(facts, ensure_ascii=False), desired_serial=next_serial(db),
+                        applied_serial=0, emergency_secret=cm.encrypt_value(secret.encode("ascii")))
+    db.add(dev)
+    row.status = "used"
+    row.used_at = _now()
+    row.used_by_device = device_id
+    db.commit()
+    record_audit(action="central.device_connected", actor=row.created_by or "central", severity="WARNING",
+                 resource_type="central_device", resource_id=device_id, source_ip=ip,
+                 details={"name": dev.name, "hostname": facts.get("hostname", ""), "role": role,
+                          "version": facts.get("version", ""), "group_id": row.group_id})
+    from backend.app.signing import load_private_key, public_key_raw
+    import base64
+
+    return {"device_id": device_id, "cert": caf.cert_pem(cert),
+            "state_key": base64.b64encode(public_key_raw(load_private_key().public_key())).decode("ascii"),
+            "emergency_secret": secret, "checkin_minutes": cm.config.central.checkin_minutes}
+
+
+class CheckinIn(BaseModel):
+    facts: dict[str, Any] = Field(default_factory=dict)
+
+
+def _clip_facts(f: dict[str, Any]) -> dict[str, Any]:
+    raw = json.dumps(f, ensure_ascii=False, default=str)
+    if len(raw) > 64 * 1024:
+        raise HTTPException(status_code=413, detail="facts too large")
+    return json.loads(raw)
+
+
+@agent_router.post("/checkin")
+def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Depends(agent_device),
+                  db: Session = Depends(get_db)):
+    facts = _clip_facts(payload.facts)
+    prev = json.loads(dev.facts_json or "{}")
+    dev = db.merge(dev)
+    dev.facts_json = json.dumps(facts, ensure_ascii=False)
+    dev.last_seen_at = _now()
+    dev.last_ip = client_ip(request)
+    if facts.get("role") in ("kiosk", "mav"):
+        dev.role = facts["role"]
+    db.add(CentralCheckin(device_pk=dev.id, at=_now(), ready=bool(facts.get("ready", True)),
+                          status=str(facts.get("status") or "ok")[:16], threats=int(facts.get("threats_24h") or 0),
+                          transfers=int(facts.get("transfers_24h") or 0)))
+    monitor.evaluate(db, dev, facts, prev)
+    monitor.resolve(db, dev, {"offline"})
+    monitor.commit(db)
+    na = _aware(dev.cert_not_after)
+    return {"desired_serial": dev.desired_serial, "checkin_minutes": get_config_manager().config.central.checkin_minutes,
+            "renew": bool(na and na - _now() < timedelta(days=30))}
+
+
+@agent_router.get("/state")
+def agent_state(dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    group = db.get(CentralGroup, dev.group_id) if dev.group_id else None
+    data = st.build(dev.device_id, dev.desired_serial, group, get_config_manager().config.central.checkin_minutes)
+    return {"state": data.decode("utf-8"), "signature": st.sign(data)}
+
+
+class AppliedIn(BaseModel):
+    serial: int
+    ok: bool
+    reason: str = Field(default="", max_length=500)
+    compliance: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@agent_router.post("/applied")
+def agent_applied(payload: AppliedIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    dev = db.merge(dev)
+    if payload.ok:
+        dev.applied_serial = max(dev.applied_serial, payload.serial)
+        monitor.resolve(db, dev, {"profile_rejected"})
+        facts = json.loads(dev.facts_json or "{}")
+        facts["compliance"] = payload.compliance[:50]
+        facts["applied_serial"] = dev.applied_serial
+        dev.facts_json = json.dumps(facts, ensure_ascii=False)
+        if not payload.compliance:
+            monitor.resolve(db, dev, {"not_compliant"})
+    else:
+        monitor.open_alert(db, dev, "profile_rejected", {"serial": payload.serial, "reason": payload.reason})
+    monitor.commit(db)
+    return {"ok": True}
+
+
+class RenewIn(BaseModel):
+    csr: str = Field(..., min_length=100, max_length=8000)
+
+
+@agent_router.post("/renew")
+def agent_renew(payload: RenewIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    try:
+        cert = caf.sign_device_csr(payload.csr, dev.device_id, get_config_manager().config.central.device_cert_days)
+    except caf.CAError as exc:
+        raise HTTPException(status_code=400, detail={"code": "BAD_CSR", "message": str(exc)}) from exc
+    dev = db.merge(dev)
+    dev.prev_cert_fingerprint = dev.cert_fingerprint
+    dev.cert_fingerprint = caf.fingerprint(cert)
+    dev.cert_not_after = cert.not_valid_after_utc
+    monitor.resolve(db, dev, {"cert_expiring"})
+    monitor.commit(db)
+    record_audit(action="central.device_cert_renewed", actor="central", resource_type="central_device",
+                 resource_id=dev.device_id, details={"not_after": _iso(dev.cert_not_after)})
+    return {"cert": caf.cert_pem(cert)}
+
+
+class LeaveIn(BaseModel):
+    reason: str = Field(default="local", max_length=32)
+
+
+@agent_router.post("/leave")
+def agent_leave(payload: LeaveIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    dev = db.merge(dev)
+    dev.status = "revoked"
+    dev.revoked_at = _now()
+    dev.revoked_by = "device:" + payload.reason
+    monitor.resolve(db, dev, set(monitor.SEVERITY) - monitor.EVENT_KINDS)
+    monitor.open_alert(db, dev, "device_left", {"reason": payload.reason})
+    monitor.commit(db)
+    record_audit(action="central.device_left", actor="device", severity="WARNING", resource_type="central_device",
+                 resource_id=dev.device_id, details={"reason": payload.reason, "name": dev.name})
+    return {"ok": True}
+
+
+@agent_router.get("/avpacks/{engine}")
+def agent_avpack(engine: str, _dev: CentralDevice = Depends(agent_device)):
+    if engine not in packs.ENGINES or not packs.pack_file(engine).exists():
+        raise HTTPException(status_code=404, detail="no package")
+    return FileResponse(str(packs.pack_file(engine)), media_type="application/octet-stream")
+
+
+# ================================================================================================ admin API
+router = APIRouter(prefix="/api/central", tags=["central-console"])
+
+
+def _group_view(g: CentralGroup, counts: dict[int, int]) -> dict[str, Any]:
+    settings = json.loads(g.profile_json or "{}")
+    return {"id": g.id, "name": g.name, "description": g.description, "settings": settings,
+            "managed": profile.managed_keys(settings), "lockdown": g.lockdown,
+            "exception_users": json.loads(g.exception_users_json or "[]"), "auto_remediate": g.auto_remediate,
+            "av_central_updates": g.av_central_updates, "devices": counts.get(g.id, 0),
+            "updated_at": _iso(g.updated_at), "updated_by": g.updated_by}
+
+
+def _attention(dev: CentralDevice, alerts: list[CentralAlert]) -> str:
+    sev = {a.severity for a in alerts if a.status in ("open", "acknowledged") and a.kind not in monitor.EVENT_KINDS}
+    return "critical" if "critical" in sev else "warning" if "warning" in sev else "ok"
+
+
+def _device_view(dev: CentralDevice, groups: dict[int, CentralGroup], alerts: list[CentralAlert]) -> dict[str, Any]:
+    facts = json.loads(dev.facts_json or "{}")
+    engines = facts.get("engines") or []
+    ages = [e.get("db_age_hours") for e in engines if e.get("enabled") and e.get("db_age_hours") is not None]
+    g = groups.get(dev.group_id or -1)
+    return {
+        "id": dev.id, "device_id": dev.device_id, "name": dev.name, "role": dev.role, "status": dev.status,
+        "state": monitor.device_state(dev), "group_id": dev.group_id, "group": g.name if g else "",
+        "lockdown": g.lockdown if g else "off", "version": facts.get("version", ""), "hostname": facts.get("hostname", ""),
+        "ready": facts.get("ready"), "problems": facts.get("problems", []), "last_seen": _iso(dev.last_seen_at),
+        "last_ip": dev.last_ip, "enrolled_at": _iso(dev.enrolled_at), "engines_enabled": sum(1 for e in engines if e.get("enabled")),
+        "engines_healthy": sum(1 for e in engines if e.get("enabled") and e.get("health") == "healthy"),
+        "oldest_db_hours": max(ages) if ages else None, "threats_24h": facts.get("threats_24h", 0),
+        "transfers_24h": facts.get("transfers_24h", 0), "compliance": facts.get("compliance", []),
+        "in_sync": dev.applied_serial >= dev.desired_serial, "override_until": facts.get("override_until", ""),
+        "alerts": sum(1 for a in alerts if a.status == "open"), "attention": _attention(dev, alerts),
+        "cert_not_after": _iso(dev.cert_not_after), "notes": dev.notes,
+    }
+
+
+def _alerts_by_device(db: Session) -> dict[int, list[CentralAlert]]:
+    out: dict[int, list[CentralAlert]] = {}
+    for a in db.query(CentralAlert).filter(CentralAlert.status.in_(["open", "acknowledged"])).all():
+        if a.device_pk is not None:
+            out.setdefault(a.device_pk, []).append(a)
+    return out
+
+
+def _alert_view(a: CentralAlert, devs: dict[int, CentralDevice]) -> dict[str, Any]:
+    d = devs.get(a.device_pk or -1)
+    return {"id": a.id, "kind": a.kind, "severity": a.severity, "status": a.status, "detail": json.loads(a.detail_json or "{}"),
+            "device_id": d.id if d else None, "device": d.name if d else "", "opened_at": _iso(a.opened_at),
+            "last_seen_at": _iso(a.last_seen_at), "resolved_at": _iso(a.resolved_at),
+            "acknowledged_by": a.acknowledged_by, "event": a.kind in monitor.EVENT_KINDS}
+
+
+@router.get("/overview")
+def api_overview(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    devices = db.query(CentralDevice).filter(CentralDevice.status == "active").all()
+    groups = {g.id: g for g in db.query(CentralGroup).all()}
+    by_dev = _alerts_by_device(db)
+    views = [_device_view(d, groups, by_dev.get(d.id, [])) for d in devices]
+    open_alerts = db.query(CentralAlert).filter(CentralAlert.status == "open").all()
+    devmap = {d.id: d for d in devices}
+    versions: dict[str, int] = {}
+    for v in views:
+        versions[v["version"] or "?"] = versions.get(v["version"] or "?", 0) + 1
+    sev = {"critical": 0, "warning": 0, "info": 0}
+    for a in open_alerts:
+        sev[a.severity] = sev.get(a.severity, 0) + 1
+    order = {"critical": 0, "warning": 1, "info": 2}
+    return {
+        "devices": len(views), "online": sum(1 for v in views if v["state"] == "online"),
+        "offline": sum(1 for v in views if v["state"] in ("offline", "never")),
+        "attention": sum(1 for v in views if v["attention"] != "ok"),
+        "not_ready": sum(1 for v in views if v["ready"] is False),
+        "stale_db": sum(1 for v in views if (v["oldest_db_hours"] or 0) > get_config_manager().config.central.stale_db_hours),
+        "out_of_sync": sum(1 for v in views if not v["in_sync"] or v["compliance"]),
+        "threats_24h": sum(int(v["threats_24h"] or 0) for v in views),
+        "transfers_24h": sum(int(v["transfers_24h"] or 0) for v in views),
+        "alerts": sev, "versions": versions, "groups": len(groups),
+        "needs_attention": sorted([v for v in views if v["attention"] != "ok"], key=lambda v: (order[v["attention"]], v["name"]))[:12],
+        "recent_alerts": [_alert_view(a, devmap) for a in sorted(open_alerts, key=lambda a: (order.get(a.severity, 3), -(a.id)))[:10]],
+        "ca_ready": caf.is_initialised(),
+    }
+
+
+@router.get("/devices")
+def api_devices(include_removed: bool = False, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    q = db.query(CentralDevice)
+    if not include_removed:
+        q = q.filter(CentralDevice.status == "active")
+    groups = {g.id: g for g in db.query(CentralGroup).all()}
+    by_dev = _alerts_by_device(db)
+    return [_device_view(d, groups, by_dev.get(d.id, [])) for d in q.order_by(CentralDevice.name).all()]
+
+
+def _get_device(db: Session, dev_id: int) -> CentralDevice:
+    dev = db.get(CentralDevice, dev_id)
+    if dev is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return dev
+
+
+@router.get("/devices/{dev_id}")
+def api_device(dev_id: int, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    dev = _get_device(db, dev_id)
+    groups = {g.id: g for g in db.query(CentralGroup).all()}
+    alerts = db.query(CentralAlert).filter(CentralAlert.device_pk == dev.id).order_by(CentralAlert.id.desc()).limit(50).all()
+    since = _now() - timedelta(hours=48)
+    hist = (db.query(CentralCheckin).filter(CentralCheckin.device_pk == dev.id, CentralCheckin.at >= since)
+            .order_by(CentralCheckin.at).all())
+    view = _device_view(dev, groups, [a for a in alerts if a.status in ("open", "acknowledged")])
+    view["facts"] = json.loads(dev.facts_json or "{}")
+    view["alert_list"] = [_alert_view(a, {dev.id: dev}) for a in alerts]
+    view["history"] = [{"at": _iso(h.at), "ready": h.ready, "threats": h.threats, "transfers": h.transfers} for h in hist]
+    view["desired_serial"] = dev.desired_serial
+    view["applied_serial"] = dev.applied_serial
+    return view
+
+
+class DeviceUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    group_id: int | None = None
+    notes: str | None = Field(default=None, max_length=512)
+    clear_group: bool = False
+
+
+@router.put("/devices/{dev_id}")
+def api_update_device(dev_id: int, payload: DeviceUpdate, admin: CurrentUser = Depends(central_admin),
+                      db: Session = Depends(get_db)):
+    dev = _get_device(db, dev_id)
+    changes: dict[str, Any] = {}
+    if payload.name is not None and payload.name.strip() != dev.name:
+        changes["name"] = dev.name = payload.name.strip()
+    if payload.notes is not None:
+        dev.notes = payload.notes.strip()
+    new_group = None if payload.clear_group else payload.group_id
+    if payload.clear_group or (payload.group_id is not None and payload.group_id != dev.group_id):
+        if new_group is not None and db.get(CentralGroup, new_group) is None:
+            raise HTTPException(status_code=400, detail="Group not found")
+        changes["group_id"] = dev.group_id = new_group
+        dev.desired_serial = next_serial(db)
+    db.commit()
+    if changes:
+        record_audit(action="central.device_updated", actor=admin.username, resource_type="central_device",
+                     resource_id=dev.device_id, details=changes)
+    return {"ok": True}
+
+
+@router.post("/devices/{dev_id}/reapply")
+def api_reapply(dev_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Sends the group profile again: a device in lockdown "off" gets its locally changed settings put back."""
+    dev = _get_device(db, dev_id)
+    dev.desired_serial = next_serial(db)
+    db.commit()
+    record_audit(action="central.device_reapply", actor=admin.username, severity="WARNING",
+                 resource_type="central_device", resource_id=dev.device_id)
+    return {"ok": True, "desired_serial": dev.desired_serial}
+
+
+@router.post("/devices/{dev_id}/remove")
+def api_remove(dev_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Like removing a host from vCenter: the device becomes fully local again at its next check-in."""
+    dev = _get_device(db, dev_id)
+    if dev.status == "active":
+        dev.status = "revoked"
+        dev.revoked_at = _now()
+        dev.revoked_by = admin.username
+        monitor.resolve(db, dev, set(monitor.SEVERITY))
+        monitor.commit(db)
+        record_audit(action="central.device_removed", actor=admin.username, severity="WARNING",
+                     resource_type="central_device", resource_id=dev.device_id, details={"name": dev.name})
+    return {"ok": True}
+
+
+@router.delete("/devices/{dev_id}")
+def api_delete_device(dev_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    dev = _get_device(db, dev_id)
+    if dev.status == "active":
+        raise HTTPException(status_code=409, detail={"code": "STILL_ACTIVE", "message": "Remove the device first"})
+    record_audit(action="central.device_deleted", actor=admin.username, severity="WARNING",
+                 resource_type="central_device", resource_id=dev.device_id, details={"name": dev.name})
+    db.delete(dev)
+    db.commit()
+    return {"ok": True}
+
+
+class EmergencyIn(BaseModel):
+    request_code: str = Field(..., min_length=8, max_length=12)
+    action: str = Field(..., pattern=r"^(unlock|disconnect)$")
+    hours: int = Field(default=2, ge=1, le=st.EMERGENCY_MAX_HOURS)
+    reason: str = Field(..., min_length=3, max_length=300)
+
+
+@router.post("/devices/{dev_id}/emergency")
+def api_emergency(dev_id: int, payload: EmergencyIn, request: Request, admin: CurrentUser = Depends(central_admin),
+                  db: Session = Depends(get_db)):
+    dev = _get_device(db, dev_id)
+    if dev.status != "active":
+        raise HTTPException(status_code=409, detail={"code": "REMOVED", "message": "The device was removed"})
+    if len(st.normalize(payload.request_code)) != 8:
+        raise HTTPException(status_code=400, detail={"code": "BAD_REQUEST_CODE", "message": "The request code has 8 characters"})
+    secret = get_config_manager().decrypt_value(dev.emergency_secret).decode("ascii")
+    action = "U" if payload.action == "unlock" else "D"
+    hours = payload.hours if action == "U" else 1
+    answer = st.answer_code(secret, dev.device_id, payload.request_code, action, hours)
+    record_audit(action="central.emergency_code_issued", actor=admin.username, severity="CRITICAL",
+                 resource_type="central_device", resource_id=dev.device_id, source_ip=client_ip(request),
+                 details={"name": dev.name, "action": payload.action, "hours": hours, "reason": payload.reason})
+    return {"answer": answer, "action": payload.action, "hours": hours}
+
+
+# ------------------------------------------------------------------------------------------ connect codes
+class ConnectCodeIn(BaseModel):
+    name: str = Field(default="", max_length=128)
+    group_id: int | None = None
+    hours: int | None = Field(default=None, ge=1, le=168)
+
+
+@router.get("/connect-codes")
+def api_connect_codes(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    rows = db.query(CentralConnectCode).order_by(CentralConnectCode.id.desc()).limit(50).all()
+    groups = {g.id: g.name for g in db.query(CentralGroup).all()}
+    now = _now()
+    return [{"id": r.id, "name": r.name, "group": groups.get(r.group_id or -1, ""), "created_by": r.created_by,
+             "created_at": _iso(r.created_at), "expires_at": _iso(r.expires_at), "used_at": _iso(r.used_at),
+             "device": r.used_by_device,
+             "status": "expired" if r.status == "open" and (_aware(r.expires_at) or now) < now else r.status}
+            for r in rows]
+
+
+@router.post("/connect-codes")
+def api_new_connect_code(payload: ConnectCodeIn, request: Request, admin: CurrentUser = Depends(central_admin),
+                         db: Session = Depends(get_db)):
+    if not caf.is_initialised():
+        raise HTTPException(status_code=409, detail={"code": "CA_MISSING", "message":
+                            "The console's certificate authority is missing. On the console run: sudo kiosk-mav-ctl central-init"})
+    if payload.group_id is not None and db.get(CentralGroup, payload.group_id) is None:
+        raise HTTPException(status_code=400, detail="Group not found")
+    cfg = get_config_manager().config.central
+    raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+    code = "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+    hours = payload.hours or cfg.connect_code_hours
+    row = CentralConnectCode(code_hash=_code_hash(code), name=payload.name.strip(), group_id=payload.group_id,
+                             status="open", created_by=admin.username, created_at=_now(),
+                             expires_at=_now() + timedelta(hours=hours))
+    db.add(row)
+    db.commit()
+    addr = console_address()
+    host = f"[{addr}]" if ":" in addr and not addr.startswith("[") else addr
+    text = f"kmav://{host}:{cfg.agent_port}/{code}#{caf.ca_fingerprint()}"
+    record_audit(action="central.connect_code_created", actor=admin.username, severity="WARNING",
+                 resource_type="central_connect_code", resource_id=str(row.id), source_ip=client_ip(request),
+                 details={"name": row.name, "group_id": row.group_id, "hours": hours})
+    return {"id": row.id, "connect_code": text, "expires_at": _iso(row.expires_at), "address": addr,
+            "port": cfg.agent_port}
+
+
+@router.delete("/connect-codes/{code_id}")
+def api_cancel_code(code_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    row = db.get(CentralConnectCode, code_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.status == "open":
+        row.status = "cancelled"
+        db.commit()
+        record_audit(action="central.connect_code_cancelled", actor=admin.username, resource_type="central_connect_code",
+                     resource_id=str(row.id))
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------------------------------ groups
+@router.get("/profile-schema")
+def api_profile_schema(_admin: CurrentUser = Depends(central_admin)):
+    return {"fields": profile.schema(), "lockdown_modes": list(st.LOCKDOWN_MODES)}
+
+
+def _group_counts(db: Session) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for d in db.query(CentralDevice).filter(CentralDevice.status == "active").all():
+        if d.group_id:
+            out[d.group_id] = out.get(d.group_id, 0) + 1
+    return out
+
+
+@router.get("/groups")
+def api_groups(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    counts = _group_counts(db)
+    return [_group_view(g, counts) for g in db.query(CentralGroup).order_by(CentralGroup.name).all()]
+
+
+class GroupIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    description: str = Field(default="", max_length=512)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    lockdown: str = Field(default="off", pattern=r"^(off|normal|strict)$")
+    exception_users: list[str] = Field(default_factory=list, max_length=50)
+    auto_remediate: bool = False
+    av_central_updates: bool = False
+
+
+def _clean_group(payload: GroupIn) -> dict[str, Any]:
+    try:
+        settings = profile.clean_settings(payload.settings)
+    except profile.ProfileError as exc:
+        raise HTTPException(status_code=400, detail={"code": "BAD_PROFILE", "message": str(exc)}) from exc
+    users = []
+    for u in payload.exception_users:
+        u = u.strip()
+        if not u:
+            continue
+        if not re.match(r"^[A-Za-z0-9._@\\-]{1,128}$", u):
+            raise HTTPException(status_code=400, detail={"code": "BAD_USER", "message": f"Not a user name: {u[:40]}"})
+        if u not in users:
+            users.append(u)
+    return {"name": payload.name.strip(), "description": payload.description.strip(),
+            "profile_json": json.dumps(settings, ensure_ascii=False), "lockdown": payload.lockdown,
+            "exception_users_json": json.dumps(users), "auto_remediate": payload.auto_remediate,
+            "av_central_updates": payload.av_central_updates}
+
+
+def _bump_group(db: Session, group_id: int) -> int:
+    n = 0
+    serial = next_serial(db)
+    for d in db.query(CentralDevice).filter(CentralDevice.group_id == group_id, CentralDevice.status == "active").all():
+        d.desired_serial = serial
+        n += 1
+    return n
+
+
+@router.post("/groups")
+def api_create_group(payload: GroupIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    vals = _clean_group(payload)
+    if db.query(CentralGroup).filter(CentralGroup.name == vals["name"]).first():
+        raise HTTPException(status_code=409, detail={"code": "NAME_TAKEN", "message": "A group with this name exists"})
+    g = CentralGroup(**vals, created_at=_now(), updated_at=_now(), updated_by=admin.username)
+    db.add(g)
+    db.commit()
+    record_audit(action="central.group_created", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(g.id), details={"name": g.name, "lockdown": g.lockdown,
+                                                 "settings": profile.managed_keys(json.loads(g.profile_json))})
+    return _group_view(g, {})
+
+
+@router.put("/groups/{group_id}")
+def api_update_group(group_id: int, payload: GroupIn, admin: CurrentUser = Depends(central_admin),
+                     db: Session = Depends(get_db)):
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    vals = _clean_group(payload)
+    other = db.query(CentralGroup).filter(CentralGroup.name == vals["name"], CentralGroup.id != g.id).first()
+    if other:
+        raise HTTPException(status_code=409, detail={"code": "NAME_TAKEN", "message": "A group with this name exists"})
+    for k, v in vals.items():
+        setattr(g, k, v)
+    g.updated_at = _now()
+    g.updated_by = admin.username
+    n = _bump_group(db, g.id)
+    db.commit()
+    record_audit(action="central.group_updated", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(g.id), details={"name": g.name, "lockdown": g.lockdown, "devices": n,
+                                                 "settings": profile.managed_keys(json.loads(g.profile_json))})
+    return _group_view(g, _group_counts(db))
+
+
+@router.delete("/groups/{group_id}")
+def api_delete_group(group_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    serial = next_serial(db)
+    for d in db.query(CentralDevice).filter(CentralDevice.group_id == g.id).all():
+        d.group_id = None
+        d.desired_serial = serial
+    name = g.name
+    db.delete(g)
+    db.commit()
+    record_audit(action="central.group_deleted", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(group_id), details={"name": name})
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------------------------------ alerts
+@router.get("/alerts")
+def api_alerts(status: str = "active", limit: int = 200, _admin: CurrentUser = Depends(central_admin),
+               db: Session = Depends(get_db)):
+    q = db.query(CentralAlert)
+    if status == "active":
+        q = q.filter(CentralAlert.status.in_(["open", "acknowledged"]))
+    elif status in ("open", "acknowledged", "resolved"):
+        q = q.filter(CentralAlert.status == status)
+    devs = {d.id: d for d in db.query(CentralDevice).all()}
+    rows = q.order_by(CentralAlert.id.desc()).limit(max(1, min(limit, 1000))).all()
+    return [_alert_view(a, devs) for a in rows]
+
+
+@router.post("/alerts/{alert_id}/ack")
+def api_ack(alert_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    a = db.get(CentralAlert, alert_id)
+    if a is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if a.status == "open":
+        if a.kind in monitor.EVENT_KINDS:  # an event is done once someone has seen it
+            a.status = "resolved"
+            a.resolved_at = _now()
+        else:
+            a.status = "acknowledged"
+        a.acknowledged_by = admin.username
+        a.acknowledged_at = _now()
+        db.commit()
+        record_audit(action="central.alert_acknowledged", actor=admin.username, resource_type="central_alert",
+                     resource_id=str(a.id), details={"kind": a.kind})
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------------------------------ antivirus updates
+@router.get("/updates")
+def api_updates(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    from backend.app.signing import key_id, load_private_key
+
+    devices = db.query(CentralDevice).filter(CentralDevice.status == "active").all()
+    use: dict[str, int] = {"clamav": 0, "kesl": 0}
+    for d in devices:
+        for e in json.loads(d.facts_json or "{}").get("engines") or []:
+            if e.get("type") in use and e.get("update_source") == "central":
+                use[e["type"]] += 1
+    return {"engines": [{"engine": e, "pack": packs.info(e), "devices_using": use.get(e, 0)} for e in packs.ENGINES],
+            "trusted_keys": get_config_manager().config.fleet.trusted_public_keys,
+            "console_key_id": key_id(load_private_key().public_key())}
+
+
+def _save_uploads(files: list[UploadFile], limit: int) -> tuple[Path, list[tuple[str, Path]]]:
+    from backend.app.scanners import updates
+
+    tmpdir = packs.root() / f".upload-{secrets.token_hex(6)}"
+    tmpdir.mkdir(parents=True, mode=0o750)
+    saved = []
+    for i, up in enumerate(files):
+        dest = tmpdir / f"{i}.bin"
+        total = 0
+        with dest.open("wb") as out:
+            while chunk := up.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > limit:
+                    shutil.rmtree(tmpdir, ignore_errors=True)
+                    raise HTTPException(status_code=413, detail=f"«{up.filename}» بزرگ‌تر از حد مجاز است.")
+                out.write(chunk)
+        saved.append((up.filename or "", dest))
+    _ = updates
+    return tmpdir, saved
+
+
+@router.post("/updates/clamav/cvd")
+def api_upload_cvd(files: list[UploadFile] = File(...), admin: CurrentUser = Depends(central_admin)):
+    from backend.app.scanners import updates
+
+    if not files or len(files) > updates.MAX_CVD_FILES:
+        raise HTTPException(status_code=400, detail=f"۱ تا {updates.MAX_CVD_FILES} فایل در هر بار.")
+    tmpdir, saved = _save_uploads(files, updates.MAX_CVD_BYTES)
+    try:
+        doc = packs.add_cvd_files(saved, admin.username)
+    except updates.PackRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    record_audit(action="central.avpack_published", actor=admin.username, severity="WARNING", resource_type="central_avpack",
+                 resource_id="clamav", details={"label": doc["label"], "source": "cvd"})
+    return doc
+
+
+@router.post("/updates/{engine}/pack")
+def api_upload_pack(engine: str, file: UploadFile = File(...), admin: CurrentUser = Depends(central_admin)):
+    from backend.app.scanners import updates
+
+    if engine not in packs.ENGINES:
+        raise HTTPException(status_code=404, detail="Unknown engine")
+    tmpdir, saved = _save_uploads([file], updates.MAX_PACK_BYTES)
+    try:
+        doc = packs.add_signed_pack(engine, saved[0][1], admin.username)
+    except updates.PackNotNewer as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except updates.PackRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    record_audit(action="central.avpack_published", actor=admin.username, severity="WARNING", resource_type="central_avpack",
+                 resource_id=engine, details={"label": doc["label"], "source": "kmavpack", "org_key": doc.get("org_key_id")})
+    return doc
+
+
+class KeysIn(BaseModel):
+    keys: list[str] = Field(default_factory=list, max_length=10)
+
+
+@router.put("/updates/keys")
+def api_trusted_keys(payload: KeysIn, admin: CurrentUser = Depends(central_admin)):
+    """Organisation public keys (Ed25519, base64 or PEM) whose signed packages the console accepts."""
+    import base64
+
+    from backend.app.signing import public_key_raw
+
+    clean = []
+    for k in payload.keys:
+        k = k.strip()
+        if not k:
+            continue
+        try:
+            if k.startswith("-----BEGIN"):
+                from cryptography.hazmat.primitives import serialization
+                from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+                pub = serialization.load_pem_public_key(k.encode("ascii"))
+                if not isinstance(pub, Ed25519PublicKey):
+                    raise ValueError
+                k = base64.b64encode(public_key_raw(pub)).decode("ascii")
+            elif len(base64.b64decode(k, validate=True)) != 32:
+                raise ValueError
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail={"code": "BAD_KEY", "message": f"Not an Ed25519 public key: {k[:24]}…"}) from exc
+        if k not in clean:
+            clean.append(k)
+    get_config_manager().update_section("fleet", {"trusted_public_keys": clean})
+    record_audit(action="central.trusted_keys_updated", actor=admin.username, severity="WARNING",
+                 resource_type="central_avpack", details={"keys": len(clean)})
+    return {"trusted_keys": clean}
+
+
+# ------------------------------------------------------------------------------------------ console settings
+class CentralSettingsIn(BaseModel):
+    public_address: str | None = Field(default=None, max_length=253)
+    checkin_minutes: int | None = Field(default=None, ge=1, le=60)
+    offline_after_minutes: int | None = Field(default=None, ge=3, le=1440)
+    stale_db_hours: int | None = Field(default=None, ge=6, le=720)
+    connect_code_hours: int | None = Field(default=None, ge=1, le=168)
+    history_days: int | None = Field(default=None, ge=1, le=365)
+
+
+@router.get("/settings")
+def api_settings(_admin: CurrentUser = Depends(central_admin)):
+    cfg = get_config_manager().config.central
+    return {**cfg.model_dump(), "address_in_use": console_address(), "ca_ready": caf.is_initialised(),
+            "ca_fingerprint": caf.ca_fingerprint() if caf.is_initialised() else ""}
+
+
+@router.put("/settings")
+def api_put_settings(payload: CentralSettingsIn, admin: CurrentUser = Depends(central_admin)):
+    vals = payload.model_dump(exclude_none=True)
+    if "public_address" in vals:
+        a = vals["public_address"].strip()
+        if a and not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$|^[0-9a-fA-F:]{2,39}$", a):
+            raise HTTPException(status_code=400, detail={"code": "BAD_ADDRESS", "message": "Not a host name or IP address"})
+        vals["public_address"] = a
+    cfg = get_config_manager().config.central
+    if vals.get("offline_after_minutes", cfg.offline_after_minutes) < 2 * vals.get("checkin_minutes", cfg.checkin_minutes):
+        raise HTTPException(status_code=400, detail={"code": "OFFLINE_TOO_SHORT", "message":
+                            "“Offline after” must be at least twice the check-in interval"})
+    get_config_manager().update_section("central", vals)
+    record_audit(action="central.settings_updated", actor=admin.username, resource_type="central", details=vals)
+    return api_settings(admin)
+
+
+def valid_device_id(value: str) -> bool:
+    return bool(_DEVICE_ID_RE.match(value))

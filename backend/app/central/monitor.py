@@ -1,0 +1,211 @@
+"""2.5: monitoring and alerts on the central console.
+
+Alerts are opened from each check-in (and by a minute timer for devices that stopped checking in), kept to one
+open alert per device and kind, updated while the problem lasts and resolved on their own when it clears.
+Opening and resolving are recorded in the tamper-evident audit chain, so they also reach the SIEM when event
+forwarding is on. An administrator can acknowledge an alert (it stays until the problem is gone).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from backend.app.audit import record_audit
+from backend.app.config import get_config_manager
+from backend.app.db import CentralAlert, CentralCheckin, CentralConnectCode, CentralDevice, get_session_factory
+
+log = logging.getLogger("kiosk_mav.central")
+
+SEVERITY = {
+    "offline": "critical", "not_ready": "critical", "profile_rejected": "critical",
+    "stale_db": "warning", "engine_problem": "warning", "not_compliant": "warning", "emergency_open": "warning",
+    "cert_expiring": "warning", "kernel_usb": "warning", "support_waiting": "warning",
+    "drift_corrected": "info", "threats_blocked": "info", "device_left": "info",
+}
+# kinds that describe something that happened (not a state): they stay open until acknowledged
+EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left"}
+AUDIT_SEVERITY = {"critical": "CRITICAL", "warning": "WARNING", "info": "INFO"}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _parse(ts: Any) -> datetime | None:
+    try:
+        return _aware(datetime.fromisoformat(str(ts).replace("Z", "+00:00"))) if ts else None
+    except ValueError:
+        return None
+
+
+def open_alert(db: Session, dev: CentralDevice | None, kind: str, detail: dict[str, Any]) -> CentralAlert:
+    q = db.query(CentralAlert).filter(CentralAlert.kind == kind, CentralAlert.status.in_(["open", "acknowledged"]))
+    q = q.filter(CentralAlert.device_pk == dev.id) if dev else q.filter(CentralAlert.device_pk.is_(None))
+    row = q.first()
+    now = _now()
+    if row is not None:
+        row.last_seen_at = now
+        if json.loads(row.detail_json or "{}") != detail:
+            row.detail_json = json.dumps(detail, ensure_ascii=False)
+            if kind in EVENT_KINDS and row.status == "acknowledged":
+                row.status = "open"  # a new event of the same kind asks for attention again
+        return row
+    row = CentralAlert(device_pk=dev.id if dev else None, kind=kind, severity=SEVERITY.get(kind, "warning"),
+                       detail_json=json.dumps(detail, ensure_ascii=False), status="open", opened_at=now,
+                       last_seen_at=now)
+    db.add(row)
+    _later(db, dict(action="central.alert_opened", actor="central", severity=AUDIT_SEVERITY[row.severity],
+                    resource_type="central_alert", row=row,
+                    details={"kind": kind, "device": dev.device_id if dev else "", "name": dev.name if dev else "",
+                             **{k: v for k, v in detail.items() if k in ("engines", "problems", "settings", "count")}}))
+    return row
+
+
+def _later(db: Session, entry: dict[str, Any]) -> None:
+    """Audit records are written after the caller's commit: the audit chain uses its own session, and SQLite
+    allows one writer, so writing it while this session holds the write lock would wait for itself."""
+    db.info.setdefault("kmav_audit", []).append(entry)
+
+
+def commit(db: Session) -> None:
+    db.commit()
+    for e in db.info.pop("kmav_audit", []):
+        row = e.pop("row", None)
+        if row is not None:
+            e["resource_id"] = str(row.id)
+        try:
+            record_audit(**e)
+        except Exception:  # the alert itself is saved; never fail a check-in over its audit line
+            log.exception("could not record %s", e.get("action"))
+
+
+def resolve(db: Session, dev: CentralDevice, kinds: set[str]) -> None:
+    rows = (db.query(CentralAlert).filter(CentralAlert.device_pk == dev.id, CentralAlert.kind.in_(kinds),
+                                          CentralAlert.status.in_(["open", "acknowledged"])).all())
+    now = _now()
+    for row in rows:
+        row.status = "resolved"
+        row.resolved_at = now
+        _later(db, dict(action="central.alert_resolved", actor="central", resource_type="central_alert",
+                        resource_id=str(row.id), details={"kind": row.kind, "device": dev.device_id}))
+
+
+def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[str, Any]) -> None:
+    """Opens/updates/resolves the state alerts of one device from its latest check-in."""
+    cfg = get_config_manager().config.central
+    active: dict[str, dict[str, Any]] = {}
+    if not facts.get("ready", True):
+        active["not_ready"] = {"problems": list(facts.get("problems") or [])[:10]}
+    stale, broken = [], []
+    for e in facts.get("engines") or []:
+        if not e.get("enabled"):
+            continue
+        age = e.get("db_age_hours")
+        if age is not None and age > cfg.stale_db_hours:
+            stale.append({"name": e.get("name"), "hours": age})
+        elif e.get("health") not in ("healthy", None):
+            broken.append({"name": e.get("name"), "health": e.get("health")})
+    if stale:
+        active["stale_db"] = {"engines": stale[:10], "limit_hours": cfg.stale_db_hours}
+    if broken:
+        active["engine_problem"] = {"engines": broken[:10]}
+    comp = facts.get("compliance") or []
+    if comp:
+        active["not_compliant"] = {"settings": [c.get("key") for c in comp][:30]}
+    until = _parse(facts.get("override_until"))
+    if until and until > _now():
+        active["emergency_open"] = {"until": facts.get("override_until")}
+    na = _parse(facts.get("cert_not_after"))
+    if na and na - _now() < timedelta(days=14):
+        active["cert_expiring"] = {"not_after": facts.get("cert_not_after")}
+    if facts.get("kernel_usb_cves_ok") is False:
+        active["kernel_usb"] = {}
+    if int(facts.get("support_open") or 0) > 0:
+        active["support_waiting"] = {"count": int(facts["support_open"])}
+    for kind, detail in active.items():
+        open_alert(db, dev, kind, detail)
+    state_kinds = {"not_ready", "stale_db", "engine_problem", "not_compliant", "emergency_open", "cert_expiring",
+                   "kernel_usb", "support_waiting", "offline"}
+    resolve(db, dev, state_kinds - set(active))
+    # events
+    threats = int(facts.get("threats_24h") or 0)
+    if threats > int(prev.get("threats_24h") or 0):
+        open_alert(db, dev, "threats_blocked", {"count": threats})
+    drift = facts.get("last_drift") or {}
+    if drift and drift != (prev.get("last_drift") or {}):
+        open_alert(db, dev, "drift_corrected", {"settings": drift.get("settings", [])[:30], "at": drift.get("at")})
+
+
+def device_state(dev: CentralDevice, now: datetime | None = None) -> str:
+    """online | offline | never (never checked in) | removed."""
+    if dev.status != "active":
+        return "removed"
+    seen = _aware(dev.last_seen_at)
+    if seen is None:
+        return "never"
+    limit = get_config_manager().config.central.offline_after_minutes
+    return "online" if (now or _now()) - seen <= timedelta(minutes=limit) else "offline"
+
+
+def sweep(db: Session) -> dict[str, int]:
+    """The minute timer: offline devices, expired connect codes, old check-in history."""
+    cfg = get_config_manager().config.central
+    now = _now()
+    offline = 0
+    for dev in db.query(CentralDevice).filter(CentralDevice.status == "active").all():
+        stt = device_state(dev, now)
+        if stt == "offline":
+            offline += 1
+            open_alert(db, dev, "offline", {"last_seen": dev.last_seen_at.isoformat() if dev.last_seen_at else ""})
+        elif stt == "online":
+            resolve(db, dev, {"offline"})
+    for code in db.query(CentralConnectCode).filter(CentralConnectCode.status == "open").all():
+        if _aware(code.expires_at) and _aware(code.expires_at) < now:  # type: ignore[operator]
+            code.status = "expired"
+    db.query(CentralCheckin).filter(CentralCheckin.at < now - timedelta(days=cfg.history_days)).delete()
+    db.query(CentralAlert).filter(CentralAlert.status == "resolved",
+                                  CentralAlert.resolved_at < now - timedelta(days=max(cfg.history_days, 90))).delete()
+    commit(db)
+    return {"offline": offline}
+
+
+class Monitor:
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="central-monitor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(60.0):
+            db = get_session_factory()()
+            try:
+                sweep(db)
+            except Exception:
+                log.exception("central monitor pass failed")
+                db.rollback()
+            finally:
+                db.close()
+
+
+monitor = Monitor()

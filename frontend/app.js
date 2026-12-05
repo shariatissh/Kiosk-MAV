@@ -91,6 +91,7 @@ async function api(url, opts = {}) {
     const d = data.detail;
     let msg = typeof d === "string" ? d : d?.message || (Array.isArray(d) ? d.map((x) => x.msg).join(" · ") : "") || `HTTP ${res.status}`;
     if (d?.errors) msg = d.errors.join(" · ");
+    if (/CENTRALLY_MANAGED/.test(msg)) msg = L("این تنظیم را کنسول مرکزی مدیریت می‌کند و قفل دستگاه روشن است؛ آن را در پروفایل گروه این دستگاه در کنسول عوض کنید.", "The central console manages this setting and the device is in lockdown; change it in this device's group profile in the console.");
     const err = new Error(msg);
     err.payload = d; err.status = res.status;
     throw err;
@@ -334,26 +335,26 @@ function renderTop() {
   const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
   const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
   const inSetup = S.view === "setup" || (setupOpen() && Boolean(u) && isAdmin()); // also in the guide while setup is open
-  const supportBtn = S.view !== "admin" && !inSetup ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
+  const supportBtn = S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
   const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
-  if (u && isAdmin() && !inSetup) {
+  if (u && isAdmin() && !inSetup && !isCentral()) {
     switcher = `<div class="seg" role="group" aria-label="${L("بخش", "Section")}">
-      <button type="button" data-go="kiosk" aria-pressed="${S.view === "kiosk" || S.view === "history"}">${L("انتقال", "Transfer")}</button>
+      <button type="button" data-go="kiosk" aria-pressed="${S.view === "kiosk" || S.view === "history"}">${isMav() ? L("اسکن فایل", "Scan files") : L("انتقال", "Transfer")}</button>
       <button type="button" data-go="admin" aria-pressed="${S.view === "admin"}">${L("مدیریت", "Admin")}</button></div>`;
   }
-  const adminView = S.view === "admin" || inSetup;
+  const adminView = S.view === "admin" || inSetup || isCentral();
   const b = S.brand || {};
   const mark = !adminView && (b.logo || b.logo_dark) ? brandLogo("brand-logo") : `<div class="brand-mark">${ic("shield")}</div>`;
   t.innerHTML = `
     <div class="brand">
       ${mark}
       <div class="truncate"><div class="brand-name truncate">${esc(adminView ? "Kiosk-MAV" : S.siteName)}</div>
-        <div class="brand-sub">${inSetup ? L("راه‌اندازی اولیه", "First-run setup") : adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div>
+        <div class="brand-sub">${inSetup ? L("راه‌اندازی اولیه", "First-run setup") : isCentral() ? L("کنسول مدیریت مرکزی", "Central management console") : adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || (isMav() ? L("بررسی فایل با چند آنتی‌ویروس", "File check with several antivirus engines") : L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")))}</div></div>
     </div>
     <div class="top-actions">
       ${switcher}
-      ${u && S.view !== "admin" && !inSetup ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${u && S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
       ${supportBtn}
       ${searchBtn}
       ${helpBtn}
@@ -458,6 +459,8 @@ function stopTimers() { Object.values(S.timers).forEach((t) => clearInterval(t))
 function setupOpen() { return Boolean(S.setup && S.setup.open); }
 function go(view) {
   if (view === "admin" && !isAdmin()) view = "kiosk";
+  if (isCentral() && isAdmin() && (view === "kiosk" || view === "history")) view = "admin"; // a console has no transfer screen
+  if (isMav() && view === "history") view = "kiosk"; // the MAV scan page lists its own history
   if (setupOpen() && isAdmin() && (view === "admin" || view === "kiosk" || view === "history")) {
     view = "setup"; // 2.4: nothing else until first-run setup is finished
     const st = SETUP_STEPS().find((x) => x.page && x.page === S.admin);
@@ -470,7 +473,7 @@ function go(view) {
 }
 function render() {
   $$(".menu").forEach((m) => m.remove());
-  document.title = S.view === "admin" ? `Kiosk-MAV · ${L("مدیریت", "Admin")}` : S.view === "setup" ? `Kiosk-MAV · ${L("راه‌اندازی اولیه", "First-run setup")}` : S.siteName;
+  document.title = isCentral() && S.user ? `Kiosk-MAV · ${L("کنسول مرکزی", "Central console")}` : S.view === "admin" ? `Kiosk-MAV · ${L("مدیریت", "Admin")}` : S.view === "setup" ? `Kiosk-MAV · ${L("راه‌اندازی اولیه", "First-run setup")}` : S.siteName;
   renderTop();
   const old = $("#main");
   const main = old.cloneNode(false); // drop listeners a previous view added to the container
@@ -478,8 +481,12 @@ function render() {
   if (S.view === "guide") { if (!S.user) stopTimers(); renderGuide(main); }
   else if (S.view === "setup" && (S.user ? isAdmin() : S.setup?.stage === "claim")) { stopTimers(); renderSetup(main); }
   else if (!S.user || S.view === "login" || S.view === "setup") { stopTimers(); renderLogin(main); }
-  else if (S.view === "kiosk") renderKiosk(main);
-  else if (S.view === "history") renderHistory(main);
+  else if (S.view === "kiosk" || S.view === "history") {
+    if (isCentral()) renderNoConsoleAccess(main);
+    else if (isMav()) renderMav(main);
+    else if (S.view === "kiosk") renderKiosk(main);
+    else renderHistory(main);
+  }
   else if (S.view === "admin") renderAdmin(main);
   renderGuideBack();
   startOrbs(main);
@@ -493,8 +500,8 @@ function renderLogin(main) {
     <div class="login-wrap${b.background ? " has-bg" : ""}" ${b.background ? `style="background-image:url('${esc(b.background)}')"` : ""}>
       <form class="login-card" id="login-form" autocomplete="on" novalidate>
         ${b.logo || b.logo_dark ? brandLogo("l-logo") : `<div class="l-mark">${ic("shield")}</div>`}
-        <div><h1>${L("ورود به کیوسک", "Sign in to the kiosk")}</h1>
-          <p class="muted" style="margin-top:6px">${L("پیش از انتقال، همه فایل‌ها با چند آنتی‌ویروس بررسی می‌شوند.", "Every file is checked by several antivirus engines before it is transferred.")}</p></div>
+        <div><h1>${isCentral() ? L("ورود به کنسول مرکزی", "Sign in to the central console") : isMav() ? L("ورود به سامانه بررسی فایل", "Sign in to the file check service") : L("ورود به کیوسک", "Sign in to the kiosk")}</h1>
+          <p class="muted" style="margin-top:6px">${isCentral() ? L("مدیریت یک‌جای کیوسک‌ها و سرورهای بررسی فایل سازمان. فقط مدیران.", "One place to manage the organisation's kiosks and file check servers. Administrators only.") : isMav() ? L("فایل را بفرستید تا چند آنتی‌ویروس هم‌زمان بررسی‌اش کنند.", "Send a file and several antivirus engines check it at once.") : L("پیش از انتقال، همه فایل‌ها با چند آنتی‌ویروس بررسی می‌شوند.", "Every file is checked by several antivirus engines before it is transferred.")}</p></div>
         ${setupOpen() ? `<div class="banner info" id="login-setup-note">${ic("info")}<div class="b-body"><div class="b-title">${L("راه‌اندازی کیوسک هنوز تمام نشده", "The kiosk is still being set up")}</div>
           <div class="b-text">${L("فقط مدیر می‌تواند وارد شود تا راه‌اندازی را ادامه دهد. کاربران پس از پایان راه‌اندازی وارد می‌شوند.", "Only the administrator can sign in, to continue the setup. Users can sign in once setup is finished.")}</div></div></div>` : ""}
         ${field(L("نام کاربری", "User name"), `<input class="input input-lg ltr" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />`)}
@@ -568,7 +575,7 @@ function signedIn(me) {
   S.idleMin = Number(me.idle_timeout_minutes) || 10;
   startIdleWatch();
   loadAdminGuide();
-  S.view = setupOpen() && isAdmin() ? "setup" : "kiosk";
+  S.view = setupOpen() && isAdmin() ? "setup" : isCentral() && isAdmin() ? "admin" : "kiosk";
   S.flow = null;
   render();
   if (me.must_change_password) setTimeout(() => openPasswordChange(true), 150);
@@ -1535,7 +1542,12 @@ async function showTransfer(id) {
  * needs. Public part: welcome + one-time setup code + first administrator (one claim, then it closes). The rest
  * runs with the new administrator's session and embeds the normal admin pages, so every setting made here is the
  * same one the admin panel shows later. Finish closes setup for good (server side). */
-const SETUP_STEPS = () => [
+/* 2.5: the steps depend on the installation's role (a central console scans and delivers nothing; a web MAV server
+ * scans but has no destinations or per-role formats); the server's /api/setup/progress drops the same steps. */
+function setupRole() { return S.setup?.role || appRole(); }
+const SETUP_SKIP = { central: ["engines", "policy", "roles", "destinations"], mav: ["roles", "destinations"], kiosk: ["console"] };
+const SETUP_STEPS = () => SETUP_ALL().filter((x) => !(SETUP_SKIP[setupRole()] || SETUP_SKIP.kiosk).includes(x.id));
+const SETUP_ALL = () => [
   { id: "welcome", icon: "shield", color: "#1d5bd6", title: L("خوش آمدید", "Welcome"), pub: true,
     sub: L("زبان را انتخاب و کد راه‌اندازی را وارد کنید.", "Choose the language and type the setup code.") },
   { id: "admin", icon: "user", color: "#1d5bd6", title: L("مدیر اصلی", "First administrator"), pub: true, req: true,
@@ -1546,6 +1558,8 @@ const SETUP_STEPS = () => [
     sub: L("از کدام رایانه‌ها می‌شود وارد پنل مدیریت شد. صفحه خود کیوسک همیشه مجاز است.", "Which computers may open the admin panel. The kiosk's own screen is always allowed.") },
   { id: "organization", icon: "sliders", color: "#059669", title: L("نام و ظاهر", "Name and look"), page: "settings",
     sub: L("نام کیوسک، زبان پیش‌فرض، حالت لمسی و در صورت تمایل لوگو و رنگ سازمان.", "Kiosk name, default language, touch mode and, if you like, your organisation's logo and colour.") },
+  { id: "console", icon: "server", color: "#1d5bd6", title: L("نشانی کنسول", "Console address"), req: true,
+    sub: L("نشانی‌ای که کیوسک‌ها و سرورها با آن به این کنسول وصل می‌شوند. گواهی‌های امنیتی را نصب‌کننده ساخته است.", "The address kiosks and servers use to reach this console. The installer already made the security certificates.") },
   { id: "engines", icon: "bug", color: "#e11d48", title: L("آنتی‌ویروس‌ها", "Antivirus engines"), page: "engines", req: true,
     sub: L("موتورهای نصب‌شده را اضافه و آزمایش کنید. دست‌کم به تعداد «حداقل موتور سالم» در سیاست، موتور سالم لازم است.", "Add and test the installed engines. You need at least as many healthy engines as the policy's minimum.") },
   { id: "policy", icon: "shield-alert", color: "#e11d48", title: L("سیاست بررسی", "Scan policy"), page: "policy",
@@ -1607,7 +1621,7 @@ function renderSetup(main) {
       ${S.user && next && !(cur.id === "totp" && S.user.provider === "local" && !S.user.totp_enabled) ? `<button type="button" class="btn btn-primary" id="su-next"><span>${L("بعدی", "Next")}: ${esc(next.title)}</span>${ic("chev-left", "flip")}</button>` : ""}</div>`;
   main.innerHTML = `<div class="admin setup">
     <nav class="sidebar" aria-label="${L("گام‌های راه‌اندازی", "Setup steps")}">
-      <div class="setup-intro"><div class="ng-title">${L("راه‌اندازی اولیه کیوسک", "Kiosk first-run setup")}</div>
+      <div class="setup-intro"><div class="ng-title">${setupRole() === "central" ? L("راه‌اندازی کنسول مرکزی", "Central console setup") : setupRole() === "mav" ? L("راه‌اندازی سرور بررسی فایل", "File check server setup") : L("راه‌اندازی اولیه کیوسک", "Kiosk first-run setup")}</div>
         <div class="setup-meter" role="progressbar" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${doneCount}"><i style="width:${Math.round((doneCount / steps.length) * 100)}%"></i></div>
         <div class="small muted">${L(`گام ${num(idx + 1)} از ${num(steps.length)}`, `Step ${idx + 1} of ${steps.length}`)}</div></div>
       <div class="nav-group">${nav}</div>
@@ -1622,7 +1636,7 @@ function renderSetup(main) {
   if ($("#su-prev", main)) $("#su-prev", main).addEventListener("click", () => setupGo(prev.id));
   if ($("#su-next", main)) $("#su-next", main).addEventListener("click", () => setupGo(next.id));
   const body = $("#setup-body", main);
-  const fn = { welcome: setupWelcome, admin: setupAdmin, totp: setupTotp, access: setupAccess, review: setupReview }[cur.id];
+  const fn = { welcome: setupWelcome, admin: setupAdmin, totp: setupTotp, access: setupAccess, console: setupConsole, review: setupReview }[cur.id];
   if (fn) { Promise.resolve(fn(body)).catch((err) => { body.innerHTML = errorBlock(err, "su-retry"); const r = $("#su-retry"); if (r) r.addEventListener("click", render); }); }
   else { S.admin = cur.page; body.innerHTML = `<div class="setup-embed"><div id="page"></div></div>`; drawPage(); }
   if (S.user && !setupNeedsTotp()) refreshSetupProgress(cur.id);
@@ -1656,10 +1670,12 @@ function setupWelcome(box) {
         <ul class="setup-need">
           <li>${L("گوشی با یک برنامه تأیید هویت (Google یا Microsoft Authenticator) برای ورود دومرحله‌ای مدیر.", "A phone with an authenticator app (Google or Microsoft Authenticator) for the administrator's two-step sign-in.")}</li>
           <li>${L("نشانی شبکه‌ای که مدیران از آن کار می‌کنند (مثلاً 192.168.10.0/24).", "The network administrators work from (for example 192.168.10.0/24).")}</li>
-          <li>${L("اگر شبکه اینترنت ندارد: بسته به‌روزرسانی امضاشده آنتی‌ویروس‌ها؛ برای کسپرسکی، مجوز آن.", "Without internet: the signed antivirus update packages; for Kaspersky, its licence.")}</li>
-          <li>${L("مشخصات مقصد (پوشه اشتراکی و حساب سرویسِ فقط‌نوشتنی آن) و در صورت نیاز مشخصات Active Directory یا SSO.", "The destination details (share and its write-only service account) and, if used, your Active Directory or SSO details.")}</li>
+          ${setupRole() === "central" ? `<li>${L("نام یا نشانی IP ثابتی که کیوسک‌ها این کنسول را با آن می‌بینند، و باز بودن درگاه 8443 از شبکه کیوسک‌ها به این سرور.", "A fixed name or IP address the kiosks reach this console at, and port 8443 open from the kiosks' network to this server.")}</li>`
+            : `<li>${L("اگر شبکه اینترنت ندارد: بسته به‌روزرسانی امضاشده آنتی‌ویروس‌ها؛ برای کسپرسکی، مجوز آن.", "Without internet: the signed antivirus update packages; for Kaspersky, its licence.")}</li>`}
+          ${setupRole() === "kiosk" ? `<li>${L("مشخصات مقصد (پوشه اشتراکی و حساب سرویسِ فقط‌نوشتنی آن) و در صورت نیاز مشخصات Active Directory یا SSO.", "The destination details (share and its write-only service account) and, if used, your Active Directory or SSO details.")}</li>`
+            : `<li>${L("در صورت نیاز مشخصات Active Directory یا SSO سازمان.", "If used, your Active Directory or SSO details.")}</li>`}
         </ul></div>
-      <div class="muted small">${L("هر گام را می‌شود رها کرد و بعداً برگشت؛ تا «پایان» را نزنید، کیوسک برای کاربران باز نمی‌شود.", "You can leave any step and come back; users cannot use the kiosk until you press Finish.")}</div>
+      <div class="muted small">${L("هر گام را می‌شود رها کرد و بعداً برگشت؛ تا «پایان» را نزنید، دستگاه برای کاربران باز نمی‌شود.", "You can leave any step and come back; users cannot use the device until you press Finish.")}</div>
     </div>
     ${valid ? "" : `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("کد راه‌اندازی معتبری وجود ندارد", "There is no valid setup code")}</div>
       <div class="b-text">${L("کد استفاده شده، منقضی شده یا با چند تلاش اشتباه باطل شده است. روی خود کیوسک (یا با SSH) این فرمان را بزنید تا کد تازه چاپ شود:", "It was used, expired, or was cancelled after too many wrong tries. On the kiosk (or over SSH) run this to print a new code:")}</div>
@@ -1822,6 +1838,7 @@ async function setupReview(box) {
     if (x.id === "destinations") detail = L(`${num(st.enabled)} فعال، ${num(st.tested_ok.length)} آزمایش‌شده`, `${st.enabled} enabled, ${st.tested_ok.length} tested`);
     if (x.id === "signin") detail = [st.ldap ? "LDAP/AD" : "", st.oidc ? "SSO" : "", L(`${num(st.users)} حساب محلی`, `${st.users} local account(s)`)].filter(Boolean).join(" · ");
     if (x.id === "totp") detail = st.ok ? L("فعال", "on") : L("فعال نیست", "off");
+    if (x.id === "console") detail = st.ok ? (st.address ? `${st.address}:${st.port}` : L("نشانی خودکار", "automatic address")) : L("گواهی‌های کنسول ساخته نشده", "the console certificates are missing");
     return `<button type="button" class="item" data-setup="${x.id}"><span class="item-icon ${kind}">${ic(st.ok ? "check" : st.required ? "x" : "alert")}</span>
       <span style="min-width:0"><div class="item-title">${esc(x.title)}</div><div class="item-sub truncate">${esc(detail || "")}</div></span>
       <span class="item-end">${st.ok ? "" : st.required ? `<span class="chip err">${L("لازم", "Required")}</span>` : `<span class="chip warn">${L("پیشنهادی", "Recommended")}</span>`}${ic("chev-left", "ic-sm flip")}</span></button>`;
@@ -1852,17 +1869,18 @@ async function setupReview(box) {
 function renderSetupDone(main) {
   main.innerHTML = `<div class="login-wrap"><div class="login-card" style="max-width:560px">
     <div class="l-mark" style="background:var(--ok)">${ic("check")}</div>
-    <div><h1>${L("کیوسک آماده است", "The kiosk is ready")}</h1>
-      <p class="muted" style="margin-top:6px">${L("راه‌اندازی بسته شد و دیگر از شبکه در دسترس نیست. کاربران حالا می‌توانند پشت کیوسک وارد شوند.", "Setup is closed and can no longer be reached from the network. Users can now sign in at the kiosk.")}</p></div>
+    <div><h1>${setupRole() === "central" ? L("کنسول مرکزی آماده است", "The central console is ready") : setupRole() === "mav" ? L("سرور بررسی فایل آماده است", "The file check server is ready") : L("کیوسک آماده است", "The kiosk is ready")}</h1>
+      <p class="muted" style="margin-top:6px">${setupRole() === "central" ? L("راه‌اندازی بسته شد. حالا در «دستگاه‌ها» کد اتصال بسازید و کیوسک‌ها را یکی‌یکی وصل کنید.", "Setup is closed. Now make a connect code under “Devices” and connect the kiosks one by one.") : setupRole() === "mav" ? L("راه‌اندازی بسته شد. کاربران حالا می‌توانند با مرورگر وارد شوند و فایل بفرستند.", "Setup is closed. Users can now sign in with a browser and send files.") : L("راه‌اندازی بسته شد و دیگر از شبکه در دسترس نیست. کاربران حالا می‌توانند پشت کیوسک وارد شوند.", "Setup is closed and can no longer be reached from the network. Users can now sign in at the kiosk.")}</p></div>
     <button type="button" class="btn btn-primary btn-lg btn-block" id="sd-admin">${ic("dashboard")}<span>${L("رفتن به پنل مدیریت", "Open the admin panel")}</span></button>
     <button type="button" class="btn btn-secondary btn-lg btn-block" id="sd-guide">${ic("book")}<span>${L("راهنمای کار روزانه مدیر", "Guide for daily administration")}</span></button>
   </div></div>`;
   $("#sd-admin", main).addEventListener("click", () => { S.setupStep = null; S.admin = "overview"; go("admin"); });
-  $("#sd-guide", main).addEventListener("click", () => { S.setupStep = null; S.view = "admin"; openGuide("admin-daily"); });
+  $("#sd-guide", main).addEventListener("click", () => { S.setupStep = null; S.view = "admin"; openGuide(setupRole() === "central" ? "central-intro" : setupRole() === "mav" ? "mav-admin" : "admin-daily"); });
 }
 
 /* ==================================================================================== admin panel */
-const NAV = () => [
+const NAV = () => (isCentral() ? CENTRAL_NAV() : isMav() ? MAV_NAV() : KIOSK_NAV());
+const KIOSK_NAV = () => [
   { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("پشتیبانی", "Support")]] },
   { title: L("امنیت", "Security"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
   { title: L("دسترسی", "Access"), color: "#059669", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
@@ -1899,7 +1917,10 @@ function drawPage() {
   const fn = PAGES[S.admin] || PAGES.overview;
   box.innerHTML = loadingBlock("breathing", L("در حال بارگذاری…", "Loading…"));
   startOrbs(box);
-  Promise.resolve(fn(box)).catch((err) => { box.innerHTML = errorBlock(err, "page-retry"); const r = $("#page-retry"); if (r) r.addEventListener("click", drawPage); }).finally(() => startOrbs(box));
+  Promise.resolve(fn(box)).then(() => managedBanner(box)).catch((err) => {
+    if (/^LOCKDOWN_/.test(err.payload?.code || "")) { lockdownScreen(box, err.payload.code); return; } // 2.5
+    box.innerHTML = errorBlock(err, "page-retry"); const r = $("#page-retry"); if (r) r.addEventListener("click", drawPage);
+  }).finally(() => startOrbs(box));
 }
 function pageHead(title, sub, actions = "") {
   return `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
@@ -1925,6 +1946,8 @@ const HEALTH = () => ({
   kernel_usb_cves: [L("هسته لینوکس", "Linux kernel"), L("وصله آسیب‌پذیری‌های USB مثل USB2Shell", "USB vulnerabilities such as USB2Shell are patched")],
 });
 PAGES.overview = async (box) => {
+  if (isCentral()) return centralOverview(box);
+  if (isMav()) return mavOverview(box);
   const [o, h] = await Promise.all([api("/api/admin/overview"), api("/api/admin/health").catch(() => null)]);
   const engOk = o.scanners_enabled > 0 && o.scanners_healthy === o.scanners_enabled;
   const checks = h ? Object.entries(h.checks || {}).filter(([, v]) => v && typeof v.ok === "boolean") : [];
@@ -3274,7 +3297,7 @@ PAGES.quarantine = async (box) => {
 const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["tools", L("عیب‌یابی", "Troubleshoot")],
   ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("تنظیمات", "Settings")]];
 const SERVICE_NAMES = () => ({
-  "kiosk-mav": L("سرویس اصلی کیوسک", "Kiosk service"), "kiosk-mav-helperd": L("سرویس کمکی سیستم", "System helper"),
+  "kiosk-mav": L("سرویس اصلی Kiosk-MAV", "Kiosk-MAV service"), "kiosk-mav-helperd": L("سرویس کمکی سیستم", "System helper"),
   "kiosk-mav-display": L("نمایشگر کیوسک", "Kiosk display"), nginx: L("وب‌سرور (HTTPS)", "Web server (HTTPS)"),
   "clamav-daemon": "ClamAV", "clamav-freshclam": L("به‌روزرسانی ClamAV", "ClamAV updates"), usbguard: "USBGuard", kesl: "Kaspersky (KESL)",
   NetworkManager: "NetworkManager", "systemd-networkd": "systemd-networkd", "systemd-resolved": L("DNS سیستم (resolved)", "System DNS (resolved)"),
@@ -3314,7 +3337,8 @@ function bindPending(box) {
 }
 PAGES.system = async (box) => {
   const t = tabs("system", SYS_TABS());
-  const head = pageHead(L("سیستم و شبکه", "System & network"), L("وضعیت، شبکه و عیب‌یابی همین کیوسک؛ حتی وقتی شبکه قطع است، روی صفحه خود کیوسک با ادمین محلی کار می‌کند.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin."));
+  const head = pageHead(L("سیستم و شبکه", "System & network"), appRole() === "kiosk" ? L("وضعیت، شبکه و عیب‌یابی همین کیوسک؛ حتی وقتی شبکه قطع است، روی صفحه خود کیوسک با ادمین محلی کار می‌کند.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin.")
+    : L("وضعیت، شبکه و عیب‌یابی همین سرور؛ حتی وقتی شبکه قطع است، روی صفحه خود سرور با ادمین محلی کار می‌کند.", "Health, network and troubleshooting for this server; works even when the network is down, at the server's own screen with a local admin."));
   const draw = { status: sysStatus, network: sysNetwork, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
   await draw(box, head + t.html);
   bindTabs(box, "system");
@@ -3358,7 +3382,7 @@ async function sysStatus(box, top) {
           <dt>${L("نام دستگاه", "Host name")}</dt><dd class="mono">${esc(h.hostname)}</dd>
           <dt>${L("سیستم‌عامل", "Operating system")}</dt><dd>${esc(h.os || "—")} · <span class="mono">${esc(h.kernel)}</span></dd>
           <dt>Kiosk-MAV</dt><dd class="mono">${esc(h.version)}</dd>
-          <dt>${L("انتقال در حال اجرا", "Transfers running")}</dt><dd>${num(h.active_transfers)}</dd>
+          ${appRole() === "kiosk" ? `<dt>${L("انتقال در حال اجرا", "Transfers running")}</dt><dd>${num(h.active_transfers)}</dd>` : ""}
         </dl>
         ${tm.ntp_synced === false ? `<p class="small muted" style="margin-top:10px">${L("ساعت نادرست باعث رد شدن کد دومرحله‌ای، گواهی‌های TLS و به‌روزرسانی آنتی‌ویروس می‌شود. سرور زمان سازمان را در دسترس قرار دهید.", "A wrong clock breaks two-step codes, TLS certificates and antivirus updates. Make the company time server reachable.")}</p>` : ""}</div>
         <div class="section-title" style="margin-top:16px">${L("دیسک‌ها", "Disks")}</div>
@@ -3707,25 +3731,13 @@ async function sysSettings(box, top) {
 }
 
 PAGES.settings = async (box) => {
-  const t = tabs("settings", [["general", L("عمومی", "General")], ["branding", L("ظاهر سازمان", "Branding")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")], ["fleet", L("مدیریت متمرکز", "Central management")]]);
+  const t = tabs("settings", [["general", L("عمومی", "General")], isCentral() ? null : ["branding", L("ظاهر سازمان", "Branding")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")],
+    isMav() ? ["mav", L("بررسی فایل", "File checks")] : null,
+    isCentral() ? ["console", L("کنسول", "Console")] : ["central", L("کنسول مرکزی", "Central console")]].filter(Boolean));
   if (t.cur === "branding") return drawBranding(box, t.html);
-  if (t.cur === "fleet") {
-    const fl = await api("/api/admin/fleet");
-    const st = fl.state || {};
-    box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
-      <div class="stack">
-        <div class="banner ${fl.enabled ? "ok" : "info"}">${ic(fl.enabled ? "check" : "info")}<div class="b-body"><div class="b-title">${fl.enabled ? L("این کیوسک سیاست امضاشده را از مرکز می‌گیرد", "This kiosk takes signed policy from the centre") : L("مدیریت متمرکز خاموش است", "Central management is off")}</div>
-          <div class="b-text">${L("روشن کردن و کلیدهای مورد اعتماد فقط در config.yaml روی دستگاه تنظیم می‌شوند.", "Turning it on and the trusted keys are set only in config.yaml on the appliance.")}</div></div></div>
-        <div class="card"><dl class="kv"><dt>${L("شناسه کیوسک", "Kiosk ID")}</dt><dd class="mono">${esc(fl.kiosk_id || "—")}</dd><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd>
-          <dt>${L("کلیدهای مورد اعتماد", "Trusted keys")}</dt><dd>${num(fl.trusted_keys)}</dd><dt>${L("سیاست فعلی", "Applied policy")}</dt><dd class="mono">${esc(st.serial != null ? "#" + st.serial : "—")}</dd>
-          <dt>${L("بسته‌های به‌روزرسانی آنتی‌ویروس", "Antivirus update packages")}</dt><dd class="mono small">${esc(fl.avpack_url || "—")}</dd>
-          <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></div>
-        ${fl.enabled ? `<div><button type="button" class="btn btn-secondary" id="fl-poll">${ic("refresh")}<span>${L("الان دریافت کن", "Poll now")}</span></button></div>` : ""}
-      </div>`;
-    bindTabs(box, "settings");
-    const p = $("#fl-poll"); if (p) p.addEventListener("click", (e) => busy(e.currentTarget, L("در حال دریافت…", "Polling…"), async () => { try { const r = await api("/api/admin/fleet/poll", { method: "POST" }); toast(`${r.status || ""} ${r.message || ""}`, r.status === "applied" || r.status === "unchanged" ? "ok" : "warn"); drawPage(); } catch (err) { toast(err.message, "err"); } }));
-    return;
-  }
+  if (t.cur === "central") return drawAgent(box, t.html);
+  if (t.cur === "console") return drawConsoleSettings(box, t.html);
+  if (t.cur === "mav") return drawMavSettings(box, t.html);
   const data = await api("/api/admin/policy");
   if (t.cur === "siem") {
     const s = data.siem;
@@ -3763,7 +3775,7 @@ PAGES.settings = async (box) => {
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
     <div class="stack">
       <div class="card"><div class="form-grid">
-        ${field(L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("نام این دستگاه در درخواست‌های پشتیبانی و گزارش‌ها. اگر در «ظاهر سازمان» نام نمایشی نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
+        ${field(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("نام این دستگاه در درخواست‌های پشتیبانی و گزارش‌ها. اگر در «ظاهر سازمان» نام نمایشی نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
       </div></div>
       <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه از همان صفحه ورود. هر کسی می‌تواند با دکمه دست در نوار بالا آن را برای همان نشست خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
@@ -3905,6 +3917,807 @@ async function drawBranding(box, tabsHtml) {
   draw();
 }
 
+/* ==================================================================================== 2.5 installation roles
+ * One package, three roles chosen once by the installer (`deployment.role`, shown to the page by
+ * /api/auth/providers): "kiosk" (the transfer kiosk), "central" (the central management console: devices,
+ * groups with settings profiles and optional lockdown, alerts, antivirus updates; no transfers) and "mav"
+ * (a web multi-antivirus check: users upload a file in the browser and see each engine's verdict).
+ * The role is never changed from the web; see `sudo kiosk-mav-ctl role`. */
+function appRole() { const r = S.providers?.app_role; return r === "central" || r === "mav" ? r : "kiosk"; }
+function isCentral() { return appRole() === "central"; }
+function isMav() { return appRole() === "mav"; }
+
+const CENTRAL_NAV = () => [
+  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و پروفایل‌ها", "Groups & profiles")]] },
+  { title: L("آنتی‌ویروس", "Antivirus"), color: "#e11d48", items: [["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
+  { title: L("دسترسی", "Access"), color: "#0369a1", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
+  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
+  { title: L("سیستم", "System"), color: "#6b7280", items: [["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+];
+const MAV_NAV = () => [
+  { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")]] },
+  { title: L("امنیت", "Security"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")]] },
+  { title: L("دسترسی", "Access"), color: "#059669", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
+  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
+  { title: L("سیستم", "System"), color: "#6b7280", items: [["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+];
+
+/* A signed-in user who is not an administrator has nothing to do on a central console. */
+function renderNoConsoleAccess(main) {
+  main.innerHTML = `<div class="page"><div class="card stack-sm" style="max-width:560px;margin:40px auto;text-align:center">
+    <div class="l-mark" style="margin:0 auto">${ic("lock")}</div>
+    <h1>${L("این کنسول فقط برای مدیران است", "This console is for administrators only")}</h1>
+    <p class="muted">${L("کنسول مرکزی کیوسک‌ها را مدیریت می‌کند و انتقال فایل ندارد. برای انتقال فایل به کیوسک بروید؛ اگر باید مدیر باشید، با مدیر سیستم تماس بگیرید.", "The central console manages kiosks and has no file transfer. Use a kiosk to transfer files; if you should be an administrator, ask your system administrator.")}</p>
+    <div><button type="button" class="btn btn-primary" id="nca-out">${ic("logout")}<span>${L("خروج", "Sign out")}</span></button></div></div></div>`;
+  $("#nca-out", main).addEventListener("click", signOut);
+}
+
+/* ---------------------------------------------------------------- shared labels */
+const LOCKDOWN = () => ({
+  off: [L("خاموش", "Off"), L("پنل محلی کامل کار می‌کند؛ تغییر محلی فقط «ناسازگار با پروفایل» گزارش می‌شود.", "The local panel works fully; a local change is only reported as “not compliant”.")],
+  normal: [L("عادی", "Normal"), L("تنظیمات مدیریت‌شده روی دستگاه قفل‌اند؛ پنل مدیریت فقط روی صفحه خود دستگاه (و برای کاربران استثنا) باز است.", "Managed settings are locked on the device; its admin panel opens only on the device's own screen (and for exception users).")],
+  strict: [L("سخت‌گیرانه", "Strict"), L("پنل مدیریت دستگاه بسته است، جز برای کاربران استثنا یا با کد اضطراری از همین کنسول.", "The device's admin panel is closed, except for exception users or with an emergency code from this console.")],
+});
+function lockdownChip(mode) { const t = LOCKDOWN()[mode] || LOCKDOWN().off; return stateChip(mode === "off" ? "off" : mode === "strict" ? "warn" : "tint", L(`قفل: ${t[0]}`, `Lockdown: ${t[0]}`)); }
+const DEVICE_STATE = () => ({ online: ["ok", L("آنلاین", "Online")], offline: ["err", L("بی‌ارتباط", "Offline")], never: ["warn", L("هنوز تماس نگرفته", "Not yet seen")], removed: ["off", L("حذف‌شده", "Removed")] });
+function deviceStateChip(st) { const [k, l] = DEVICE_STATE()[st] || ["", st]; return stateChip(k, l); }
+const ROLE_NAMES = () => ({ kiosk: L("کیوسک", "Kiosk"), mav: L("سرور بررسی فایل", "File check server"), central: L("کنسول", "Console") });
+const SEV = () => ({ critical: ["err", L("بحرانی", "Critical")], warning: ["warn", L("هشدار", "Warning")], info: ["", L("اطلاع", "Info")] });
+function alertText(a) {
+  const d = a.detail || {};
+  const list = (x) => (x || []).join(L("، ", ", "));
+  return ({
+    offline: [L("دستگاه بی‌ارتباط است", "The device is offline"), d.last_seen ? L(`آخرین تماس: ${when(d.last_seen)}`, `Last seen: ${when(d.last_seen)}`) : ""],
+    not_ready: [L("دستگاه آماده کار نیست", "The device is not ready"), list((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]))],
+    profile_rejected: [L("دستگاه پروفایل را نپذیرفت", "The device refused the profile"), d.reason || ""],
+    stale_db: [L("دیتابیس آنتی‌ویروس کهنه است", "Antivirus database is old"), list((d.engines || []).map((e) => L(`${e.name} (${num(e.hours)} ساعت)`, `${e.name} (${e.hours} h)`)))],
+    engine_problem: [L("آنتی‌ویروس سالم نیست", "An antivirus engine is not healthy"), list((d.engines || []).map((e) => e.name))],
+    not_compliant: [L("ناسازگار با پروفایل گروه", "Not compliant with the group profile"), list(d.settings)],
+    emergency_open: [L("پنل دستگاه با کد اضطراری باز است", "The device panel was opened with an emergency code"), d.until ? L(`تا ${when(d.until)}`, `until ${when(d.until)}`) : ""],
+    cert_expiring: [L("گواهی دستگاه به‌زودی منقضی می‌شود", "The device certificate expires soon"), d.not_after ? when(d.not_after) : ""],
+    kernel_usb: [L("هسته لینوکس دستگاه وصله USB ندارد", "The device's Linux kernel lacks the USB patches"), ""],
+    support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), d.count ? num(d.count) : ""],
+    drift_corrected: [L("تغییر محلی به پروفایل برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
+    threats_blocked: [L("تهدید پیدا و متوقف شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
+    device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : d.reason || ""],
+  })[a.kind] || [a.kind, ""];
+}
+function ageText(h) { return h == null ? "—" : h < 48 ? L(`${num(Math.round(h))} ساعت`, `${Math.round(h)} h`) : L(`${num(Math.round(h / 24))} روز`, `${Math.round(h / 24)} days`); }
+async function copyText(t) { try { await navigator.clipboard.writeText(t); toast(L("کپی شد.", "Copied."), "ok"); } catch { toast(L("کپی ممکن نشد؛ متن را انتخاب کنید.", "Copy failed; select the text."), "warn"); } }
+
+/* ---------------------------------------------------------------- central: overview */
+async function centralOverview(box) {
+  const o = await api("/api/central/overview");
+  const crit = o.alerts.critical || 0; const warn = o.alerts.warning || 0;
+  box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("همه کیوسک‌ها و سرورهای وصل به این کنسول در یک نگاه", "Every kiosk and server connected to this console at a glance"),
+    `<button type="button" class="btn btn-primary" id="co-add">${ic("plus")}<span>${L("افزودن دستگاه", "Add device")}</span></button>`)}
+    <div class="stack">
+      ${o.ca_ready ? "" : `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("گواهی‌های کنسول ساخته نشده‌اند", "The console certificates are missing")}</div><div class="b-text">${L("بدون آن‌ها هیچ دستگاهی وصل نمی‌شود. روی همین سرور بزنید:", "No device can connect without them. On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></div></div></div>`}
+      <div class="kpis">
+        <div class="kpi ${o.offline ? "err" : ""}"><div class="k-label">${L("دستگاه آنلاین", "Devices online")}</div><div class="k-value">${num(o.online)} / ${num(o.devices)}</div><div class="k-hint">${o.offline ? L(`${num(o.offline)} بی‌ارتباط`, `${o.offline} offline`) : o.devices ? L("همه در ارتباط‌اند", "All in contact") : L("هنوز دستگاهی نیست", "No device yet")}</div></div>
+        <div class="kpi ${crit ? "err" : warn ? "warn" : ""}"><div class="k-label">${L("هشدار باز", "Open alerts")}</div><div class="k-value">${num(crit + warn)}</div><div class="k-hint">${crit ? L(`${num(crit)} بحرانی`, `${crit} critical`) : warn ? L(`${num(warn)} هشدار`, `${warn} warning(s)`) : L("چیزی نیست", "None")}</div></div>
+        <div class="kpi ${o.stale_db ? "warn" : ""}"><div class="k-label">${L("دیتابیس کهنه", "Old databases")}</div><div class="k-value">${num(o.stale_db)}</div><div class="k-hint">${L("دستگاه با آنتی‌ویروس به‌روز نشده", "devices with an outdated engine")}</div></div>
+        <div class="kpi ${o.threats_24h ? "err" : ""}"><div class="k-label">${L("تهدید در ۲۴ ساعت", "Threats in 24 h")}</div><div class="k-value">${num(o.threats_24h)}</div><div class="k-hint">${L(`${num(o.transfers_24h)} انتقال`, `${o.transfers_24h} transfers`)}</div></div>
+      </div>
+      ${!o.devices ? `<div class="card">${emptyState("monitor", L("هنوز دستگاهی وصل نشده", "No device is connected yet"), L("«افزودن دستگاه» یک کد اتصال یک‌بارمصرف می‌سازد؛ آن را در پنل مدیریت کیوسک › تنظیمات › کنسول مرکزی بچسبانید.", "“Add device” makes a one-time connect code; paste it in the kiosk's admin panel › Settings › Central console."))}</div>` : `
+      <div class="cols">
+        <div><div class="section-title">${L("نیاز به توجه", "Needs attention")}</div>
+          <div class="group">${o.needs_attention.length ? o.needs_attention.map((d) => `<button type="button" class="item" data-dev="${d.id}"><span class="item-icon ${d.attention === "critical" ? "err" : "warn"}">${ic(d.attention === "critical" ? "octagon" : "alert", "ic-sm")}</span>
+            <div class="grow"><div class="item-title">${esc(d.name)}</div><div class="item-sub">${esc([d.group, d.last_ip].filter(Boolean).join(" · "))}</div></div>
+            <span class="item-end">${deviceStateChip(d.state)}${ic("chev-left", "flip faint")}</span></button>`).join("")
+            : `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow"><div class="item-title">${L("همه دستگاه‌ها سالم‌اند", "Every device is fine")}</div></div></div>`}</div></div>
+        <div><div class="section-title">${L("آخرین هشدارها", "Latest alerts")}</div>
+          <div class="group">${o.recent_alerts.length ? o.recent_alerts.map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<button type="button" class="item" data-dev="${a.device_id || ""}"><span class="item-icon ${k || "neutral"}">${ic("bell", "ic-sm")}</span>
+            <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([a.device, sub].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(k, l)}</span></button>`; }).join("")
+            : `<div class="item no-icon"><div class="grow muted">${L("هشدار بازی نیست.", "No open alerts.")}</div></div>`}</div>
+          <div style="margin-top:8px"><button type="button" class="btn btn-quiet btn-sm" data-open-page="alerts">${L("همه هشدارها", "All alerts")}</button></div></div>
+        <div><div class="section-title">${L("نسخه‌ها و همگامی", "Versions and sync")}</div>
+          <div class="group">
+            <div class="item no-icon"><div class="grow"><div class="item-title">${L("نسخه‌های Kiosk-MAV", "Kiosk-MAV versions")}</div><div class="item-sub">${Object.entries(o.versions).map(([v, n]) => `${esc(v)} × ${num(n)}`).join(" · ")}</div></div></div>
+            <div class="item no-icon"><div class="grow"><div class="item-title">${L("ناهمگام یا ناسازگار با پروفایل", "Out of sync or not compliant")}</div><div class="item-sub">${L("دستگاه‌هایی که آخرین پروفایل را نگرفته‌اند یا تنظیم محلی‌شان فرق دارد", "Devices that have not taken the latest profile or whose local settings differ")}</div></div><span class="item-end">${stateChip(o.out_of_sync ? "warn" : "ok", num(o.out_of_sync))}</span></div>
+            <div class="item no-icon"><div class="grow"><div class="item-title">${L("آماده نیستند", "Not ready")}</div></div><span class="item-end">${stateChip(o.not_ready ? "err" : "ok", num(o.not_ready))}</span></div>
+            <div class="item no-icon"><div class="grow"><div class="item-title">${L("گروه‌ها", "Groups")}</div></div><span class="item-end">${stateChip("", num(o.groups))}</span></div>
+          </div></div>
+      </div>`}
+    </div>`;
+  $("#co-add", box).addEventListener("click", () => addDeviceSheet());
+  $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => { if (b.dataset.dev) deviceSheet(Number(b.dataset.dev)); }));
+  $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
+}
+
+/* ---------------------------------------------------------------- central: devices */
+PAGES.devices = async (box) => {
+  const t = tabs("devices", [["list", L("دستگاه‌ها", "Devices")], ["codes", L("کدهای اتصال", "Connect codes")], ["removed", L("حذف‌شده‌ها", "Removed")]]);
+  const head = pageHead(L("دستگاه‌ها", "Devices"), L("کیوسک‌ها و سرورهای بررسی فایلی که به این کنسول وصل‌اند. هر دستگاه با کد اتصال یک‌بارمصرف و گواهی امنیتی خودش وصل می‌شود.", "Kiosks and file check servers connected to this console. Each one connects with a one-time code and gets its own certificate."),
+    `<button type="button" class="btn btn-primary" id="dv-add">${ic("plus")}<span>${L("افزودن دستگاه", "Add device")}</span></button>`);
+  if (t.cur === "codes") {
+    const rows = await api("/api/central/connect-codes");
+    const ST = { open: ["tint", L("آماده استفاده", "Ready")], used: ["ok", L("استفاده شد", "Used")], expired: ["off", L("منقضی", "Expired")], cancelled: ["off", L("لغو شد", "Cancelled")] };
+    box.innerHTML = `${head}${t.html}
+      ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("نام", "Name")}</th><th>${L("گروه", "Group")}</th><th>${L("وضعیت", "Status")}</th><th>${L("ساخته", "Made")}</th><th>${L("انقضا", "Expires")}</th><th></th></tr></thead>
+        <tbody>${rows.map((r) => { const [k, l] = ST[r.status] || ["", r.status]; return `<tr><td>${esc(r.name || "—")}</td><td class="small">${esc(r.group || "—")}</td><td>${stateChip(k, l)}${r.device ? ` <span class="small muted mono">${esc(r.device)}</span>` : ""}</td>
+          <td class="small nowrap">${esc(when(r.created_at))} · ${esc(r.created_by)}</td><td class="small nowrap">${esc(when(r.expires_at))}</td>
+          <td>${r.status === "open" ? `<button type="button" class="btn btn-quiet btn-sm" data-cancel="${r.id}">${L("لغو", "Cancel")}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div></div>`
+        : `<div class="card">${emptyState("key", L("هنوز کد اتصالی ساخته نشده", "No connect code yet"))}</div>`}
+      <p class="muted small">${L("خود کد فقط یک بار، هنگام ساختن، نشان داده می‌شود و در کنسول فقط اثر آن (هش) می‌ماند.", "The code itself is shown only once, when it is made; the console keeps only its hash.")}</p>`;
+    bindTabs(box, "devices");
+    $("#dv-add", box).addEventListener("click", () => addDeviceSheet());
+    $$("[data-cancel]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
+      try { await api(`/api/central/connect-codes/${b.dataset.cancel}`, { method: "DELETE" }); toast(L("کد لغو شد.", "Code cancelled."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+    })));
+    return;
+  }
+  const removed = t.cur === "removed";
+  const [all, groups] = await Promise.all([api(`/api/central/devices${removed ? "?include_removed=true" : ""}`), api("/api/central/groups")]);
+  const f = S.cache.devF || { q: "", g: "" };
+  const q = fold(f.q);
+  const rows = all.filter((d) => (removed ? d.status !== "active" : true) && (!f.g || String(d.group_id || "") === f.g || (f.g === "none" && !d.group_id))
+    && (!q || fold([d.name, d.hostname, d.last_ip, d.device_id, d.group].join(" ")).includes(q)));
+  const stale = S.cache.staleHours || 48;
+  box.innerHTML = `${head}${t.html}
+    <div class="toolbar"><input class="input search" id="dv-q" placeholder="${L("نام، نشانی یا شناسه…", "Name, address or ID…")}" value="${esc(f.q)}" />
+      ${removed ? "" : `<select class="select" id="dv-g"><option value="">${L("همه گروه‌ها", "All groups")}</option><option value="none" ${f.g === "none" ? "selected" : ""}>${L("بدون گروه", "No group")}</option>${groups.map((g) => `<option value="${g.id}" ${f.g === String(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`}
+      <span class="count">${L(`${num(rows.length)} دستگاه`, `${rows.length} devices`)}</span></div>
+    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
+      <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("گروه", "Group")}</th><th>${L("آنتی‌ویروس", "Antivirus")}</th><th>${L("پروفایل", "Profile")}</th><th>${L("نسخه", "Version")}</th><th>${L("آخرین تماس", "Last seen")}</th></tr></thead>
+      <tbody>${rows.map((d) => `<tr class="clickable" data-dev="${d.id}">
+        <td><div class="item-title">${d.attention !== "ok" && !removed ? ic(d.attention === "critical" ? "octagon" : "alert", "ic-sm") + " " : ""}${esc(d.name)}</div><div class="small muted">${esc([ROLE_NAMES()[d.role] || d.role, d.hostname, d.last_ip].filter(Boolean).join(" · "))}</div></td>
+        <td>${deviceStateChip(d.state)}${d.ready === false ? " " + stateChip("err", L("آماده نیست", "Not ready")) : ""}</td>
+        <td class="small">${esc(d.group || "—")}${d.group ? `<div>${lockdownChip(d.lockdown)}</div>` : ""}</td>
+        <td class="small">${d.engines_enabled ? L(`${num(d.engines_healthy)} از ${num(d.engines_enabled)} سالم`, `${d.engines_healthy} of ${d.engines_enabled} healthy`) : "—"}${d.oldest_db_hours != null ? `<div class="${d.oldest_db_hours > stale ? "" : "muted"}">${L("دیتابیس", "DB")}: ${ageText(d.oldest_db_hours)}</div>` : ""}</td>
+        <td>${d.compliance.length ? stateChip("warn", L(`${num(d.compliance.length)} ناسازگار`, `${d.compliance.length} not compliant`)) : d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار", "Pending"))}</td>
+        <td class="mono small">${esc(d.version || "—")}</td><td class="small nowrap">${esc(when(d.last_seen) || "—")}</td></tr>`).join("")}</tbody></table></div></div>`
+      : `<div class="card">${emptyState("monitor", removed ? L("دستگاه حذف‌شده‌ای نیست", "No removed devices") : L("دستگاهی پیدا نشد", "No device found"), removed ? "" : L("«افزودن دستگاه» را بزنید.", "Press “Add device”."))}</div>`}`;
+  bindTabs(box, "devices");
+  $("#dv-add", box).addEventListener("click", () => addDeviceSheet());
+  let tmr;
+  $("#dv-q", box).addEventListener("input", (e) => { clearTimeout(tmr); tmr = setTimeout(() => { S.cache.devF = { ...f, q: e.target.value }; drawPage(); setTimeout(() => { const i = $("#dv-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); }, 350); });
+  if ($("#dv-g", box)) $("#dv-g", box).addEventListener("change", (e) => { S.cache.devF = { ...f, g: e.target.value }; drawPage(); });
+  $$("[data-dev]", box).forEach((tr) => tr.addEventListener("click", () => deviceSheet(Number(tr.dataset.dev))));
+};
+
+async function addDeviceSheet() {
+  let groups = [];
+  try { groups = await api("/api/central/groups"); } catch (err) { toast(err.message, "err"); return; }
+  const s = sheet({
+    title: L("افزودن دستگاه", "Add device"),
+    sub: L("یک کد اتصال یک‌بارمصرف می‌سازد. کد فقط همین یک بار نشان داده می‌شود.", "Makes a one-time connect code. The code is shown only this once."),
+    body: `<div class="form-grid">
+      ${field(L("نام دستگاه (اختیاری)", "Device name (optional)"), `<input class="input" id="ad-name" maxlength="128" placeholder="${L("مثلاً کیوسک لابی ساختمان ۲", "e.g. Building 2 lobby kiosk")}" />`, L("خالی بماند، نام خود دستگاه گذاشته می‌شود.", "Left empty, the device's own name is used."))}
+      ${field(L("گروه", "Group"), `<select class="select" id="ad-group"><option value="">${L("بدون گروه (فقط پایش)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`, L("پروفایل تنظیمات و قفل گروه بلافاصله پس از اتصال اعمال می‌شود.", "The group's settings profile and lockdown apply right after connecting."))}
+      ${field(L("اعتبار کد", "Code valid for"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="ad-hours" value="24" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
+    </div><div class="missing-line hidden" id="ad-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ad-make">${ic("key")}<span>${L("ساختن کد اتصال", "Make connect code")}</span></button>`,
+  });
+  $("#ad-make", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ساختن…", "Making…"), async () => {
+    try {
+      const g = val("ad-group");
+      const r = await api("/api/central/connect-codes", { method: "POST", json: { name: val("ad-name").trim(), group_id: g ? Number(g) : null, hours: intVal("ad-hours") || null } });
+      s.close();
+      connectCodeSheet(r);
+      if (S.view === "admin" && ["devices", "overview"].includes(S.admin)) drawPage();
+    } catch (ex) { const el = $("#ad-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
+  }));
+}
+function connectCodeSheet(r) {
+  const s = sheet({
+    title: L("کد اتصال", "Connect code"), wide: true,
+    sub: L(`تا ${when(r.expires_at)} و فقط یک بار کار می‌کند.`, `Works once, until ${when(r.expires_at)}.`),
+    body: `<div class="path-box mono ltr" style="user-select:all;overflow-wrap:anywhere;font-size:14px" id="cc-text">${esc(r.connect_code)}</div>
+      <ol class="totp-steps" style="margin-top:14px">
+        <li>${L("در پنل مدیریت کیوسک (روی صفحه خودش یا از شبکه مدیریت) به «تنظیمات › کنسول مرکزی» بروید.", "On the kiosk's admin panel (its own screen or the management network) open “Settings › Central console”.")}</li>
+        <li>${L("این کد را در خانه «کد اتصال» بچسبانید و «وصل شدن» را بزنید. یا روی خود دستگاه بزنید:", "Paste this code in “Connect code” and press “Connect”. Or on the device itself run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-connect '…'</span></li>
+        <li>${L("دستگاه چند ثانیه بعد در فهرست «دستگاه‌ها» دیده می‌شود.", "The device shows in “Devices” a few seconds later.")}</li>
+      </ol>
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L(`دستگاه باید به ${r.address}:${r.port} دسترسی داشته باشد. انتهای کد اثر انگشت گواهی همین کنسول است؛ دستگاه فقط به کنسولی با همین گواهی وصل می‌شود.`, `The device must reach ${r.address}:${r.port}. The end of the code is this console's certificate fingerprint; the device connects only to a console with that certificate.`)}</div></div></div>`,
+    foot: `<button type="button" class="btn btn-secondary" id="cc-copy">${ic("copy")}<span>${L("کپی", "Copy")}</span></button><button type="button" class="btn btn-primary" data-close>${L("تمام", "Done")}</button>`,
+  });
+  $("#cc-copy", s.el).addEventListener("click", () => copyText(r.connect_code));
+}
+
+async function deviceSheet(id) {
+  let d; let groups;
+  try { [d, groups] = await withPending(L("در حال بارگذاری…", "Loading…"), () => Promise.all([api(`/api/central/devices/${id}`), api("/api/central/groups")])); } catch (err) { toast(err.message, "err"); return; }
+  const f = d.facts || {};
+  const active = d.status === "active";
+  const engines = f.engines || [];
+  const SRC = { central: L("از کنسول", "from the console"), mirror: L("آینه سازمان", "company mirror"), internet: L("اینترنت", "internet"), offline: L("دستی", "manual") };
+  const s = sheet({
+    title: d.name, wide: true,
+    sub: `${deviceStateChip(d.state)} ${d.group ? lockdownChip(d.lockdown) : ""} <span class="muted small">${esc(ROLE_NAMES()[d.role] || d.role)}</span>`,
+    body: `<div class="stack">
+      ${d.ready === false ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("دستگاه آماده کار نیست", "The device is not ready")}</div><div class="b-text">${esc((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
+      ${d.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L("پنل دستگاه با کد اضطراری باز است", "The device panel is open with an emergency code")}</div><div class="b-text">${L(`تا ${when(d.override_until)}`, `until ${when(d.override_until)}`)}</div></div></div>` : ""}
+      ${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("ناسازگار با پروفایل گروه", "Not compliant with the group profile")}</div>
+        <div class="b-text">${L("روی خود دستگاه عوض شده‌اند:", "Changed on the device itself:")}</div>
+        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("پروفایل", "profile")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
+        ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="ds-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به پروفایل", "Put back to the profile")}</span></button>` : ""}</div></div>` : ""}
+      <div class="form-grid">
+        ${field(L("نام", "Name"), `<input class="input" id="ds-name" maxlength="128" value="${esc(d.name)}" ${active ? "" : "disabled"} />`)}
+        ${field(L("گروه", "Group"), `<select class="select" id="ds-group" ${active ? "" : "disabled"}><option value="">${L("بدون گروه (فقط پایش)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}" ${g.id === d.group_id ? "selected" : ""}>${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`)}
+        <div class="span-2">${field(L("یادداشت", "Notes"), `<input class="input" id="ds-notes" maxlength="512" value="${esc(d.notes || "")}" ${active ? "" : "disabled"} />`)}</div>
+      </div>
+      <dl class="kv">
+        <dt>${L("نام میزبان", "Host name")}</dt><dd class="mono">${esc(d.hostname || "—")}</dd>
+        <dt>${L("نشانی", "Address")}</dt><dd class="mono">${esc(d.last_ip || "—")}</dd>
+        <dt>${L("نسخه", "Version")}</dt><dd class="mono">${esc(d.version || "—")}</dd>
+        <dt>${L("آخرین تماس", "Last seen")}</dt><dd>${esc(when(d.last_seen) || "—")}</dd>
+        <dt>${L("وصل شده", "Connected")}</dt><dd>${esc(when(d.enrolled_at))}</dd>
+        <dt>${L("پروفایل", "Profile")}</dt><dd>${d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار تماس بعدی", "Waiting for the next check-in"))} <span class="muted small mono">#${num(d.applied_serial)} / #${num(d.desired_serial)}</span></dd>
+        <dt>${L("گواهی تا", "Certificate until")}</dt><dd>${esc(when(d.cert_not_after) || "—")}</dd>
+        <dt>${L("۲۴ ساعت گذشته", "Last 24 hours")}</dt><dd>${L(`${num(d.transfers_24h)} انتقال · ${num(d.threats_24h)} تهدید`, `${d.transfers_24h} transfers · ${d.threats_24h} threats`)}</dd>
+        <dt>${L("شناسه", "ID")}</dt><dd class="mono small">${esc(d.device_id)}</dd>
+      </dl>
+      <div><div class="section-title">${L("آنتی‌ویروس‌ها", "Antivirus engines")}</div>
+        ${engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
+          <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div>
+          <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`دیتابیس ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div></div>
+          <span class="item-end">${e.enabled ? stateChip(healthKind(e.health), healthLabel(e.health)) : stateChip("off", L("خاموش", "Off"))}</span></div>`).join("")}</div>`
+          : `<p class="muted small">${L("دستگاه آنتی‌ویروسی گزارش نکرده است.", "The device reported no antivirus engine.")}</p>`}</div>
+      <div><div class="section-title">${L("هشدارها", "Alerts")}</div>
+        ${d.alert_list.length ? `<div class="group">${d.alert_list.slice(0, 15).map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<div class="item"><span class="item-icon ${a.status === "resolved" ? "neutral" : k || "neutral"}">${ic("bell", "ic-sm")}</span>
+          <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([sub, when(a.opened_at), a.status === "resolved" ? L("برطرف شد", "resolved") : a.status === "acknowledged" ? L("دیده شد", "acknowledged") : ""].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(a.status === "resolved" ? "off" : k, l)}</span></div>`; }).join("")}</div>`
+          : `<p class="muted small">${L("هشداری ثبت نشده است.", "No alerts.")}</p>`}</div>
+    </div>`,
+    foot: active ? `<button type="button" class="btn btn-quiet" id="ds-more">${L("کارهای بیشتر", "More")}${ic("chev-down", "ic-sm")}</button><span class="grow"></span>
+        <button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button><button type="button" class="btn btn-primary" id="ds-save">${L("ذخیره", "Save")}</button>`
+      : `<button type="button" class="btn btn-danger" id="ds-delete">${ic("trash")}<span>${L("پاک کردن سابقه", "Delete the record")}</span></button><span class="grow"></span><button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
+  });
+  const reapply = (btn) => busy(btn, L("در حال ارسال…", "Sending…"), async () => {
+    try { await api(`/api/central/devices/${id}/reapply`, { method: "POST" }); toast(L("پروفایل در تماس بعدی دستگاه دوباره اعمال می‌شود.", "The profile is applied again at the device's next check-in."), "ok"); } catch (err) { toast(err.message, "err"); }
+  });
+  if ($("#ds-reapply2", s.el)) $("#ds-reapply2", s.el).addEventListener("click", (e) => reapply(e.currentTarget));
+  if ($("#ds-save", s.el)) $("#ds-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const g = val("ds-group");
+    try {
+      await api(`/api/central/devices/${id}`, { method: "PUT", json: { name: val("ds-name").trim() || d.name, notes: val("ds-notes").trim(), group_id: g ? Number(g) : null, clear_group: !g } });
+      s.close(); toast(L("ذخیره شد. دستگاه در تماس بعدی پروفایل گروه را می‌گیرد.", "Saved. The device takes its group profile at its next check-in."), "ok"); if (S.view === "admin") drawPage();
+    } catch (err) { toast(err.message, "err"); }
+  }));
+  if ($("#ds-more", s.el)) $("#ds-more", s.el).addEventListener("click", (e) => menu(e.currentTarget, [
+    { label: L("اعمال دوباره پروفایل", "Apply the profile again"), icon: "refresh", run: () => reapply(null) },
+    { label: L("کد اضطراری برای این دستگاه", "Emergency code for this device"), icon: "unlock", run: () => emergencySheet(d) },
+    "-",
+    { label: L("حذف از کنسول", "Remove from the console"), icon: "trash", danger: true, run: async () => {
+      if (!(await confirmSheet({ title: L(`«${d.name}» از کنسول حذف شود؟`, `Remove “${d.name}” from the console?`), danger: true, confirm: L("حذف", "Remove"),
+        text: L("مثل جدا کردن هاست از vCenter: دستگاه در تماس بعدی کاملاً محلی می‌شود، قفلش باز می‌شود و تنظیماتش همان که هست می‌ماند. گواهی‌اش دیگر پذیرفته نمی‌شود. برای وصل کردن دوباره، کد اتصال تازه لازم است.", "Like removing a host from vCenter: at its next check-in the device becomes fully local, its lockdown ends and its settings stay as they are. Its certificate is no longer accepted. Connecting again needs a new connect code.") }))) return;
+      try { await api(`/api/central/devices/${id}/remove`, { method: "POST" }); s.close(); toast(L("دستگاه حذف شد.", "Device removed."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
+    } },
+  ]));
+  if ($("#ds-delete", s.el)) $("#ds-delete", s.el).addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L("سابقه این دستگاه پاک شود؟", "Delete this device's record?"), danger: true, confirm: L("پاک کردن", "Delete"), text: L("هشدارها و سابقه تماس‌هایش هم پاک می‌شوند. رویدادهای سیستم دست نمی‌خورند.", "Its alerts and check-in history are deleted too. System events stay.") }))) return;
+    try { await api(`/api/central/devices/${id}`, { method: "DELETE" }); s.close(); toast(L("پاک شد.", "Deleted."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+/* Emergency code: the device shows an 8-character request code (it works with no network); the console
+ * answers it for this device only. Unlock opens the device's admin panel for N hours; disconnect makes the
+ * device leave the console (fully local). Every answer is audited as CRITICAL with the reason. */
+function emergencySheet(d) {
+  const s = sheet({
+    title: L("کد اضطراری", "Emergency code"),
+    sub: esc(d.name),
+    body: `<p class="muted">${L("روی دستگاه، در صفحه قفل یا «تنظیمات › کنسول مرکزی»، «گرفتن کد درخواست» را بزنید. کد ۸ حرفی‌ای را که نشان می‌دهد اینجا بنویسید. پاسخ فقط برای همین دستگاه و همین کد درخواست کار می‌کند و دستگاه برای آن به شبکه نیاز ندارد.", "On the device, on its lock screen or under “Settings › Central console”, press “Get a request code”. Type the 8-character code it shows here. The answer works only for this device and this request, and the device needs no network for it.")}</p>
+      <div class="form-grid">
+        ${field(L("کد درخواست دستگاه", "The device's request code"), `<input class="input input-lg ltr mono" id="em-req" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" />`)}
+        ${field(L("کار", "Action"), `<div class="seg" role="radiogroup" id="em-act"><button type="button" role="radio" data-act="unlock" aria-checked="true">${L("باز کردن پنل", "Open the panel")}</button><button type="button" role="radio" data-act="disconnect" aria-checked="false">${L("جدا کردن از کنسول", "Disconnect")}</button></div>`)}
+        <div id="em-hours-f">${field(L("مدت باز ماندن", "Open for"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="24" id="em-hours" value="2" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`, L("۱ تا ۲۴ ساعت. روی دستگاه هم می‌شود زودتر بست.", "1 to 24 hours. It can be closed earlier on the device."))}</div>
+        <div class="span-2">${field(L("دلیل (در رویدادها ثبت می‌شود)", "Reason (recorded in the events)"), `<input class="input" id="em-reason" maxlength="300" placeholder="${L("مثلاً: قطع شبکه ساختمان ۲، تیکت ۱۲۳۴", "e.g. building 2 network outage, ticket 1234")}" />`)}</div>
+      </div>
+      <div class="missing-line hidden" id="em-err" role="alert"></div>
+      <div id="em-out"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button><button type="button" class="btn btn-primary" id="em-go">${ic("key")}<span>${L("ساختن کد پاسخ", "Make the answer code")}</span></button>`,
+  });
+  let act = "unlock";
+  $$("[data-act]", s.el).forEach((b) => b.addEventListener("click", () => { act = b.dataset.act; $$("[data-act]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); $("#em-hours-f", s.el).hidden = act !== "unlock"; }));
+  $("#em-go", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ساختن…", "Making…"), async () => {
+    const err = $("#em-err", s.el);
+    const reason = val("em-reason").trim();
+    if (reason.length < 3) { err.textContent = L("دلیل را بنویسید.", "Write the reason."); err.classList.remove("hidden"); return; }
+    try {
+      const r = await api(`/api/central/devices/${d.id}/emergency`, { method: "POST", json: { request_code: val("em-req").trim(), action: act, hours: intVal("em-hours") || 2, reason } });
+      err.classList.add("hidden");
+      $("#em-out", s.el).innerHTML = `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${r.action === "unlock" ? L(`کد پاسخ (باز کردن پنل برای ${num(r.hours)} ساعت)`, `Answer code (open the panel for ${r.hours} h)`) : L("کد پاسخ (جدا کردن از کنسول)", "Answer code (disconnect)")}</div>
+        <div class="path-box mono ltr" style="font-size:20px;letter-spacing:2px;user-select:all;margin-top:8px">${esc(r.answer)}</div>
+        <div class="b-text">${L("این کد را روی دستگاه بنویسید. تا ۳۰ دقیقه پس از گرفتن کد درخواست کار می‌کند.", "Type this code on the device. It works until 30 minutes after the request code was made.")}</div></div></div>`;
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+  }));
+}
+
+/* ---------------------------------------------------------------- central: groups and settings profiles */
+const PROFILE_SECTIONS = () => ({
+  policy: L("سیاست بررسی", "Scan policy"), auth: L("ورود و نشست", "Sign-in and sessions"), siem: L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"),
+  ui: L("ظاهر", "Look"), branding: L("ظاهر سازمان", "Branding"), remote_support: L("پشتیبانی", "Support"), system_console: L("سیستم و شبکه", "System & network"),
+});
+PAGES.groups = async (box) => {
+  const groups = await api("/api/central/groups");
+  box.innerHTML = `${pageHead(L("گروه‌ها و پروفایل‌ها", "Groups & profiles"), L("هر گروه یک پروفایل تنظیمات دارد که روی همه دستگاه‌هایش اعمال می‌شود، و یک سطح قفل اختیاری (مثل lockdown در ESXi).", "Each group has a settings profile applied to all its devices, and an optional lockdown level (like ESXi lockdown)."),
+    `<button type="button" class="btn btn-primary" id="gr-add">${ic("plus")}<span>${L("گروه تازه", "New group")}</span></button>`)}
+    ${groups.length ? `<div class="group">${groups.map((g) => `<button type="button" class="item" data-g="${g.id}"><span class="item-icon">${ic(g.lockdown === "off" ? "sliders" : "lock", "ic-sm")}</span>
+      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم مدیریت‌شده`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", g.description].filter(Boolean).join(" · "))}</div></div>
+      <span class="item-end">${lockdownChip(g.lockdown)}${ic("chev-left", "flip faint")}</span></button>`).join("")}</div>`
+      : `<div class="card">${emptyState("sliders", L("هنوز گروهی نیست", "No group yet"), L("دستگاه بدون گروه فقط پایش می‌شود و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."))}</div>`}
+    <div class="banner info" style="margin-top:16px">${ic("info")}<div class="b-body"><div class="b-text">${L("آنچه پروفایل نمی‌تواند عوض کند، عمداً محلی می‌ماند: اتصال Active Directory و SSO، ورود اضطراری مدیر محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "What a profile can never change stays local on purpose: Active Directory and SSO wiring, the local admin's break-glass sign-in, remote network changes, the antivirus engines' details, roles and destinations.")}</div></div></div>`;
+  $("#gr-add", box).addEventListener("click", () => groupSheet(null));
+  $$("[data-g]", box).forEach((b) => b.addEventListener("click", () => groupSheet(groups.find((g) => g.id === Number(b.dataset.g)))));
+};
+
+function profileInput(f, v, on) {
+  const id = `pf-${f.section}-${f.key}`;
+  const dis = on ? "" : "disabled";
+  if (f.type === "bool") return `<span class="switch"><input type="checkbox" id="${id}" ${v ? "checked" : ""} ${dis}/><span class="track"><span class="knob"></span></span></span>`;
+  if (f.type === "int") return `<input class="input ltr" type="number" id="${id}" min="${f.min}" max="${f.max}" value="${esc(v)}" ${dis} style="max-width:140px" />`;
+  if (f.type === "choice") return `<select class="select" id="${id}" ${dis}>${f.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === v ? "selected" : ""}>${esc(L(c.fa, c.en))}</option>`).join("")}</select>`;
+  if (f.type === "networks") return `<input class="input ltr" id="${id}" value="${esc((v || []).filter((n) => !["127.0.0.0/8", "::1/128"].includes(n)).join(", "))}" placeholder="192.168.10.0/24, 10.0.0.5" ${dis} />`;
+  return `<input class="input ${f.type === "host" ? "ltr" : ""}" id="${id}" maxlength="${f.max || 253}" value="${esc(v ?? "")}" ${dis} />`;
+}
+function readProfileInput(f) {
+  const el = document.getElementById(`pf-${f.section}-${f.key}`);
+  if (f.type === "bool") return el.checked;
+  if (f.type === "int") return Math.round(Number(el.value));
+  if (f.type === "networks") return el.value.split(/[\s,،;]+/).map((x) => x.trim()).filter(Boolean);
+  return el.value.trim();
+}
+async function groupSheet(g) {
+  let sch;
+  try { sch = await api("/api/central/profile-schema"); } catch (err) { toast(err.message, "err"); return; }
+  const settings = g?.settings || {};
+  const st = { lockdown: g?.lockdown || "off" };
+  const bySection = {};
+  sch.fields.forEach((f) => { (bySection[f.section] = bySection[f.section] || []).push(f); });
+  const SEC = PROFILE_SECTIONS();
+  const s = sheet({
+    title: g ? L(`گروه «${g.name}»`, `Group “${g.name}”`) : L("گروه تازه", "New group"), wide: true,
+    sub: g ? L(`${num(g.devices)} دستگاه · آخرین تغییر ${when(g.updated_at)} (${g.updated_by})`, `${g.devices} device(s) · last changed ${when(g.updated_at)} (${g.updated_by})`) : "",
+    body: `<div class="stack">
+      <div class="form-grid">
+        ${field(L("نام گروه", "Group name"), `<input class="input" id="gp-name" maxlength="128" value="${esc(g?.name || "")}" />`)}
+        ${field(L("توضیح", "Description"), `<input class="input" id="gp-desc" maxlength="512" value="${esc(g?.description || "")}" />`)}
+      </div>
+      <div><div class="section-title">${L("قفل (lockdown)", "Lockdown")}</div>
+        <div class="group" role="radiogroup" id="gp-lock">${["off", "normal", "strict"].map((m) => `<button type="button" class="item" role="radio" data-lock="${m}" aria-checked="${st.lockdown === m}">
+          <span class="item-icon ${st.lockdown === m ? "" : "neutral"}">${ic(m === "off" ? "unlock" : "lock", "ic-sm")}</span><div class="grow"><div class="item-title">${esc(LOCKDOWN()[m][0])}${m === "off" ? ` <span class="chip off">${L("پیش‌فرض", "Default")}</span>` : ""}</div><div class="item-sub">${esc(LOCKDOWN()[m][1])}</div></div>
+          <span class="item-end">${st.lockdown === m ? ic("check") : ""}</span></button>`).join("")}</div>
+        <div class="form-grid" style="margin-top:12px">
+          <div class="span-2">${field(L("کاربران استثنا", "Exception users"), `<input class="input ltr" id="gp-exc" value="${esc((g?.exception_users || []).join(", "))}" placeholder="admin, it.support" />`, L("مدیرانی که حتی با قفل روشن، پنل دستگاه را از هر جای مجاز باز می‌کنند. نام کاربری‌ها را با ویرگول جدا کنید.", "Administrators who can still open the device panel from any allowed place under lockdown. Separate user names with commas."))}</div>
+        </div></div>
+      <div class="group">
+        ${toggleRow("gp-auto", L("برگرداندن خودکار تغییرات محلی", "Put local changes back automatically"), L("برای قفل «خاموش»: تنظیم مدیریت‌شده‌ای که روی دستگاه عوض شود، در تماس بعدی به پروفایل برمی‌گردد. در قفل «عادی» و «سخت‌گیرانه» همیشه همین‌طور است.", "For lockdown “Off”: a managed setting changed on the device goes back to the profile at the next check-in. Under “Normal” and “Strict” this always happens."), g?.auto_remediate)}
+        ${toggleRow("gp-av", L("به‌روزرسانی آنتی‌ویروس از این کنسول", "Antivirus updates from this console"), L("دستگاه‌های گروه بسته‌های ClamAV و Kaspersky را از «به‌روزرسانی آنتی‌ویروس» همین کنسول می‌گیرند (مناسب شبکه بدون اینترنت).", "The group's devices take ClamAV and Kaspersky packages from this console's “Antivirus updates” (good for networks without internet)."), g?.av_central_updates)}
+      </div>
+      <div><div class="section-title">${L("پروفایل تنظیمات", "Settings profile")}</div>
+        <p class="muted small">${L("فقط تنظیم‌هایی که تیک «مدیریت» دارند روی دستگاه‌ها اعمال می‌شوند؛ بقیه دست‌نخورده و محلی می‌مانند.", "Only settings ticked “Manage” are applied to the devices; the rest stay untouched and local.")}</p>
+        ${Object.entries(bySection).map(([sec, fields]) => `<details class="pf-sec" ${fields.some((f) => settings[f.section]?.[f.key] !== undefined) ? "open" : ""}><summary><strong>${esc(SEC[sec] || sec)}</strong> <span class="muted small" data-count="${sec}"></span></summary>
+          <div class="group">${fields.map((f) => { const on = settings[f.section]?.[f.key] !== undefined; const v = on ? settings[f.section][f.key] : f.default; return `<div class="item no-icon pf-row">
+            <label class="tick-label"><input type="checkbox" data-pf="${f.section}.${f.key}" ${on ? "checked" : ""} /> <span class="small">${L("مدیریت", "Manage")}</span></label>
+            <div class="grow"><div class="item-title">${esc(L(f.fa, f.en))}</div>${f.hint_fa ? `<div class="item-sub">${esc(L(f.hint_fa, f.hint_en))}</div>` : ""}</div>
+            <span class="item-end">${profileInput(f, v, on)}</span></div>`; }).join("")}</div></details>`).join("")}
+      </div>
+      <div class="missing-line hidden" id="gp-err" role="alert"></div>
+    </div>`,
+    foot: `${g ? `<button type="button" class="btn btn-quiet" id="gp-del">${ic("trash")}<span>${L("حذف گروه", "Delete group")}</span></button>` : ""}<span class="grow"></span>
+      <button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="gp-save">${L("ذخیره و اعمال", "Save and apply")}</button>`,
+  });
+  const counts = () => Object.keys(bySection).forEach((sec) => { const n = $$(`[data-pf^="${sec}."]:checked`, s.el).length; const el = $(`[data-count="${sec}"]`, s.el); if (el) el.textContent = n ? L(`(${num(n)} مدیریت‌شده)`, `(${n} managed)`) : ""; });
+  counts();
+  $$("[data-lock]", s.el).forEach((b) => b.addEventListener("click", () => {
+    st.lockdown = b.dataset.lock;
+    $$("[data-lock]", s.el).forEach((x) => { const on = x === b; x.setAttribute("aria-checked", String(on)); x.querySelector(".item-icon").classList.toggle("neutral", !on); x.querySelector(".item-end").innerHTML = on ? ic("check") : ""; });
+  }));
+  $$("[data-pf]", s.el).forEach((cb) => cb.addEventListener("change", () => {
+    const [sec, key] = cb.dataset.pf.split(".");
+    const el = document.getElementById(`pf-${sec}-${key}`);
+    if (el) el.disabled = !cb.checked;
+    counts();
+  }));
+  $("#gp-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const err = $("#gp-err", s.el);
+    const out = {};
+    sch.fields.forEach((f) => { if ($(`[data-pf="${f.section}.${f.key}"]`, s.el).checked) (out[f.section] = out[f.section] || {})[f.key] = readProfileInput(f); });
+    const body = { name: val("gp-name").trim(), description: val("gp-desc").trim(), settings: out, lockdown: st.lockdown,
+      exception_users: val("gp-exc").split(/[\s,،;]+/).map((x) => x.trim()).filter(Boolean), auto_remediate: checked("gp-auto"), av_central_updates: checked("gp-av") };
+    if (!body.name) { err.textContent = L("نام گروه را بنویسید.", "Write the group name."); err.classList.remove("hidden"); return; }
+    if (st.lockdown === "strict" && !(g?.lockdown === "strict") && !(await confirmSheet({ title: L("قفل سخت‌گیرانه روشن شود؟", "Turn on strict lockdown?"), confirm: L("روشن کن", "Turn on"),
+      text: L("پنل مدیریت این دستگاه‌ها روی خودشان هم بسته می‌شود؛ فقط کاربران استثنا یا با کد اضطراری از همین کنسول باز می‌شود. اگر کنسول در دسترس نباشد، کد اضطراری باز هم کار می‌کند.", "These devices' admin panel closes even on their own screens; only exception users, or an emergency code from this console, open it. The emergency code works even when the console cannot be reached.") }))) return;
+    try {
+      await api(g ? `/api/central/groups/${g.id}` : "/api/central/groups", { method: g ? "PUT" : "POST", json: body });
+      s.close();
+      toast(g && g.devices ? L(`ذخیره شد؛ ${num(g.devices)} دستگاه در تماس بعدی پروفایل تازه را می‌گیرند.`, `Saved; ${g.devices} device(s) take the new profile at their next check-in.`) : L("گروه ذخیره شد.", "Group saved."), "ok");
+      if (S.view === "admin") drawPage();
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+  }));
+  if ($("#gp-del", s.el)) $("#gp-del", s.el).addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L(`گروه «${g.name}» حذف شود؟`, `Delete group “${g.name}”?`), danger: true, confirm: L("حذف", "Delete"),
+      text: L("دستگاه‌های این گروه بدون گروه می‌شوند: قفلشان باز می‌شود و تنظیماتشان همان که هست می‌ماند.", "Its devices are left without a group: their lockdown ends and their settings stay as they are.") }))) return;
+    try { await api(`/api/central/groups/${g.id}`, { method: "DELETE" }); s.close(); toast(L("گروه حذف شد.", "Group deleted."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+/* ---------------------------------------------------------------- central: alerts */
+PAGES.alerts = async (box) => {
+  const f = S.cache.alertF || "active";
+  const rows = await api(`/api/central/alerts?status=${f}`);
+  box.innerHTML = `${pageHead(L("هشدارها", "Alerts"), L("هر هشدار به سامانه رویدادها (SIEM) هم فرستاده می‌شود. هشدار وضعیت وقتی مشکل برطرف شود خودش بسته می‌شود؛ رویدادها با «دیدم» بسته می‌شوند.", "Every alert is also sent to the event system (SIEM). A state alert closes itself when the problem is gone; events close with “Seen”."))}
+    <div class="toolbar"><select class="select" id="al-f"><option value="active" ${f === "active" ? "selected" : ""}>${L("باز", "Open")}</option><option value="resolved" ${f === "resolved" ? "selected" : ""}>${L("برطرف‌شده", "Resolved")}</option><option value="all" ${f === "all" ? "selected" : ""}>${L("همه", "All")}</option></select>
+      <span class="count">${L(`${num(rows.length)} هشدار`, `${rows.length} alerts`)}</span></div>
+    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Time")}</th><th>${L("سطح", "Level")}</th><th>${L("دستگاه", "Device")}</th><th>${L("هشدار", "Alert")}</th><th></th></tr></thead>
+      <tbody>${rows.map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<tr><td class="small nowrap">${esc(when(a.opened_at))}</td><td>${stateChip(a.status === "resolved" ? "off" : k, l)}</td>
+        <td class="small">${a.device_id ? `<button type="button" class="btn btn-plain btn-sm" data-dev="${a.device_id}">${esc(a.device)}</button>` : "—"}</td>
+        <td><div class="item-title">${esc(t)}</div><div class="small muted">${esc(sub)}${a.acknowledged_by ? ` · ${L("دید", "seen by")} ${esc(a.acknowledged_by)}` : ""}</div></td>
+        <td>${a.status === "open" ? `<button type="button" class="btn btn-secondary btn-sm" data-ack="${a.id}">${L("دیدم", "Seen")}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div></div>`
+      : `<div class="card">${emptyState("bell", f === "active" ? L("هشدار بازی نیست", "No open alerts") : L("چیزی نیست", "Nothing here"))}</div>`}`;
+  $("#al-f", box).addEventListener("change", (e) => { S.cache.alertF = e.target.value; drawPage(); });
+  $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
+  $$("[data-ack]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
+    try { await api(`/api/central/alerts/${b.dataset.ack}/ack`, { method: "POST" }); drawPage(); } catch (err) { toast(err.message, "err"); }
+  })));
+};
+
+/* ---------------------------------------------------------------- central: antivirus updates */
+PAGES.avupdates = async (box) => {
+  const u = await api("/api/central/updates");
+  const NAMES = { clamav: "ClamAV", kesl: "Kaspersky (KESL)" };
+  box.innerHTML = `${pageHead(L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates"), L("کنسول بسته به‌روزرسانی را یک بار می‌گیرد، با کلید خودش امضا می‌کند و به دستگاه‌های گروه‌هایی که «به‌روزرسانی از این کنسول» دارند می‌دهد.", "The console takes an update package once, signs it with its own key and hands it to the devices of groups set to “updates from this console”."))}
+    <div class="stack">
+      ${u.engines.map((e) => { const p = e.pack; return `<div class="card stack-sm"><div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div><div class="item-title">${esc(NAMES[e.engine] || e.engine)}</div><div class="small muted">${p ? esc(`${p.label} · ${when(p.created_at)} · ${bytes(p.size)} · ${p.by}`) : L("هنوز بسته‌ای در کنسول نیست", "No package on the console yet")}</div>
+          <div class="small muted">${L(`${num(e.devices_using)} دستگاه از کنسول به‌روز می‌شوند`, `${e.devices_using} device(s) update from the console`)}</div></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">${e.engine === "clamav" ? `<button type="button" class="btn btn-primary btn-sm" data-cvd>${ic("arrow-up", "ic-sm")}<span>${L("فایل‌های رسمی .cvd", "Official .cvd files")}</span></button>` : ""}
+          <button type="button" class="btn btn-secondary btn-sm" data-pack="${e.engine}">${ic("package", "ic-sm")}<span>${L("بسته امضاشده .kmavpack", "Signed .kmavpack")}</span></button></div></div></div>`; }).join("")}
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ClamAV: فایل‌های main.cvd، daily.cvd و bytecode.cvd را از یک رایانه با دسترسی (مثلاً با cvdupdate) بگیرید و اینجا بفرستید؛ امضای Talos آن‌ها بررسی می‌شود و نسخه قدیمی‌تر پذیرفته نمی‌شود. Kaspersky: بسته .kmavpack امضاشده با کلید سازمان.", "ClamAV: get main.cvd, daily.cvd and bytecode.cvd on a computer with access (for example with cvdupdate) and send them here; their Talos signature is checked and an older version is refused. Kaspersky: a .kmavpack signed with your organisation key.")}</div></div></div>
+      <div class="card stack-sm">
+        ${field(L("کلیدهای عمومی سازمان برای بسته‌های .kmavpack", "Organisation public keys for .kmavpack packages"), `<textarea class="textarea ltr mono" id="up-keys" rows="3" placeholder="base64 Ed25519 / PEM">${esc((u.trusted_keys || []).join("\n"))}</textarea>`, L("هر خط یک کلید Ed25519 (base64 یا PEM). کنسول فقط بسته‌ای را می‌پذیرد که با یکی از این‌ها امضا شده باشد.", "One Ed25519 key per line (base64 or PEM). The console accepts only packages signed with one of these."))}
+        <div class="small muted">${L("کلید امضای خود کنسول (دستگاه‌ها هنگام اتصال آن را می‌گیرند):", "The console's own signing key (devices pin it when they connect):")} <span class="mono">${esc(u.console_key_id)}</span></div>
+        <div><button type="button" class="btn btn-secondary" id="up-keys-save">${L("ذخیره کلیدها", "Save keys")}</button></div>
+      </div>
+    </div>`;
+  const pick = (accept, multiple, fn) => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = accept; inp.multiple = multiple; inp.addEventListener("change", () => { if (inp.files.length) fn(Array.from(inp.files)); }); inp.click(); };
+  const send = async (url, files, key) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append(key, f));
+    const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${res.status}`);
+    return data;
+  };
+  $$("[data-cvd]", box).forEach((b) => b.addEventListener("click", () => pick(".cvd", true, (files) => busy(b, L("در حال فرستادن و بررسی…", "Uploading and checking…"), async () => {
+    try { const r = await send("/api/central/updates/clamav/cvd", files, "files"); toast(L(`بسته ساخته شد: ${r.label}`, `Package ready: ${r.label}`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }))));
+  $$("[data-pack]", box).forEach((b) => b.addEventListener("click", () => pick(".kmavpack", false, (files) => busy(b, L("در حال فرستادن و بررسی…", "Uploading and checking…"), async () => {
+    try { const r = await send(`/api/central/updates/${b.dataset.pack}/pack`, files, "file"); toast(L(`بسته ساخته شد: ${r.label}`, `Package ready: ${r.label}`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }))));
+  $("#up-keys-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api("/api/central/updates/keys", { method: "PUT", json: { keys: val("up-keys").split("\n").map((x) => x.trim()).filter(Boolean) } }); toast(L("کلیدها ذخیره شد.", "Keys saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+};
+
+/* ---------------------------------------------------------------- central: console settings (and the setup step) */
+function consoleSettingsForm(c) {
+  return `<div class="card"><div class="form-grid">
+      <div class="span-2">${field(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), `<input class="input ltr" id="cs-addr" value="${esc(c.public_address)}" placeholder="${esc(c.address_in_use)}" />`,
+        L(`نام یا IP ثابتی که کیوسک‌ها این سرور را با آن می‌بینند؛ در کد اتصال می‌آید. خالی بماند، نشانی اصلی سرور (${c.address_in_use}) گذاشته می‌شود. عوض کردنش دستگاه‌های وصل را جدا نمی‌کند.`, `A fixed name or IP the kiosks reach this server at; it goes into the connect code. Left empty, the server's main address (${c.address_in_use}) is used. Changing it does not disconnect connected devices.`))}</div>
+      ${field(L("فاصله تماس دستگاه‌ها", "Device check-in interval"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="cs-checkin" value="${c.checkin_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+      ${field(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), `<div class="input-row"><input class="input ltr" type="number" min="3" max="1440" id="cs-off" value="${c.offline_after_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("دست‌کم دو برابر فاصله تماس.", "At least twice the check-in interval."))}
+      ${field(L("کهنه بودن دیتابیس آنتی‌ویروس پس از", "Antivirus database old after"), `<div class="input-row"><input class="input ltr" type="number" min="6" max="720" id="cs-stale" value="${c.stale_db_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
+      ${field(L("اعتبار پیش‌فرض کد اتصال", "Default connect code validity"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="cs-code" value="${c.connect_code_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
+      ${field(L("نگه‌داری سابقه تماس‌ها", "Keep check-in history"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="cs-hist" value="${c.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+    </div></div>
+    <div class="card"><dl class="kv"><dt>${L("درگاه دستگاه‌ها", "Device port")}</dt><dd class="mono">${num(c.agent_port)} (mTLS)</dd>
+      <dt>${L("مرجع گواهی کنسول", "Console certificate authority")}</dt><dd>${c.ca_ready ? stateChip("ok", L("آماده", "Ready")) : stateChip("err", L("ساخته نشده", "Missing"))}</dd>
+      ${c.ca_fingerprint ? `<dt>${L("اثر انگشت", "Fingerprint")}</dt><dd class="mono small" style="overflow-wrap:anywhere">${esc(c.ca_fingerprint)}</dd>` : ""}</dl>
+      ${c.ca_ready ? "" : `<p class="small" style="margin-top:8px">${L("روی همین سرور بزنید:", "On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></p>`}</div>`;
+}
+async function saveConsoleSettings() {
+  return api("/api/central/settings", { method: "PUT", json: { public_address: val("cs-addr").trim(), checkin_minutes: intVal("cs-checkin"), offline_after_minutes: intVal("cs-off"),
+    stale_db_hours: intVal("cs-stale"), connect_code_hours: intVal("cs-code"), history_days: intVal("cs-hist") } });
+}
+async function drawConsoleSettings(box, tabsHtml) {
+  const c = await api("/api/central/settings");
+  S.cache.staleHours = c.stale_db_hours;
+  box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}<div class="stack">${consoleSettingsForm(c)}</div>
+    <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="cs-save">${L("ذخیره", "Save")}</button></div></div>`;
+  bindTabs(box, "settings");
+  $("#cs-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await saveConsoleSettings(); toast(L("تنظیمات کنسول ذخیره شد.", "Console settings saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+}
+async function setupConsole(box) {
+  const c = await api("/api/central/settings");
+  box.innerHTML = `<div class="stack">${consoleSettingsForm(c)}
+    <div class="missing-line hidden" id="cs-err" role="alert"></div>
+    <div><button type="button" class="btn btn-secondary" id="cs-save">${L("ذخیره", "Save")}</button></div>
+    <div class="muted small">${L("دستگاه‌ها را پس از پایان راه‌اندازی، در «دستگاه‌ها › افزودن دستگاه» وصل می‌کنید.", "You connect devices after setup, under “Devices › Add device”.")}</div></div>`;
+  $("#cs-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const err = $("#cs-err");
+    try { await saveConsoleSettings(); err.classList.add("hidden"); toast(L("ذخیره شد.", "Saved."), "ok"); S.setupProgress = null; render(); } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+  }));
+}
+
+/* ---------------------------------------------------------------- device side: connection to a central console */
+async function agentStatus() { try { return await api("/api/admin/agent"); } catch { return null; } }
+async function drawAgent(box, tabsHtml) {
+  const [a, fl] = await Promise.all([api("/api/admin/agent"), api("/api/admin/fleet").catch(() => null)]);
+  const head = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}`;
+  const legacy = fl && fl.enabled ? `<details class="card"><summary class="muted">${L("سیاست امضاشده قدیمی (config.yaml، نسخه ۲٫۰)", "Older signed policy (config.yaml, version 2.0)")}</summary>
+    <dl class="kv" style="margin-top:8px"><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd><dt>${L("سیاست فعلی", "Applied policy")}</dt><dd class="mono">${esc(fl.state?.serial != null ? "#" + fl.state.serial : "—")}</dd>
+    <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></details>` : "";
+  if (!a.enrolled) {
+    box.innerHTML = `${head}<div class="stack">
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه به کنسول مرکزی وصل نیست", "This device is not connected to a central console")}</div><div class="b-text">${L("همه تنظیمات محلی است. اتصال اختیاری است و مثل افزودن هاست به vCenter، پنل محلی را هم نگه می‌دارد مگر گروهش قفل داشته باشد.", "Every setting is local. Connecting is optional and, like adding a host to vCenter, keeps the local panel unless its group has lockdown.")}</div></div></div>
+      <div class="card stack-sm">
+        ${field(L("کد اتصال", "Connect code"), `<textarea class="textarea ltr mono" id="ag-code" rows="2" placeholder="kmav://console.example.local:8443/XXXX-XXXX-XXXX-XXXX#…" spellcheck="false"></textarea>`, L("در کنسول مرکزی: «دستگاه‌ها › افزودن دستگاه». کد یک‌بارمصرف است و اثر انگشت گواهی کنسول را دارد، پس دستگاه فقط به همان کنسول وصل می‌شود.", "In the central console: “Devices › Add device”. The code works once and carries the console's certificate fingerprint, so the device connects only to that console."))}
+        <div class="missing-line hidden" id="ag-err" role="alert"></div>
+        <div><button type="button" class="btn btn-primary" id="ag-connect">${ic("link")}<span>${L("وصل شدن", "Connect")}</span></button></div>
+      </div>${legacy}</div>`;
+    bindTabs(box, "settings");
+    $("#ag-connect", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال اتصال…", "Connecting…"), async () => {
+      const err = $("#ag-err");
+      try {
+        const r = await api("/api/admin/agent/connect", { method: "POST", json: { connect_code: val("ag-code").trim() } });
+        toast(L(`به کنسول ${r.status.console} وصل شد.`, `Connected to the console ${r.status.console}.`), "ok"); drawPage();
+      } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+    }));
+    return;
+  }
+  const lk = a.lockdown_in_force;
+  const labels = Object.fromEntries((a.managed_labels || []).map((x) => [x.key, L(x.fa, x.en)]));
+  box.innerHTML = `${head}<div class="stack">
+    <div class="banner ${a.last_error ? "warn" : "ok"}">${ic(a.last_error ? "alert" : "check-circle")}<div class="b-body"><div class="b-title">${L(`وصل به کنسول مرکزی ${a.console}`, `Connected to the central console ${a.console}`)}</div>
+      <div class="b-text">${a.last_error ? esc(a.last_error) : L(`آخرین تماس: ${when(a.last_checkin) || "—"}. هر ${num(a.checkin_minutes)} دقیقه تماس می‌گیرد.`, `Last check-in: ${when(a.last_checkin) || "—"}. Checks in every ${a.checkin_minutes} minutes.`)}</div></div></div>
+    ${a.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L(`پنل با کد اضطراری باز است تا ${when(a.override_until)}`, `The panel is open with an emergency code until ${when(a.override_until)}`)}</div>
+      <div class="b-text">${L("پس از این زمان قفل گروه دوباره برقرار می‌شود.", "After this the group's lockdown applies again.")} <button type="button" class="btn btn-secondary btn-sm" id="ag-close">${L("بستن همین حالا", "Close it now")}</button></div></div></div>` : ""}
+    <div class="card"><dl class="kv">
+      <dt>${L("گروه", "Group")}</dt><dd>${esc(a.group || L("بدون گروه (فقط پایش)", "No group (monitoring only)"))}</dd>
+      <dt>${L("قفل", "Lockdown")}</dt><dd>${lockdownChip(a.lockdown)}${a.lockdown !== lk ? ` <span class="small muted">(${L("الان", "now")}: ${esc(LOCKDOWN()[lk][0])})</span>` : ""}<div class="small muted">${esc(LOCKDOWN()[a.lockdown]?.[1] || "")}</div></dd>
+      ${a.exception_users.length ? `<dt>${L("کاربران استثنا", "Exception users")}</dt><dd class="mono">${esc(a.exception_users.join(", "))}</dd>` : ""}
+      <dt>${L("تغییر محلی", "Local changes")}</dt><dd>${a.lockdown !== "off" ? L("تنظیم مدیریت‌شده را نمی‌شود اینجا عوض کرد.", "Managed settings cannot be changed here.") : a.auto_remediate ? L("مجاز است ولی در تماس بعدی به پروفایل برمی‌گردد.", "Allowed, but put back to the profile at the next check-in.") : L("مجاز است؛ در کنسول «ناسازگار با پروفایل» دیده می‌شود.", "Allowed; the console shows it as “not compliant”.")}</dd>
+      <dt>${L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")}</dt><dd>${a.av_central_updates ? L("از کنسول مرکزی", "from the central console") : L("منبع خود دستگاه", "the device's own source")}</dd>
+      <dt>${L("پروفایل اعمال‌شده", "Applied profile")}</dt><dd><span class="mono">#${num(a.applied_serial)}</span> · <span class="muted small">${esc(when(a.applied_at))}</span></dd>
+      <dt>${L("گواهی دستگاه تا", "Device certificate until")}</dt><dd>${esc(when(a.cert_not_after) || "—")} <span class="muted small">${L("(خودکار تمدید می‌شود)", "(renewed automatically)")}</span></dd>
+      <dt>${L("شناسه دستگاه", "Device ID")}</dt><dd class="mono small">${esc(a.device_id)}</dd>
+    </dl></div>
+    ${a.managed.length ? `<div><div class="section-title">${L("تنظیم‌هایی که کنسول مدیریت می‌کند", "Settings the console manages")}</div>
+      <div class="group">${a.managed.map((k) => { const c = a.compliance.find((x) => x.key === k); return `<div class="item"><span class="item-icon ${c ? "warn" : "ok"}">${ic(c ? "alert" : "check", "ic-sm")}</span>
+        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? L(`اینجا عوض شده: ${JSON.stringify(c.device)} · پروفایل: ${JSON.stringify(c.profile)}`, `Changed here: ${JSON.stringify(c.device)} · profile: ${JSON.stringify(c.profile)}`) : L("مطابق پروفایل", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn btn-secondary" id="ag-checkin">${ic("refresh")}<span>${L("الان تماس بگیر", "Check in now")}</span></button>
+      <button type="button" class="btn btn-secondary" id="ag-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>
+      <button type="button" class="btn btn-quiet" id="ag-leave">${ic("logout")}<span>${L("جدا شدن از کنسول", "Leave the console")}</span></button>
+    </div>
+    ${legacy}</div>`;
+  bindTabs(box, "settings");
+  $("#ag-checkin", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال تماس…", "Checking in…"), async () => {
+    try { const r = await api("/api/admin/agent/checkin", { method: "POST" }); toast(r.status.last_error ? r.status.last_error : L("تماس با کنسول انجام شد.", "Checked in with the console."), r.status.last_error ? "warn" : "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+  $("#ag-emerg", box).addEventListener("click", () => emergencyDeviceSheet(a));
+  if ($("#ag-close", box)) $("#ag-close", box).addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
+    try { await api("/api/admin/agent/emergency/close", { method: "POST" }); toast(L("پنل دوباره زیر قفل گروه است.", "The panel is under the group's lockdown again."), "ok"); render(); } catch (err) { toast(err.message, "err"); }
+  }));
+  $("#ag-leave", box).addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L("از کنسول مرکزی جدا شود؟", "Leave the central console?"), confirm: L("جدا شدن", "Leave"), danger: true,
+      text: L("دستگاه کاملاً محلی می‌شود: قفل برداشته می‌شود، تنظیمات همان که هست می‌ماند و کنسول از جدا شدن باخبر می‌شود. برای وصل شدن دوباره کد اتصال تازه لازم است.", "The device becomes fully local: lockdown ends, settings stay as they are and the console is told. Connecting again needs a new connect code.") }))) return;
+    try { await api("/api/admin/agent/leave", { method: "POST" }); toast(L("از کنسول جدا شد.", "Left the console."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+/* The device half of the emergency code: get a request code, read it to the console's administrator (phone is
+ * fine), type the answer. Works with no network. */
+function emergencyDeviceSheet(a, onDone) {
+  const s = sheet({
+    title: L("کد اضطراری", "Emergency code"),
+    sub: L("برای وقتی که کنسول در دسترس نیست یا قفل سخت‌گیرانه پنل را بسته است.", "For when the console cannot be reached or strict lockdown has closed the panel."),
+    body: `<ol class="totp-steps">
+        <li>${L("«گرفتن کد درخواست» را بزنید.", "Press “Get a request code”.")}</li>
+        <li>${L("کد درخواست و نام این دستگاه را به مدیر کنسول مرکزی بدهید (تلفن هم کافی است). او در کنسول، «دستگاه‌ها › این دستگاه › کد اضطراری» را می‌زند.", "Give the request code and this device's name to the central console's administrator (a phone call is fine). They open “Devices › this device › Emergency code” in the console.")}</li>
+        <li>${L("کد پاسخی را که می‌گوید اینجا بنویسید.", "Type the answer code they give you here.")}</li></ol>
+      <div id="ed-req">${a.emergency_request ? "" : `<button type="button" class="btn btn-secondary" id="ed-get">${ic("key")}<span>${L("گرفتن کد درخواست", "Get a request code")}</span></button>`}</div>
+      ${field(L("کد پاسخ", "Answer code"), `<input class="input input-lg ltr mono" id="ed-ans" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="U02-XXXX-XXXX-XXXX" />`)}
+      <div class="missing-line hidden" id="ed-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button><button type="button" class="btn btn-primary" id="ed-ok">${L("تأیید کد", "Use the code")}</button>`,
+  });
+  const showReq = (code, dev) => { $("#ed-req", s.el).innerHTML = `<div class="path-box mono ltr" style="font-size:22px;letter-spacing:3px;user-select:all">${esc(code)}</div><div class="small muted" style="margin-top:4px">${L("شناسه دستگاه", "Device ID")}: <span class="mono">${esc(dev || a.device_id || "")}</span> · ${L("۳۰ دقیقه اعتبار، ۵ بار تلاش", "valid 30 minutes, 5 tries")}</div>`; };
+  if (a.emergency_request) showReq(a.emergency_request);
+  const get = $("#ed-get", s.el);
+  if (get) get.addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
+    try { const r = await api("/api/admin/agent/emergency/request", { method: "POST" }); showReq(r.request_code, r.device_id); } catch (err) { toast(err.message, "err"); }
+  }));
+  $("#ed-ok", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال بررسی…", "Checking…"), async () => {
+    const err = $("#ed-err", s.el);
+    try {
+      const r = await api("/api/admin/agent/emergency/answer", { method: "POST", json: { answer: val("ed-ans").trim() } });
+      s.close();
+      toast(r.action === "disconnect" ? L("دستگاه از کنسول جدا شد و کاملاً محلی است.", "The device left the console and is fully local.") : L(`پنل مدیریت تا ${when(r.until)} باز است.`, `The admin panel is open until ${when(r.until)}.`), "warn");
+      if (onDone) onDone(); else drawPage();
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+  }));
+}
+
+/* Shown instead of an admin page when the device's group has lockdown and this administrator may not use the
+ * panel here (LOCKDOWN_NORMAL: not on the device's own screen; LOCKDOWN_STRICT: closed except exception users). */
+async function lockdownScreen(box, code) {
+  const a = await agentStatus();
+  const strict = code === "LOCKDOWN_STRICT";
+  box.innerHTML = `<div class="card stack-sm" style="max-width:640px;margin:24px auto;text-align:center">
+    <div class="l-mark" style="margin:0 auto">${ic("lock")}</div>
+    <h1>${L("این دستگاه از کنسول مرکزی مدیریت می‌شود", "This device is managed by a central console")}</h1>
+    <p class="muted">${strict ? L("گروه این دستگاه قفل «سخت‌گیرانه» دارد: پنل مدیریت اینجا بسته است. تنظیمات را در کنسول مرکزی عوض کنید.", "Its group has “Strict” lockdown: the admin panel is closed here. Change settings in the central console.")
+      : L("گروه این دستگاه قفل «عادی» دارد: پنل مدیریت فقط روی صفحه خود دستگاه باز می‌شود. تنظیمات را در کنسول مرکزی عوض کنید یا پشت خود دستگاه وارد شوید.", "Its group has “Normal” lockdown: the admin panel opens only on the device's own screen. Change settings in the central console or sign in at the device itself.")}</p>
+    ${a ? `<dl class="kv" style="text-align:start"><dt>${L("کنسول", "Console")}</dt><dd class="mono">${esc(a.console || "—")}</dd><dt>${L("گروه", "Group")}</dt><dd>${esc(a.group || "—")}</dd><dt>${L("شناسه دستگاه", "Device ID")}</dt><dd class="mono small">${esc(a.device_id || "")}</dd></dl>` : ""}
+    <div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap">
+      ${a ? `<button type="button" class="btn btn-secondary" id="lk-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>` : ""}
+      <button type="button" class="btn btn-quiet" id="lk-guide">${ic("book")}<span>${L("راهنمای قفل", "About lockdown")}</span></button>
+    </div></div>`;
+  if ($("#lk-emerg", box)) $("#lk-emerg", box).addEventListener("click", () => emergencyDeviceSheet(a, () => render()));
+  $("#lk-guide", box).addEventListener("click", () => openGuide("agent-lockdown"));
+}
+
+/* A short line at the top of the admin pages whose settings a central console manages. */
+const MANAGED_PAGES = { policy: ["policy"], auth: ["auth"], settings: ["ui", "branding", "siem"], system: ["system_console"], support: ["remote_support"] };
+async function managedBanner(box) {
+  const secs = MANAGED_PAGES[S.admin];
+  if (!secs || isCentral() || S.view !== "admin") return;
+  const a = await agentStatus();
+  if (!a || !a.enrolled) return;
+  const items = (a.managed_labels || []).filter((x) => secs.includes(x.section));
+  if (!items.length) return;
+  const locked = a.lockdown_in_force !== "off";
+  const el = document.createElement("div");
+  el.className = `banner ${locked ? "info" : "info"}`;
+  el.id = "managed-banner";
+  el.style.marginBottom = "16px";
+  el.innerHTML = `${ic(locked ? "lock" : "link")}<div class="b-body"><div class="b-title">${locked ? L("این تنظیم‌ها را کنسول مرکزی مدیریت می‌کند و اینجا قفل‌اند", "The central console manages these settings; they are locked here") : L("این تنظیم‌ها از کنسول مرکزی می‌آیند", "These settings come from the central console")}</div>
+    <div class="b-text">${esc(items.map((x) => L(x.fa, x.en)).join(L("، ", ", ")))}. ${locked ? L("برای تغییر، پروفایل گروه را در کنسول عوض کنید.", "To change them, edit the group profile in the console.") : a.auto_remediate ? L("تغییر اینجا در تماس بعدی به پروفایل برمی‌گردد.", "A change here goes back to the profile at the next check-in.") : L("تغییر اینجا ممکن است ولی در کنسول «ناسازگار با پروفایل» دیده می‌شود.", "You can change them here, but the console will show the device as “not compliant”.")}</div></div>`;
+  const head = $(".page-head", box);
+  if ($("#managed-banner", box)) return;
+  if (head && head.nextSibling) head.parentNode.insertBefore(el, head.nextSibling); else box.prepend(el);
+}
+
+/* ==================================================================================== web MAV (role "mav")
+ * The user's page: choose or drop a file, it is uploaded and every enabled engine checks it at once; the result
+ * shows each engine's verdict and the overall decision (fail-closed, same rules as the kiosk). The file is
+ * deleted on the server right after the check; only its name, size, SHA-256 and the verdicts are kept. */
+const MAV_VERDICT = () => ({
+  clean: ["ok", "check-circle", L("پاک", "Clean"), L("هیچ آنتی‌ویروسی تهدیدی پیدا نکرد و تعداد بررسی‌ها کافی بود.", "No engine found a threat and enough engines checked it.")],
+  infected: ["err", "octagon", L("آلوده", "Infected"), L("دست‌کم یک آنتی‌ویروس تهدید پیدا کرد. این فایل را باز نکنید و به واحد امنیت خبر دهید.", "At least one engine found a threat. Do not open this file; tell your security team.")],
+  error: ["warn", "alert", L("نامشخص", "Undecided"), L("بررسی کامل نشد، پس فایل پاک اعلام نمی‌شود. دوباره بفرستید یا با مدیر تماس بگیرید.", "The check did not complete, so the file is not declared clean. Send it again or contact the administrator.")],
+  insufficient: ["warn", "alert", L("بررسی ناکافی", "Not enough checks"), L("تعداد آنتی‌ویروس‌هایی که فایل را پاک دانستند کمتر از حد لازم بود.", "Fewer engines than required called the file clean.")],
+});
+function mavVerdict(r) {
+  if (r.status === "scanning") return ["tint", "scan", L("در حال بررسی…", "Checking…"), ""];
+  return MAV_VERDICT()[r.verdict] || MAV_VERDICT().error;
+}
+function renderMav(main) {
+  const max = S.cache.mavMax || S.providers?.mav_max_upload_mb;
+  main.innerHTML = `<div class="page">
+    <div class="page-head"><div><h1>${L("بررسی فایل", "Check a file")}</h1><p>${L("فایل را بفرستید تا همه آنتی‌ویروس‌ها هم‌زمان بررسی‌اش کنند. فایل پس از بررسی روی سرور پاک می‌شود.", "Send a file and every antivirus engine checks it at once. The file is deleted from the server after the check.")}</p></div></div>
+    <label class="mav-drop" id="mav-drop" for="mav-file">
+      <span class="item-icon" style="width:56px;height:56px;border-radius:16px;margin:0 auto">${ic("arrow-up", "ic-lg")}</span>
+      <div class="item-title" style="margin-top:10px">${L("فایل را اینجا رها کنید یا برای انتخاب بزنید", "Drop a file here or tap to choose")}</div>
+      <div class="small muted">${max ? L(`حداکثر ${bytes(max * 1048576)} برای هر فایل`, `Up to ${bytes(max * 1048576)} per file`) : ""}</div>
+      <input type="file" id="mav-file" multiple hidden /></label>
+    <div id="mav-up" style="margin-top:12px"></div>
+    <div class="section-title" style="margin-top:24px">${L("فایل‌های من", "My files")}</div>
+    <div id="mav-list">${loadingBlock("breathing", L("در حال بارگذاری…", "Loading…"))}</div></div>`;
+  startOrbs(main);
+  const drop = $("#mav-drop", main);
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => mavUpload(Array.from(e.dataTransfer.files || [])));
+  $("#mav-file", main).addEventListener("change", (e) => { mavUpload(Array.from(e.target.files || [])); e.target.value = ""; });
+  mavRefresh();
+}
+function mavUpload(files) {
+  const box = $("#mav-up");
+  const max = (S.cache.mavMax || S.providers?.mav_max_upload_mb || 0) * 1048576;
+  files.slice(0, 3).forEach((file) => {
+    if (max && file.size > max) { toast(L(`«${file.name}» بزرگ‌تر از ${bytes(max)} است و فرستاده نشد.`, `“${file.name}” is larger than ${bytes(max)} and was not sent.`), "warn"); return; }
+    if (!file.size) { toast(L(`«${file.name}» خالی است.`, `“${file.name}” is empty.`), "warn"); return; }
+    const row = document.createElement("div");
+    row.className = "banner info";
+    row.style.marginBottom = "8px";
+    row.innerHTML = `${orb("working", 24, "")}<div class="b-body"><div class="b-title">${esc(file.name)}</div><div class="b-text"><span data-p>${L("در حال فرستادن…", "Uploading…")}</span></div><div class="setup-meter" style="margin-top:6px"><i style="width:0%"></i></div></div>`;
+    box.appendChild(row);
+    startOrbs(row);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/mav/scan");
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
+    xhr.upload.addEventListener("progress", (e) => { if (e.lengthComputable) { const p = Math.round((e.loaded / e.total) * 100); row.querySelector("i").style.width = p + "%"; row.querySelector("[data-p]").textContent = L(`در حال فرستادن… ${num(p)}٪`, `Uploading… ${p}%`); } });
+    xhr.addEventListener("load", () => {
+      let data = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { /* not json */ }
+      if (xhr.status === 401) { signedOut(L("نشست شما تمام شد؛ دوباره وارد شوید.", "Your session ended. Please sign in again.")); return; }
+      if (xhr.status >= 400) {
+        const d = data.detail;
+        row.className = "banner warn";
+        row.innerHTML = `${ic("alert")}<div class="b-body"><div class="b-title">${esc(file.name)}</div><div class="b-text">${esc(xhr.status === 413 ? L("فایل از حد مجاز بزرگ‌تر است.", "The file is larger than allowed.") : d?.code === "BUSY" ? L("سه فایل شما در حال بررسی است؛ کمی صبر کنید.", "Three of your files are being checked; wait a moment.") : typeof d === "string" ? d : d?.message || `HTTP ${xhr.status}`)}</div></div>`;
+        setTimeout(() => row.remove(), 8000);
+        return;
+      }
+      row.remove();
+      mavRefresh();
+    });
+    xhr.addEventListener("error", () => { row.className = "banner warn"; row.innerHTML = `${ic("alert")}<div class="b-body"><div class="b-title">${esc(file.name)}</div><div class="b-text">${L("ارتباط قطع شد؛ دوباره بفرستید.", "The connection dropped; send it again.")}</div></div>`; });
+    xhr.send((() => { const fd = new FormData(); fd.append("file", file); return fd; })());
+  });
+  if (files.length > 3) toast(L("هر بار حداکثر سه فایل.", "At most three files at a time."), "warn");
+}
+async function mavRefresh() {
+  const box = $("#mav-list");
+  if (!box) return;
+  let rows;
+  try { rows = await api("/api/mav/scans?limit=50"); } catch (err) { box.innerHTML = errorBlock(err); return; }
+  if (!rows.length) { box.innerHTML = emptyState("scan", L("هنوز فایلی نفرستاده‌اید", "You have not sent any file yet")); }
+  else {
+    box.innerHTML = `<div class="group">${rows.map((r) => { const [k, icon, l] = mavVerdict(r); return `<button type="button" class="item" data-scan="${esc(r.id)}">
+      <span class="item-icon ${k === "tint" ? "" : k}">${r.status === "scanning" ? orb("working", 20, "") : ic(icon, "ic-sm")}</span>
+      <span class="grow" style="min-width:0"><span class="item-title truncate" style="display:block">${esc(r.filename)}</span><span class="item-sub">${esc([when(r.created_at), bytes(r.size_bytes), r.engines.length ? L(`${num(r.engines.length)} آنتی‌ویروس`, `${r.engines.length} engines`) : ""].filter(Boolean).join(" · "))}</span></span>
+      <span class="item-end">${stateChip(k, l)}${ic("chev-left", "flip faint")}</span></button>`; }).join("")}</div>`;
+    startOrbs(box);
+    $$("[data-scan]", box).forEach((b) => b.addEventListener("click", () => mavScanSheet(rows.find((r) => r.id === b.dataset.scan))));
+  }
+  clearInterval(S.timers.mav);
+  if (rows.some((r) => r.status === "scanning")) S.timers.mav = setInterval(() => { if ($("#mav-list")) mavRefresh(); else clearInterval(S.timers.mav); }, 2500);
+}
+function mavScanSheet(r) {
+  const [k, icon, l, text] = mavVerdict(r);
+  sheet({
+    title: r.filename, wide: true, sub: stateChip(k, l),
+    body: `<div class="stack">
+      ${r.status === "scanning" ? "" : `<div class="banner ${k}">${ic(icon)}<div class="b-body"><div class="b-title">${esc(l)}</div><div class="b-text">${esc(text)}</div></div></div>`}
+      <dl class="kv"><dt>${L("اندازه", "Size")}</dt><dd>${esc(bytes(r.size_bytes))}</dd><dt>SHA-256</dt><dd class="mono small" style="overflow-wrap:anywhere;user-select:all">${esc(r.sha256)}</dd>
+        <dt>${L("زمان", "Time")}</dt><dd>${esc(when(r.created_at))}${r.duration_ms ? ` · ${duration(r.duration_ms / 1000)}` : ""}</dd>${r.username ? `<dt>${L("کاربر", "User")}</dt><dd>${esc(r.username)} <span class="mono small muted">${esc(r.source_ip || "")}</span></dd>` : ""}
+        ${r.reason && r.verdict !== "clean" ? `<dt>${L("توضیح", "Details")}</dt><dd class="small">${esc(r.reason)}</dd>` : ""}</dl>
+      <div class="group">${(r.engines || []).map((x) => `<div class="item"><span class="item-icon ${x.verdict === "clean" ? "ok" : x.verdict === "infected" ? "err" : "warn"}">${ic(x.verdict === "clean" ? "check" : "alert", "ic-sm")}</span>
+        <div class="grow"><div class="item-title">${esc(x.engine)}${x.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([x.verdict === "clean" ? L("پاک", "clean") : x.verdict === "infected" ? L("آلوده", "infected") : L("خطا", "error"), x.threat, x.db_version, x.duration_ms != null ? `${num(x.duration_ms)} ms` : ""].filter(Boolean).join(" · "))}</div></div></div>`).join("")
+        || `<div class="item no-icon"><div class="grow muted">${r.status === "scanning" ? L("در حال بررسی…", "Checking…") : L("هیچ آنتی‌ویروسی این فایل را بررسی نکرد.", "No engine checked this file.")}</div></div>`}</div>
+    </div>`,
+  });
+}
+async function mavOverview(box) {
+  const [m, h, o] = await Promise.all([api("/api/mav/summary"), api("/api/admin/health").catch(() => null), api("/api/admin/overview")]);
+  S.cache.mavMax = m.max_upload_mb;
+  const by = m.by_verdict || {};
+  const engOk = o.scanners_enabled > 0 && o.scanners_healthy === o.scanners_enabled;
+  box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("سرور بررسی فایل در یک نگاه", "The file check server at a glance"))}
+    <div class="stack">
+      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("بررسی فایل فعلاً ممکن نیست", "File checks are blocked")}</div><div class="b-text">${esc((h.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
+      <div class="kpis">
+        <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div></div>
+        <div class="kpi"><div class="k-label">${L("فایل در ۲۴ ساعت", "Files in 24 h")}</div><div class="k-value">${num(m.scans_24h)}</div></div>
+        <div class="kpi ${by.infected ? "err" : ""}"><div class="k-label">${L("آلوده", "Infected")}</div><div class="k-value">${num(by.infected || 0)}</div></div>
+        <div class="kpi ${(by.error || 0) + (by.insufficient || 0) ? "warn" : ""}"><div class="k-label">${L("نامشخص یا ناکافی", "Undecided or not enough")}</div><div class="k-value">${num((by.error || 0) + (by.insufficient || 0))}</div></div>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-secondary" data-open-page="mavscans">${ic("scan")}<span>${L("فایل‌های بررسی‌شده", "Checked files")}</span></button><button type="button" class="btn btn-secondary" data-open-page="engines">${ic("bug")}<span>${L("آنتی‌ویروس‌ها", "Antivirus engines")}</span></button></div>
+    </div>`;
+  $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
+}
+PAGES.mavscans = async (box) => {
+  const f = S.cache.mavF || { q: "", st: "" };
+  let rows = await api(`/api/mav/scans?${qs({ all_users: true, q: f.q, limit: 500 })}`);
+  if (f.st) rows = rows.filter((r) => (r.status === "scanning" ? "scanning" : r.verdict) === f.st);
+  box.innerHTML = `${pageHead(L("فایل‌های بررسی‌شده", "Checked files"), L("همه فایل‌هایی که کاربران فرستاده‌اند با رأی هر آنتی‌ویروس. خود فایل‌ها نگه داشته نمی‌شوند.", "Every file users sent, with each engine's verdict. The files themselves are not kept."))}
+    ${reportToolbar("mavF", [["", L("همه نتیجه‌ها", "All results")], ["clean", L("پاک", "Clean")], ["infected", L("آلوده", "Infected")], ["error", L("نامشخص", "Undecided")], ["insufficient", L("ناکافی", "Not enough")], ["scanning", L("در حال بررسی", "Checking")]], L("نام فایل یا SHA-256…", "File name or SHA-256…"))}
+    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Time")}</th><th>${L("فایل", "File")}</th><th>${L("کاربر", "User")}</th><th>${L("نتیجه", "Result")}</th><th>${L("اندازه", "Size")}</th></tr></thead>
+      <tbody>${rows.map((r) => { const [k, , l] = mavVerdict(r); return `<tr class="clickable" data-scan="${esc(r.id)}"><td class="small nowrap">${esc(when(r.created_at))}</td><td class="small" style="max-width:340px;overflow-wrap:anywhere">${esc(r.filename)}</td><td class="small">${esc(r.username)}</td><td>${stateChip(k, l)}</td><td class="small nowrap">${esc(bytes(r.size_bytes))}</td></tr>`; }).join("")}</tbody></table></div></div>`
+      : `<div class="card">${emptyState("scan", L("چیزی پیدا نشد", "Nothing found"))}</div>`}`;
+  $("#rp-count").textContent = L(`${num(rows.length)} فایل`, `${rows.length} files`);
+  bindReportToolbar("mavF");
+  $$("[data-scan]", box).forEach((tr) => tr.addEventListener("click", () => mavScanSheet(rows.find((r) => r.id === tr.dataset.scan))));
+};
+async function drawMavSettings(box, tabsHtml) {
+  const m = await api("/api/mav/settings");
+  box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}<div class="stack"><div class="card"><div class="form-grid">
+      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="3072" id="mv-max" value="${m.max_upload_mb}" /><span class="input-suffix">MB</span></div>`, L("۱ تا ۳۰۷۲ مگابایت. فایل بزرگ‌تر پیش از فرستادن کامل رد می‌شود.", "1 to 3072 MB. A larger file is refused before it is fully sent."))}
+      ${field(L("نگه‌داری سابقه بررسی‌ها", "Keep check records"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="3650" id="mv-days" value="${m.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`, L("فقط نام، اندازه، SHA-256 و رأی‌ها؛ خود فایل هرگز نگه داشته نمی‌شود.", "Only the name, size, SHA-256 and verdicts; the file itself is never kept."))}
+    </div></div><div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("چند آنتی‌ویروس باید فایل را پاک بدانند و چه کنند وقتی یکی خطا داد، در «سیاست بررسی» است.", "How many engines must call a file clean, and what happens when one fails, is under “Scan policy”.")}</div></div></div></div>
+    <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="mv-save">${L("ذخیره", "Save")}</button></div></div>`;
+  bindTabs(box, "settings");
+  $("#mv-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { const r = await api("/api/mav/settings", { method: "PUT", json: { max_upload_mb: intVal("mv-max"), history_days: intVal("mv-days") } }); S.cache.mavMax = r.max_upload_mb; if (S.providers) S.providers.mav_max_upload_mb = r.max_upload_mb; toast(L("ذخیره شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+}
+
 /* ==================================================================================== boot */
 /* ==================================================================================== guide
  * Content in guide.js (window.KMGuide, docs/GUIDE.md). Three links tie it to the screens, as in 360 home:
@@ -3949,10 +4762,23 @@ function dropAdminGuide() {
   $$("#km-guide-admin").forEach((x) => x.remove());
 }
 const gt = (o) => (o ? (o[S.lang] || o.fa || "") : "");
+/* 2.5: a chapter or section can name the roles it is for (`roles: ["central"]`); and on a central console or web
+ * MAV server a section that points at a screen this role does not have (the transfer steps, a kiosk-only page or
+ * setup step) is left out, so each installation's guide only talks about what is on its screens. */
+function guideFits(x) {
+  const r = appRole();
+  if (x.roles && !x.roles.includes(r)) return false;
+  const w = x.where;
+  if (r === "kiosk" || !w) return true;
+  if (w.view === "kiosk" || w.view === "history") return r === "mav" && Boolean(x.roles);
+  if (w.view === "admin") return NAV().some((g) => g.items.some((i) => i[0] === w.page));
+  if (w.view === "setup" && w.step) return SETUP_STEPS().some((st) => st.id === w.step);
+  return true;
+}
 function guideChapters() {
   const admin = isAdmin();
-  return GD().chapters.filter((c) => admin || c.who !== "admin")
-    .map((c) => ({ ...c, sections: c.sections.filter((s) => admin || s.who !== "admin") }))
+  return GD().chapters.filter((c) => (admin || c.who !== "admin") && guideFits({ roles: c.roles }))
+    .map((c) => ({ ...c, sections: c.sections.filter((s) => (admin || s.who !== "admin") && guideFits(s)) }))
     .filter((c) => c.sections.length);
 }
 function guideSections() { return guideChapters().flatMap((c) => c.sections.map((s) => ({ c, s }))); }
@@ -3971,7 +4797,8 @@ function guideContext() {
   let keys = [];
   if (S.view === "setup") keys = [`setup:${S.setupStep || "welcome"}`, "setup"];
   else if (!S.user || S.view === "login") keys = ["login"];
-  else if (S.view === "admin") keys = [`admin:${S.admin}:${S.adminTab[S.admin] || ""}`, `admin:${S.admin}`];
+  else if (S.view === "admin") keys = [`${appRole()}:${S.admin}:${S.adminTab[S.admin] || ""}`, `${appRole()}:${S.admin}`, `admin:${S.admin}:${S.adminTab[S.admin] || ""}`, `admin:${S.admin}`];
+  else if (isMav() && (S.view === "kiosk" || S.view === "history")) keys = ["mav"];
   else if (S.view === "kiosk") keys = [`kiosk:${S.flow?.step || 1}`, "kiosk"];
   else if (S.view === "history") keys = ["history"];
   else if (S.view === "guide") return S.guide?.id || null;
@@ -4152,7 +4979,11 @@ function guideClicks(e) {
 const SEARCH_INDEX = () => {
   const P = Object.fromEntries(NAV().flatMap((g) => g.items.map(([id, icon, label]) => [id, { label, icon, group: g.title }])));
   const at = (page, tab) => P[page].label + (tab ? " › " + tab : "");
-  const set = (title, page, tab, tabLabel, spot, kw = "") => ({ kind: "setting", title, sub: at(page, tabLabel), icon: P[page].icon, kw, go: { page, tab, spot } });
+  // 2.5: an entry for a page this installation's role does not have is dropped (filter(Boolean) below)
+  const r = appRole();
+  const TAB_OK = { "settings:branding": r !== "central", "settings:console": r === "central", "settings:central": r !== "central", "settings:mav": r === "mav", "overview:": r === "kiosk" };
+  const fits = (page, tab) => P[page] && TAB_OK[`${page}:${tab || ""}`] !== false;
+  const set = (title, page, tab, tabLabel, spot, kw = "") => (fits(page, tab) ? { kind: "setting", title, sub: at(page, tabLabel), icon: P[page].icon, kw, go: { page, tab, spot } } : null);
   const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
@@ -4161,12 +4992,16 @@ const SEARCH_INDEX = () => {
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
     ["settings", "branding", L("ظاهر سازمان", "Branding"), "branding logo colour ظاهر لوگو رنگ"],
-    ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
+    ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"],
+    isCentral() ? ["settings", "console", L("تنظیمات کنسول", "Console settings"), "console address port check-in offline stale نشانی کنسول تماس"]
+      : ["settings", "central", L("کنسول مرکزی", "Central console"), "central console vcenter connect code lockdown fleet agent کنسول مرکزی اتصال قفل کد اتصال"],
+    isMav() ? ["settings", "mav", L("بررسی فایل", "File checks"), "mav upload size limit history حجم فایل سقف"] : null,
+    ["devices", "codes", L("کدهای اتصال", "Connect codes"), "connect code enroll token کد اتصال"],
     ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
     ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
     ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
     ["system", "terminal", L("ترمینال مدیر", "Admin terminal"), "shell terminal bash console ssh linux شل ترمینال لینوکس"],
-  ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
+  ].filter((x) => x && fits(x[0], x[1])).map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
   const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
   const G = L("عمومی", "General");
   const settings = [
@@ -4198,7 +5033,7 @@ const SEARCH_INDEX = () => {
     set(L("ورود با SSO روشن باشد", "SSO sign-in on"), "auth", "oidc", "SSO", "#oi-on", "sso oidc"),
     set(L("نام روی دکمه ورود", "Name on the sign-in button"), "auth", "oidc", "SSO", "#oi-name", "button label sso"),
     set("Issuer URL / Client ID", "auth", "oidc", "SSO", "#oi-issuer", "issuer client secret oidc"),
-    set(L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
+    set(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), "settings", "general", G, "#ui-name", "site name title"),
     set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
     set(L("نام نمایشی و لوگوی سازمان", "Organisation name and logo"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-name", "branding logo brand name white label لوگو نام سازمان برند"),
     set(L("رنگ سازمان", "Organisation colour"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-color", "colour color theme accent رنگ تم"),
@@ -4206,7 +5041,15 @@ const SEARCH_INDEX = () => {
     set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
-    set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
+    isCentral() ? null : set(L("وصل شدن به کنسول مرکزی", "Connect to a central console"), "settings", "central", L("کنسول مرکزی", "Central console"), "#ag-code, #ag-checkin", "connect central console code vcenter enroll وصل اتصال کنسول مرکزی"),
+    isCentral() ? null : set(L("کد اضطراری قفل", "Lockdown emergency code"), "settings", "central", L("کنسول مرکزی", "Central console"), "#ag-emerg", "emergency unlock lockdown break glass کد اضطراری قفل باز کردن"),
+    set(L("افزودن دستگاه (کد اتصال)", "Add device (connect code)"), "devices", null, null, "#dv-add", "add device kiosk connect code enroll افزودن دستگاه کیوسک کد اتصال"),
+    set(L("گروه تازه و پروفایل تنظیمات", "New group and settings profile"), "groups", null, null, "#gr-add", "group profile lockdown strict normal exception users گروه پروفایل قفل"),
+    set(L("فایل‌های رسمی ClamAV برای دستگاه‌ها", "Official ClamAV files for the devices"), "avupdates", null, null, "[data-cvd]", "cvd main.cvd daily.cvd clamav update offline آپدیت"),
+    set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
+    set(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), "settings", "console", L("کنسول", "Console"), "#cs-addr", "address hostname ip public نشانی"),
+    set(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
+    set(L("بزرگ‌ترین فایل", "Largest file"), "settings", "mav", L("بررسی فایل", "File checks"), "#mv-max", "max upload size mb حجم"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
     set(L("شروع جلسه از راه دور", "Start a remote session"), "support", null, null, "#rs-start", "remote vnc support screen ریموت راه دور پشتیبانی صفحه"),
     set(L("عیب‌یابی کامل شبکه", "Full network check"), "system", "status", L("وضعیت", "Status"), "#sys-diagnose", "network down offline diagnose cable شبکه قطع وصل نیست عیب یابی"),
@@ -4235,7 +5078,7 @@ const SEARCH_INDEX = () => {
   // 2.4: while first-run setup is open its steps are searchable too
   const setupSteps = setupOpen() ? SETUP_STEPS().filter((x) => !x.pub).map((x) => ({ kind: "page", title: x.title, sub: L("راه‌اندازی اولیه", "First-run setup"), icon: x.icon,
     kw: `setup wizard first run راه اندازی اولیه ${x.id}`, go: { setup: x.id } })) : [];
-  return [...setupSteps, ...pages, ...tabsList, ...settings];
+  return [...setupSteps, ...pages, ...tabsList, ...settings.filter(Boolean)];
 };
 
 async function searchRecords() {

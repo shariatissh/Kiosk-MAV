@@ -92,7 +92,9 @@ def _update_view(row: ScannerEngine) -> dict[str, Any]:
         "last_cvd": s.get("last_cvd"),
         "accepts_cvd": row.engine_type == "clamav",
         "central_url": updates.central_pack_url(row.engine_type) if updates.supports_sources(row.engine_type) else "",
-        "trusted_keys": len(get_config_manager().config.fleet.trusted_public_keys or []),
+        "trusted_keys": len(updates._trusted_keys()),
+        # 2.5: connected to a central console: "central" means that console (no URL or key to set)
+        "central_console": get_config_manager().config.agent.central_url if get_config_manager().config.agent.enrolled else "",
     }
 
 

@@ -10,6 +10,13 @@ cd Kiosk-MAV && sudo ./install.sh         # base install (no questions), then th
 A new installation creates a **new manifest signing key**; pin it again on the archive side
 (`sudo kiosk-mav-ctl signing-key`). Keep `/root/kiosk-mav-final-backup-*.tar.gz` until you are sure.
 
+# Upgrading to 2.5.0 (install roles, central console)
+
+`sudo ./upgrade.sh` as below. An upgraded installation stays a **kiosk** (no `deployment` section means kiosk) and the
+database gets migration `0005_v25` (new tables only). Nothing changes for an upgraded kiosk until you connect it to a
+central console under **Settings › Central console**. To build a console, install a fresh machine with
+`sudo ./install.sh --role central` (see docs/CENTRAL.md); open TCP 8443 from the kiosks to it.
+
 # Upgrading to 2.4.0 (first-run setup console)
 
 Nothing to do: `sudo ./upgrade.sh` as below. An upgraded installation never enters setup mode (its config.yaml has

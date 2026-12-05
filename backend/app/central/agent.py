@@ -1,0 +1,839 @@
+"""2.5: the management agent ("MAV Agent") on a kiosk or MAV server that a central console manages.
+
+Model: like an ESXi host in vCenter. The device keeps its own admin panel; the console adds a signed settings
+profile for the device's group, monitoring, alerts, antivirus updates and an optional *lockdown*:
+
+* ``off`` (default) – nothing is locked. A setting changed on the device is reported to the console as "not
+  compliant with the profile"; the console's "Apply again" (or the group's automatic remediation) puts the
+  profile value back;
+* ``normal`` – settings the profile manages are locked on the device, the device's admin panel opens only on
+  its own screen (like the DCUI) or for the group's exception users, and a change made behind the panel's
+  back (for example in config.yaml) is put back at the next check-in and reported;
+* ``strict`` – the device's admin panel is closed for everybody except exception users, even on its own
+  screen; a one-time emergency code from the console opens it for a few hours (works offline).
+
+Connecting: the console's admin makes a one-time *connect code* ``kmav://<address>:<port>/<code>#<CA sha256>``
+and pastes it into the device's panel. The device fetches the console's CA, checks it against the SHA-256 in
+the code (so nobody in the middle can swap it), makes its own key pair, sends a certificate request with the
+code, and gets back a client certificate (mutual TLS from then on), the console's state-signing key (pinned)
+and a per-device emergency secret. Nothing else is typed or edited by hand.
+
+Files in ``<data_dir>/agent/``: ``device.key`` (0600), ``device.crt``, ``ca.crt`` (pinned console CA) and
+``state.json`` (pinned keys, applied profile, lockdown, compliance, emergency state; the secret encrypted).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import socket
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from backend.app.audit import record_audit
+from backend.app.auth.security import require_admin, require_admin_identity
+from backend.app.central import profile
+from backend.app.central import state as st
+from backend.app.config import AppConfig, enforce_production_lock, get_config_manager
+
+log = logging.getLogger("kiosk_mav.agent")
+
+AGENT_SERVER_NAME = "central.kiosk-mav.internal"
+CODE_RE = re.compile(r"^kmav://(?P<host>\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]{1,253}):(?P<port>\d{1,5})/"
+                     r"(?P<code>[A-Za-z0-9-]{16,24})#(?P<fp>[0-9a-fA-F]{64})$")
+RENEW_BEFORE_DAYS = 30
+REQUEST_TTL_MINUTES = 30
+REQUEST_MAX_TRIES = 5
+_lock = threading.RLock()
+
+
+class AgentError(RuntimeError):
+    """A user-facing problem (message in Persian; ``code`` for the front end)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime | None) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else ""
+
+
+def _parse(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+# ------------------------------------------------------------------------------------------------ files
+def agent_dir() -> Path:
+    return Path(get_config_manager().config.paths.data_dir) / "agent"
+
+
+_cache: dict[str, Any] = {"mtime": None, "state": {}}
+
+
+def load_state() -> dict[str, Any]:
+    p = agent_dir() / "state.json"
+    try:
+        mtime = p.stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _cache["mtime"] == mtime and _cache.get("path") == str(p):
+        return dict(_cache["state"])
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = {}
+    _cache.update(mtime=mtime, state=doc, path=str(p))
+    return dict(doc)
+
+
+def save_state(doc: dict[str, Any]) -> None:
+    d = agent_dir()
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = d / f".state-{secrets.token_hex(3)}.json"
+    tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(d / "state.json")
+    _cache["mtime"] = None
+
+
+def _write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_name(path.name + f".tmp-{secrets.token_hex(3)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    tmp.replace(path)
+
+
+def is_enrolled() -> bool:
+    return bool(get_config_manager().config.agent.enrolled)
+
+
+# ------------------------------------------------------------------------------------------------ lockdown
+def override_active(s: dict[str, Any] | None = None) -> bool:
+    s = load_state() if s is None else s
+    until = _parse(s.get("override_until"))
+    return bool(until and until > _now())
+
+
+def lockdown_mode() -> str:
+    """The lockdown in force right now: off when not connected, revoked, or opened with an emergency code."""
+    if not is_enrolled():
+        return "off"
+    s = load_state()
+    if s.get("revoked") or override_active(s):
+        return "off"
+    mode = s.get("lockdown", "off")
+    return mode if mode in st.LOCKDOWN_MODES else "off"
+
+
+def managed_settings() -> dict[str, dict[str, Any]]:
+    if not is_enrolled():
+        return {}
+    s = load_state()
+    return {} if s.get("revoked") else dict(s.get("settings") or {})
+
+
+def check_local_change(section: str, current: dict[str, Any], values: dict[str, Any]) -> None:
+    """Called by ConfigManager.update_section: under normal/strict lockdown a managed setting cannot be changed
+    on the device (sending the same value is fine, so a form that posts the whole section still saves)."""
+    if lockdown_mode() == "off":
+        return
+    managed = managed_settings().get(section) or {}
+    changed = [k for k, v in values.items() if k in managed and v != managed[k]]
+    if changed:
+        raise ValueError(f"CENTRALLY_MANAGED: {', '.join(f'{section}.{k}' for k in changed)} is managed by the "
+                         "central console (lockdown is on); change it in the console's group profile")
+
+
+def admin_lockdown_denial(username: str, is_local_screen: bool) -> dict[str, str] | None:
+    """None if this administrator may use the device's admin panel now, else the error detail."""
+    mode = lockdown_mode()
+    if mode == "off":
+        return None
+    exceptions = load_state().get("exception_users") or []
+    if username in exceptions:
+        return None
+    if mode == "normal" and is_local_screen:
+        return None
+    return {"code": "LOCKDOWN_" + mode.upper(), "message": (
+        "This device is in lockdown: its admin panel opens only on its own screen; manage it from the central console"
+        if mode == "normal" else
+        "This device is in strict lockdown: manage it from the central console, or open it with an emergency code")}
+
+
+# ------------------------------------------------------------------------------------------------ compliance
+def compliance(cfg: AppConfig | None = None, settings: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Managed settings whose value on the device differs from the profile."""
+    cfg = cfg or get_config_manager().config
+    settings = managed_settings() if settings is None else settings
+    data = cfg.model_dump(mode="json")
+    out = []
+    for section, values in settings.items():
+        for key, want in values.items():
+            have = (data.get(section) or {}).get(key)
+            if have != want:
+                out.append({"key": f"{section}.{key}", "profile": want, "device": have})
+    return out
+
+
+def _merged(settings: dict[str, dict[str, Any]]) -> AppConfig:
+    cm = get_config_manager()
+    current = cm.config.model_dump(mode="json")
+    trial = json.loads(json.dumps(current))
+    for section, values in settings.items():
+        enforce_production_lock(section, current.get(section) or {}, values)
+        trial.setdefault(section, {}).update(values)
+    return AppConfig.model_validate(trial)
+
+
+def _apply_settings(settings: dict[str, dict[str, Any]]) -> None:
+    cm = get_config_manager()
+    cm.save(_merged(settings))
+
+
+# ------------------------------------------------------------------------------------------------ transport
+class Transport:
+    """HTTPS to the console's agent port: TLS pinned to the console's CA, the console's fixed name checked through
+    SNI, and this device's client certificate. Tests replace ``transport`` with an in-process one."""
+
+    timeout = 30.0
+
+    def fetch_ca(self, base: str) -> str:
+        """The console's CA certificate. Not trusted yet: the caller checks it against the connect code."""
+        import httpx
+
+        r = httpx.get(base + "/api/agent/v1/ca", verify=False, timeout=self.timeout)  # noqa: S501 - pinned below
+        r.raise_for_status()
+        return r.text
+
+    def _ctx(self, ca_pem: str, with_cert: bool):
+        import ssl
+
+        ctx = ssl.create_default_context(cadata=ca_pem)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        if with_cert:
+            ctx.load_cert_chain(str(agent_dir() / "device.crt"), str(agent_dir() / "device.key"))
+        return ctx
+
+    def call(self, base: str, ca_pem: str, method: str, path: str, body: dict[str, Any] | None = None,
+             with_cert: bool = True, stream_to: Path | None = None, max_bytes: int = 0) -> tuple[int, Any]:
+        import httpx
+
+        ext = {"sni_hostname": AGENT_SERVER_NAME}
+        with httpx.Client(verify=self._ctx(ca_pem, with_cert), timeout=self.timeout) as c:
+            if stream_to is not None:
+                with c.stream(method, base + path, extensions=ext) as r:
+                    if r.status_code != 200:
+                        r.read()
+                        return r.status_code, _json_or_text(r.content)
+                    total = 0
+                    with stream_to.open("wb") as out:
+                        for chunk in r.iter_bytes(1024 * 1024):
+                            total += len(chunk)
+                            if max_bytes and total > max_bytes:
+                                raise AgentError("TOO_BIG", "فایل دریافتی از کنسول بزرگ‌تر از حد مجاز است.")
+                            out.write(chunk)
+                    return 200, None
+            r = c.request(method, base + path, json=body, extensions=ext)
+            return r.status_code, _json_or_text(r.content)
+
+
+def _json_or_text(content: bytes) -> Any:
+    try:
+        return json.loads(content)
+    except ValueError:
+        return content.decode("utf-8", "replace")[:500]
+
+
+transport: Transport = Transport()
+
+
+def _base() -> str:
+    return get_config_manager().config.agent.central_url
+
+
+def _ca() -> str:
+    return (agent_dir() / "ca.crt").read_text(encoding="ascii")
+
+
+def _call(method: str, path: str, body: dict[str, Any] | None = None, **kw: Any) -> tuple[int, Any]:
+    return transport.call(_base(), _ca(), method, path, body, **kw)
+
+
+# ------------------------------------------------------------------------------------------------ facts
+def collect_facts() -> dict[str, Any]:
+    """What the console shows and alerts on. Counts only; never a file name, user name or setting value."""
+    from backend.app import __version__
+    from backend.app.db import (
+        QuarantineRecord, ScannerEngine, SupportRequest, TransferSession, get_session_factory)
+    from backend.app.main import collect_health
+
+    cfg = get_config_manager().config
+    h = collect_health()
+    since = _now() - timedelta(hours=24)
+    db = get_session_factory()()
+    try:
+        engines = []
+        for e in db.query(ScannerEngine).order_by(ScannerEngine.priority, ScannerEngine.id).all():
+            upd = e.last_db_updated_at
+            if upd is not None and upd.tzinfo is None:
+                upd = upd.replace(tzinfo=timezone.utc)
+            source = json.loads(e.update_json or "{}").get("source", "vendor") if e.update_json else "vendor"
+            engines.append({
+                "name": e.name, "type": e.engine_type, "enabled": e.enabled, "required": e.required,
+                "health": e.last_health_status, "db_version": e.last_db_version,
+                "db_age_hours": round((_now() - upd).total_seconds() / 3600, 1) if upd else None,
+                "max_db_age_hours": e.max_db_age_hours, "update_source": source,
+            })
+        tx = db.query(TransferSession).filter(TransferSession.started_at >= since)
+        transfers = tx.count()
+        threats = tx.filter(TransferSession.status.in_(["aborted_malware", "aborted_spoof"])).count()
+        threats += db.query(QuarantineRecord).filter(QuarantineRecord.created_at >= since).count()
+        if cfg.deployment.role == "mav":  # a web MAV server: uploaded files instead of transfers
+            from backend.app.db import MavScan
+
+            scans = db.query(MavScan).filter(MavScan.created_at >= since)
+            transfers = scans.count()
+            threats = scans.filter(MavScan.verdict == "infected").count()
+        quarantine = db.query(QuarantineRecord).filter(QuarantineRecord.status == "quarantined").count()
+        support = db.query(SupportRequest).filter(SupportRequest.status == "open").count()
+    finally:
+        db.close()
+    s = load_state()
+    scratch = h["checks"].get("scratch_disk", {})
+    return {
+        "version": __version__, "role": cfg.deployment.role, "hostname": socket.gethostname(),
+        "name": cfg.branding.public_name or cfg.ui.site_name,
+        "status": h["status"], "ready": h["ready"], "problems": h["problems"],
+        "engines": engines, "scratch_used_percent": scratch.get("used_percent"),
+        "transfers_24h": transfers, "threats_24h": threats, "quarantine": quarantine, "support_open": support,
+        "kernel_usb_cves_ok": bool(h["checks"].get("kernel_usb_cves", {}).get("ok", True)),
+        "applied_serial": int(s.get("applied_serial", 0)), "compliance": compliance(),
+        "lockdown": s.get("lockdown", "off"), "override_until": s.get("override_until", ""),
+        "cert_not_after": s.get("cert_not_after", ""), "last_error": s.get("last_error", ""),
+        "last_drift": s.get("last_drift") or {}, "time": _iso(_now()),
+    }
+
+
+# ------------------------------------------------------------------------------------------------ connect
+def parse_connect_code(text: str) -> dict[str, Any]:
+    m = CODE_RE.match("".join(str(text).split()))
+    if not m:
+        raise AgentError("BAD_CODE", "این کد اتصال نیست. آن را کامل از صفحه «افزودن دستگاه» کنسول مرکزی کپی کنید "
+                                     "(با kmav:// شروع می‌شود).")
+    port = int(m["port"])
+    if not 1 <= port <= 65535:
+        raise AgentError("BAD_CODE", "درگاه داخل کد اتصال نامعتبر است.")
+    return {"host": m["host"], "port": port, "code": m["code"].upper(), "fingerprint": m["fp"].lower()}
+
+
+def _new_key_and_csr() -> tuple[bytes, str]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    csr = (x509.CertificateSigningRequestBuilder()
+           .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "kiosk-mav-device")]))
+           .sign(key, hashes.SHA256()))
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return pem, csr.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
+def _check_issued(cert_pem: str, ca_pem: str, device_id: str, key_pem: bytes) -> datetime:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
+    ca = x509.load_pem_x509_certificate(ca_pem.encode("ascii"))
+    cert.verify_directly_issued_by(ca)
+    cn = cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+    if not cn or cn[0].value != device_id:
+        raise AgentError("BAD_REPLY", "گواهی صادرشده با این دستگاه نمی‌خواند.")
+    key = serialization.load_pem_private_key(key_pem, password=None)
+    if cert.public_key().public_numbers() != key.public_key().public_numbers():  # type: ignore[union-attr]
+        raise AgentError("BAD_REPLY", "گواهی صادرشده با کلید این دستگاه نمی‌خواند.")
+    return cert.not_valid_after_utc
+
+
+def connect(code_text: str, actor: str) -> dict[str, Any]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    cm = get_config_manager()
+    if cm.config.deployment.role == "central":
+        raise AgentError("IS_CENTRAL", "این سرور خودش کنسول مرکزی است و به کنسول دیگری وصل نمی‌شود.")
+    with _lock:
+        if is_enrolled():
+            raise AgentError("ALREADY", "این دستگاه همین حالا به یک کنسول مرکزی وصل است.")
+        c = parse_connect_code(code_text)
+        host = c["host"]
+        base = f"https://{host}:{c['port']}"
+        try:
+            ca_pem = transport.fetch_ca(base)
+            ca = x509.load_pem_x509_certificate(ca_pem.encode("ascii"))
+        except AgentError:
+            raise
+        except Exception as exc:
+            raise AgentError("UNREACHABLE", f"کنسول مرکزی در {host}:{c['port']} در دسترس نیست "
+                                            f"({exc.__class__.__name__}). نشانی، درگاه و فایروال را بررسی کنید.") from exc
+        fp = hashlib.sha256(ca.public_bytes(serialization.Encoding.DER)).hexdigest()
+        if fp != c["fingerprint"]:
+            record_audit(action="agent.connect_ca_mismatch", actor=actor, severity="CRITICAL", resource_type="agent",
+                         details={"console": f"{host}:{c['port']}"})
+            raise AgentError("CA_MISMATCH", "گواهی کنسول با کد اتصال نمی‌خواند. ممکن است کسی میان راه باشد یا کد مال "
+                                            "کنسول دیگری است. اتصال انجام نشد.")
+        key_pem, csr = _new_key_and_csr()
+        facts = {"hostname": socket.gethostname(), "role": cm.config.deployment.role,
+                 "name": cm.config.branding.public_name or cm.config.ui.site_name}
+        try:
+            from backend.app import __version__
+
+            facts["version"] = __version__
+            code, body = transport.call(base, ca_pem, "POST", "/api/agent/v1/enroll",
+                                        {"code": c["code"], "csr": csr, "facts": facts}, with_cert=False)
+        except Exception as exc:
+            raise AgentError("UNREACHABLE", f"ارتباط با کنسول مرکزی برقرار نشد ({exc.__class__.__name__}).") from exc
+        if code != 200 or not isinstance(body, dict):
+            detail = body.get("detail") if isinstance(body, dict) else None
+            msg = detail.get("message") if isinstance(detail, dict) else None
+            raise AgentError("REFUSED", msg or "کنسول مرکزی کد اتصال را نپذیرفت (نادرست، منقضی یا قبلاً استفاده‌شده).")
+        device_id = str(body.get("device_id") or "")
+        if not re.match(r"^kmav-[a-z0-9]{8,32}$", device_id):
+            raise AgentError("BAD_REPLY", "پاسخ کنسول نامعتبر است.")
+        not_after = _check_issued(str(body.get("cert") or ""), ca_pem, device_id, key_pem)
+        d = agent_dir()
+        if d.exists():
+            shutil.rmtree(d)
+        _write_private(d / "device.key", key_pem)
+        _write_private(d / "device.crt", str(body["cert"]).encode("ascii"), 0o644)
+        _write_private(d / "ca.crt", ca_pem.encode("ascii"), 0o644)
+        save_state({
+            "console": f"{host}:{c['port']}", "ca_fingerprint": fp, "device_id": device_id,
+            "state_key": str(body.get("state_key") or ""),
+            "emergency_secret": cm.encrypt_value(str(body.get("emergency_secret") or "").encode("ascii")),
+            "cert_not_after": _iso(not_after), "connected_at": _iso(_now()), "connected_by": actor,
+            "applied_serial": 0, "settings": {}, "lockdown": "off", "exception_users": [],
+            "auto_remediate": False, "av_central_updates": False, "group": "",
+        })
+        cm.update_section("agent", {"enrolled": True, "central_url": base, "device_id": device_id,
+                                    "checkin_minutes": int(body.get("checkin_minutes") or 5)})
+        record_audit(action="agent.connected", actor=actor, severity="WARNING", resource_type="agent",
+                     resource_id=device_id, details={"console": f"{host}:{c['port']}", "ca": fp[:16]})
+    try:
+        res = run_once()
+    except Exception as exc:  # connected all the same; the next check-in retries
+        res = {"status": "error", "reason": exc.__class__.__name__}
+    agent_loop.start()
+    return {"device_id": device_id, "console": f"{host}:{c['port']}", "first_checkin": res}
+
+
+def _release(reason: str, actor: str) -> None:
+    """Back to a fully local device (keys and pinned console removed; settings keep their current values)."""
+    cm = get_config_manager()
+    s = load_state()
+    if agent_dir().exists():
+        shutil.rmtree(agent_dir(), ignore_errors=True)
+    _cache["mtime"] = None
+    cm.update_section("agent", {"enrolled": False, "central_url": "", "device_id": "", "checkin_minutes": 5})
+    record_audit(action="agent.disconnected", actor=actor, severity="WARNING", resource_type="agent",
+                 resource_id=str(s.get("device_id", "")), details={"reason": reason, "console": s.get("console", "")})
+
+
+def leave(actor: str, *, emergency: bool = False) -> dict[str, Any]:
+    """Disconnect from the console. Allowed while lockdown is off (like removing a host from vCenter on the host)
+    or with an emergency code; under lockdown the console removes the device."""
+    with _lock:
+        if not is_enrolled():
+            raise AgentError("NOT_CONNECTED", "این دستگاه به کنسول مرکزی وصل نیست.")
+        if not emergency and lockdown_mode() != "off":
+            raise AgentError("LOCKDOWN", "دستگاه در حالت قفل است؛ آن را از کنسول مرکزی حذف کنید یا کد اضطراری بگیرید.")
+        told = False
+        try:
+            code, _ = _call("POST", "/api/agent/v1/leave", {"reason": "emergency" if emergency else "local"})
+            told = code == 200
+        except Exception:
+            told = False
+        _release("emergency_code" if emergency else "local_admin", actor)
+    return {"ok": True, "console_told": told}
+
+
+# ------------------------------------------------------------------------------------------------ check-in
+def _set_error(msg: str) -> None:
+    s = load_state()
+    if s.get("last_error") != msg:
+        s["last_error"] = msg
+        save_state(s)
+
+
+def _apply_state(doc: dict[str, Any], actor: str = "central") -> None:
+    settings = doc["settings"]
+    _apply_settings(settings)
+    s = load_state()
+    s.update(applied_serial=doc["serial"], applied_at=_iso(_now()), settings=settings, lockdown=doc["lockdown"],
+             exception_users=doc["exception_users"], auto_remediate=bool(doc.get("auto_remediate")),
+             av_central_updates=bool(doc.get("av_central_updates")), group=doc.get("group", ""))
+    save_state(s)
+    get_config_manager().update_section("agent", {"checkin_minutes": doc["checkin_minutes"]})
+    record_audit(action="agent.profile_applied", actor=actor, severity="WARNING", resource_type="agent",
+                 resource_id=str(doc["serial"]), details={"group": doc.get("group", ""), "lockdown": doc["lockdown"],
+                                                         "settings": profile.managed_keys(settings)})
+    if doc.get("av_central_updates"):
+        _engines_to_central()
+
+
+def _engines_to_central() -> list[str]:
+    """Antivirus engines that can take packages get "from central management" as their update source."""
+    from backend.app.db import ScannerEngine, get_session_factory
+    from backend.app.scanners import updates
+
+    changed = []
+    db = get_session_factory()()
+    try:
+        for e in db.query(ScannerEngine).all():
+            if not updates.supports_sources(e.engine_type):
+                continue
+            cur = updates.load_settings(e.update_json)
+            if cur.get("source") == "central":
+                continue
+            cur.update(source="central", mirror_url="")
+            e.update_json = json.dumps(cur)
+            changed.append(e.name)
+        db.commit()
+    finally:
+        db.close()
+    if changed:
+        record_audit(action="agent.av_source_central", actor="central", resource_type="scanner_engine",
+                     details={"engines": changed})
+    return changed
+
+
+def _drift_pass() -> list[dict[str, Any]]:
+    """Puts managed values back where the lockdown or the group's automatic remediation says so."""
+    s = load_state()
+    diffs = compliance()
+    if not diffs or override_active(s):
+        return diffs
+    if s.get("lockdown", "off") in ("normal", "strict") or s.get("auto_remediate"):
+        try:
+            _apply_settings(s.get("settings") or {})
+        except Exception as exc:  # a profile value the device can no longer accept: report, do not loop
+            _set_error(f"drift correction failed: {exc.__class__.__name__}")
+            return diffs
+        record_audit(action="agent.drift_corrected", actor="central", severity="WARNING", resource_type="agent",
+                     details={"settings": [d["key"] for d in diffs]})
+        s = load_state()
+        s["last_drift"] = {"at": _iso(_now()), "settings": [d["key"] for d in diffs]}
+        save_state(s)
+        return []
+    return diffs
+
+
+def _renew_if_due(force: bool = False) -> bool:
+    s = load_state()
+    na = _parse(s.get("cert_not_after"))
+    if not force and na and na - _now() > timedelta(days=RENEW_BEFORE_DAYS):
+        return False
+    key_pem, csr = _new_key_and_csr()
+    code, body = _call("POST", "/api/agent/v1/renew", {"csr": csr})
+    if code != 200 or not isinstance(body, dict):
+        return False
+    not_after = _check_issued(str(body.get("cert") or ""), _ca(), str(s.get("device_id")), key_pem)
+    _write_private(agent_dir() / "device.key", key_pem)
+    _write_private(agent_dir() / "device.crt", str(body["cert"]).encode("ascii"), 0o644)
+    s = load_state()
+    s["cert_not_after"] = _iso(not_after)
+    save_state(s)
+    record_audit(action="agent.certificate_renewed", actor="agent", resource_type="agent",
+                 details={"not_after": _iso(not_after)})
+    return True
+
+
+def run_once() -> dict[str, Any]:
+    """One check-in: correct drift, report, fetch a newer profile, renew the certificate when due."""
+    with _lock:
+        if not is_enrolled():
+            return {"status": "not_connected"}
+        s = load_state()
+        if s.get("revoked"):
+            return {"status": "revoked"}
+        diffs = _drift_pass()
+        facts = collect_facts()
+        facts["compliance"] = diffs
+        try:
+            code, body = _call("POST", "/api/agent/v1/checkin", {"facts": facts})
+        except AgentError:
+            raise
+        except Exception as exc:
+            _set_error(f"console unreachable ({exc.__class__.__name__})")
+            return {"status": "unreachable", "reason": exc.__class__.__name__}
+        if code in (401, 403) and isinstance(body, dict) and (body.get("detail") or {}).get("code") == "DEVICE_REMOVED":
+            _release("removed_by_console", "central")
+            return {"status": "removed"}
+        if code != 200 or not isinstance(body, dict):
+            _set_error(f"console answered {code}")
+            return {"status": "error", "http": code}
+        result: dict[str, Any] = {"status": "ok", "applied_serial": int(s.get("applied_serial", 0))}
+        if int(body.get("desired_serial") or 0) > int(s.get("applied_serial", 0)):
+            code, doc = _call("GET", "/api/agent/v1/state")
+            try:
+                if code != 200 or not isinstance(doc, dict):
+                    raise st.StateRejected(f"console answered {code}")
+                data = str(doc.get("state", "")).encode("utf-8")
+                verified = st.verify(data, doc.get("signature") or {}, device_id=str(s.get("device_id")),
+                                     pinned_key_b64=str(s.get("state_key", "")),
+                                     applied_serial=int(s.get("applied_serial", 0)))
+                _merged(verified["settings"])  # validates against the whole configuration first
+                _apply_state(verified)
+                result.update(status="applied", applied_serial=verified["serial"])
+                _call("POST", "/api/agent/v1/applied", {"serial": verified["serial"], "ok": True,
+                                                        "compliance": compliance()})
+            except (st.StateRejected, ValueError) as exc:
+                record_audit(action="agent.profile_rejected", actor="central", severity="CRITICAL",
+                             resource_type="agent", details={"reason": str(exc)[:300]})
+                _call("POST", "/api/agent/v1/applied", {"serial": int(body.get("desired_serial") or 0), "ok": False,
+                                                        "reason": str(exc)[:300]})
+                result.update(status="rejected", reason=str(exc)[:300])
+        try:
+            if _renew_if_due(bool(body.get("renew"))):
+                result["renewed"] = True
+        except Exception as exc:
+            log.warning("certificate renewal failed: %s", exc.__class__.__name__)
+        s = load_state()
+        s["last_checkin"] = _iso(_now())
+        if result["status"] != "rejected":
+            s["last_error"] = ""
+        save_state(s)
+        return result
+
+
+def download_pack(engine_type: str, dest: Path, max_bytes: int) -> int:
+    """GET the console's current antivirus package for ``engine_type`` (mutual TLS). Returns the HTTP status."""
+    code, _ = _call("GET", f"/api/agent/v1/avpacks/{engine_type}", stream_to=dest, max_bytes=max_bytes)
+    return code
+
+
+def pinned_pack_key() -> list[bytes]:
+    """The console's signing key, trusted for antivirus packages it hands out (besides fleet.trusted_public_keys)."""
+    import base64
+
+    if not is_enrolled():
+        return []
+    k = load_state().get("state_key")
+    return [base64.b64decode(k)] if k else []
+
+
+# ------------------------------------------------------------------------------------------------ emergency
+def emergency_request(actor: str) -> dict[str, Any]:
+    if not is_enrolled():
+        raise AgentError("NOT_CONNECTED", "این دستگاه به کنسول مرکزی وصل نیست.")
+    s = load_state()
+    req = s.get("emergency_request") or {}
+    exp = _parse(req.get("expires_at"))
+    if not req or not exp or exp < _now():
+        req = {"code": st.new_request_code(), "expires_at": _iso(_now() + timedelta(minutes=REQUEST_TTL_MINUTES)),
+               "tries": 0}
+        s["emergency_request"] = req
+        save_state(s)
+        record_audit(action="agent.emergency_requested", actor=actor, severity="WARNING", resource_type="agent")
+    return {"request_code": req["code"], "device_id": s.get("device_id"), "expires_at": req["expires_at"]}
+
+
+def emergency_answer(answer: str, actor: str) -> dict[str, Any]:
+    with _lock:
+        if not is_enrolled():
+            raise AgentError("NOT_CONNECTED", "این دستگاه به کنسول مرکزی وصل نیست.")
+        s = load_state()
+        req = s.get("emergency_request") or {}
+        exp = _parse(req.get("expires_at"))
+        if not req or not exp or exp < _now():
+            raise AgentError("NO_REQUEST", "کد درخواست منقضی شده است؛ «کد درخواست تازه» بگیرید.")
+        secret = get_config_manager().decrypt_value(str(s.get("emergency_secret", ""))).decode("ascii")
+        res = st.check_answer(secret, str(s.get("device_id")), req["code"], answer)
+        if res is None:
+            req["tries"] = int(req.get("tries", 0)) + 1
+            if req["tries"] >= REQUEST_MAX_TRIES:
+                s.pop("emergency_request", None)
+            else:
+                s["emergency_request"] = req
+            save_state(s)
+            record_audit(action="agent.emergency_failed", actor=actor, severity="WARNING", resource_type="agent",
+                         details={"tries": req["tries"]})
+            raise AgentError("BAD_ANSWER", "کد پاسخ درست نیست." + (" کد درخواست باطل شد؛ کد تازه بگیرید."
+                                                                   if req["tries"] >= REQUEST_MAX_TRIES else ""))
+        action, hours = res
+        s.pop("emergency_request", None)
+        if action == "D":
+            save_state(s)
+            record_audit(action="agent.emergency_used", actor=actor, severity="CRITICAL", resource_type="agent",
+                         details={"action": "disconnect"})
+            return {"action": "disconnect", **leave(actor, emergency=True)}
+        until = _now() + timedelta(hours=hours)
+        s.update(override_until=_iso(until), override_by=actor)
+        save_state(s)
+        record_audit(action="agent.emergency_used", actor=actor, severity="CRITICAL", resource_type="agent",
+                     details={"action": "unlock", "hours": hours, "until": _iso(until)})
+        return {"action": "unlock", "until": _iso(until)}
+
+
+def end_override(actor: str) -> None:
+    s = load_state()
+    if s.pop("override_until", None):
+        s.pop("override_by", None)
+        save_state(s)
+        record_audit(action="agent.emergency_closed", actor=actor, resource_type="agent")
+
+
+# ------------------------------------------------------------------------------------------------ loop
+class AgentLoop:
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.last: dict[str, Any] = {}
+
+    def start(self) -> None:
+        if os.environ.get("KIOSK_MAV_DISABLE_AGENT") == "1":
+            return
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="central-agent", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        delay = 15.0
+        while not self._stop.wait(delay):
+            cfg = get_config_manager().config.agent
+            # a little jitter so a fleet that rebooted together does not check in at the same second
+            delay = cfg.checkin_minutes * 60.0 + secrets.randbelow(20)
+            if not cfg.enrolled:
+                continue
+            try:
+                self.last = run_once()
+                self.last["at"] = time.time()
+            except Exception:
+                log.exception("agent check-in failed")
+
+
+agent_loop = AgentLoop()
+
+
+# ------------------------------------------------------------------------------------------------ device API
+router = APIRouter(prefix="/api/admin/agent", tags=["central-agent"])
+
+
+def _err(exc: AgentError, status: int = 400) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)})
+
+
+def _status_view() -> dict[str, Any]:
+    cfg = get_config_manager().config
+    s = load_state()
+    return {
+        "role": cfg.deployment.role, "enrolled": cfg.agent.enrolled, "console": s.get("console", ""),
+        "device_id": cfg.agent.device_id, "group": s.get("group", ""), "lockdown": s.get("lockdown", "off"),
+        "lockdown_in_force": lockdown_mode(), "exception_users": s.get("exception_users", []),
+        "auto_remediate": bool(s.get("auto_remediate")), "av_central_updates": bool(s.get("av_central_updates")),
+        "managed": profile.managed_keys(managed_settings()),
+        "managed_labels": profile.labels(profile.managed_keys(managed_settings())), "compliance": compliance() if cfg.agent.enrolled else [],
+        "applied_serial": s.get("applied_serial", 0), "applied_at": s.get("applied_at", ""),
+        "last_checkin": s.get("last_checkin", ""), "last_error": s.get("last_error", ""),
+        "last_drift": s.get("last_drift"), "cert_not_after": s.get("cert_not_after", ""),
+        "connected_at": s.get("connected_at", ""), "override_until": s.get("override_until", "")
+        if override_active(s) else "", "checkin_minutes": cfg.agent.checkin_minutes,
+        "emergency_request": (s.get("emergency_request") or {}).get("code", "")
+        if _parse((s.get("emergency_request") or {}).get("expires_at")) and
+        _parse((s.get("emergency_request") or {}).get("expires_at")) > _now() else "",  # type: ignore[operator]
+    }
+
+
+@router.get("")
+def api_status(_admin_user=Depends(require_admin_identity)):
+    """Readable during lockdown too, so the device's screen can say why its panel is closed."""
+    return _status_view()
+
+
+class ConnectIn(BaseModel):
+    connect_code: str = Field(..., min_length=20, max_length=400)
+
+
+@router.post("/connect")
+def api_connect(payload: ConnectIn, request: Request, admin=Depends(require_admin)):
+    try:
+        res = connect(payload.connect_code, admin.username)
+    except AgentError as exc:
+        raise _err(exc) from exc
+    return {"ok": True, **res, "status": _status_view()}
+
+
+@router.post("/checkin")
+def api_checkin_now(admin=Depends(require_admin)):
+    try:
+        res = run_once()
+    except AgentError as exc:
+        raise _err(exc) from exc
+    agent_loop.last = res
+    return {"result": res, "status": _status_view()}
+
+
+@router.post("/leave")
+def api_leave(admin=Depends(require_admin)):
+    try:
+        res = leave(admin.username)
+    except AgentError as exc:
+        raise _err(exc, 409) from exc
+    return {**res, "status": _status_view()}
+
+
+@router.post("/emergency/request")
+def api_emergency_request(admin=Depends(require_admin_identity)):
+    try:
+        return emergency_request(admin.username)
+    except AgentError as exc:
+        raise _err(exc, 409) from exc
+
+
+class AnswerIn(BaseModel):
+    answer: str = Field(..., min_length=10, max_length=40)
+
+
+@router.post("/emergency/answer")
+def api_emergency_answer(payload: AnswerIn, admin=Depends(require_admin_identity)):
+    try:
+        res = emergency_answer(payload.answer, admin.username)
+    except AgentError as exc:
+        raise _err(exc, 400 if exc.code == "BAD_ANSWER" else 409) from exc
+    return {**res, "status": _status_view()}
+
+
+@router.post("/emergency/close")
+def api_emergency_close(admin=Depends(require_admin_identity)):
+    end_override(admin.username)
+    return {"ok": True, "status": _status_view()}

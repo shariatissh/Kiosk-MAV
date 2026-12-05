@@ -71,3 +71,8 @@ example "ask the admin to turn on X under Settings"). So the guide is split on t
 3. Every section has an example. Use invented people only.
 4. Check with `?` on the screen, the guide search, "Go to this screen" (the spot must light up), Persian and
    English, light and dark, a 390 px phone and touch mode.
+5. Since 2.5 an install has a role (kiosk / central / mav). A chapter or section meant for some roles only
+   carries `roles: ["central"]` (etc.); without it the text shows on every role. Page keys in `guideContext`
+   may be role-prefixed (`central:devices`, `mav:overview`) and win over the plain key. On central and mav,
+   a section whose `where` points at a screen or setup step that role does not have is hidden automatically
+   (`guideFits` in `frontend/app.js`), and `SEARCH_INDEX` entries are filtered the same way.

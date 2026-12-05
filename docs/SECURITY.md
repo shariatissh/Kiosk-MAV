@@ -171,6 +171,25 @@ The installer asks no questions; the rest of the setup runs in the browser. Take
 - The TOTP QR code is rendered server-side as an SVG by an in-house encoder (`backend/app/auth/qr.py`, no extra
   package, works offline); the secret is shown only to the account that is enrolling.
 
+## Central console and lockdown (2.5)
+
+Details in docs/CENTRAL.md. Summary of the security choices:
+
+- Devices pull; the console never connects to a device. Port 8443 only serves `/api/agent/v1/*` and needs a client
+  certificate from the console's CA for everything except fetching the CA and enrolling. nginx passes a shared secret
+  with the verified certificate; the backend re-verifies the certificate and its fingerprint per device. Port 443
+  answers 404 for `/api/agent/`.
+- Enrolment needs a one-time connect code (hashed, expiring, throttled) whose fingerprint pins the console CA; a
+  mismatch is refused and logged CRITICAL (`agent.connect_ca_mismatch`).
+- Desired state is signed (Ed25519, pinned at enrolment) with a strictly increasing serial and checked against an
+  allow-list and the production lock; identity wiring, the local break-glass login, remote network changes, engines,
+  roles and destinations can never be set centrally, and loopback always stays in the management networks.
+- Lockdown is optional; it never affects ordinary users, root on the device can always leave (`central-leave`,
+  CRITICAL), and a removed or disconnected device is fully local at once. Emergency codes are per device and per
+  request (HMAC with a per-device secret kept encrypted), 30 minutes, 5 tries, audited CRITICAL on both sides.
+- The console CA key is encrypted with the vault key (HKDF) and readable only by root and the service group.
+- Web MAV uploads are deleted right after the scan; the fail-closed gate runs before every scan.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key
