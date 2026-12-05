@@ -466,6 +466,7 @@
           summary: T("فایل را روی کادر رها کنید یا برای انتخاب بزنید؛ چند ثانیه بعد نتیجه در «فایل‌های من» است.", "Drop the file on the box or tap it to choose; a few seconds later the result is under “My files”."),
           pages: ["mav"], where: { view: "kiosk", spot: "#mav-drop" },
           steps: [
+            T("نشانی سرور بررسی فایل را در مرورگر رایانه خودتان باز کنید و با نام کاربری و رمز سازمان وارد شوید.", "Open the file check server's address in a browser on your own computer and sign in with your company user name and password."),
             T("پس از ورود، صفحه **بررسی فایل** باز است.", "After signing in, the **Check a file** page is open."),
             T("فایل را روی کادر **فایل را اینجا رها کنید یا برای انتخاب بزنید** بکشید یا روی آن بزنید و فایل را انتخاب کنید. هر بار حداکثر سه فایل.", "Drag the file onto **Drop a file here or tap to choose**, or tap it and choose the file. At most three files at a time."),
             T("نوار پیشرفت فرستادن را نشان می‌دهد؛ بعد فایل با «در حال بررسی…» در **فایل‌های من** دیده می‌شود.", "A progress bar shows the upload; then the file shows under **My files** as “Checking…”."),
@@ -591,6 +592,9 @@
             T("اگر باز هم نشد، از مدیر بخواهید رمز تازه بگذارد یا حسابتان را فعال کند. **درخواست پشتیبانی** در نوار بالا بدون ورود هم کار می‌کند ([[request-support]]).", "If it still fails, ask your administrator to set a new password or activate your account. **Request support** in the top bar works without signing in too ([[request-support]])."),
           ],
           example: T("نیما صفحه‌کلید فارسی را روشن گذاشته بود؛ با EN روی صفحه‌کلید روی صفحه، وارد شد.", "Nima had left the keyboard in Persian; with EN on the on-screen keyboard he got in."),
+          trouble: [
+            [T("«Operator sign-in is only allowed at the kiosk terminal»", "“Operator sign-in is only allowed at the kiosk terminal”"), T("کیوسک فقط پشت صفحه خودش ورود کاربران را می‌پذیرد. پای خود کیوسک وارد شوید.", "The kiosk accepts users only at its own screen. Sign in at the kiosk itself.")],
+          ],
           keywords: T("ورود نمی شود رمز فراموش قفل شبکه قطع ادمین محلی", "can't sign in forgot password locked network down local admin"),
         },
       ],

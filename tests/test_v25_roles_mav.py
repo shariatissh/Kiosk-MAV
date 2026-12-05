@@ -168,3 +168,18 @@ def test_251_menu_regroup_and_secure_storage_page():
     assert "Users › Secure org storage" not in guide and "کاربران › حافظه امن سازمانی" not in guide
     assert '["sysset", L("قواعد ایمنی", "Safety rules")]' in js
     assert 'data-open-page="engines"' in js and "fixBtn(key)" in js
+
+
+def test_mav_users_sign_in_from_their_own_computers(env_ctx):
+    """2.5.2: on a kiosk a standard user signs in only at the kiosk's screen; a web MAV server exists for users on
+    their own computers, so there they may sign in over the network. Admins still need the management networks."""
+    from fastapi.testclient import TestClient
+
+    remote = TestClient(env_ctx["app"], client=("10.20.30.40", 50000))
+    r = remote.post("/api/auth/login", json={"username": "operator", "password": "OperPass123!"})
+    assert r.status_code == 403 and "kiosk terminal" in r.text  # kiosk role: unchanged
+    get_config_manager().update_section("deployment", {"role": "mav"})
+    r = remote.post("/api/auth/login", json={"username": "operator", "password": "OperPass123!"})
+    assert r.status_code == 200, r.text
+    r = remote.post("/api/auth/login", json={"username": "admin", "password": "AdminPass123!"})
+    assert r.status_code == 403 and "not permitted from this network" in r.text

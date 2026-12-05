@@ -148,7 +148,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 
 ## First-run setup console (2.4)
 
-The installer asks no questions; the rest of the setup runs in the browser. Takeover protection:
+The installer asks one question only (the install role, 2.5; none with `--role`); the rest of the setup runs in the browser. Takeover protection:
 
 - Setup is open only on a fresh install: `setup.completed` defaults to true, only the base installer (or
   `kiosk-mav-ctl setup-code` on a kiosk that has no administrator and never opened setup) writes false. Upgraded
@@ -189,6 +189,10 @@ Details in docs/CENTRAL.md. Summary of the security choices:
   request (HMAC with a per-device secret kept encrypted), 30 minutes, 5 tries, audited CRITICAL on both sides.
 - The console CA key is encrypted with the vault key (HKDF) and readable only by root and the service group.
 - Web MAV uploads are deleted right after the scan; the fail-closed gate runs before every scan.
+- 2.5.2: on the `mav` role standard users may sign in from any network (that is what the server is for); on a kiosk
+  they still sign in only at the kiosk's own screen unless `auth.allow_remote_operator_login` is set. Administrators
+  are limited to `auth.admin_allowed_networks` on every role. Put a MAV server behind your usual network controls and
+  use LDAP/SSO groups to decide who may sign in.
 
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.

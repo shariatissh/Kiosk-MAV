@@ -1,10 +1,40 @@
+# Upgrading Kiosk-MAV
+
+Every upgrade uses the same command from an extracted release; it backs up, migrates, runs a health gate and rolls
+back automatically on failure:
+
+```bash
+tar -xzf kiosk-mav-<version>.tar.gz && cd kiosk-mav-<version>
+sha256sum -c ../kiosk-mav-<version>.tar.gz.sha256
+sudo ./upgrade.sh --check      # pre-flight only (version, Python 3.11+, disk, running transfers)
+sudo ./upgrade.sh              # options: --yes, --force (abort running transfers), --skip-usbguard
+```
+
+Or in one step: `sudo kiosk-mav-ctl upgrade kiosk-mav-<version>.tar.gz` (checks the `.sha256` next to it).
+Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the install role and never opens first-run
+setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
+(without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
+
+# Upgrading to 2.5.2
+
+Nothing to do. No migration, no new settings. On a **web MAV server** standard users can now sign in from their own
+computers (before, only administrators could, unless `auth.allow_remote_operator_login` was set by hand). Kiosks are
+unchanged. The documentation in `docs/` was completed.
+
+# Upgrading to 2.5.1
+
+Nothing to do. No migration, no new settings. The admin menu is regrouped (see [ADMIN-GUIDE.md](ADMIN-GUIDE.md));
+page addresses are unchanged. Tell administrators that **Secure org storage** moved from *Users* to its own page
+under *Transfer*, the System & network tab *Settings* is now *Safety rules*, and language and look moved into the
+menu under their name.
+
 # Clean reinstall (remove everything, install again)
 
 ```bash
 cd Kiosk-MAV && git pull                  # or unpack the release tarball
 sudo ./uninstall.sh                       # type WIPE; a final backup goes to /root
 sudo reboot
-cd Kiosk-MAV && sudo ./install.sh         # base install (no questions), then the browser setup console
+cd Kiosk-MAV && sudo ./install.sh         # base install (asks only the role), then the browser setup console
 ```
 
 A new installation creates a **new manifest signing key**; pin it again on the archive side
@@ -23,7 +53,14 @@ Nothing to do: `sudo ./upgrade.sh` as below. An upgraded installation never ente
 no `setup` section, which means "completed", and it already has an administrator). New in this version for existing
 kiosks: the two-step sign-in sheet shows a QR code, and **Sign-in methods › General** has **Two-step sign-in required
 for administrators** (before, `auth.require_totp_for_admins` could only be set in config.yaml). Only fresh installs
-use the new flow: `sudo ./install.sh` asks nothing and prints the address and a one-time setup code.
+use the new flow: `sudo ./install.sh` asks nothing (since 2.5 only the role) and prints the address and a one-time setup code.
+
+# Upgrading to 2.3.1 – 2.3.3
+
+No migration. 2.3.1 moves the administrators' guide behind sign-in (`GET /api/guide/admin.js`); 2.3.2 fixes the DHCP
+form and the admin layout; 2.3.3 replaces the nginx site (AV update uploads up to 3 GB) and the ClamAV update
+helper (CDN refusal detection, official `.cvd` upload). After 2.3.3, a kiosk in Iran should switch ClamAV to a
+company mirror or offline files ([AV-UPDATES.md](AV-UPDATES.md)).
 
 # Upgrading 2.2.x → 2.3.0
 

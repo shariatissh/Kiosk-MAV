@@ -1,0 +1,100 @@
+# Architecture (2.5.2)
+
+## Processes on one appliance
+
+```
+ browser (admin PC, user, kiosk screen)
+        │ HTTPS 443 (80 → 301)
+        ▼
+ nginx ──────────────► uvicorn / FastAPI  (kiosk-mav.service, user kiosk-mav, 127.0.0.1:8440)
+  │ 8443 mTLS (central role only)         │  SQLite /var/lib/kiosk-mav/kiosk_mav.db
+  └──► /api/agent/v1/* ──────────────────►│  config /etc/kiosk-mav/config.yaml
+                                          │ one JSON line per request, SO_PEERCRED
+                                          ▼
+                    kiosk-mav-helperd.service (root, /run/kiosk-mav-helper/helper.sock)
+                    fixed named operations → hardened helpers, never a shell:
+                    kiosk-mav-mount (usb.*), kiosk-mav-av-update (av.update), kesl-wrapper (kesl.*),
+                    kiosk-mav-remote (remote.*), kiosk-mav-netctl (net.*, sys.power, sys.journal),
+                    console.open (/bin/login on a new PTY for the admin terminal)
+```
+
+- **kiosk-mav.service**: the only long-running application process. Runs as the unprivileged `kiosk-mav` user with
+  systemd hardening (`ProtectSystem=strict`, `NoNewPrivileges`, write access only to `/var/lib/kiosk-mav` and
+  `/etc/kiosk-mav`). Secrets arrive as systemd credentials (`secrets_key` = vault key for encrypted settings,
+  `manifest_signing_key` = Ed25519 key that signs transfer manifests). Background threads: transfer workers, the AV
+  update scheduler, the janitor (retention), the fleet poller, the central-console agent (devices) or monitor (console).
+- **kiosk-mav-helperd.service**: the root side. Accepts only the operations listed in `OPS` in
+  `system/bin/kiosk-mav-helperd`; every helper re-validates its arguments. Secrets (drive passwords, VNC one-time
+  passwords) go over stdin only.
+- **kiosk-mav-net-guard.service**: at boot, rolls back an unconfirmed network change.
+- **kiosk-mav-display.service** (kiosk screen, optional): Chromium in kiosk mode with locked policies
+  (`system/kiosk/`).
+- **nginx**: TLS, body-size limits (2 MB everywhere except AV update uploads and MAV uploads, up to 3 GB), WebSockets
+  for transfer progress and remote support; on a console also the mutual-TLS device port 8443
+  (`system/nginx/kiosk-mav-agent.conf`).
+- Kiosk only: **USBGuard** (only pure mass-storage devices or an approved list), a udev rule that stops desktop
+  auto-mount, sysctl hardening.
+
+## Code layout
+
+| Path | Content |
+| :--- | :--- |
+| `backend/app/main.py` | FastAPI app, routers, health, Prometheus `/metrics` (loopback or management network only) |
+| `backend/app/config.py` | `config.yaml` model (pydantic) and the config manager ([CONFIG.md](CONFIG.md)) |
+| `backend/app/db.py`, `migrations/` | SQLAlchemy models; Alembic migrations `0001`…`0005` (with downgrades for rollback) |
+| `backend/app/auth/` | local (Argon2), LDAP, OIDC, sessions, throttling, TOTP, in-house QR encoder |
+| `backend/app/usb/` | drive detection, browsing, archives as virtual folders |
+| `backend/app/pipeline/` | pre-flight, the transfer engine, worker pool |
+| `backend/app/scanners/` | engine drivers (ClamAV, YARA, KESL, ICAP, REST, CLI presets), deep validator, verdict rules, update sources |
+| `backend/app/storage/` | destination drivers (SMB, SFTP, NFS, local) and secure org storage |
+| `backend/app/central/` | 2.5 console (`console.py`, `ca.py`, `profile.py`, `state.py`, `monitor.py`, `packs.py`) and device agent (`agent.py`) |
+| `backend/app/mav.py` | web MAV upload and scan (role mav) |
+| `backend/app/setup.py` | first-run setup API |
+| `backend/app/system_router.py`, `sysdiag.py` | system & network console, diagnostics |
+| `backend/app/fleet.py` | pre-2.5 signed policy bundles from a fleet server (still supported) |
+| `backend/app/audit.py` | hash-chained audit log, SIEM forwarding |
+| `backend/app/admin_guide.js` | administrators' guide, served only by `GET /api/guide/admin.js` |
+| `frontend/` | the whole UI: `app.js` (no build step, no framework), `guide.js` (public guide), `styles.css`, vendored fonts, icons, xterm.js, noVNC |
+| `system/` | helpers, units, nginx, udev, sysctl, tmpfiles, YARA rules, kiosk screen, deploy scripts |
+| `wizard/` | base installer (`installer.py`), classic terminal wizard, self-test |
+| `tests/` | pytest suite (simulated drives and engines) |
+
+## A kiosk transfer
+
+1. **Gate (fail-closed)**: enough healthy engines with fresh databases and the deep validator available, otherwise
+   nothing starts ("Transfers are paused").
+2. **Mount**: the helper sets the block device read-only and mounts it `ro,noexec,nosuid,nodev,nosymfollow` without
+   journal replay; encrypted volumes through a read-only device-mapper mapping.
+3. **Pre-flight**: every selected file is classified by magic bytes, not by name; junk files are skipped; formats the
+   user's role does not allow are blocked before anything is copied.
+4. **Per file**, streamed one at a time: copy to scratch with SHA-256 → structure validation (ffprobe for media,
+   trailing data) → optional image CDR → scan by every enabled engine in parallel → coverage decision (enough clean
+   verdicts, no detection, no engine error) → upload into the destination's hidden `.inflight` folder → read back and
+   compare SHA-256.
+5. **Finish**: `_SCAN_MANIFEST.json` (hash of every file, drive serial, engine database versions) with a detached
+   Ed25519 signature, then an atomic promote. On malware or a disguised file in strict mode the whole session is
+   rolled back (`.inflight` deleted), evidence goes to quarantine and an alert to the SIEM.
+6. **Always**: scratch cleanup, unmount, connection close, audit records.
+
+`kiosk-mav-verify` checks a delivered folder against its manifest and the pinned public key.
+
+## Roles
+
+`deployment.role` (`kiosk` | `central` | `mav`) is set only by the installer. It decides the packages, the routers
+that answer, setup steps, health checks, the admin menu (`KIOSK_NAV` / `CENTRAL_NAV` / `MAV_NAV` in `app.js`), guide
+chapters (`roles` on chapters and sections) and search entries.
+
+## Central console and devices
+
+Devices pull: the agent checks in every `agent.checkin_minutes` (5) over mutual TLS, sends facts, receives the
+signed desired state (Ed25519, increasing serial) and applies it all-or-nothing against the allow-list in
+`central/profile.py`. Lockdown (off / normal / strict) is evaluated on the device by `agent.admin_lockdown_denial`.
+Emergency codes are HMACs with a per-device secret and work offline. Details: [CENTRAL.md](CENTRAL.md).
+
+## Database tables
+
+Roles (`RoleProfile`, `CustomFormat`), users and sessions (`User`, `AuthSession`, `LoginThrottle`, `OidcState`),
+engines and destinations (`ScannerEngine`, `StorageDestination`), transfers (`TransferSession`, `TransferFile`,
+`QuarantineRecord`), secure storage (`OrgDrive`, `SecureStorageAssignment`), support (`SupportRequest`), audit
+(`AuditLog`, hash-chained), central (`CentralGroup`, `CentralDevice`, `CentralConnectCode`, `CentralAlert`,
+`CentralCheckin`) and MAV (`MavScan`).

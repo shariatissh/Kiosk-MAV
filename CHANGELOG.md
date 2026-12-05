@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.5.2
+
+**Complete, up-to-date documentation** (Saeed: complete the documentation and Markdown files on GitHub)
+- `README.md` rewritten for 2.5: the three install roles, central console, web MAV, setup console, 2.5.1 menus, a
+  documents table, an English summary, and a status note (not yet tested on real hardware; the offline package is
+  still planned). The banner no longer says 2.0.0, and the SIEM port is the real default (6514/TLS).
+- New in `docs/`: `README.md` (index), `INSTALL.md` (roles, options, setup steps per role, firewall), `ADMIN-GUIDE.md`
+  (menus per role, system & network console, full CLI reference, paths), `USER-GUIDE.md` (Persian and English),
+  `AV-UPDATES.md` (update sources, the ClamAV CDN block in Iran, `.cvd` upload, cvdupdate mirror, `.kmavpack`),
+  `ARCHITECTURE.md`, `CONFIG.md` (every `config.yaml` section and the production lock), `DEVELOPMENT.md` (tests,
+  dev mode, project rules, releases) and `STATUS.md` (what is verified, what is not, what the installer still needs).
+- `UPGRADE.md` gains a common procedure and sections for 2.3.1–2.3.3, 2.5.1 and 2.5.2; `CENTRAL.md` a step-by-step
+  console setup and the console menu; `GUIDE.md` the rule that guide and `docs/` must state the same facts.
+- Since 2.5 the installer asks one question (the role). The administrators' guide (Installation and first-run setup),
+  `SECURITY.md`, `UPGRADE.md` and the installer's progress line still said "no questions"; they now say so correctly,
+  and the guide no longer claims that an install without a terminal keeps a role (it becomes a kiosk).
+- The administrators' guide (setup) points to `docs/README.md` in the package for the full documentation.
+
+**Fix: users of a web MAV server can sign in from their own computers**
+- Found while checking the documents against the code: on the `mav` role, standard users signing in from the network
+  were refused with "Operator sign-in is only allowed at the kiosk terminal" (the kiosk rule), unless
+  `auth.allow_remote_operator_login` was set by hand in config.yaml, which no screen or document mentioned. On a MAV
+  server standard users may now always sign in over the network (local, LDAP and SSO); administrators still need the
+  management networks; kiosks are unchanged. Guide ("Running and reporting on the file check server") updated.
+  Test: `test_mav_users_sign_in_from_their_own_computers`.
+- No migration, no new settings.
+
 ## 2.5.1
 
 **Clearer admin menus, categories and flows** (Saeed: menus, placement, categories and flows needed a more

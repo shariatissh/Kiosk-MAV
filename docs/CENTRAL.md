@@ -13,6 +13,24 @@ install). It is never changed from the web; `sudo kiosk-mav-ctl role` prints it.
 from before 2.5 have no `deployment` section, which means `kiosk`). Setup steps, health checks, the admin menu,
 the guide and the search all follow the role.
 
+## Setting up a console (step by step)
+
+1. Install a fresh machine (a VM is fine): `sudo ./install.sh --role central`. The installer makes the console
+   certificate authority (`central-init`) and opens TCP 8443 in nginx. Allow 8443 from the kiosks and 443 from
+   administrators in the network firewall.
+2. Open `https://<console>/`, type the setup code and go through the console's setup: first administrator,
+   two-step sign-in (QR), management network, name, **Console address** (the name or fixed IP devices reach the
+   console at; empty = the main IP), final check. There are no antivirus, policy, roles or destinations steps.
+3. **Devices › Add device** makes a one-time connect code. On each kiosk or MAV server paste it under
+   **Settings › Central console** (or `sudo kiosk-mav-ctl central-connect 'kmav://…'`).
+4. **Groups & profiles**: make a group, choose its managed settings, lockdown level and exception users, then put
+   devices in it. A device without a group is only monitored.
+5. Optional: **Antivirus updates** to hand out ClamAV `.cvd` files or signed packages to the groups that take them.
+
+Console menu (2.5.1): *(daily)* Overview, Alerts · **Devices**: Devices, Groups & profiles, Antivirus updates ·
+**Administration**: Administrators, Sign-in methods, System events, System & network, Settings (tab **Console** holds
+the `central.*` settings). Ordinary users who sign in to a console see only "This console is for administrators only".
+
 ## Model: vCenter and ESXi
 
 * Devices (kiosks and MAV servers) **pull**: every `central.checkin_minutes` (default 5, with jitter) the device's
@@ -82,7 +100,9 @@ over mTLS, trusting the console key they pinned at enrolment.
 `POST /api/mav/scan` (multipart, up to `mav.max_upload_mb`, at most 3 running per user). The kiosk's fail-closed gate
 runs first; every enabled engine scans in parallel; `evaluate_scan_results` decides clean / infected / error /
 insufficient. The file is deleted right after the scan; name, size, SHA-256 and verdicts are kept for
-`mav.history_days`. Admin: **Checked files**, **Settings › File checks**.
+`mav.history_days`. Admin: **Checked files**, **Settings › File checks**. Standard users sign in from their own
+computers on any network (2.5.2; on a kiosk they may only sign in at its screen); administrators only from the
+management networks. A MAV server can be connected to a console like a kiosk.
 
 ## CLI
 

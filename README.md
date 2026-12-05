@@ -1,11 +1,11 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.0.0** – first production release. Fresh install: `sudo ./install.sh`.
-> Upgrade from v1: `sudo ./upgrade.sh` (backup + automatic rollback, see [docs/UPGRADE.md](docs/UPGRADE.md)).
-> Security notes incl. USB2Shell (CVE-2026-98232): [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG](CHANGELOG.md)
+> **Kiosk-MAV 2.5.2** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
+> · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
+> · English summary: [below](#english-summary)
 
-
-**کیوسک سازمانی اسکن اجباری چندموتوره آنتی‌ویروس و انتقال امن فایل‌های حجیم عکس، فیلم و خروجی تدوین**
+**کیوسک سازمانی اسکن اجباری چندموتوره آنتی‌ویروس و انتقال امن فایل‌ها، با کنسول مدیریت مرکزی و بررسی فایل تحت وب**
 
 ---
 
@@ -36,99 +36,129 @@
    * مسدودسازی **BadUSB** (کیبورد/کارت شبکه جعلی) با **USBGuard** (مجوز فقط برای کلاس `Mass Storage 08:*:*`).
    * غیرفعال‌سازی Auto-Mount دسکتاپ (`udev`) و مانت اجباری فقط‌خواندنی (`ro,noexec,nosuid,nodev`) با جداسازی دسترسی (`kiosk-mav-mount`).
    * (۲.۲) همه نوع حافظه بیرونی (فلش، هارد، SSD، NVMe در قاب USB، کارت‌خوان و کارت‌های دوربین، دیسک نوری) با قالب‌های ویندوز (NTFS، exFAT، FAT32)، مک (APFS، HFS+) و لینوکس، و حافظه‌های رمزگذاری‌شده BitLocker، FileVault و LUKS؛ همه فقط‌خواندنی. NVMe تاندربولت پیش‌فرض خاموش است (`kiosk-mav-ctl external-nvme on`).
+10. **راه‌اندازی اولیه در مرورگر (۲.۴):** نصب‌کننده فقط نقش نصب را می‌پرسد؛ بقیه کار در «راه‌اندازی اولیه» مرورگر با کد یک‌بارمصرف انجام می‌شود: مدیر اصلی با رمز قوی، **ورود دومرحله‌ای با اسکن کد QR** (برای همه کاربران)، شبکه مدیریت، آنتی‌ویروس‌ها، سیاست، نقش‌ها، مقصدها و ورود سازمانی. پس از «پایان»، راه‌اندازی برای همیشه بسته می‌شود.
+11. **سه نقش نصب در یک بسته (۲.۵):** **کیوسک** (پیش‌فرض)، **کنسول مدیریت مرکزی** و **سرور بررسی فایل تحت وب (MAV)**. نقش فقط هنگام نصب تعیین می‌شود و منو، گام‌های راه‌اندازی، سلامت، راهنما و جستجو از آن پیروی می‌کنند.
+12. **کنسول مدیریت مرکزی شبیه vCenter/ESXi (۲.۵):** اتصال دستگاه با **کد اتصال یک‌بارمصرف** که اثرانگشت مرجع گواهی کنسول را دارد، ارتباط فقط با **mTLS روی درگاه 8443** و فقط از دستگاه به کنسول، **پروفایل تنظیمات امضاشده** برای هر گروه (فهرست مجاز، سریال افزایشی، اعمال همه یا هیچ)، **قفل اختیاری** هر گروه (خاموش / عادی / سخت‌گیرانه) با کاربران استثنا، **کد اضطراری** چالش‌وپاسخ که بدون شبکه هم کار می‌کند، هشدارها (به SIEM هم می‌رود) و توزیع به‌روزرسانی آنتی‌ویروس. دستگاهی که جدا شود فوراً کاملاً محلی است.
+13. **بررسی فایل تحت وب (۲.۵):** کاربر از رایانه خودش فایل را در مرورگر می‌فرستد (تا ۳ گیگابایت)، همه موتورها هم‌زمان با همان قواعد Fail-Closed کیوسک بررسی می‌کنند و رأی هر موتور نشان داده می‌شود؛ فایل بلافاصله پس از بررسی پاک می‌شود.
+14. **راهنمای داخل برنامه و منوهای ساده (۲.۳.۱ تا ۲.۵.۱):** راهنمای کامل فارسی و انگلیسی با دکمه **?** در هر صفحه و «برو به این صفحه»؛ بخش مدیران فقط پس از ورود مدیر از سرور فرستاده می‌شود تا کاربر راه دور زدن قواعد را از راهنما یاد نگیرد. منوی مدیریت بر اساس کار گروه‌بندی شده (روزانه، حفاظت فایل، انتقال، گزارش‌ها، مدیریت)، کلید «انتقال / مدیریت» در وسط نوار بالا ثابت است و هر مشکل در نمای کلی دکمه **رفع** دارد.
 
 ---
 
-## نصب سریع روی Ubuntu 22.04 / 24.04 LTS (۲.۴: نصب بی‌سؤال + راه‌اندازی گام‌به‌گام در مرورگر)
+## نصب سریع روی Ubuntu 22.04 / 24.04 LTS
 
-روی سیستم اوبونتوی مقصد (با IP ثابتی که هنگام نصب اوبونتو داده‌اید) فقط یک دستور لازم است؛ نصب‌کننده **هیچ سؤالی نمی‌پرسد**:
+پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-sudo ./install.sh                                  # نصب پایه
-sudo ./install.sh --kiosk-screen --touch           # + صفحه تمام‌صفحه کیوسک روی مانیتور لمسی
+tar -xzf kiosk-mav-2.5.2.tar.gz && cd kiosk-mav-2.5.2
+sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
+sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
+sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
 ```
 
-در پایان، نشانی کیوسک (`https://IP-کیوسک/`) و یک **کد راه‌اندازی یک‌بارمصرف** ۱۶ حرفی چاپ می‌شود. آن نشانی را در مرورگر رایانه‌ای در همان شبکه (یا روی صفحه خود کیوسک) باز کنید و «راه‌اندازی اولیه» را گام‌به‌گام انجام دهید:
+در پایان نشانی (`https://IP/`) و یک **کد راه‌اندازی یک‌بارمصرف** ۱۶ حرفی (۷۲ ساعت، ۱۰ تلاش) چاپ می‌شود. نشانی را در مرورگر رایانه‌ای در همان شبکه یا روی صفحه خود کیوسک باز کنید و گام‌ها را دنبال کنید. کد گم شد؟ `sudo kiosk-mav-ctl setup-code`.
 
-1. خوش آمدید: زبان و کد راه‌اندازی.
-2. مدیر اصلی: نام کاربری و رمز قوی (شرط‌ها زنده نشان داده می‌شوند) + شبکه مدیریت.
-3. ورود دومرحله‌ای: **اسکن کد QR** با برنامه تأیید هویت گوشی (برای مدیر اصلی اجباری؛ تا انجام نشود بقیه گام‌ها قفل‌اند).
-4. شبکه مدیریت: کدام رایانه‌ها پنل مدیریت را باز کنند.
-5. نام و ظاهر (اختیاری): نام کیوسک، زبان، حالت لمسی، لوگو و رنگ سازمان.
-6. آنتی‌ویروس‌ها (لازم): افزودن و آزمایش سلامت/EICAR؛ بدون اینترنت با بسته به‌روزرسانی امضاشده.
-7. سیاست بررسی (پیش‌فرض‌ها امن‌اند).
-8. نقش‌ها و فرمت‌ها.
-9. مقصدها (لازم): SMBv3 / SFTP / NFS / Local با آزمایش نوشتن.
-10. کاربران و ورود سازمانی (اختیاری): LDAP/AD و SSO.
-11. بررسی نهایی و «پایان راه‌اندازی»: پس از آن راه‌اندازی برای همیشه بسته می‌شود.
+گزینه‌های دیگر: `--no-usbguard` (نصب از راه دور با کارت شبکه USB)، `--rotate left|right|inverted`، `--classic` (جادوگر قدیمی خط فرمان، فقط کیوسک). کسپرسکی (KESL): فایل‌های `.deb` و مجوز را در `packages/` بگذارید و `sudo kiosk-mav-ctl reconfigure` را اجرا کنید.
 
-امنیت: کد ۷۲ ساعت و یک بار کار می‌کند و پس از ۱۰ تلاش اشتباه باطل می‌شود؛ پس از ساختن مدیر اصلی بخش عمومی بسته می‌شود و پس از «پایان»، همه `/api/setup` پاسخ 404 می‌دهند (جزئیات در `docs/SECURITY.md`). کد گم شد؟ `sudo kiosk-mav-ctl setup-code`.
+جزئیات کامل، گام‌های راه‌اندازی هر نقش و جدول دیوار آتش: [docs/INSTALL.md](docs/INSTALL.md). ارتقا: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md)).
 
-**نقش نصب (۲.۵):** نصب‌کننده فقط یک سؤال می‌پرسد: کیوسک (پیش‌فرض)، **کنسول مدیریت مرکزی** یا **سرور بررسی فایل تحت وب (MAV)**؛ با `--role kiosk|central|mav` بدون سؤال. کنسول مرکزی کیوسک‌ها را مثل vCenter مدیریت می‌کند: کد اتصال یک‌بارمصرف، گروه با پروفایل تنظیمات و قفل اختیاری (خاموش/عادی/سخت‌گیرانه)، هشدار به SIEM، کد اضطراری و توزیع به‌روزرسانی آنتی‌ویروس. جزئیات: `docs/CENTRAL.md`.
-
-گزینه‌های دیگر: `--no-usbguard` (نصب از راه دور با کارت شبکه USB)، `--rotate left|right|inverted`، و `--classic` برای جادوگر قدیمی تمام در خط فرمان.
-
-> **کسپرسکی (KESL):** نصب بسته `.deb` و فعال‌سازی مجوز کار root است و در خط فرمان می‌ماند: فایل‌ها را در `packages/` بگذارید و `sudo kiosk-mav-ctl reconfigure` را اجرا کنید؛ سپس KESL را در گام آنتی‌ویروس‌ها (یا پنل مدیریت) اضافه کنید.
+> **ClamAV در ایران:** سرورهای ClamAV (`database.clamav.net`) به ایران پاسخ 403 می‌دهند. از آینه داخلی (`cvdupdate`) استفاده کنید یا فایل‌های رسمی `main.cvd`، `daily.cvd` و `bytecode.cvd` را در «آنتی‌ویروس‌ها › منبع به‌روزرسانی… › بسته آفلاین» بارگذاری کنید: [docs/AV-UPDATES.md](docs/AV-UPDATES.md).
 
 ---
 
-## دستورات مدیریتی پس از نصب
+## دستورات مدیریتی پرکاربرد
 
 ```bash
-# مشاهده وضعیت سرویس‌ها، ClamAV، USBGuard و Kaspersky KESL
-sudo kiosk-mav-ctl status
-
-# کد تازه برای راه‌اندازی اولیه در مرورگر (فقط تا وقتی راه‌اندازی تمام نشده) / وضعیت آن
-sudo kiosk-mav-ctl setup-code
-sudo kiosk-mav-ctl setup-status
-
-# جادوگر متنی (کارهای root مثل نصب KESL)؛ بقیه تنظیمات در پنل مدیریت
-sudo kiosk-mav-ctl reconfigure
-
-# اجرای مجدد آزمون ۷گانه پذیرش امنیتی (EICAR، Spoof، Storage، USB)
-sudo kiosk-mav-ctl selftest
-
-# مشاهده لاگ زنده سرویس
-sudo kiosk-mav-ctl logs
-
-# پشتیبان‌گیری از تنظیمات و دیتابیس
-sudo kiosk-mav-ctl backup-config
-
-# (۲.۳) وضعیت شبکه، برگرداندن یا نگه‌داشتن تغییری که از پنل داده شده
+sudo kiosk-mav-ctl status            # سرویس‌ها، نسخه، نقش و سلامت
+sudo kiosk-mav-ctl selftest          # آزمون پذیرش (EICAR، فایل جعلی، ذخیره‌سازی، USB)
+sudo kiosk-mav-ctl create-admin NAME # مدیر محلی اضطراری (وقتی شبکه قطع است)
+sudo kiosk-mav-ctl backup-config     # پشتیبان تنظیمات، کلیدها و دیتابیس
 sudo kiosk-mav-ctl network status|undo|keep
-
-# (۲.۳) گزارش عیب‌یابی کامل (بدون رمز و کلید) در /var/backups/kiosk-mav
-sudo kiosk-mav-ctl diagnostics
-
-# (۲.۳) روشن/خاموش کردن ترمینال مدیر (فقط روی صفحه خود کیوسک)
-sudo kiosk-mav-ctl admin-shell on|off
+sudo kiosk-mav-ctl diagnostics       # گزارش عیب‌یابی بدون رمز و کلید
+sudo kiosk-mav-ctl role              # kiosk | central | mav
+sudo kiosk-mav-ctl central-connect 'kmav://…'   # اتصال به کنسول مرکزی
+sudo kiosk-mav-ctl central-leave     # جدا شدن از کنسول در هر حالت قفل (ممیزی می‌شود)
+sudo kiosk-mav-ctl logs
 ```
+
+فهرست کامل دستورها و منوهای هر نقش: [docs/ADMIN-GUIDE.md](docs/ADMIN-GUIDE.md).
+
+---
+
+## مستندات
+
+| موضوع | فایل |
+| :--- | :--- |
+| فهرست همه مستندات | [docs/README.md](docs/README.md) |
+| وضعیت، محدودیت‌ها و آنچه هنوز آزموده نشده | [docs/STATUS.md](docs/STATUS.md) |
+| نصب و راه‌اندازی اولیه | [docs/INSTALL.md](docs/INSTALL.md) |
+| ارتقا و بازگشت | [docs/UPGRADE.md](docs/UPGRADE.md) |
+| راهنمای مدیر (منوها، کنسول سیستم و شبکه، دستورها) | [docs/ADMIN-GUIDE.md](docs/ADMIN-GUIDE.md) |
+| راهنمای کاربر (فارسی و انگلیسی) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
+| کنسول مدیریت مرکزی و قفل | [docs/CENTRAL.md](docs/CENTRAL.md) |
+| به‌روزرسانی آنتی‌ویروس بدون اینترنت | [docs/AV-UPDATES.md](docs/AV-UPDATES.md) |
+| نکات امنیتی | [docs/SECURITY.md](docs/SECURITY.md) |
+| معماری | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| مرجع config.yaml | [docs/CONFIG.md](docs/CONFIG.md) |
+| توسعه، تست و انتشار | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
+| تغییرات نسخه‌ها | [CHANGELOG.md](CHANGELOG.md) |
+
+---
+
+## English summary
+
+Kiosk-MAV is an on-premise appliance (Ubuntu 22.04/24.04) with three install roles from one package:
+
+- **Kiosk**: a person brings an external drive; files are opened read-only, classified by content, checked by several
+  antivirus engines (ClamAV, YARA, Kaspersky KESL, Defender/ESET/Sophos/Bitdefender presets, ICAP, REST, custom
+  CLI) with fail-closed rules, and only clean files are delivered bit for bit to SMBv3, SFTP, NFS or local
+  destinations with end-to-end SHA-256 and a signed `_SCAN_MANIFEST.json`. Malware or a disguised file rolls the
+  whole session back and quarantines the evidence.
+- **Central management console** (2.5): vCenter-style management of kiosks and MAV servers: one-time connect codes,
+  mutual TLS on port 8443 (devices pull, the console never connects to them), signed group profiles, optional
+  lockdown per group (off / normal / strict) with offline emergency codes, alerts to the SIEM and antivirus package
+  distribution.
+- **Web MAV server** (2.5): users upload a file in the browser and see every engine's verdict; the file is deleted
+  after the check.
+
+Installation asks one question (the role); the rest is a step-by-step browser setup with a one-time code and
+mandatory two-step sign-in (QR) for the first administrator. Administrators also get a system & network console
+(network changes with automatic rollback, reachability checks, diagnostics, an optional Linux login terminal at the
+kiosk's own screen). The UI and the in-app guide are fully Persian and English, work offline, and support touch
+screens.
+
+**Status**: 2.4/2.5 features are covered by about 250 automated tests but have **not yet been tested on real
+hardware**; installation still needs apt and PyPI (or bundled wheels); a fully offline package is planned. See
+[docs/STATUS.md](docs/STATUS.md). Start with [docs/INSTALL.md](docs/INSTALL.md); all documents are listed in
+[docs/README.md](docs/README.md).
 
 ---
 
 ## قوانین فایروال پیشنهادی (VLAN ایزوله کیوسک)
 
-برای حداکثر امنیت سازمانی، سیستم کیوسک را در یک VLAN جداگانه بدون اینترنت مستقیم قرار دهید و فقط این پورت‌های خروجی را باز بگذارید:
+کیوسک را در VLAN جداگانه بدون اینترنت مستقیم بگذارید و فقط این‌ها را باز کنید (جدول کامل در [docs/INSTALL.md](docs/INSTALL.md#6-firewall)):
 
 | مقصد | پورت / پروتکل | کاربرد |
 | :--- | :--- | :--- |
-| Windows Archive Server / NAS (SMB) | `TCP 445` | انتقال امن به مسیر Staging با SMBv3 |
-| Linux NAS / Archive Server (SFTP) | `TCP 22` | انتقال امن فایل‌های حجیم با SFTP |
-| Kaspersky Security Center (KSC) | `TCP 13000 / 14000` | دریافت آفلاین آپدیت دیتابیس KESL |
-| Internal ClamAV Mirror (`cvdupdate`) | `TCP 80 / 443` | دریافت آفلاین آپدیت امضاهای ClamAV |
-| Active Directory / LDAPS | `TCP 636` | احراز هویت کاربران دامین |
-| OIDC / SSO Provider | `TCP 443` | ورود یکپارچه OAuth2/OIDC |
-| — (بدون شبکه) | — | ClamAV در ایران از CDN رسمی (`database.clamav.net`) دیتابیس نمی‌گیرد (HTTP 403). آینه داخلی (`cvdupdate`) یا بارگذاری فایل‌های رسمی `.cvd` در «آنتی‌ویروس‌ها › منبع به‌روزرسانی › بسته آفلاین» (۲.۳.۳) |
-| کنسول مدیریت مرکزی (۲.۵) | `TCP 8443` (mTLS) | تماس کیوسک‌ها با کنسول مرکزی؛ از کنسول به کیوسک هیچ درگاهی لازم نیست |
-| SIEM / Syslog Collector | `UDP/TCP 514` | ارسال لاگ‌های ممیزی و هشدار بدافزار |
-| رایانه‌های مدیران ← کیوسک (۲.۲، اختیاری) | `TCP 5900` | فقط برای حالت «برنامه VNC» (با TLS)؛ حالت مرورگر درگاه تازه‌ای نمی‌خواهد و از همان HTTPS می‌گذرد |
+| رایانه مدیران و کاربران ← کیوسک / کنسول / MAV | `TCP 443` | رابط وب (80 به 443 هدایت می‌شود) |
+| Windows Server / NAS (SMB) | `TCP 445` | مقصد SMBv3 رمزگذاری‌شده |
+| Linux NAS (SFTP) | `TCP 22` | مقصد SFTP |
+| NFS | `TCP 2049` | مقصد NFSv4 |
+| Kaspersky Security Center (KSC) | `TCP 13000 / 14000` | به‌روزرسانی KESL |
+| آینه داخلی ClamAV (`cvdupdate`) | `TCP 80 / 443` | به‌روزرسانی ClamAV (CDN رسمی به ایران 403 می‌دهد) |
+| Active Directory / LDAPS | `TCP 636` | ورود کاربران دامنه |
+| OIDC / SSO | `TCP 443` | ورود یکپارچه |
+| SIEM / Syslog | `TCP 6514` (TLS، پیش‌فرض) یا `514` TCP/UDP | رویدادهای ممیزی و هشدار |
+| کیوسک / MAV ← کنسول مرکزی (۲.۵) | `TCP 8443` (mTLS) | از کنسول به دستگاه هیچ درگاهی لازم نیست |
+| رایانه مدیر ← کیوسک (اختیاری) | `TCP 5900` | فقط پشتیبانی از راه دور در حالت «برنامه VNC»؛ حالت مرورگر از همان 443 می‌گذرد |
 
 ---
 
-## اجرای محیط توسعه و تست خودکار (Developer / Lab Mode)
+## اجرای محیط توسعه و تست خودکار
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/pytest -v
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest -q
 ```
+
+اجرای برنامه در حالت توسعه، قواعد هر تغییر (به‌روزرسانی کامل راهنمای فارسی و انگلیسی) و ساخت نسخه: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

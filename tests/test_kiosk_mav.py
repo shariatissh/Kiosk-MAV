@@ -124,6 +124,7 @@ def env_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     yield {
         "client": client,
+        "app": app,
         "tmp_path": tmp_path,
         "mock_av": mock_av,
         "mock_usb": mock_usb,

@@ -1,0 +1,58 @@
+# Status and known limitations (2.5.2) / وضعیت و محدودیت‌های شناخته‌شده
+
+Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
+
+## What is verified / چه چیزی آزموده شده
+
+- **Automated tests**: about 250 pytest tests (API, pipeline, policy, roles, guide split, setup, central console,
+  MAV, installer scripts, security regressions) run on every change in GitHub Actions. They use simulated drives,
+  a simulated antivirus engine and no systemd, so they prove the logic, not the hardware integration.
+- **On a real kiosk**: the base kiosk of 2.2–2.3 has run on real hardware; issues found there were fixed
+  (2.2.2 fresh-install problems, 2.3.3 ClamAV CDN refusal in Iran).
+
+## Not yet tested on real hardware / هنوز روی سخت‌افزار واقعی آزموده نشده
+
+| Area | Since | Note |
+| :--- | :--- | :--- |
+| Install role question and browser first-run setup | 2.4 / 2.5 | tested in automated tests and in a browser against a dev server only |
+| Central console: connect codes, mTLS on 8443 through nginx, signed profiles, lockdown, emergency codes, AV package distribution | 2.5 | the nginx mTLS path and the certificate renewal have not run between two real machines |
+| Web MAV server (role mav) | 2.5 | upload limits through nginx (3 GB) not tried with real large files |
+| 2.5.1 menu and top-bar layout | 2.5.1 | checked in screenshots, not on the touch screen of a real kiosk |
+| Network change with automatic rollback, power actions, admin terminal | 2.3 | depend on NetworkManager/netplan and systemd on the target |
+| Encrypted drives (BitLocker, FileVault/APFS, LUKS), Thunderbolt NVMe, optical discs | 2.2 | depend on dislocker, apfs-fuse, cryptsetup and the exact hardware |
+| Remote support (noVNC in the browser, VNC with TLS) | 2.2 | depends on wayvnc/x11vnc and nftables |
+| Kaspersky KESL, Microsoft Defender, ESET, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |
+
+Recommendation: before a production roll-out, run `sudo kiosk-mav-ctl selftest` on the target hardware, try one
+real transfer per destination type and per drive format you expect, and for a central console connect one kiosk,
+apply a profile in each lockdown level and use an emergency code once.
+
+## Installation still needs package sources / نصب هنوز به مخزن بسته نیاز دارد
+
+The standing requirement is a **fully self-contained offline package** (no internet, no apt or pip at install).
+That is **planned, not done yet** (it was phase 4 of the 2.5 plan and was moved to its own release). Today:
+
+- `install.sh` and `upgrade.sh` call `apt-get` for system packages (ffmpeg, ClamAV, YARA, USBGuard, nginx, …) and
+  optional packages (dislocker, apfs-fuse, 7-Zip, wayvnc, nftables, …); point the machine at an internal Ubuntu mirror.
+  `KIOSK_MAV_NO_APT=1` skips the optional ones on install and upgrade (their features are then off).
+- Python packages come from PyPI unless the release was built with `scripts/build-release.sh --with-wheels`
+  (hash-locked wheels in `wheels/`, installed with `--no-index`). Published releases do not include wheels yet.
+- On Ubuntu 22.04 the installer adds Python 3.11 from the Ubuntu archive.
+- ClamAV needs a first signature database: from a company mirror, or upload the official `.cvd` files
+  ([AV-UPDATES.md](AV-UPDATES.md)); the ClamAV CDN refuses Iran.
+- A git checkout is not an install source for customers; use a release tarball.
+
+## Other limitations / محدودیت‌های دیگر
+
+- The install role cannot be changed after installation; reinstall to change it.
+- Engines, roles and destinations cannot be pushed from the central console (by design); they are set on each device.
+- The admin terminal is a Linux login prompt; keystrokes are not recorded by the app (use auditd/`pam_tty_audit`).
+- While a browser-mode remote session runs, a local process on the kiosk could also reach the loopback VNC port
+  (see [SECURITY.md](SECURITY.md#remote-support-22)).
+- Without `bubblewrap`, 7-Zip archives are opened unsandboxed (shown in health).
+
+## Next / گام بعدی
+
+- Offline bundle: wheels, a signed local apt repository for the supported Ubuntu releases, initial signature
+  databases, and no network calls from the installer.
+- 2.6: the MAV service and API on top of the 2.5 `mav` role.
