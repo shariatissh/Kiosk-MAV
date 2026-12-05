@@ -35,6 +35,7 @@ from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
 from backend.app.storage.secure_router import router as secure_storage_router
 from backend.app.branding import router as branding_router
+from backend.app.setup import router as setup_router
 from backend.app.support import router as support_router
 from backend.app.usb.router import router as usb_router
 
@@ -236,6 +237,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(auth_router)
+    app.include_router(setup_router)
     app.include_router(scanners_router)
     app.include_router(storage_router)
     app.include_router(secure_storage_router)

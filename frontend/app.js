@@ -14,7 +14,11 @@ const S = {
   providers: null,
   user: null,
   idleMin: 10,
-  view: "login", // login | kiosk | history | admin | guide
+  view: "login", // login | setup | kiosk | history | admin | guide
+  setup: null, // 2.4: GET /api/setup/status ({ open, stage, ... }); open = first-run setup not finished
+  setupStep: null,
+  setupCode: null, // the one-time setup code, kept in memory only until the first administrator exists
+  setupProgress: null,
   guide: null, // { id: section / chapter id or null for the index, q: search text }
   guideBack: null, // section id while "Back to the guide" is shown
   guideFrom: null,
@@ -329,26 +333,27 @@ function renderTop() {
   const touchOn = touchMode();
   const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
   const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
-  const supportBtn = S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
+  const inSetup = S.view === "setup" || (setupOpen() && Boolean(u) && isAdmin()); // also in the guide while setup is open
+  const supportBtn = S.view !== "admin" && !inSetup ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
   const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
-  if (u && isAdmin()) {
+  if (u && isAdmin() && !inSetup) {
     switcher = `<div class="seg" role="group" aria-label="${L("بخش", "Section")}">
       <button type="button" data-go="kiosk" aria-pressed="${S.view === "kiosk" || S.view === "history"}">${L("انتقال", "Transfer")}</button>
       <button type="button" data-go="admin" aria-pressed="${S.view === "admin"}">${L("مدیریت", "Admin")}</button></div>`;
   }
-  const adminView = S.view === "admin";
+  const adminView = S.view === "admin" || inSetup;
   const b = S.brand || {};
   const mark = !adminView && (b.logo || b.logo_dark) ? brandLogo("brand-logo") : `<div class="brand-mark">${ic("shield")}</div>`;
   t.innerHTML = `
     <div class="brand">
       ${mark}
       <div class="truncate"><div class="brand-name truncate">${esc(adminView ? "Kiosk-MAV" : S.siteName)}</div>
-        <div class="brand-sub">${adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div>
+        <div class="brand-sub">${inSetup ? L("راه‌اندازی اولیه", "First-run setup") : adminView ? L("پنل مدیریت", "Admin panel") : esc(b.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div>
     </div>
     <div class="top-actions">
       ${switcher}
-      ${u && S.view !== "admin" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${u && S.view !== "admin" && !inSetup ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span>${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
       ${supportBtn}
       ${searchBtn}
       ${helpBtn}
@@ -450,8 +455,14 @@ async function pollRemote() {
 
 /* ==================================================================================== routing */
 function stopTimers() { Object.values(S.timers).forEach((t) => clearInterval(t)); S.timers = {}; }
+function setupOpen() { return Boolean(S.setup && S.setup.open); }
 function go(view) {
   if (view === "admin" && !isAdmin()) view = "kiosk";
+  if (setupOpen() && isAdmin() && (view === "admin" || view === "kiosk" || view === "history")) {
+    view = "setup"; // 2.4: nothing else until first-run setup is finished
+    const st = SETUP_STEPS().find((x) => x.page && x.page === S.admin);
+    if (st && S.user && !setupNeedsTotp()) S.setupStep = st.id;
+  }
   if (S.view === "kiosk" && view !== "kiosk") stopTimers();
   if (view !== "guide") S.guideBack = null;
   S.view = view;
@@ -459,13 +470,14 @@ function go(view) {
 }
 function render() {
   $$(".menu").forEach((m) => m.remove());
-  document.title = S.view === "admin" ? `Kiosk-MAV · ${L("مدیریت", "Admin")}` : S.siteName;
+  document.title = S.view === "admin" ? `Kiosk-MAV · ${L("مدیریت", "Admin")}` : S.view === "setup" ? `Kiosk-MAV · ${L("راه‌اندازی اولیه", "First-run setup")}` : S.siteName;
   renderTop();
   const old = $("#main");
   const main = old.cloneNode(false); // drop listeners a previous view added to the container
   old.replaceWith(main);
   if (S.view === "guide") { if (!S.user) stopTimers(); renderGuide(main); }
-  else if (!S.user || S.view === "login") { stopTimers(); renderLogin(main); }
+  else if (S.view === "setup" && (S.user ? isAdmin() : S.setup?.stage === "claim")) { stopTimers(); renderSetup(main); }
+  else if (!S.user || S.view === "login" || S.view === "setup") { stopTimers(); renderLogin(main); }
   else if (S.view === "kiosk") renderKiosk(main);
   else if (S.view === "history") renderHistory(main);
   else if (S.view === "admin") renderAdmin(main);
@@ -483,6 +495,8 @@ function renderLogin(main) {
         ${b.logo || b.logo_dark ? brandLogo("l-logo") : `<div class="l-mark">${ic("shield")}</div>`}
         <div><h1>${L("ورود به کیوسک", "Sign in to the kiosk")}</h1>
           <p class="muted" style="margin-top:6px">${L("پیش از انتقال، همه فایل‌ها با چند آنتی‌ویروس بررسی می‌شوند.", "Every file is checked by several antivirus engines before it is transferred.")}</p></div>
+        ${setupOpen() ? `<div class="banner info" id="login-setup-note">${ic("info")}<div class="b-body"><div class="b-title">${L("راه‌اندازی کیوسک هنوز تمام نشده", "The kiosk is still being set up")}</div>
+          <div class="b-text">${L("فقط مدیر می‌تواند وارد شود تا راه‌اندازی را ادامه دهد. کاربران پس از پایان راه‌اندازی وارد می‌شوند.", "Only the administrator can sign in, to continue the setup. Users can sign in once setup is finished.")}</div></div></div>` : ""}
         ${field(L("نام کاربری", "User name"), `<input class="input input-lg ltr" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />`)}
         ${field(L("رمز عبور", "Password"), `<input class="input input-lg ltr" type="password" id="login-password" autocomplete="current-password" required />`)}
         <div class="field hidden" id="otp-field">
@@ -553,7 +567,7 @@ function signedIn(me) {
   S.idleMin = Number(me.idle_timeout_minutes) || 10;
   startIdleWatch();
   loadAdminGuide();
-  S.view = "kiosk";
+  S.view = setupOpen() && isAdmin() ? "setup" : "kiosk";
   S.flow = null;
   render();
   if (me.must_change_password) setTimeout(() => openPasswordChange(true), 150);
@@ -566,7 +580,7 @@ function resetSession() {
   sheetStack.slice().forEach((s) => { s.closable = true; s.close(); });
   $$(".menu").forEach((m) => m.remove());
   pending(false);
-  Object.assign(S, { user: null, view: "login", flow: null, cache: {}, admin: "overview", adminTab: {}, guide: null, guideBack: null, guideFrom: null });
+  Object.assign(S, { user: null, view: "login", flow: null, cache: {}, admin: "overview", adminTab: {}, guide: null, guideBack: null, guideFrom: null, setupStep: null, setupCode: null, setupProgress: null });
   $$("#guide-back").forEach((x) => x.remove());
   dropAdminGuide(); // the next person on a shared kiosk must not get the administrators' guide
   stopIdleWatch();
@@ -634,18 +648,28 @@ function openPasswordChange(forced) {
   }));
 }
 
+/* 2.4: two-step sign-in is set up by scanning a QR code; the text key is only a fallback (apps without a camera). */
+function totpEnrollHtml(r, idp = "totp") {
+  return `<div class="totp-enroll">
+      <ol class="totp-steps">
+        <li>${L("برنامه تأیید هویت (Google Authenticator، Microsoft Authenticator یا هر برنامه TOTP دیگر) را روی گوشی باز کنید و «افزودن حساب» را بزنید.", "Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or any TOTP app) and choose “Add account”.")}</li>
+        <li>${L("گزینه اسکن کد QR را بزنید و دوربین گوشی را روی این کد بگیرید:", "Choose to scan a QR code and point the phone's camera at this code:")}</li>
+      </ol>
+      <div class="totp-qr" id="${idp}-qr">${r.qr_svg || ""}</div>
+      <details class="small totp-key"><summary class="muted">${L("دوربین ندارید؟ کلید را دستی وارد کنید", "No camera? Type the key instead")}</summary>
+        <div class="path-box" style="font-size:15px;letter-spacing:2px;user-select:all;margin-top:8px">${esc(r.secret)}</div></details>
+      <ol class="totp-steps" start="3"><li>${L("کد ۶ رقمی‌ای را که برنامه نشان می‌دهد اینجا بنویسید:", "Type the 6-digit code the app shows:")}</li></ol>
+      <input class="input input-lg ltr" id="${idp}-code" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="one-time-code" />
+      <div class="missing-line hidden" id="${idp}-err" role="alert"></div></div>`;
+}
+
 async function openTotpSetup() {
   try {
     const r = await withPending(L("در حال آماده‌سازی…", "Preparing…"), () => api("/api/auth/totp/setup", { method: "POST" }));
     const s = sheet({
       title: L("ورود دومرحله‌ای", "Two-step sign-in"),
-      body: `
-        <div class="stack-sm"><div><strong>${num(1)}.</strong> ${L("برنامه تأیید هویت (مثل Google Authenticator یا Microsoft Authenticator) را روی گوشی باز کنید.", "Open an authenticator app (Google or Microsoft Authenticator) on your phone.")}</div>
-        <div><strong>${num(2)}.</strong> ${L("«افزودن حساب با کلید» را بزنید و این کلید را وارد کنید:", "Choose “enter a setup key” and type this key:")}</div>
-        <div class="path-box" style="font-size:16px;letter-spacing:2px;user-select:all">${esc(r.secret)}</div>
-        <div><strong>${num(3)}.</strong> ${L("کد ۶ رقمی‌ای را که برنامه نشان می‌دهد اینجا بنویسید:", "Type the 6-digit code the app shows:")}</div></div>
-        <input class="input input-lg ltr" id="totp-code" inputmode="numeric" maxlength="8" autocomplete="one-time-code" />
-        <div class="missing-line hidden" id="totp-err" role="alert"></div>`,
+      sub: L("از این به بعد، هنگام ورود علاوه بر رمز، کد ۶ رقمی گوشی‌تان هم پرسیده می‌شود.", "From now on, signing in also asks for the 6-digit code from your phone."),
+      body: totpEnrollHtml(r),
       foot: `<button type="button" class="btn btn-quiet" data-close>${L("بعداً", "Later")}</button>
         <button type="button" class="btn btn-primary" id="totp-ok">${L("فعال کن", "Turn on")}</button>`,
     });
@@ -1505,6 +1529,337 @@ async function showTransfer(id) {
   } catch (err) { toast(err.message, "err"); }
 }
 
+/* ==================================================================================== first-run setup (2.4)
+ * The installer asks no questions; this "setup console" walks the administrator through everything the kiosk
+ * needs. Public part: welcome + one-time setup code + first administrator (one claim, then it closes). The rest
+ * runs with the new administrator's session and embeds the normal admin pages, so every setting made here is the
+ * same one the admin panel shows later. Finish closes setup for good (server side). */
+const SETUP_STEPS = () => [
+  { id: "welcome", icon: "shield", color: "#1d5bd6", title: L("خوش آمدید", "Welcome"), pub: true,
+    sub: L("زبان را انتخاب و کد راه‌اندازی را وارد کنید.", "Choose the language and type the setup code.") },
+  { id: "admin", icon: "user", color: "#1d5bd6", title: L("مدیر اصلی", "First administrator"), pub: true, req: true,
+    sub: L("حساب مدیر محلی با رمز قوی؛ همیشه حتی بدون شبکه و سرور سازمان کار می‌کند.", "A local administrator with a strong password; it always works, even without the network or the directory server.") },
+  { id: "totp", icon: "fingerprint", color: "#1d5bd6", title: L("ورود دومرحله‌ای", "Two-step sign-in"), req: true,
+    sub: L("کد QR را با برنامه تأیید هویت گوشی اسکن کنید. برای مدیر اصلی اجباری است.", "Scan the QR code with an authenticator app on your phone. Required for the first administrator.") },
+  { id: "access", icon: "globe", color: "#059669", title: L("شبکه مدیریت", "Management network"),
+    sub: L("از کدام رایانه‌ها می‌شود وارد پنل مدیریت شد. صفحه خود کیوسک همیشه مجاز است.", "Which computers may open the admin panel. The kiosk's own screen is always allowed.") },
+  { id: "organization", icon: "sliders", color: "#059669", title: L("نام و ظاهر", "Name and look"), page: "settings",
+    sub: L("نام کیوسک، زبان پیش‌فرض، حالت لمسی و در صورت تمایل لوگو و رنگ سازمان.", "Kiosk name, default language, touch mode and, if you like, your organisation's logo and colour.") },
+  { id: "engines", icon: "bug", color: "#e11d48", title: L("آنتی‌ویروس‌ها", "Antivirus engines"), page: "engines", req: true,
+    sub: L("موتورهای نصب‌شده را اضافه و آزمایش کنید. دست‌کم به تعداد «حداقل موتور سالم» در سیاست، موتور سالم لازم است.", "Add and test the installed engines. You need at least as many healthy engines as the policy's minimum.") },
+  { id: "policy", icon: "shield-alert", color: "#e11d48", title: L("سیاست بررسی", "Scan policy"), page: "policy",
+    sub: L("با فایل آلوده یا جعلی چه شود و چند موتور باید فایل را پاک اعلام کنند. پیش‌فرض‌ها امن‌اند.", "What happens to an infected or disguised file and how many engines must call a file clean. The defaults are safe.") },
+  { id: "roles", icon: "key", color: "#059669", title: L("نقش‌ها و فرمت‌ها", "Roles and formats"), page: "roles",
+    sub: L("هر نقش چه فرمت‌هایی، با چه حجمی و به کدام مقصد می‌تواند منتقل کند.", "Which formats each role may transfer, how much, and to which destinations.") },
+  { id: "destinations", icon: "server", color: "#b45309", title: L("مقصدها", "Destinations"), page: "destinations", req: true,
+    sub: L("فایل‌های پاک به کجا بروند (پوشه اشتراکی ویندوز، SFTP، NFS یا پوشه محلی). دست‌کم یک مقصد لازم است.", "Where clean files go (Windows share, SFTP, NFS or a local folder). At least one destination is needed.") },
+  { id: "signin", icon: "users", color: "#059669", title: L("کاربران و ورود سازمانی", "Users and company sign-in"), page: "auth",
+    sub: L("اختیاری: Active Directory/LDAP یا SSO سازمان، یا ساختن حساب محلی برای کاربران.", "Optional: Active Directory/LDAP or company SSO, or local accounts for the users.") },
+  { id: "review", icon: "check-circle", color: "#6b7280", title: L("بررسی نهایی", "Final check"),
+    sub: L("همه‌چیز یک‌جا بررسی می‌شود؛ با «پایان» راه‌اندازی برای همیشه بسته می‌شود.", "Everything is checked in one place; Finish closes setup for good.") },
+];
+function setupStepIndex(id) { return Math.max(0, SETUP_STEPS().findIndex((x) => x.id === id)); }
+function setupStepOk(id) {
+  const st = S.setupProgress?.steps || {};
+  if (id === "welcome") return Boolean(S.user || S.setupCode);
+  if (id === "admin") return Boolean(S.user);
+  if (id === "review") return false;
+  return Boolean(st[id]?.ok);
+}
+async function loadSetupStatus() {
+  try { S.setup = await api("/api/setup/status", { allow401: true }); } catch { S.setup = { open: false }; }
+  return S.setup;
+}
+function setupNeedsTotp() { return Boolean(S.user && S.user.provider === "local" && !S.user.totp_enabled); }
+function setupGo(id) {
+  const st = SETUP_STEPS().find((x) => x.id === id);
+  if (!st) return;
+  if (setupNeedsTotp() && id !== "totp") id = "totp";
+  if (!S.user && !st.pub) return;
+  if (st.id === "admin" && !S.user && !S.setupCode) return;
+  S.setupStep = id;
+  if (id === "totp" && st.id !== "totp") { render(); return; }
+  if (st.page) { S.admin = st.page; if (st.page === "settings") S.adminTab.settings = S.adminTab.settings || "general"; }
+  render();
+  window.scrollTo(0, 0);
+}
+function renderSetup(main) {
+  const steps = SETUP_STEPS();
+  if (!S.setupStep) S.setupStep = S.user ? "totp" : "welcome";
+  if (S.user && (S.setupStep === "welcome" || S.setupStep === "admin" || setupNeedsTotp())) S.setupStep = "totp";
+  if (S.setupStep === "done") { renderSetupDone(main); return; }
+  const cur = steps[setupStepIndex(S.setupStep)];
+  const idx = setupStepIndex(cur.id);
+  const doneCount = steps.filter((x) => setupStepOk(x.id)).length;
+  const nav = steps.map((x, i) => {
+    const locked = !S.user && !x.pub || (x.id === "admin" && !S.user && !S.setupCode) || (S.user && x.pub) || (setupNeedsTotp() && x.id !== "totp");
+    const ok = setupStepOk(x.id);
+    return `<button type="button" class="nav-item" data-setup="${x.id}" ${x.id === cur.id ? 'aria-current="step"' : ""} ${locked ? "disabled" : ""}>
+      <span class="n-icon" style="background:${x.color}">${ic(x.icon)}</span><span class="truncate">${num(i + 1)}. ${esc(x.title)}</span>
+      <span class="item-end">${ok ? `<span class="chip ok" title="${L("انجام شد", "Done")}">${ic("check")}</span>` : x.req ? `<span class="chip warn" title="${L("لازم", "Required")}">${L("لازم", "Required")}</span>` : ""}</span></button>`;
+  }).join("");
+  const next = steps[idx + 1];
+  const prev = steps[idx - 1];
+  const canPrev = prev && (S.user ? !prev.pub : true);
+  const navBtns = `<div class="actions">
+      ${canPrev ? `<button type="button" class="btn btn-quiet" id="su-prev">${ic("chev-right", "flip")}<span>${L("قبلی", "Back")}</span></button>` : ""}
+      ${S.user && next && !(cur.id === "totp" && S.user.provider === "local" && !S.user.totp_enabled) ? `<button type="button" class="btn btn-primary" id="su-next"><span>${L("بعدی", "Next")}: ${esc(next.title)}</span>${ic("chev-left", "flip")}</button>` : ""}</div>`;
+  main.innerHTML = `<div class="admin setup">
+    <nav class="sidebar" aria-label="${L("گام‌های راه‌اندازی", "Setup steps")}">
+      <div class="setup-intro"><div class="ng-title">${L("راه‌اندازی اولیه کیوسک", "Kiosk first-run setup")}</div>
+        <div class="setup-meter" role="progressbar" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${doneCount}"><i style="width:${Math.round((doneCount / steps.length) * 100)}%"></i></div>
+        <div class="small muted">${L(`گام ${num(idx + 1)} از ${num(steps.length)}`, `Step ${idx + 1} of ${steps.length}`)}</div></div>
+      <div class="nav-group">${nav}</div>
+    </nav>
+    <main class="admin-main" id="admin-main">
+      <div class="page-head setup-head"><div><div class="small muted">${L(`گام ${num(idx + 1)} از ${num(steps.length)}`, `Step ${idx + 1} of ${steps.length}`)}${cur.req ? ` · <span class="chip warn">${L("لازم", "Required")}</span>` : ["welcome", "review"].includes(cur.id) ? "" : ` · <span class="chip off">${L("اختیاری؛ بعداً هم می‌شود", "Optional; can be done later")}</span>`}</div>
+        <h1>${esc(cur.title)}</h1><p>${esc(cur.sub)}</p></div>${navBtns}</div>
+      <div id="setup-status-line"></div>
+      <div id="setup-body"></div>
+    </main></div>`;
+  $$("[data-setup]", main).forEach((b) => b.addEventListener("click", () => setupGo(b.dataset.setup)));
+  if ($("#su-prev", main)) $("#su-prev", main).addEventListener("click", () => setupGo(prev.id));
+  if ($("#su-next", main)) $("#su-next", main).addEventListener("click", () => setupGo(next.id));
+  const body = $("#setup-body", main);
+  const fn = { welcome: setupWelcome, admin: setupAdmin, totp: setupTotp, access: setupAccess, review: setupReview }[cur.id];
+  if (fn) { Promise.resolve(fn(body)).catch((err) => { body.innerHTML = errorBlock(err, "su-retry"); const r = $("#su-retry"); if (r) r.addEventListener("click", render); }); }
+  else { S.admin = cur.page; body.innerHTML = `<div class="setup-embed"><div id="page"></div></div>`; drawPage(); }
+  if (S.user && !setupNeedsTotp()) refreshSetupProgress(cur.id);
+}
+async function refreshSetupProgress(stepId) {
+  try {
+    S.setupProgress = await api("/api/setup/progress");
+  } catch (err) {
+    if (err.status === 404) { await loadSetupStatus(); if (!S.setup.open) { S.view = "admin"; render(); } }
+    return;
+  }
+  const line = $("#setup-status-line");
+  const st = S.setupProgress.steps[stepId];
+  if (!line || !st) return;
+  let msg = "";
+  if (stepId === "engines") msg = st.ok ? L(`${num(st.healthy.length)} موتور سالم؛ حداقل لازم ${num(st.need)}.`, `${st.healthy.length} healthy engine(s); minimum ${st.need}.`) : L(`موتور سالم: ${num(st.healthy.length)} از ${num(st.need)} لازم. موتور را اضافه کنید و «آزمایش سلامت» را بزنید.`, `Healthy engines: ${st.healthy.length} of ${st.need} needed. Add an engine and run its health test.`);
+  if (stepId === "destinations") msg = st.ok ? (st.tested_ok.length ? L(`${num(st.enabled)} مقصد فعال؛ ${num(st.tested_ok.length)} مقصد آزمایش موفق داشته.`, `${st.enabled} enabled destination(s); ${st.tested_ok.length} passed the test.`) : L("مقصد فعال هست ولی هنوز آزمایش موفق نداشته؛ «آزمایش» را بزنید.", "A destination is enabled but has not passed a test yet; press Test.")) : L("هنوز هیچ مقصد فعالی نیست. «افزودن مقصد» را بزنید.", "No destination is enabled yet. Press “Add destination”.");
+  if (stepId === "roles") msg = st.ok ? L(`نقش‌های دارای فرمت: ${st.with_formats.join("، ")}`, `Roles with formats: ${st.with_formats.join(", ")}`) : L("هیچ نقش کاربری هنوز فرمتی ندارد؛ کاربران آن نقش‌ها هیچ فایلی نمی‌توانند منتقل کنند.", "No user role has any format yet; users of those roles cannot transfer any file.");
+  if (!msg) return;
+  const kind = st.ok ? (stepId === "destinations" && !st.tested_ok.length ? "warn" : "ok") : st.required ? "warn" : "info";
+  line.innerHTML = `<div class="banner ${kind}" style="margin-bottom:16px">${ic(st.ok ? "check-circle" : "info")}<div class="b-body"><div class="b-text">${esc(msg)}</div></div></div>`;
+}
+
+/* ---- public: welcome + setup code ---- */
+function setupWelcome(box) {
+  const valid = S.setup?.code_valid !== false;
+  box.innerHTML = `<div class="stack" style="max-width:720px">
+    <div class="card stack-sm">
+      ${field(L("زبان", "Language"), `<div class="seg" role="group"><button type="button" data-sl="fa" aria-pressed="${S.lang === "fa"}">فارسی</button><button type="button" data-sl="en" aria-pressed="${S.lang === "en"}">English</button></div>`)}
+      <div><strong>${L("در این راه‌اندازی چه لازم است:", "What you need for this setup:")}</strong>
+        <ul class="setup-need">
+          <li>${L("گوشی با یک برنامه تأیید هویت (Google یا Microsoft Authenticator) برای ورود دومرحله‌ای مدیر.", "A phone with an authenticator app (Google or Microsoft Authenticator) for the administrator's two-step sign-in.")}</li>
+          <li>${L("نشانی شبکه‌ای که مدیران از آن کار می‌کنند (مثلاً 192.168.10.0/24).", "The network administrators work from (for example 192.168.10.0/24).")}</li>
+          <li>${L("اگر شبکه اینترنت ندارد: بسته به‌روزرسانی امضاشده آنتی‌ویروس‌ها؛ برای کسپرسکی، مجوز آن.", "Without internet: the signed antivirus update packages; for Kaspersky, its licence.")}</li>
+          <li>${L("مشخصات مقصد (پوشه اشتراکی و حساب سرویسِ فقط‌نوشتنی آن) و در صورت نیاز مشخصات Active Directory یا SSO.", "The destination details (share and its write-only service account) and, if used, your Active Directory or SSO details.")}</li>
+        </ul></div>
+      <div class="muted small">${L("هر گام را می‌شود رها کرد و بعداً برگشت؛ تا «پایان» را نزنید، کیوسک برای کاربران باز نمی‌شود.", "You can leave any step and come back; users cannot use the kiosk until you press Finish.")}</div>
+    </div>
+    ${valid ? "" : `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("کد راه‌اندازی معتبری وجود ندارد", "There is no valid setup code")}</div>
+      <div class="b-text">${L("کد استفاده شده، منقضی شده یا با چند تلاش اشتباه باطل شده است. روی خود کیوسک (یا با SSH) این فرمان را بزنید تا کد تازه چاپ شود:", "It was used, expired, or was cancelled after too many wrong tries. On the kiosk (or over SSH) run this to print a new code:")}</div>
+      <div class="path-box" style="margin-top:8px">sudo kiosk-mav-ctl setup-code</div></div></div>`}
+    <div class="card stack-sm">
+      ${field(L("کد راه‌اندازی", "Setup code"), `<input class="input input-lg ltr mono" id="su-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" value="${esc(S.setupCode || "")}" />`,
+        L("نصب‌کننده این کد ۱۶ حرفی را در پایان نصب چاپ کرده است. فقط یک بار و تا ۷۲ ساعت کار می‌کند. گم شده؟ روی کیوسک بزنید: sudo kiosk-mav-ctl setup-code", "The installer printed this 16-character code at the end. It works once and for 72 hours. Lost it? On the kiosk run: sudo kiosk-mav-ctl setup-code"))}
+      <div class="missing-line hidden" id="su-code-err" role="alert"></div>
+      <div><button type="button" class="btn btn-primary btn-lg" id="su-code-go">${L("ادامه", "Continue")}${ic("chev-left", "flip")}</button></div>
+    </div></div>`;
+  $$("[data-sl]", box).forEach((b) => b.addEventListener("click", () => setLang(b.dataset.sl)));
+  const go = (e) => busy($("#su-code-go"), L("در حال بررسی…", "Checking…"), async () => {
+    const code = val("su-code").trim();
+    const err = $("#su-code-err");
+    if (!code) { err.textContent = L("کد راه‌اندازی را بنویسید.", "Type the setup code."); err.classList.remove("hidden"); return; }
+    try {
+      await api("/api/setup/verify-code", { method: "POST", json: { code }, allow401: true });
+      S.setupCode = code;
+      setupGo("admin");
+    } catch (ex) {
+      const left = ex.payload?.tries_left;
+      err.textContent = ex.payload?.code === "SETUP_CODE_INVALID" ? L(`کد درست نیست. ${num(left)} تلاش دیگر باقی است.`, `Wrong code. ${left} tries left.`) : ex.message;
+      err.classList.remove("hidden");
+      if (ex.status === 410 || ex.payload?.code === "SETUP_CLAIMED") { await loadSetupStatus(); if (ex.payload?.code === "SETUP_CLAIMED") { S.view = "login"; render(); } }
+    }
+  });
+  $("#su-code-go", box).addEventListener("click", go);
+  $("#su-code", box).addEventListener("keydown", (e) => { if (e.key === "Enter") go(e); });
+}
+
+/* ---- public: first administrator (the one-time claim) ---- */
+function pwChecks(pw, user, min) {
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
+  return [
+    [pw.length >= min, L(`دست‌کم ${num(min)} نویسه`, `At least ${min} characters`)],
+    [classes >= 3, L("سه نوع از: حرف کوچک، حرف بزرگ، عدد، نماد", "Three of: lower case, upper case, digit, symbol")],
+    [Boolean(pw) && !(user && pw.toLowerCase().includes(user.toLowerCase())), L("نام کاربری داخل رمز نباشد", "Does not contain the user name")],
+  ];
+}
+function setupAdmin(box) {
+  const min = S.setup?.password_min_length || 12;
+  const local = S.setup?.local;
+  const sugg = S.setup?.suggested_network || "";
+  box.innerHTML = `<div class="stack" style="max-width:720px">
+    <div class="card"><div class="form-grid">
+      ${field(L("نام کاربری مدیر", "Administrator user name"), `<input class="input ltr" id="su-user" value="admin" autocomplete="username" autocapitalize="none" spellcheck="false" />`, L("فقط حروف انگلیسی، عدد و . _ @ -", "Latin letters, digits and . _ @ - only"))}
+      ${field(L("نام نمایشی", "Display name"), `<input class="input" id="su-name" value="${esc(L("مدیر سیستم", "System administrator"))}" />`)}
+      ${field(L("رمز عبور", "Password"), `<input class="input ltr" type="password" id="su-pw" autocomplete="new-password" />`)}
+      ${field(L("تکرار رمز عبور", "Repeat password"), `<input class="input ltr" type="password" id="su-pw2" autocomplete="new-password" />`)}
+      <div class="span-2"><ul class="pw-checks" id="su-pw-checks"></ul></div>
+    </div></div>
+    <div class="card stack-sm">
+      ${field(L("شبکه مدیریت", "Management network"), `<input class="input ltr" id="su-nets" value="${esc(sugg)}" placeholder="192.168.10.0/24, 10.0.0.5" />`,
+        local ? L("شما روی صفحه خود کیوسک هستید که همیشه مجاز است. اگر می‌خواهید از رایانه دیگری هم مدیریت کنید، شبکه آن را بنویسید؛ خالی بماند یعنی فقط صفحه کیوسک.", "You are on the kiosk's own screen, which is always allowed. To manage from another computer too, enter its network; empty means the kiosk screen only.")
+          : L("شبکه رایانه‌ای که الان با آن کار می‌کنید از پیش نوشته شده و باید بماند، وگرنه از گام بعد بیرون می‌مانید. چند شبکه را با ویرگول جدا کنید.", "The network of the computer you are using now is filled in and must stay, or you are locked out of the next step. Separate several with commas."))}
+    </div>
+    <div class="missing-line hidden" id="su-admin-err" role="alert"></div>
+    <div><button type="button" class="btn btn-primary btn-lg" id="su-claim">${ic("user")}<span>${L("ساختن مدیر و ادامه", "Create administrator and continue")}</span></button></div>
+  </div>`;
+  const draw = () => {
+    const checks = pwChecks(val("su-pw"), val("su-user").trim(), min);
+    const same = val("su-pw") && val("su-pw") === val("su-pw2");
+    $("#su-pw-checks").innerHTML = [...checks, [same, L("تکرار رمز یکی است", "Both passwords match")]].map(([ok, t]) => `<li class="${ok ? "ok" : ""}">${ic(ok ? "check" : "x", "ic-sm")}<span>${esc(t)}</span></li>`).join("");
+  };
+  ["su-pw", "su-pw2", "su-user"].forEach((id) => $("#" + id, box).addEventListener("input", draw));
+  draw();
+  $("#su-claim", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ساختن…", "Creating…"), async () => {
+    const err = $("#su-admin-err");
+    const username = val("su-user").trim();
+    const pw = val("su-pw");
+    const checks = pwChecks(pw, username, min);
+    if (!username || checks.some(([ok]) => !ok)) { err.textContent = L("رمز همه شرط‌های بالا را ندارد.", "The password does not meet all the rules above."); err.classList.remove("hidden"); return; }
+    if (pw !== val("su-pw2")) { err.textContent = L("تکرار رمز با رمز یکی نیست.", "The two passwords are different."); err.classList.remove("hidden"); return; }
+    try {
+      await api("/api/setup/claim", { method: "POST", allow401: true, json: { code: S.setupCode, username, password: pw, display_name: val("su-name").trim(), management_networks: val("su-nets").trim() } });
+      S.setupCode = null;
+      const me = await api("/api/auth/me");
+      S.user = me;
+      S.idleMin = Number(me.idle_timeout_minutes) || 10;
+      startIdleWatch();
+      loadAdminGuide();
+      S.setup.stage = "signin";
+      toast(L("مدیر ساخته شد. حالا ورود دومرحله‌ای را فعال کنید.", "Administrator created. Now turn on two-step sign-in."), "ok");
+      setupGo("totp");
+    } catch (ex) {
+      err.textContent = ex.message; err.classList.remove("hidden");
+      if (ex.status === 410 || ex.payload?.code === "SETUP_CODE_INVALID") { S.setupCode = null; }
+    }
+  }));
+}
+
+/* ---- two-step sign-in with a QR code (required for the local administrator) ---- */
+async function setupTotp(box) {
+  if (S.user.provider !== "local") { box.innerHTML = `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ورود دومرحله‌ای شما را سرور ورود سازمان انجام می‌دهد.", "Your company sign-in server handles your two-step sign-in.")}</div></div></div>`; return; }
+  if (S.user.totp_enabled) {
+    box.innerHTML = `<div class="banner ok" style="max-width:720px">${ic("check-circle")}<div class="b-body"><div class="b-title">${L("ورود دومرحله‌ای فعال است", "Two-step sign-in is on")}</div>
+      <div class="b-text">${L("از این به بعد هنگام ورود، کد ۶ رقمی گوشی هم پرسیده می‌شود. گوشی را گم کردید؟ با مدیر دیگری یا فرمان sudo kiosk-mav-ctl create-admin حساب تازه بسازید.", "From now on, signing in also asks for the 6-digit code from the phone. Lost the phone? Use another administrator or sudo kiosk-mav-ctl create-admin to make a new account.")}</div></div></div>`;
+    return;
+  }
+  const r = await api("/api/auth/totp/setup", { method: "POST" });
+  box.innerHTML = `<div class="card stack-sm" style="max-width:560px">${totpEnrollHtml(r, "stp")}
+    <div><button type="button" class="btn btn-primary btn-lg" id="stp-ok">${ic("fingerprint")}<span>${L("فعال کن و ادامه", "Turn on and continue")}</span></button></div></div>`;
+  const ok = (e) => busy($("#stp-ok"), L("در حال بررسی…", "Checking…"), async () => {
+    try {
+      await api("/api/auth/totp/enable", { method: "POST", json: { code: val("stp-code").trim() } });
+      S.user.totp_enabled = true;
+      loadAdminGuide(); // refused until now: during setup the admin API needs the second factor first
+      toast(L("ورود دومرحله‌ای فعال شد.", "Two-step sign-in is on."), "ok");
+      setupGo("access");
+    } catch (ex) { const el = $("#stp-err"); el.textContent = ex.message; el.classList.remove("hidden"); }
+  });
+  $("#stp-ok", box).addEventListener("click", ok);
+  $("#stp-code", box).addEventListener("keydown", (e) => { if (e.key === "Enter") ok(e); });
+}
+
+/* ---- management network ---- */
+async function setupAccess(box) {
+  const p = S.setupProgress || await api("/api/setup/progress");
+  S.setupProgress = p;
+  const nets = p.steps.access.networks || [];
+  const you = p.you || {};
+  box.innerHTML = `<div class="stack" style="max-width:720px">
+    <div class="card"><dl class="kv">
+      <dt>${L("نشانی این کیوسک", "This kiosk's address")}</dt><dd class="mono ltr">${esc(you.kiosk_address ? `https://${you.kiosk_address}/` : "—")}</dd>
+      <dt>${L("رایانه شما", "Your computer")}</dt><dd class="mono ltr">${you.local ? L("صفحه خود کیوسک", "the kiosk's own screen") : esc(you.ip || "—")}</dd></dl></div>
+    <div class="card stack-sm">
+      ${field(L("شبکه‌های مدیریت", "Management networks"), `<input class="input ltr" id="su-nets2" value="${esc(nets.join(", "))}" placeholder="192.168.10.0/24, 10.0.0.5" />`,
+        L("یک محدوده (192.168.10.0/24)، یک نشانی (10.0.0.5) یا چندتا با ویرگول. خالی یعنی فقط صفحه کیوسک. کاربران عادی همیشه فقط پشت خود کیوسک وارد می‌شوند.", "A range (192.168.10.0/24), one address (10.0.0.5) or several with commas. Empty means the kiosk screen only. Ordinary users always sign in at the kiosk itself."))}
+      <div class="missing-line hidden" id="su-nets-err" role="alert"></div>
+      <div><button type="button" class="btn btn-secondary" id="su-nets-save">${L("ذخیره", "Save")}</button></div>
+    </div>
+    <div class="muted small">${L("نشانی IP خود کیوسک همان است که هنگام نصب اوبونتو تنظیم شده. بعد از راه‌اندازی، این فهرست را با sudo kiosk-mav-ctl admin-networks هم می‌شود دید و عوض کرد.", "The kiosk's own IP address is the one set while installing Ubuntu. After setup this list can also be shown and changed with sudo kiosk-mav-ctl admin-networks.")}</div>
+  </div>`;
+  $("#su-nets-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const err = $("#su-nets-err");
+    try {
+      await api("/api/setup/access", { method: "PUT", json: { management_networks: val("su-nets2").trim() } });
+      err.classList.add("hidden");
+      toast(L("شبکه مدیریت ذخیره شد.", "Management network saved."), "ok");
+      S.setupProgress = null; render();
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+  }));
+}
+
+/* ---- final check ---- */
+async function setupReview(box) {
+  const p = await api("/api/setup/progress");
+  S.setupProgress = p;
+  const steps = SETUP_STEPS().filter((x) => !["welcome", "review"].includes(x.id));
+  const rows = steps.map((x) => {
+    const st = p.steps[x.id] || {};
+    const kind = st.ok ? "ok" : st.required ? "err" : "warn";
+    let detail = "";
+    if (x.id === "admin") detail = st.username;
+    if (x.id === "access") detail = (st.networks || []).join(", ") || L("فقط صفحه کیوسک", "kiosk screen only");
+    if (x.id === "organization") detail = `${st.name} · ${st.language === "en" ? "English" : "فارسی"}`;
+    if (x.id === "engines") detail = L(`${num(st.healthy.length)} سالم از ${num(st.enabled)} فعال؛ لازم ${num(st.need)}`, `${st.healthy.length} healthy of ${st.enabled} enabled; need ${st.need}`);
+    if (x.id === "policy") detail = st.malware_action === "strict_abort_rollback" ? L("با اولین فایل آلوده کل انتقال لغو می‌شود", "the whole transfer stops at the first infected file") : L("فقط فایل آلوده قرنطینه می‌شود", "only the infected file is quarantined");
+    if (x.id === "roles") detail = st.with_formats.length ? st.with_formats.join(", ") : L("هیچ نقشی فرمت ندارد", "no role has formats");
+    if (x.id === "destinations") detail = L(`${num(st.enabled)} فعال، ${num(st.tested_ok.length)} آزمایش‌شده`, `${st.enabled} enabled, ${st.tested_ok.length} tested`);
+    if (x.id === "signin") detail = [st.ldap ? "LDAP/AD" : "", st.oidc ? "SSO" : "", L(`${num(st.users)} حساب محلی`, `${st.users} local account(s)`)].filter(Boolean).join(" · ");
+    if (x.id === "totp") detail = st.ok ? L("فعال", "on") : L("فعال نیست", "off");
+    return `<button type="button" class="item" data-setup="${x.id}"><span class="item-icon ${kind}">${ic(st.ok ? "check" : st.required ? "x" : "alert")}</span>
+      <span style="min-width:0"><div class="item-title">${esc(x.title)}</div><div class="item-sub truncate">${esc(detail || "")}</div></span>
+      <span class="item-end">${st.ok ? "" : st.required ? `<span class="chip err">${L("لازم", "Required")}</span>` : `<span class="chip warn">${L("پیشنهادی", "Recommended")}</span>`}${ic("chev-left", "ic-sm flip")}</span></button>`;
+  }).join("");
+  const h = p.health || {};
+  const probs = (h.problems || []).map((k) => (HEALTH()[k] || [k])[0]);
+  box.innerHTML = `<div class="stack" style="max-width:820px">
+    <div class="group">${rows}</div>
+    ${probs.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هشدارهای سلامت سیستم", "System health warnings")}</div><div class="b-text">${esc(probs.join("، "))}</div></div></div>` : `<div class="banner ok">${ic("check-circle")}<div class="b-body"><div class="b-text">${L("بررسی سلامت سیستم مشکلی نشان نمی‌دهد.", "The system health check shows no problem.")}</div></div></div>`}
+    <div class="group">${toggleRow("su-req-totp", L("ورود دومرحله‌ای برای همه مدیران اجباری باشد", "Require two-step sign-in for every administrator"),
+      p.ldap_enabled ? L("هشدار: مدیرانی که با Active Directory وارد می‌شوند کد دومرحله‌ای ندارند و با روشن بودن این گزینه وارد پنل نمی‌شوند.", "Warning: administrators who sign in with Active Directory have no two-step code and cannot open the panel while this is on.")
+        : L("پیشنهادی. مدیری که آن را فعال نکرده باشد فقط پس از فعال کردنش به پنل مدیریت دسترسی دارد.", "Recommended. An administrator who has not turned it on reaches the admin panel only after doing so."), !p.ldap_enabled)}</div>
+    ${p.blockers.length ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("هنوز نمی‌شود تمام کرد", "You cannot finish yet")}</div><div class="b-text">${esc(p.blockers.map((b) => SETUP_STEPS().find((x) => x.id === b)?.title || b).join("، "))}</div></div></div>` : ""}
+    <div class="missing-line hidden" id="su-fin-err" role="alert"></div>
+    <div><button type="button" class="btn btn-primary btn-lg" id="su-finish" ${p.blockers.length ? "disabled" : ""}>${ic("check-circle")}<span>${L("پایان راه‌اندازی", "Finish setup")}</span></button></div>
+    <div class="muted small">${L("پس از پایان، این صفحه برای همیشه بسته می‌شود و همه این تنظیمات در پنل مدیریت در دسترس‌اند.", "After Finish this page closes for good and every setting stays available in the admin panel.")}</div>
+  </div>`;
+  $$("[data-setup]", box).forEach((b) => b.addEventListener("click", () => setupGo(b.dataset.setup)));
+  $("#su-finish", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال پایان…", "Finishing…"), async () => {
+    try {
+      await api("/api/setup/complete", { method: "POST", json: { require_totp_for_admins: checked("su-req-totp") } });
+      S.setup = { open: false };
+      S.setupStep = "done";
+      render();
+    } catch (ex) { const el = $("#su-fin-err"); el.textContent = ex.message; el.classList.remove("hidden"); }
+  }));
+}
+function renderSetupDone(main) {
+  main.innerHTML = `<div class="login-wrap"><div class="login-card" style="max-width:560px">
+    <div class="l-mark" style="background:var(--ok)">${ic("check")}</div>
+    <div><h1>${L("کیوسک آماده است", "The kiosk is ready")}</h1>
+      <p class="muted" style="margin-top:6px">${L("راه‌اندازی بسته شد و دیگر از شبکه در دسترس نیست. کاربران حالا می‌توانند پشت کیوسک وارد شوند.", "Setup is closed and can no longer be reached from the network. Users can now sign in at the kiosk.")}</p></div>
+    <button type="button" class="btn btn-primary btn-lg btn-block" id="sd-admin">${ic("dashboard")}<span>${L("رفتن به پنل مدیریت", "Open the admin panel")}</span></button>
+    <button type="button" class="btn btn-secondary btn-lg btn-block" id="sd-guide">${ic("book")}<span>${L("راهنمای کار روزانه مدیر", "Guide for daily administration")}</span></button>
+  </div></div>`;
+  $("#sd-admin", main).addEventListener("click", () => { S.setupStep = null; S.admin = "overview"; go("admin"); });
+  $("#sd-guide", main).addEventListener("click", () => { S.setupStep = null; S.view = "admin"; openGuide("admin-daily"); });
+}
+
 /* ==================================================================================== admin panel */
 const NAV = () => [
   { title: L("وضعیت", "Status"), color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("پشتیبانی", "Support")]] },
@@ -1531,7 +1886,13 @@ function renderAdmin(main) {
   $("#mnav").addEventListener("click", (e) => menu(e.currentTarget, nav.flatMap((g) => g.items).map(([id, icon, label]) => ({ label, icon, run: () => openPage(id) }))));
   drawPage();
 }
-function openPage(id) { S.admin = id; render(); window.scrollTo(0, 0); }
+function openPage(id) {
+  if (S.view === "setup") { // a link inside an embedded admin page goes to the setup step that holds that page
+    const st = SETUP_STEPS().find((x) => x.page === id);
+    if (st) { setupGo(st.id); return; }
+  }
+  S.admin = id; render(); window.scrollTo(0, 0);
+}
 function drawPage() {
   const box = $("#page");
   const fn = PAGES[S.admin] || PAGES.overview;
@@ -2582,7 +2943,8 @@ PAGES.auth = async (box) => {
   const roleSel = (id, cur) => `<select class="select" id="${id}">${roleOptions(roles, cur)}</select>`;
   let body = "";
   if (t.cur === "general") {
-    body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("نام کاربری و رمزی که در «کاربران» ساخته می‌شود.", "User names and passwords made under “Users”."), cfg.local_enabled)}</div>
+    body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("نام کاربری و رمزی که در «کاربران» ساخته می‌شود.", "User names and passwords made under “Users”."), cfg.local_enabled)}
+        ${toggleRow("au-totp", L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), L("مدیری که کد دومرحله‌ای نداده باشد به پنل مدیریت دسترسی ندارد. مدیران Active Directory کد ندارند؛ برای آن‌ها SSO یا حساب محلی بگذارید.", "An administrator who has not given a two-step code cannot reach the admin panel. Active Directory administrators have no code; give them SSO or a local account."), cfg.require_totp_for_admins)}</div>
       <div class="card"><div class="form-grid">
         ${field(L("بیشترین طول نشست", "Longest session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="1440" id="au-ttl" value="${cfg.session_ttl_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
         ${field(L("خروج خودکار پس از بی‌کاری", "Sign out after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="240" id="au-idle" value="${cfg.idle_timeout_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("روی کیوسک مشترک کوتاه نگه دارید. هنگام انتقال خروج خودکار رخ نمی‌دهد.", "Keep it short on a shared kiosk. It never happens during a transfer."))}
@@ -2647,6 +3009,7 @@ PAGES.auth = async (box) => {
       local_enabled: $("#au-local") ? checked("au-local") : cfg.local_enabled,
       session_ttl_minutes: $("#au-ttl") ? intVal("au-ttl") : cfg.session_ttl_minutes,
       idle_timeout_minutes: $("#au-idle") ? intVal("au-idle") : cfg.idle_timeout_minutes,
+      require_totp_for_admins: $("#au-totp") ? checked("au-totp") : cfg.require_totp_for_admins,
       ldap: ldap(), oidc: oidc(),
       ldap_bind_password: val("ld-pw") || null, oidc_client_secret: val("oi-secret") || null,
     };
@@ -3099,7 +3462,8 @@ function rich(text) {
 }
 function guideContext() {
   let keys = [];
-  if (!S.user || S.view === "login") keys = ["login"];
+  if (S.view === "setup") keys = [`setup:${S.setupStep || "welcome"}`, "setup"];
+  else if (!S.user || S.view === "login") keys = ["login"];
   else if (S.view === "admin") keys = [`admin:${S.admin}:${S.adminTab[S.admin] || ""}`, `admin:${S.admin}`];
   else if (S.view === "kiosk") keys = [`kiosk:${S.flow?.step || 1}`, "kiosk"];
   else if (S.view === "history") keys = ["history"];
@@ -3117,13 +3481,14 @@ function openGuide(id) {
 }
 function closeGuide() {
   const back = S.guideFrom && S.guideFrom !== "guide" ? S.guideFrom : (S.user ? "kiosk" : "login");
-  S.view = S.user ? back : "login";
+  S.view = S.user ? back : (back === "setup" && setupOpen() ? "setup" : "login");
   render();
 }
 /* Where "Go to this screen" can take this person now (the sign-in screen only when signed out, admin pages only for admins). */
 function guideCanGo(w) {
   if (!w) return false;
   if (w.view === "login") return !S.user;
+  if (w.view === "setup") return setupOpen() && (S.user ? isAdmin() : S.setup?.stage === "claim");
   if (!S.user) return false;
   if (w.view === "admin") return isAdmin();
   return true;
@@ -3133,6 +3498,13 @@ function guideGo(id) {
   const w = t.s.where;
   S.guideBack = id;
   if (w.view === "admin") { S.admin = w.page; if (w.tab) S.adminTab[w.page] = w.tab; }
+  if (w.view === "setup" || (w.view === "admin" && setupOpen())) { // 2.4: the "Open" button inside setup
+    S.view = "setup";
+    const st = SETUP_STEPS().find((x) => x.id === w.step || (w.page && x.page === w.page));
+    if (st) { setupGo(st.id); } else render();
+    if (w.spot) spotlight(w.spot);
+    return;
+  }
   S.view = w.view;
   render();
   window.scrollTo(0, 0);
@@ -3305,6 +3677,7 @@ const SEARCH_INDEX = () => {
     { ...set(L("نگه‌داری قرنطینه", "Keep quarantine for"), "policy", null, null, "#pol-qdays", "quarantine retention days قرنطینه"), sub: POL(A) },
     { ...set(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), "policy", null, null, "#pol-tdays", "retention records history days"), sub: POL(A) },
     set(L("ورود با حساب محلی", "Local accounts"), "auth", "general", G, "#au-local", "local accounts"),
+    set(L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), "auth", "general", G, "#au-totp", "totp 2fa mfa two-step admin authenticator qr دومرحله ای مدیر اجباری"),
     set(L("بیشترین طول نشست", "Longest session"), "auth", "general", G, "#au-ttl", "session ttl length"),
     set(L("خروج خودکار پس از بی‌کاری", "Sign out after idle"), "auth", "general", G, "#au-idle", "idle timeout بیکاری"),
     set(L("ورود با LDAP روشن باشد", "LDAP sign-in on"), "auth", "ldap", "LDAP", "#ld-on", "ldap active directory"),
@@ -3336,7 +3709,10 @@ const SEARCH_INDEX = () => {
     set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
     set(L("کلید عمومی امضای مانیفست", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
   ];
-  return [...pages, ...tabsList, ...settings];
+  // 2.4: while first-run setup is open its steps are searchable too
+  const setupSteps = setupOpen() ? SETUP_STEPS().filter((x) => !x.pub).map((x) => ({ kind: "page", title: x.title, sub: L("راه‌اندازی اولیه", "First-run setup"), icon: x.icon,
+    kw: `setup wizard first run راه اندازی اولیه ${x.id}`, go: { setup: x.id } })) : [];
+  return [...setupSteps, ...pages, ...tabsList, ...settings];
 };
 
 async function searchRecords() {
@@ -3387,6 +3763,14 @@ function searchAll(q, rec) {
 function searchGo(it) {
   if (it.run) { it.run(); return; }
   const g = it.go;
+  if (g.setup || setupOpen()) { // 2.4: while first-run setup is open everything is reached through its steps
+    const st = SETUP_STEPS().find((x) => x.id === g.setup || (g.page && x.page === g.page));
+    if (g.tab && g.page) S.adminTab[g.page] = g.tab;
+    S.view = "setup";
+    if (st) setupGo(st.id); else render();
+    if (g.spot) spotlight(g.spot);
+    return;
+  }
   S.view = "admin"; S.admin = g.page; if (g.tab) S.adminTab[g.page] = g.tab;
   render();
   window.scrollTo(0, 0);
@@ -3452,6 +3836,8 @@ async function boot() {
   document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
   pollRemote();
   setInterval(pollRemote, 10000);
+  await loadSetupStatus();
+  if (setupOpen()) S.view = "setup";
   try {
     const me = await api("/api/auth/me", { allow401: true });
     if (me && me.username) { signedIn(me); return; }

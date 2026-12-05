@@ -29,7 +29,12 @@ guide: short sections written for people who are not technical, each tied to the
   - `where`: the screen "Go to this screen" opens: `{ view, page, tab, spot }` (`spot` = CSS selector that
     lights up). Not shown when the person cannot open that screen.
   - `pages`: the screens whose "?" opens this section: `"login"`, `"kiosk"`, `"kiosk:1"`…`"kiosk:5"`,
-    `"history"`, `"admin:<page>"`, `"admin:<page>:<tab>"` (the most specific match wins).
+    `"history"`, `"admin:<page>"`, `"admin:<page>:<tab>"`, and (2.4, first-run setup) `"setup"`,
+    `"setup:<step>"` with step = welcome, admin, totp, access, organization, engines, policy, roles,
+    destinations, signin, review (the most specific match wins).
+  - `where` may be `{ view: "setup", step: "<step>", spot }`; inside open setup an `admin` target goes to the setup
+    step that holds that page. The public setup steps (welcome, admin) are explained in `frontend/guide.js`
+    (`setup-start`, no commands); everything else about setup is in `backend/app/admin_guide.js` (`admin-setup`).
   - `who: "admin"`: marks every admin chapter and section (second line of defence in the client filter).
   - `admin` (filled in by the app from `notes` in `admin_guide.js`): the **For administrators** box under a public
     section.

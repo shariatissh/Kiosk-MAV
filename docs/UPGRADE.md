@@ -4,11 +4,19 @@
 cd Kiosk-MAV && git pull                  # or unpack the release tarball
 sudo ./uninstall.sh                       # type WIPE; a final backup goes to /root
 sudo reboot
-cd Kiosk-MAV && sudo ./install.sh         # interactive setup wizard
+cd Kiosk-MAV && sudo ./install.sh         # base install (no questions), then the browser setup console
 ```
 
 A new installation creates a **new manifest signing key**; pin it again on the archive side
 (`sudo kiosk-mav-ctl signing-key`). Keep `/root/kiosk-mav-final-backup-*.tar.gz` until you are sure.
+
+# Upgrading to 2.4.0 (first-run setup console)
+
+Nothing to do: `sudo ./upgrade.sh` as below. An upgraded installation never enters setup mode (its config.yaml has
+no `setup` section, which means "completed", and it already has an administrator). New in this version for existing
+kiosks: the two-step sign-in sheet shows a QR code, and **Sign-in methods › General** has **Two-step sign-in required
+for administrators** (before, `auth.require_totp_for_admins` could only be set in config.yaml). Only fresh installs
+use the new flow: `sudo ./install.sh` asks nothing and prints the address and a one-time setup code.
 
 # Upgrading 2.x → 2.2.0
 

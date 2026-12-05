@@ -70,6 +70,16 @@ PYEOF
     esac ;;
   usb-diagnose) need_root; exec /usr/local/bin/kiosk-mav-usb-diagnose ;;
   usb-list-present) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --register-present ;;
+  setup-code)
+    # 2.4: open first-run setup in the browser / issue a new one-time code (refused once setup is finished)
+    need_root
+    code="$(manage setup-code)" || exit 1
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    echo "Setup code: $code"
+    echo "Open https://${ip:-<kiosk address>}/ (or the kiosk screen) and type this code to start the setup console."
+    echo "It works once and for 72 hours; any older code stops working now."
+    ;;
+  setup-status) need_root; manage setup-status ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
     need_root
@@ -110,13 +120,15 @@ Usage: kiosk-mav-ctl <command>
   signing-key            print the manifest-signing public key (pin it in kiosk-mav-verify on the archive)
   admin-networks [NETS]  show / set the networks admins may sign in from (e.g. 192.168.101.0/24,10.0.0.5)
   create-admin USER      create/reset a local break-glass admin
+  setup-code             first-run setup: print a new one-time code for the browser setup console
+  setup-status           first-run setup: "open" or "completed"
   usb-open-media         USBGuard: any pure mass-storage stick may connect
   usb-approved-media [F] USBGuard: only sticks listed in F (default /etc/kiosk-mav/approved-media.list)
   usb-diagnose           why is my drive not offered/mounted? shows USBGuard verdict, bus, transport
   usb-list-present       print "VID:PID SERIAL" of storage devices plugged in now (for the approved list)
   enable-monitor [opts]  full-screen kiosk on the physical monitor (see: kiosk-mav-kiosk --help)
   disable-monitor        restore the normal tty1 console
-  reconfigure            re-run the setup wizard
+  reconfigure            classic text-mode wizard (root steps such as Kaspersky KESL .deb install)
   logs [N] | restart | backup-config
 EOF
     ;;

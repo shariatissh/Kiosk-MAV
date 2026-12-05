@@ -19,6 +19,105 @@
   const T = (fa, en) => ({ fa, en });
 
   const CHAPTERS = [
+    /* ================================================================ admin: first-run setup (2.4) */
+    {
+      id: "admin-setup", icon: "check-circle", color: "#1d5bd6", who: "admin",
+      title: T("نصب و راه‌اندازی اولیه", "Installation and first-run setup"),
+      intro: T("نصب پایه در خط فرمان بدون هیچ سؤالی؛ بقیه کار گام‌به‌گام در «راه‌اندازی اولیه» مرورگر.", "A base install on the command line with no questions; the rest step by step in the browser's “first-run setup”."),
+      sections: [
+        {
+          id: "setup-install", who: "admin", title: T("نصب کیوسک و کد راه‌اندازی", "Installing the kiosk and the setup code"),
+          summary: T("یک فرمان نصب، بدون سؤال؛ در پایان نشانی کیوسک و کد راه‌اندازی یک‌بارمصرف چاپ می‌شود.", "One install command, no questions; at the end the kiosk address and a one-time setup code are printed."),
+          pages: [], where: null,
+          steps: [
+            T("روی اوبونتو ۲۲.۰۴ یا ۲۴.۰۴ (با IP ثابتی که هنگام نصب اوبونتو داده‌اید) بسته Kiosk-MAV را باز کنید و `sudo ./install.sh` را اجرا کنید. نصب‌کننده هیچ سؤالی نمی‌پرسد.", "On Ubuntu 22.04 or 24.04 (with the fixed IP you gave while installing Ubuntu) unpack Kiosk-MAV and run `sudo ./install.sh`. The installer asks no questions."),
+            T("نصب‌کننده بسته‌ها، حساب سرویس، سرویس کمکی، واحدهای سخت‌شده systemd، قفل USB (جلوگیری از mount خودکار و USBGuard)، آماده‌سازی ClamAV، گواهی TLS و سرویس‌ها را راه می‌اندازد.", "The installer sets up the packages, service account, helper daemon, hardened systemd units, USB lock-down (no auto-mount, USBGuard), ClamAV preparation, the TLS certificate and the services."),
+            T("در پایان، کادر سبز **نشانی** (https://IP-کیوسک/) و **کد راه‌اندازی** ۱۶ حرفی را نشان می‌دهد. آن را در مرورگر رایانه‌ای در همان شبکه یا روی صفحه خود کیوسک باز کنید و گام‌ها را دنبال کنید ([[setup-start]]).", "At the end a green box shows the **address** (https://kiosk-IP/) and the 16-character **setup code**. Open it in a browser on a computer in the same network, or on the kiosk's own screen, and follow the steps ([[setup-start]])."),
+            T("کد را گم کردید یا منقضی شد؟ روی کیوسک `sudo kiosk-mav-ctl setup-code` را بزنید؛ کد تازه چاپ و کد قبلی باطل می‌شود. `sudo kiosk-mav-ctl setup-status` می‌گوید راه‌اندازی باز است یا تمام شده.", "Lost the code, or did it expire? On the kiosk run `sudo kiosk-mav-ctl setup-code`; a new code is printed and the old one stops working. `sudo kiosk-mav-ctl setup-status` says whether setup is open or completed."),
+          ],
+          tips: [
+            T("گزینه‌های نصب: `--kiosk-screen` (صفحه تمام‌صفحه کیوسک روی مانیتور؛ با `--touch` برای صفحه لمسی و `--rotate left|right|inverted`)، `--no-usbguard` (اگر از راه دور با کارت شبکه USB نصب می‌کنید) و `--classic` (جادوگر قدیمی تمام در خط فرمان، بدون صفحه راه‌اندازی).", "Install options: `--kiosk-screen` (the full-screen kiosk on the monitor; `--touch` for a touch screen and `--rotate left|right|inverted`), `--no-usbguard` (when installing remotely over a USB network adapter) and `--classic` (the old all-in-the-terminal wizard, no setup screen)."),
+            T("کارهایی که فقط root می‌تواند، مثل نصب بسته .deb کسپرسکی (KESL) و فعال‌سازی مجوزش، هنوز در خط فرمان‌اند: `sudo kiosk-mav-ctl reconfigure`. بعد از نصب KESL، آن را در گام آنتی‌ویروس‌ها اضافه کنید.", "Jobs only root can do, such as installing the Kaspersky (KESL) .deb and activating its licence, stay on the command line: `sudo kiosk-mav-ctl reconfigure`. After installing KESL, add it in the antivirus step."),
+            T("امنیت: کد ۱۶ حرفی (حدود ۸۰ بیت)، یک‌بارمصرف، ۷۲ ساعت اعتبار و ۱۰ تلاش. به‌صورت هش در /etc/kiosk-mav/setup-code.json نگه داشته می‌شود و هر تلاش اشتباه با setup.code_failed ثبت می‌شود ([[audit]]).", "Security: a 16-character code (about 80 bits), one use, valid 72 hours, 10 tries. It is kept hashed in /etc/kiosk-mav/setup-code.json and every wrong try is logged as setup.code_failed ([[audit]])."),
+            T("ارتقای نصب موجود هیچ‌وقت صفحه راه‌اندازی را باز نمی‌کند: نصب‌هایی که مدیر دارند «تمام‌شده» حساب می‌شوند.", "Upgrading an existing installation never opens setup: installations that already have an administrator count as completed."),
+          ],
+          example: T("مهندس شبکه `sudo ./install.sh --kiosk-screen --touch` را اجرا کرد. در پایان «https://192.168.10.20/» و کد «DCE3-UYPX-SDJF-HGPA» چاپ شد و آن را تلفنی به رضا، مدیر کیوسک، داد.", "The network engineer ran `sudo ./install.sh --kiosk-screen --touch`. At the end “https://192.168.10.20/” and the code “DCE3-UYPX-SDJF-HGPA” were printed, and he read them to Reza, the kiosk administrator, over the phone."),
+          trouble: [
+            [T("«no setup code: this kiosk is already set up»", "“no setup code: this kiosk is already set up”"), T("راه‌اندازی قبلاً تمام شده و دوباره باز نمی‌شود. مدیر را در پنل مدیریت بسازید یا در آخرین راه `sudo kiosk-mav-ctl create-admin NAME`.", "Setup has finished and does not open again. Create administrators in the admin panel or, as a last resort, `sudo kiosk-mav-ctl create-admin NAME`.")],
+            [T("«the first administrator already exists»", "“the first administrator already exists”"), T("مدیر اصلی ساخته شده؛ با آن وارد شوید تا راه‌اندازی ادامه یابد. رمز را فراموش کرده‌اید؟ `sudo kiosk-mav-ctl create-admin NAME` رمز تازه می‌گذارد.", "The first administrator exists; sign in with it to continue setup. Forgot the password? `sudo kiosk-mav-ctl create-admin NAME` sets a new one.")],
+            [T("مرورگر صفحه را باز نمی‌کند.", "The browser does not open the page."), T("`sudo kiosk-mav-ctl status` را ببینید؛ پورت 443 باید در دیوار آتش شبکه از رایانه شما باز باشد.", "Check `sudo kiosk-mav-ctl status`; port 443 must be open in the network firewall from your computer.")],
+          ],
+          keywords: T("نصب install.sh کد راه اندازی setup-code setup-status بدون سوال کیوسک تازه classic reconfigure kesl", "install install.sh setup code setup-code setup-status no questions new kiosk classic reconfigure kesl"),
+        },
+        {
+          id: "setup-first-admin", who: "admin", title: T("راه‌اندازی: ورود دومرحله‌ای و شبکه مدیریت", "Setup: two-step sign-in and management network"),
+          summary: T("مدیر اصلی پیش از هر گام دیگر باید ورود دومرحله‌ای را با اسکن کد QR فعال کند؛ بعد شبکه‌هایی که مدیران از آن کار می‌کنند.", "Before any other step the first administrator turns on two-step sign-in by scanning a QR code; then the networks administrators work from."),
+          pages: ["setup:totp", "setup:access"], where: { view: "setup", step: "totp" },
+          steps: [
+            T("در گام **ورود دومرحله‌ای** برنامه تأیید هویت گوشی را باز کنید، «افزودن حساب» و اسکن کد QR را بزنید و دوربین را روی کد بگیرید.", "In the **Two-step sign-in** step open the authenticator app on your phone, choose “Add account” and scan a QR code, and point the camera at the code."),
+            T("کد ۶ رقمی برنامه را بنویسید و **فعال کن و ادامه** را بزنید. تا این کار انجام نشود بقیه گام‌ها قفل‌اند (سرور هم هیچ کار مدیریتی دیگری را نمی‌پذیرد).", "Type the app's 6-digit code and tap **Turn on and continue**. Until then the other steps are locked (the server also refuses any other admin action)."),
+            T("در گام **شبکه مدیریت** نشانی کیوسک و رایانه خودتان را می‌بینید. در **شبکه‌های مدیریت** محدوده‌ها را با ویرگول بنویسید (مثلاً 192.168.10.0/24, 10.0.0.5) و **ذخیره** را بزنید.", "In the **Management network** step you see the kiosk's and your own computer's address. Type the ranges in **Management networks**, separated by commas (for example 192.168.10.0/24, 10.0.0.5), and tap **Save**."),
+          ],
+          tips: [
+            T("صفحه خود کیوسک همیشه مجاز است. اگر از رایانه دیگری کار می‌کنید، شبکه آن رایانه نمی‌تواند حذف شود تا خودتان را بیرون نیندازید.", "The kiosk's own screen is always allowed. When you work from another computer, its network cannot be removed, so you cannot lock yourself out."),
+            T("پس از راه‌اندازی، این فهرست با `sudo kiosk-mav-ctl admin-networks` دیده و عوض می‌شود (و بعد `sudo kiosk-mav-ctl restart`).", "After setup this list is shown and changed with `sudo kiosk-mav-ctl admin-networks` (then `sudo kiosk-mav-ctl restart`)."),
+            T("ورود دومرحله‌ای هر کاربر محلی دیگر هم با همین کد QR از منوی نام او فعال می‌شود ([[password]]).", "Every other local user turns on two-step sign-in with the same QR code from the menu under their name ([[password]])."),
+          ],
+          example: T("رضا کد QR را با Microsoft Authenticator اسکن کرد و ۳۸۱۹۰۴ را زد. در شبکه مدیریت «192.168.10.0/24» از قبل بود؛ «10.20.0.0/24» شبکه همکارش را هم اضافه کرد.", "Reza scanned the QR code with Microsoft Authenticator and typed 381904. “192.168.10.0/24” was already under management networks; he added his colleague's network “10.20.0.0/24”."),
+          trouble: [
+            [T("«کد نادرست است» (Invalid code)", "“Invalid code”"), T("ساعت گوشی و کیوسک باید درست باشند (کیوسک با NTP). کد تازه را بزنید.", "The phone's and the kiosk's clocks must be right (the kiosk via NTP). Type the newest code.")],
+            [T("گوشی مدیر اصلی گم شده.", "The first administrator's phone is lost."), T("با مدیر دیگری وارد شوید، یا روی کیوسک `sudo kiosk-mav-ctl create-admin NAME` بزنید و با حساب تازه ورود دومرحله‌ای را دوباره فعال کنید.", "Sign in as another administrator, or on the kiosk run `sudo kiosk-mav-ctl create-admin NAME` and turn on two-step sign-in again with the new account.")],
+            [T("«شبکه‌های مدیریت باید این رایانه را شامل شوند»", "“The management networks must include this computer”"), T("شبکه یا نشانی رایانه‌ای را که از آن کار می‌کنید در فهرست نگه دارید.", "Keep the network or address of the computer you work from in the list.")],
+          ],
+          keywords: T("ورود دومرحله ای totp کد qr اسکن شبکه مدیریت رنج ip راه اندازی", "two-step totp qr code scan management network ip range setup"),
+        },
+        {
+          id: "setup-config", who: "admin", title: T("راه‌اندازی: نام، آنتی‌ویروس‌ها، سیاست، نقش‌ها، مقصدها و ورود", "Setup: name, antivirus, policy, roles, destinations and sign-in"),
+          summary: T("هر گام همان صفحه پنل مدیریت است، با توضیح و وضعیت بالای آن؛ هر چه اینجا تنظیم شود بعداً در پنل مدیریت هم هست.", "Each step is the same page as in the admin panel, with an explanation and status on top; whatever you set here is in the admin panel later too."),
+          pages: ["setup:organization", "setup:engines", "setup:policy", "setup:roles", "setup:destinations", "setup:signin"], where: { view: "setup", step: "engines" },
+          steps: [
+            T("**نام و ظاهر** (اختیاری): نام کیوسک، زبان پیش‌فرض و حالت لمسی در **عمومی**؛ لوگو، رنگ و نام نمایشی سازمان در **ظاهر سازمان** ([[settings-general]]، [[branding]]).", "**Name and look** (optional): kiosk name, default language and touch mode under **General**; logo, colour and display name under **Branding** ([[settings-general]], [[branding]])."),
+            T("**آنتی‌ویروس‌ها** (لازم): **افزودن آنتی‌ویروس** را بزنید، ClamAV، کسپرسکی (KESL) یا YARA را انتخاب و ذخیره کنید و **آزمایش سلامت** و آزمایش EICAR را بزنید. بنر بالای گام می‌گوید چند موتور سالم دارید و چند تا لازم است ([[engines]]). بدون اینترنت، بسته به‌روزرسانی امضاشده را بارگذاری کنید ([[update-sources]]).", "**Antivirus engines** (required): tap **Add engine**, pick ClamAV, Kaspersky (KESL) or YARA, save, and run the **health test** and the EICAR test. The banner on top says how many healthy engines you have and how many are needed ([[engines]]). Without internet, upload a signed update package ([[update-sources]])."),
+            T("**سیاست بررسی** (اختیاری): پیش‌فرض‌ها امن‌اند؛ اگر لازم است رفتار با فایل آلوده یا جعلی و حداقل موتور سالم را عوض کنید ([[policy]]).", "**Scan policy** (optional): the defaults are safe; change what happens to infected or disguised files and the minimum of healthy engines if needed ([[policy]])."),
+            T("**نقش‌ها و فرمت‌ها** (پیشنهادی): برای هر نقش کاربری فرمت‌های مجاز، سقف‌ها و مقصدها را تعیین کنید؛ نقشی بدون فرمت هیچ فایلی منتقل نمی‌کند ([[roles]]).", "**Roles and formats** (recommended): set each user role's allowed formats, limits and destinations; a role without formats transfers nothing ([[roles]])."),
+            T("**مقصدها** (لازم): **افزودن مقصد** را بزنید (SMB، SFTP، NFS یا پوشه محلی)، ذخیره و **آزمایش** کنید ([[destinations]]).", "**Destinations** (required): tap **Add destination** (SMB, SFTP, NFS or a local folder), save and **Test** ([[destinations]])."),
+            T("**کاربران و ورود سازمانی** (اختیاری): Active Directory در تب LDAP، SSO در تب SSO (OIDC)؛ حساب محلی کاربران را بعداً در **کاربران** بسازید ([[ldap]]، [[oidc]]، [[users]]).", "**Users and company sign-in** (optional): Active Directory on the LDAP tab, SSO on the SSO (OIDC) tab; make local user accounts later under **Users** ([[ldap]], [[oidc]], [[users]])."),
+          ],
+          tips: [
+            T("**بعدی** و **قبلی** بالای هر گام، و فهرست گام‌ها در کنار صفحه، هر وقت خواستید جابه‌جا می‌کنند؛ تیک سبز یعنی آن گام کامل است و «لازم» یعنی بدون آن نمی‌شود تمام کرد.", "**Next** and **Back** on top of each step, and the step list at the side, move you around at any time; a green tick means the step is complete and “Required” means you cannot finish without it."),
+            T("می‌توانید وسط کار خارج شوید؛ با ورود دوباره، راه‌اندازی همان‌جا باز می‌شود.", "You can sign out half way; when you sign in again setup opens where it was."),
+          ],
+          example: T("رضا ClamAV را اضافه کرد و آزمایش سلامت «سالم» شد. بسته به‌روزرسانی ClamAV را از فلش سازمان بارگذاری کرد، به نقش «user» فرمت‌های عکس و ویدیو داد و پوشه اشتراکی \\\\nas01\\ingest را به‌عنوان مقصد ساخت و آزمایش کرد.", "Reza added ClamAV and the health test said “Healthy”. He uploaded the ClamAV update package from the company stick, gave the “user” role the photo and video formats, and created and tested the share \\\\nas01\\ingest as a destination."),
+          trouble: [
+            [T("«موتور سالم: ۰ از ۱ لازم»", "“Healthy engines: 0 of 1 needed”"), T("موتور را اضافه و **آزمایش سلامت** را بزنید. اگر ناسالم است، [[p-engine]] را ببینید.", "Add the engine and run the **health test**. If it is unhealthy, see [[p-engine]].")],
+            [T("«مقصد فعال هست ولی هنوز آزمایش موفق نداشته»", "“A destination is enabled but has not passed a test yet”"), T("نام کاربری و رمز حساب سرویس و دسترسی نوشتن را بررسی و دوباره **آزمایش** کنید ([[destinations]]).", "Check the service account's user name, password and write access, and **Test** again ([[destinations]]).")],
+          ],
+          keywords: T("راه اندازی آنتی ویروس موتور سیاست نقش فرمت مقصد ldap sso نام لوگو گام", "setup antivirus engine policy role format destination ldap sso name logo step"),
+        },
+        {
+          id: "setup-finish", who: "admin", title: T("راه‌اندازی: بررسی نهایی و پایان", "Setup: final check and finish"),
+          summary: T("همه گام‌ها یک‌جا بررسی می‌شوند؛ «پایان راه‌اندازی» کیوسک را برای کاربران باز و راه‌اندازی را برای همیشه قفل می‌کند.", "All steps are checked in one place; “Finish setup” opens the kiosk to users and locks setup for good."),
+          pages: ["setup:review"], where: { view: "setup", step: "review", spot: "#su-finish" },
+          steps: [
+            T("در **بررسی نهایی** هر گام با تیک سبز (کامل)، علامت زرد (پیشنهادی) یا ضربدر قرمز (لازم) دیده می‌شود؛ روی هر ردیف بزنید تا به همان گام بروید.", "In **Final check** each step shows a green tick (complete), a yellow mark (recommended) or a red cross (required); tap a row to go to that step."),
+            T("هشدارهای سلامت سیستم (مثلاً هسته وصله‌نشده یا نبودن ffprobe) زیر فهرست دیده می‌شوند؛ مانع پایان نیستند ولی بهتر است رفع شوند ([[overview]]).", "System health warnings (for example an unpatched kernel or missing ffprobe) show under the list; they do not block Finish but should be fixed ([[overview]])."),
+            T("**ورود دومرحله‌ای برای همه مدیران اجباری باشد** را روشن بگذارید (پیشنهادی). اگر مدیران با Active Directory وارد می‌شوند، آن را خاموش کنید یا برایشان SSO یا حساب محلی بگذارید.", "Leave **Require two-step sign-in for every administrator** on (recommended). If administrators sign in with Active Directory, turn it off or give them SSO or local accounts."),
+            T("**پایان راه‌اندازی** را بزنید. صفحه «کیوسک آماده است» باز می‌شود؛ **رفتن به پنل مدیریت** را بزنید.", "Tap **Finish setup**. The “The kiosk is ready” screen opens; tap **Open the admin panel**."),
+          ],
+          tips: [
+            T("**پایان راه‌اندازی** فقط وقتی فعال است که ورود دومرحله‌ای مدیر، دست‌کم تعداد لازم موتور سالم و یک مقصد فعال آماده باشند.", "**Finish setup** works only when the administrator's two-step sign-in, at least the required number of healthy engines and one enabled destination are ready."),
+            T("پس از پایان، همه نشانی‌های /api/setup جز وضعیت «بسته» پاسخ 404 می‌دهند و هیچ چیزی در وب آن را دوباره باز نمی‌کند. رویدادهای setup.admin_created و setup.completed ثبت می‌شوند ([[audit]]).", "After Finish every /api/setup address except the “closed” status answers 404 and nothing on the web opens it again. The events setup.admin_created and setup.completed are logged ([[audit]])."),
+            T("اجباری بودن ورود دومرحله‌ای مدیران را بعداً در [[auth-general]] عوض کنید.", "Change whether administrators must use two-step sign-in later in [[auth-general]]."),
+          ],
+          example: T("همه ردیف‌ها سبز بودند جز «نام و ظاهر» که زرد بود. رضا آن را برای بعد گذاشت، **پایان راه‌اندازی** را زد و کاربران از همان لحظه توانستند پشت کیوسک وارد شوند.", "Every row was green except “Name and look”, which was yellow. Reza left it for later, tapped **Finish setup**, and users could sign in at the kiosk from that moment."),
+          trouble: [
+            [T("«هنوز نمی‌شود تمام کرد»", "“You cannot finish yet”"), T("گام‌های نام‌برده در بنر قرمز (ورود دومرحله‌ای، آنتی‌ویروس‌ها یا مقصدها) را کامل کنید.", "Complete the steps named in the red banner (two-step sign-in, antivirus engines or destinations).")],
+            [T("کاربران پیام «این کیوسک هنوز در حال راه‌اندازی است» می‌گیرند.", "Users get “This kiosk is still being set up”."), T("راه‌اندازی تمام نشده؛ وارد شوید و **پایان راه‌اندازی** را بزنید.", "Setup is not finished; sign in and tap **Finish setup**.")],
+          ],
+          keywords: T("پایان راه اندازی بررسی نهایی قفل اتمام آماده دومرحله ای اجباری مدیران", "finish setup final check lock complete ready two-step required administrators"),
+        },
+      ],
+    },
     /* ================================================================ admin: daily */
     {
       id: "admin-daily", icon: "dashboard", color: "#e11d48", who: "admin",
@@ -560,7 +659,9 @@
       T("مدیرها فقط از دستگاه کیوسک و از «رنج IP مدیریت» که هنگام نصب داده شده می‌توانند وارد پنل مدیریت شوند. اگر رایانه شما بیرون از آن رنج است، روی کیوسک `sudo kiosk-mav-ctl admin-networks 192.168.101.0/24` و بعد `sudo kiosk-mav-ctl restart` را اجرا کنید (به‌جای رنج مثال، رنج شبکه مدیریت خودتان را بنویسید).", "Admins may open the admin panel only from the kiosk itself and from the “management IP range” given at installation. If your computer is outside that range, run `sudo kiosk-mav-ctl admin-networks 192.168.101.0/24` and then `sudo kiosk-mav-ctl restart` on the kiosk (use your own management network instead of the example)."),
       T("روش‌های ورود (Active Directory، SSO) در [[auth-general]]، [[ldap]] و [[oidc]] تنظیم می‌شوند.", "Sign-in methods (Active Directory, SSO) are set up in [[auth-general]], [[ldap]] and [[oidc]]."),
     ],
+    "setup-start": [T("نصب، کد راه‌اندازی، گزینه‌های نصب و بقیه گام‌ها: [[setup-install]]، [[setup-first-admin]]، [[setup-config]] و [[setup-finish]].", "Installation, the setup code, install options and the remaining steps: [[setup-install]], [[setup-first-admin]], [[setup-config]] and [[setup-finish]].")],
     "password": [
+      T("اینکه همه مدیران باید ورود دومرحله‌ای داشته باشند در [[auth-general]] تعیین می‌شود (هنگام راه‌اندازی در [[setup-finish]]).", "Whether every administrator must use two-step sign-in is set in [[auth-general]] (during setup in [[setup-finish]])."),
       T("رمز تازه برای کاربر محلی: منوی **مدیریت** همان کاربر › **رمز تازه** ([[users]]).", "A new password for a local user: that user's **Manage** menu › **Set a new password** ([[users]])."),
       T("دکمه‌ای برای بازنشانی ورود دومرحله‌ای یک کاربر نیست؛ حساب محلی را **حذف** کنید و با همان نام کاربری دوباره بسازید (سوابق انتقال‌هایش می‌ماند). کاربر بعد از ورود، ورود دومرحله‌ای را دوباره روشن می‌کند.", "There is no button to reset one user's two-step sign-in; **Delete** the local account and create it again with the same user name (their transfer records stay). After signing in, the user turns two-step sign-in on again."),
     ],
@@ -584,7 +685,10 @@
     ],
     "p-disguised": [T("اینکه یک فایل جعلی کل انتقال را متوقف کند در [[policy]] تعیین می‌شود.", "Whether one disguised file stops the whole transfer is set in [[policy]].")],
     "p-malware": [T("فایل در **قرنطینه** رمزنگاری‌شده است؛ رأی موتورها در **بررسی فایل‌ها** دیده می‌شود ([[quarantine]]، [[reports]]).", "The file is encrypted in **Quarantine**; the engines' verdicts are in **File checks** ([[quarantine]], [[reports]]).")],
-    "p-login": [T("رمز تازه، فعال کردن حساب و نشست‌های باز: [[users]] و [[sessions]].", "New password, activating an account and open sessions: [[users]] and [[sessions]].")],
+    "p-login": [
+      T("رمز تازه، فعال کردن حساب و نشست‌های باز: [[users]] و [[sessions]].", "New password, activating an account and open sessions: [[users]] and [[sessions]]."),
+      T("پیام «این کیوسک هنوز در حال راه‌اندازی است» یعنی راه‌اندازی اولیه تمام نشده ([[setup-finish]]).", "“This kiosk is still being set up” means first-run setup is not finished ([[setup-finish]])."),
+    ],
   };
 
   /* Admin words (added to the words page for administrators). */
@@ -599,6 +703,7 @@
     [T("الگوی پوشه", "Folder pattern"), T("قالب نام پوشه در مقصد، با {date}، {username}، {project} و {transfer_id}.", "The shape of the folder name at the destination, with {date}, {username}, {project} and {transfer_id}.")],
     [T("EICAR", "EICAR"), T("یک فایل آزمایشی بی‌خطر که همه آنتی‌ویروس‌ها باید آن را آلوده بشناسند.", "A harmless test file every antivirus should report as infected.")],
     [T("زنجیره ممیزی", "Audit chain"), T("هر رویداد به رویداد قبلی گره خورده است، پس تغییر یا پاک کردن یکی دیده می‌شود.", "Each event is linked to the one before it, so changing or removing one shows.")],
+    [T("شبکه مدیریت", "Management network"), T("محدوده‌های IP که مدیران از آن‌ها می‌توانند وارد پنل مدیریت شوند؛ صفحه خود کیوسک همیشه مجاز است.", "The IP ranges administrators may open the admin panel from; the kiosk's own screen is always allowed.")],
     [T("SIEM", "SIEM"), T("سامانه مرکزی امنیت سازمان که رویدادها را جمع و تحلیل می‌کند.", "The company's central security system that collects and analyses events.")],
   ];
 
@@ -608,6 +713,6 @@
     append: { problems: PROBLEMS },
     notes: NOTES,
     words: WORDS,
-    quick: ["support", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
+    quick: ["setup-install", "support", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
   };
 })();

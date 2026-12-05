@@ -289,6 +289,10 @@ def require_admin(request: Request, user: CurrentUser = Depends(get_current_user
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access is not permitted from this network")
     if cfg.require_totp_for_admins and not user.mfa_verified:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access requires two-factor authentication")
+    # 2.4: during first-run setup a local administrator must turn on two-step sign-in before any other step
+    if not user.mfa_verified and user.provider == "local" and not get_config_manager().config.setup.completed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "SETUP_TOTP_FIRST", "message": "Turn on two-step sign-in first (first-run setup)"})
     return user
 
 

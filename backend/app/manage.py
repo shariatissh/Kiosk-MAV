@@ -10,6 +10,8 @@
     python -m backend.app.manage signing-key        # print the manifest-signing public key (PEM)
     python -m backend.app.manage admin-networks [CIDR,CIDR]  # show / set the networks admins may sign in from
     python -m backend.app.manage create-admin USER  # create/reset a local admin (password from stdin)
+    python -m backend.app.manage setup-code         # 2.4: open first-run setup / issue a new one-time setup code
+    python -m backend.app.manage setup-status       # 2.4: "open" or "completed"
 
 The vault key is read from ``KIOSK_MAV_SECRETS_KEY_FILE`` (default /etc/kiosk-mav/credentials/secrets_key)
 and the signing key from ``KIOSK_MAV_MANIFEST_KEY_FILE`` (default /etc/kiosk-mav/credentials/manifest_signing_key),
@@ -31,6 +33,19 @@ def _defaults() -> None:
         os.environ.setdefault("KIOSK_MAV_MANIFEST_KEY_FILE", os.path.join(CRED_DIR, "manifest_signing_key"))
     os.environ.setdefault("KIOSK_MAV_CONFIG", "/etc/kiosk-mav/config.yaml")
     os.environ.setdefault("KIOSK_MAV_SECRETS", "/etc/kiosk-mav/secrets.json")
+
+
+def _give_to_service(path) -> None:
+    """A file root writes for the service (setup code) must belong to the service account, mode 0600."""
+    try:
+        import pwd
+
+        pw = pwd.getpwnam("kiosk-mav")
+    except (KeyError, ImportError):
+        return
+    if os.geteuid() == 0 and os.path.exists(path):
+        os.chown(path, pw.pw_uid, pw.pw_gid)
+        os.chmod(path, 0o600)
 
 
 def main(argv: list[str]) -> int:
@@ -116,6 +131,25 @@ def main(argv: list[str]) -> int:
             cm.update_section("auth", {"admin_allowed_networks": ["127.0.0.0/8", "::1/128", *nets]})
             print("saved; restart to apply: sudo kiosk-mav-ctl restart")
         print("admins may sign in from: " + ", ".join(cm.config.auth.admin_allowed_networks))
+        return 0
+    if cmd == "setup-status":
+        print("completed" if cm.config.setup.completed else "open")
+        return 0
+    if cmd == "setup-code":
+        from backend.app.db import get_session_factory
+        from backend.app.setup import CODE_TTL_HOURS, code_file, open_setup
+
+        db = get_session_factory()()
+        try:
+            code = open_setup(db)
+        except RuntimeError as exc:
+            print(f"no setup code: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            db.close()
+        _give_to_service(code_file())
+        print(code)
+        print(f"(valid for {CODE_TTL_HOURS} hours, one use; any older code no longer works)", file=sys.stderr)
         return 0
     if cmd == "create-admin" and len(argv) == 2:
         from backend.app.auth.local_auth import ensure_local_user

@@ -99,6 +99,31 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   the app drops it on sign-out. A user therefore cannot learn from the guide, its search or the static files what to
   ask an administrator to change to get round a rule. `tests/test_guide_roles.py` enforces this.
 
+## First-run setup console (2.4)
+
+The installer asks no questions; the rest of the setup runs in the browser. Takeover protection:
+
+- Setup is open only on a fresh install: `setup.completed` defaults to true, only the base installer (or
+  `kiosk-mav-ctl setup-code` on a kiosk that has no administrator and never opened setup) writes false. Upgraded
+  installations never enter setup mode.
+- The only public action is the **claim** (create the first local administrator). It needs the one-time setup code:
+  16 characters from a 32-symbol alphabet (~80 bits), stored only as a SHA-256 hash in `/etc/kiosk-mav/setup-code.json`
+  (service-owned, 0600), valid 72 hours, burnt after 10 wrong tries (each logged as `setup.code_failed`), burnt on
+  success. A new code can be issued only by root on the kiosk (`sudo kiosk-mav-ctl setup-code`), only while setup is
+  open and no administrator exists.
+- After the claim the public part is closed (409 for further claims); the remaining steps use the normal admin API
+  with the new administrator's session (`require_admin`: role, management network). While setup is open a local
+  administrator must turn on two-step sign-in before any other admin call is accepted (`SETUP_TOTP_FIRST`).
+- A claim from another computer must keep that computer inside `admin_allowed_networks` (refused otherwise), so the
+  claimer is not locked out and nobody else's network is added silently.
+- While setup is open only administrators may sign in (local, LDAP and OIDC).
+- **Finish** (admin) needs the administrator's two-step sign-in, enough healthy engines for the policy and one enabled
+  destination; it sets `auth.require_totp_for_admins` (default on) and `setup.completed: true`. From then on every
+  `/api/setup` action answers 404 and `status` says only `{"open": false}`; nothing in the web API reopens setup.
+  Events: `setup.admin_created`, `setup.access_updated`, `setup.completed` (all WARNING, also sent to the SIEM).
+- The TOTP QR code is rendered server-side as an SVG by an in-house encoder (`backend/app/auth/qr.py`, no extra
+  package, works offline); the secret is shown only to the account that is enrolling.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key
