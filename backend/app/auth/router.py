@@ -77,6 +77,7 @@ class AuthConfigUpdate(BaseModel):
     local_enabled: bool = True
     session_ttl_minutes: int = Field(default=60, ge=5, le=1440)
     idle_timeout_minutes: int = Field(default=10, ge=1, le=240)
+    local_admin_breakglass: bool | None = None  # 2.3; None = keep
     ldap: LdapConfig
     ldap_bind_password: str | None = None
     oidc: OidcConfig
@@ -109,7 +110,7 @@ def _user_payload(user: CurrentUser, token: str, csrf: str) -> dict:
 
 
 @router.get("/providers")
-def list_auth_providers():
+def list_auth_providers(request: Request):
     from backend.app.branding import public_brand
 
     cfg = get_config_manager().config
@@ -120,6 +121,8 @@ def list_auth_providers():
         "default_language": cfg.ui.default_language,
         "kiosk_mode": cfg.ui.kiosk_mode,
         "local_enabled": cfg.auth.local_enabled,
+        # 2.3: a local admin can always sign in at the kiosk's own screen (shown there as a hint)
+        "breakglass": bool(not cfg.auth.local_enabled and cfg.auth.local_admin_breakglass and is_local_kiosk_client(request)),
         "ldap_enabled": cfg.auth.ldap.enabled,
         "oidc_enabled": cfg.auth.oidc.enabled,
         "oidc_provider_name": cfg.auth.oidc.provider_name,
@@ -147,7 +150,9 @@ def login(
 
     user: CurrentUser | None = None
     local_row = None
-    if payload.provider in ("auto", "local") and cfg.local_enabled:
+    # 2.3 break-glass: at the kiosk's own screen a local ADMIN may sign in even when local accounts are off
+    breakglass = not cfg.local_enabled and cfg.local_admin_breakglass and is_local_kiosk_client(request)
+    if payload.provider in ("auto", "local") and (cfg.local_enabled or breakglass):
         user, local_row = authenticate_local(db, username, payload.password)
     if user is None and payload.provider in ("auto", "ldap") and cfg.ldap.enabled:
         user = authenticate_ldap(username, payload.password)
@@ -165,6 +170,15 @@ def login(
         record_audit(action="auth.login_denied_unknown_role", actor=user.username, severity="WARNING",
                      resource_type="auth", source_ip=ip, details={"role": user.role}, db=db)
         raise HTTPException(status_code=403, detail="Your account is not mapped to a valid role")
+
+    if breakglass and local_row is not None:
+        if not user.is_admin:
+            throttle.register_failure(db, username, ip)
+            record_audit(action="auth.login_failed", actor=username, severity="WARNING", resource_type="auth",
+                         source_ip=ip, details={"reason": "local accounts are off (break-glass is for admins only)"}, db=db)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
+        record_audit(action="auth.breakglass_login", actor=user.username, severity="WARNING", resource_type="auth",
+                     source_ip=ip, details={"reason": "local admin at the kiosk screen while local accounts are off"}, db=db)
 
     # I18: operators work at the physical kiosk; only admins may sign in over the network (if allowed).
     if not is_local_kiosk_client(request):
@@ -495,6 +509,7 @@ def get_auth_config(_admin: CurrentUser = Depends(require_admin)):
         "local_enabled": auth.local_enabled,
         "session_ttl_minutes": auth.session_ttl_minutes,
         "idle_timeout_minutes": auth.idle_timeout_minutes,
+        "local_admin_breakglass": auth.local_admin_breakglass,
         "ldap": auth.ldap.model_dump(),
         "ldap_has_bind_password": bool(cm.get_secret(auth.ldap.bind_password_secret)),
         "oidc": auth.oidc.model_dump(),
@@ -523,6 +538,8 @@ def update_auth_config(
             "idle_timeout_minutes": payload.idle_timeout_minutes,
             "ldap": payload.ldap.model_dump(),
             "oidc": payload.oidc.model_dump(),
+            **({"local_admin_breakglass": payload.local_admin_breakglass}
+               if payload.local_admin_breakglass is not None else {}),
         },
         )
     except ValueError as exc:
@@ -535,6 +552,7 @@ def update_auth_config(
             "local_enabled": payload.local_enabled,
             "ldap_enabled": payload.ldap.enabled,
             "oidc_enabled": payload.oidc.enabled,
+            "local_admin_breakglass": get_config_manager().config.auth.local_admin_breakglass,
         },
     )
     return {"ok": True}

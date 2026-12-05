@@ -1,4 +1,4 @@
-"""The in-app guide is split by role (2.2.10).
+"""The in-app guide is split by role (2.3.1).
 
 Everything a non-admin may read is in frontend/guide.js (a static file anyone can fetch). The administrators'
 part (admin chapters and problems, "For administrators" notes, admin words, admin quick links) is in

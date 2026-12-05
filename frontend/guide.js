@@ -517,7 +517,7 @@
             T("اگر باز هم نشد، از مدیر بخواهید رمز تازه بگذارد یا حسابتان را فعال کند. **درخواست پشتیبانی** در نوار بالا بدون ورود هم کار می‌کند ([[request-support]]).", "If it still fails, ask your administrator to set a new password or activate your account. **Request support** in the top bar works without signing in too ([[request-support]])."),
           ],
           example: T("نیما صفحه‌کلید فارسی را روشن گذاشته بود؛ با EN روی صفحه‌کلید روی صفحه، وارد شد.", "Nima had left the keyboard in Persian; with EN on the on-screen keyboard he got in."),
-          keywords: T("ورود نمی شود رمز فراموش قفل", "can't sign in forgot password locked"),
+          keywords: T("ورود نمی شود رمز فراموش قفل شبکه قطع ادمین محلی", "can't sign in forgot password locked network down local admin"),
         },
       ],
     },

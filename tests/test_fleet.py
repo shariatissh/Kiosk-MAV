@@ -109,6 +109,12 @@ def test_forbidden_sections_and_keys_rejected(env_ctx, signer):
     body, sig = signer({"auth": {"local_enabled": False}}, serial=2)
     with pytest.raises(fleet.BundleRejected, match="centrally"):
         _validate(body, sig, signer.pub)
+    body, sig = signer({"auth": {"local_admin_breakglass": False}}, serial=4)
+    with pytest.raises(fleet.BundleRejected, match="centrally"):
+        _validate(body, sig, signer.pub)
+    body, sig = signer({"system_console": {"allow_remote_network_changes": True}}, serial=5)
+    with pytest.raises(fleet.BundleRejected, match="outside"):
+        _validate(body, sig, signer.pub)
     body, sig = signer({"ui": {"default_language": "xx"}}, serial=3)
     with pytest.raises(fleet.BundleRejected, match="validate"):
         _validate(body, sig, signer.pub)

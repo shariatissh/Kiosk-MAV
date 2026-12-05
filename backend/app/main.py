@@ -36,6 +36,7 @@ from backend.app.storage.router import router as storage_router
 from backend.app.storage.secure_router import router as secure_storage_router
 from backend.app.branding import router as branding_router
 from backend.app.support import router as support_router
+from backend.app.system_router import router as system_router
 from backend.app.usb.router import router as usb_router
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -240,6 +241,7 @@ def create_app() -> FastAPI:
     app.include_router(storage_router)
     app.include_router(secure_storage_router)
     app.include_router(support_router)
+    app.include_router(system_router)
     app.include_router(branding_router)
     app.include_router(usb_router)
     app.include_router(transfers_router)

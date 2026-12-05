@@ -495,6 +495,7 @@ function renderLogin(main) {
             <button type="button" data-p="auto" aria-pressed="true">${L("خودکار", "Automatic")}</button>
             <button type="button" data-p="local" aria-pressed="false">${L("حساب محلی", "Local")}</button>
             <button type="button" data-p="ldap" aria-pressed="false">Active Directory</button></div></details>` : ""}
+        ${p.breakglass ? `<div class="small muted" id="login-breakglass">${ic("key", "ic-sm")} ${L("ورود حساب محلی اینجا خاموش است، ولی ادمین محلی روی همین صفحه کیوسک می‌تواند وارد شود (مثلاً وقتی شبکه قطع است).", "Local accounts are off here, but a local admin can sign in at this kiosk screen (for example when the network is down).")}</div>` : ""}
         <div class="missing-line hidden" id="login-error" role="alert"></div>
         <button type="submit" class="btn btn-primary btn-lg btn-block" id="login-btn">${ic("login")}<span>${L("ورود", "Sign in")}</span></button>
         ${p.oidc_enabled ? `<div class="divider">${L("یا", "or")}</div>
@@ -1512,7 +1513,7 @@ const NAV = () => [
   { title: L("دسترسی", "Access"), color: "#059669", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")]] },
   { title: L("خروجی", "Output"), color: "#b45309", items: [["destinations", "server", L("مقصدها", "Destinations")]] },
   { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
-  { title: L("سیستم", "System"), color: "#6b7280", items: [["settings", "sliders", L("تنظیمات", "Settings")]] },
+  { title: L("سیستم", "System"), color: "#6b7280", items: [["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const PAGES = {};
 
@@ -2582,7 +2583,8 @@ PAGES.auth = async (box) => {
   const roleSel = (id, cur) => `<select class="select" id="${id}">${roleOptions(roles, cur)}</select>`;
   let body = "";
   if (t.cur === "general") {
-    body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("نام کاربری و رمزی که در «کاربران» ساخته می‌شود.", "User names and passwords made under “Users”."), cfg.local_enabled)}</div>
+    body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("نام کاربری و رمزی که در «کاربران» ساخته می‌شود.", "User names and passwords made under “Users”."), cfg.local_enabled)}
+      ${toggleRow("au-breakglass", L("ورود اضطراری ادمین محلی روی صفحه کیوسک", "Emergency local admin sign-in at the kiosk screen"), L("اگر حساب محلی خاموش باشد (فقط LDAP یا SSO) و شبکه قطع شود، ادمین محلی باز هم می‌تواند روی صفحه خود کیوسک وارد شود؛ هرگز از شبکه. پیشنهاد: روشن.", "If local accounts are off (LDAP or SSO only) and the network is down, a local admin can still sign in at the kiosk's own screen; never from the network. Suggested: on."), cfg.local_admin_breakglass !== false)}</div>
       <div class="card"><div class="form-grid">
         ${field(L("بیشترین طول نشست", "Longest session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="1440" id="au-ttl" value="${cfg.session_ttl_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
         ${field(L("خروج خودکار پس از بی‌کاری", "Sign out after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="240" id="au-idle" value="${cfg.idle_timeout_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("روی کیوسک مشترک کوتاه نگه دارید. هنگام انتقال خروج خودکار رخ نمی‌دهد.", "Keep it short on a shared kiosk. It never happens during a transfer."))}
@@ -2647,6 +2649,7 @@ PAGES.auth = async (box) => {
       local_enabled: $("#au-local") ? checked("au-local") : cfg.local_enabled,
       session_ttl_minutes: $("#au-ttl") ? intVal("au-ttl") : cfg.session_ttl_minutes,
       idle_timeout_minutes: $("#au-idle") ? intVal("au-idle") : cfg.idle_timeout_minutes,
+      local_admin_breakglass: $("#au-breakglass") ? checked("au-breakglass") : null,
       ldap: ldap(), oidc: oidc(),
       ldap_bind_password: val("ld-pw") || null, oidc_client_secret: val("oi-secret") || null,
     };
@@ -2836,6 +2839,443 @@ PAGES.quarantine = async (box) => {
 };
 
 /* ---------------------------------------------------------------- settings */
+/* ---------------------------------------------------------------- system & network (2.3)
+ * The local administrator's console for a kiosk that is cut off: health, network (with automatic undo),
+ * ping / traceroute, reachability of everything the kiosk depends on, diagnostic export, restart / shut down
+ * and the admin terminal. Everything works without the network; every action is audited on the server. */
+const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["tools", L("عیب‌یابی", "Troubleshoot")],
+  ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("تنظیمات", "Settings")]];
+const SERVICE_NAMES = () => ({
+  "kiosk-mav": L("سرویس اصلی کیوسک", "Kiosk service"), "kiosk-mav-helperd": L("سرویس کمکی سیستم", "System helper"),
+  "kiosk-mav-display": L("نمایشگر کیوسک", "Kiosk display"), nginx: L("وب‌سرور (HTTPS)", "Web server (HTTPS)"),
+  "clamav-daemon": "ClamAV", "clamav-freshclam": L("به‌روزرسانی ClamAV", "ClamAV updates"), usbguard: "USBGuard", kesl: "Kaspersky (KESL)",
+  NetworkManager: "NetworkManager", "systemd-networkd": "systemd-networkd", "systemd-resolved": L("DNS سیستم (resolved)", "System DNS (resolved)"),
+  "systemd-timesyncd": L("همگام‌سازی ساعت", "Time sync"), chrony: L("همگام‌سازی ساعت (chrony)", "Time sync (chrony)"),
+});
+const REACH_GROUPS = () => ({ updates: L("منابع به‌روزرسانی آنتی‌ویروس", "Antivirus update sources"), engines: L("آنتی‌ویروس‌های شبکه‌ای", "Network antivirus engines"),
+  central: L("کنسول مرکزی (مدیریت متمرکز)", "Central console (central management)"), destinations: L("مقصدها", "Destinations"),
+  signin: L("ورود سازمانی", "Company sign-in"), siem: "SIEM", extra: L("مقصدهای دیگر", "Other targets") });
+let sysPending = null; // { deadline } while a network change waits for "Keep"
+function pct(v) { return v == null ? "—" : L(`${num(v, { maximumFractionDigits: 0 })}٪`, `${Math.round(v)}%`); }
+function pendingBanner(p) {
+  if (!p || !p.deadline) return "";
+  const left = Math.max(0, Math.round(p.deadline - Date.now() / 1000));
+  return `<div class="banner warn" id="net-pending">${ic("alert")}<div class="b-body"><div class="b-title">${L("تنظیمات تازه شبکه منتظر تأیید است", "The new network settings are waiting for you")}</div>
+    <div class="b-text">${L(`اگر شبکه درست کار می‌کند «نگه‌داشتن» را بزنید. در غیر این صورت تا <b id="net-left">${num(left)}</b> ثانیه دیگر تنظیمات قبلی خودکار برمی‌گردد.`, `If the network works, tap “Keep”. Otherwise the previous settings come back by themselves in <b id="net-left">${left}</b> seconds.`)}</div>
+    <div class="row wrap" style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="net-keep">${ic("check", "ic-sm")}<span>${L("نگه‌داشتن تنظیمات تازه", "Keep the new settings")}</span></button>
+      <button type="button" class="btn btn-secondary btn-sm" id="net-undo">${ic("undo", "ic-sm")}<span>${L("برگرداندن تنظیمات قبلی", "Undo now")}</span></button></div></div></div>`;
+}
+function bindPending(box) {
+  const keep = $("#net-keep", box); const undo = $("#net-undo", box);
+  if (!keep) return;
+  clearInterval(S.timers.netPending);
+  S.timers.netPending = setInterval(() => {
+    const el = $("#net-left"); if (!el || !sysPending) { clearInterval(S.timers.netPending); return; }
+    const left = Math.max(0, Math.round(sysPending.deadline - Date.now() / 1000));
+    el.textContent = num(left);
+    if (left <= 0) { clearInterval(S.timers.netPending); sysPending = null; toast(L("زمان تمام شد؛ تنظیمات قبلی شبکه برگشت.", "Time is up; the previous network settings are back."), "warn"); setTimeout(drawPage, 4000); }
+  }, 1000);
+  keep.addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api("/api/admin/system/network/confirm", { method: "POST" }); sysPending = null; toast(L("تنظیمات تازه شبکه ماندگار شد.", "The new network settings are kept."), "ok"); drawPage(); }
+    catch (err) { toast(err.message, "err"); sysPending = null; drawPage(); }
+  }));
+  undo.addEventListener("click", (e) => busy(e.currentTarget, L("در حال برگرداندن…", "Undoing…"), async () => {
+    try { await api("/api/admin/system/network/rollback", { method: "POST" }); sysPending = null; toast(L("تنظیمات قبلی شبکه برگشت.", "The previous network settings are back."), "ok"); drawPage(); }
+    catch (err) { toast(err.message, "err"); }
+  }));
+}
+PAGES.system = async (box) => {
+  const t = tabs("system", SYS_TABS());
+  const head = pageHead(L("سیستم و شبکه", "System & network"), L("وضعیت، شبکه و عیب‌یابی همین کیوسک؛ حتی وقتی شبکه قطع است، روی صفحه خود کیوسک با ادمین محلی کار می‌کند.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin."));
+  const draw = { status: sysStatus, network: sysNetwork, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
+  await draw(box, head + t.html);
+  bindTabs(box, "system");
+  bindPending(box);
+  startOrbs(box);
+};
+
+/* ---- status */
+async function sysStatus(box, top) {
+  const [h, n] = await Promise.all([api("/api/admin/system/health"), api("/api/admin/system/network")]);
+  sysPending = n.pending;
+  const SN = SERVICE_NAMES();
+  const linked = n.interfaces.filter((i) => i.carrier && i.ipv4.length);
+  const gw = (n.default_routes[0] || {}).gateway;
+  const mem = h.memory; const disk = h.disks.find((d) => d.label === "data") || h.disks[0] || {};
+  const badSvc = h.services.filter((s) => s.state !== "active" && (s.essential || s.state === "failed"));
+  const tm = h.time || {};
+  const temp = (h.temperatures || []).reduce((m, x) => Math.max(m, x.celsius), -999);
+  box.innerHTML = `${top}<div class="stack">
+    ${pendingBanner(n.pending)}
+    <div class="banner ${linked.length && gw ? "ok" : "err"}" id="sys-netline">${ic(linked.length && gw ? "check" : "octagon")}<div class="b-body">
+      <div class="b-title">${linked.length && gw ? L("شبکه وصل است", "The network is connected") : !linked.length ? L("شبکه وصل نیست", "The network is not connected") : L("دروازه شبکه (Gateway) تنظیم نشده", "No network gateway is set")}</div>
+      <div class="b-text">${linked.map((i) => `<bdi class="mono">${esc(i.name)}</bdi> <bdi class="mono">${esc(i.ipv4.join(", "))}</bdi>`).join(" · ") || L("هیچ کارت شبکه‌ای IP ندارد یا کابل وصل نیست.", "No network card has an address or no cable is plugged in.")}${gw ? ` · ${L("دروازه", "gateway")} <bdi class="mono">${esc(gw)}</bdi>` : ""}${n.dns.servers.length ? ` · DNS <bdi class="mono">${esc(n.dns.servers.join(", "))}</bdi>` : ""}</div>
+      <div class="row wrap" style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="sys-diagnose">${ic("activity", "ic-sm")}<span>${L("عیب‌یابی کامل شبکه", "Full network check")}</span></button>
+        <button type="button" class="btn btn-secondary btn-sm" data-systab="network">${ic("globe", "ic-sm")}<span>${L("تنظیمات شبکه", "Network settings")}</span></button></div></div></div>
+    <div class="kpis">
+      <div class="kpi ${h.cpu.percent > 90 ? "warn" : ""}"><div class="k-label">${L("پردازنده", "CPU")}</div><div class="k-value">${pct(h.cpu.percent)}</div><div class="k-hint">${L(`${num(h.cpu.count)} هسته · بار ${num(h.cpu.load[0] || 0, { maximumFractionDigits: 2 })}`, `${h.cpu.count} cores · load ${(h.cpu.load[0] || 0).toFixed(2)}`)}</div></div>
+      <div class="kpi ${mem.used_percent > 90 ? "warn" : ""}"><div class="k-label">${L("حافظه (RAM)", "Memory (RAM)")}</div><div class="k-value">${pct(mem.used_percent)}</div><div class="k-hint">${L(`${bytes(mem.available)} آزاد از ${bytes(mem.total)}`, `${bytes(mem.available)} free of ${bytes(mem.total)}`)}</div></div>
+      <div class="kpi ${disk.used_percent > 90 ? "err" : disk.used_percent > 80 ? "warn" : ""}"><div class="k-label">${L("دیسک داده", "Data disk")}</div><div class="k-value">${pct(disk.used_percent)}</div><div class="k-hint">${L(`${bytes(disk.free)} آزاد`, `${bytes(disk.free)} free`)}</div></div>
+      <div class="kpi"><div class="k-label">${L("روشن از", "Up for")}</div><div class="k-value" style="font-size:20px">${h.uptime_seconds != null ? duration(h.uptime_seconds) : "—"}</div><div class="k-hint">${temp > -999 ? L(`دما ${num(temp)}°`, `${temp}°C`) : esc(h.kernel)}</div></div>
+    </div>
+    <div class="cols">
+      <div><div class="section-title">${L("سرویس‌ها", "Services")}${badSvc.length ? ` · ${num(badSvc.length)} ${L("مشکل", "problem(s)")}` : ""}</div>
+        <div class="group">${h.services.map((s) => { const ok = s.state === "active"; const kind = ok ? "ok" : s.state === "failed" || s.essential ? "err" : "neutral"; return `<div class="item"><span class="item-icon ${kind}">${ic(ok ? "check" : s.state === "failed" ? "x" : "info", "ic-sm")}</span>
+          <div class="grow"><div class="item-title">${esc(SN[s.name] || s.name)}</div><div class="item-sub mono">${esc(s.name)}${s.sub ? ` · ${esc(s.sub)}` : ""}</div></div>
+          <span class="item-end">${stateChip(ok ? "ok" : s.state === "failed" || s.essential ? "err" : "off", ok ? L("در حال اجرا", "Running") : s.state === "failed" ? L("خطا", "Failed") : s.state === "missing" ? L("نصب نیست", "Not installed") : s.state === "unknown" ? L("نامعلوم", "Unknown") : L("متوقف", "Stopped"))}</span></div>`; }).join("")}</div></div>
+      <div><div class="section-title">${L("ساعت و سیستم", "Time and system")}</div>
+        <div class="card"><dl class="kv">
+          <dt>${L("ساعت کیوسک", "Kiosk time")}</dt><dd>${esc(when(tm.utc))} <span class="faint small">(${esc(tm.timezone || "")})</span></dd>
+          <dt>${L("همگام با ساعت شبکه (NTP)", "In sync with network time (NTP)")}</dt><dd>${tm.ntp_synced == null ? "—" : tm.ntp_synced ? stateChip("ok", L("بله", "Yes")) : stateChip("warn", L("خیر", "No"))}</dd>
+          <dt>${L("نام دستگاه", "Host name")}</dt><dd class="mono">${esc(h.hostname)}</dd>
+          <dt>${L("سیستم‌عامل", "Operating system")}</dt><dd>${esc(h.os || "—")} · <span class="mono">${esc(h.kernel)}</span></dd>
+          <dt>Kiosk-MAV</dt><dd class="mono">${esc(h.version)}</dd>
+          <dt>${L("انتقال در حال اجرا", "Transfers running")}</dt><dd>${num(h.active_transfers)}</dd>
+        </dl>
+        ${tm.ntp_synced === false ? `<p class="small muted" style="margin-top:10px">${L("ساعت نادرست باعث رد شدن کد دومرحله‌ای، گواهی‌های TLS و به‌روزرسانی آنتی‌ویروس می‌شود. سرور زمان سازمان را در دسترس قرار دهید.", "A wrong clock breaks two-step codes, TLS certificates and antivirus updates. Make the company time server reachable.")}</p>` : ""}</div>
+        <div class="section-title" style="margin-top:16px">${L("دیسک‌ها", "Disks")}</div>
+        <div class="group">${h.disks.map((d) => `<div class="item"><span class="item-icon ${d.used_percent > 90 ? "err" : d.used_percent > 80 ? "warn" : "ok"}">${ic("drive", "ic-sm")}</span><div class="grow"><div class="item-title mono">${esc(d.path)}</div><div class="item-sub">${L(`${bytes(d.free)} آزاد از ${bytes(d.total)}`, `${bytes(d.free)} free of ${bytes(d.total)}`)}</div></div><span class="item-end">${pct(d.used_percent)}</span></div>`).join("")}</div>
+      </div>
+    </div></div>`;
+  $$("[data-systab]", box).forEach((b) => b.addEventListener("click", () => { S.adminTab.system = b.dataset.systab; drawPage(); }));
+  $("#sys-diagnose", box).addEventListener("click", () => { S.adminTab.system = "tools"; S.cache.autoReach = true; drawPage(); });
+}
+
+/* ---- network */
+function ifaceRow(i, n) {
+  const c = i.configured || {};
+  const kind = i.carrier && i.ipv4.length ? "ok" : i.carrier ? "warn" : "neutral";
+  const mode = c.mode === "static" ? L("دستی (IP ثابت)", "Manual (static IP)") : c.mode === "dhcp" ? L("خودکار (DHCP)", "Automatic (DHCP)") : i.dhcp_lease ? L("خودکار (DHCP)", "Automatic (DHCP)") : "";
+  return `<div class="item">
+    <span class="item-icon ${kind}">${ic(i.kind === "wifi" ? "globe" : "server", "ic-sm")}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row wrap"><span class="item-title mono">${esc(i.name)}</span>
+        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل، بدون IP", "Cable in, no address")) : stateChip("off", L("کابل وصل نیست", "No cable"))}
+        ${mode ? stateChip("", mode) : ""}${i.speed_mbps ? `<span class="faint small">${num(i.speed_mbps)} Mb/s</span>` : ""}</div>
+      <div class="item-sub">IP <bdi class="mono">${esc(i.ipv4.join(", ") || "—")}</bdi> · ${L("دروازه", "Gateway")} <bdi class="mono">${esc(i.gateway || c.gateway || "—")}</bdi> · DNS <bdi class="mono">${esc(((n.dns.per_link || {})[i.name] || c.dns || n.dns.servers || []).join(", ") || "—")}</bdi></div>
+      <div class="item-sub faint">MAC <bdi class="mono">${esc(i.mac || "—")}</bdi>${i.ipv6.length ? ` · IPv6 <bdi class="mono">${esc(i.ipv6.join(", "))}</bdi>` : ""}${c.backend ? ` · ${esc(c.backend)}` : ""}</div>
+      ${c.error ? `<div class="item-sub" style="color:var(--warn)">${esc(c.error)}</div>` : ""}
+    </div>
+    <span class="item-end">${n.can_change && !n.pending ? `<button type="button" class="btn btn-secondary btn-sm" data-iface="${esc(i.name)}">${ic("sliders", "ic-sm")}<span>${L("تغییر", "Change")}</span></button>` : ""}</span></div>`;
+}
+async function sysNetwork(box, top) {
+  const n = await api("/api/admin/system/network");
+  sysPending = n.pending;
+  const blocked = !n.can_change ? `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("تغییر شبکه فقط روی صفحه خود کیوسک", "Network changes only at the kiosk's own screen")}</div><div class="b-text">${L("شما از رایانه دیگری وصل هستید. برای امنیت، تغییر IP و DNS از راه دور خاموش است (در «تنظیمات» همین صفحه قابل تغییر است).", "You are connected from another computer. For safety, changing IP and DNS remotely is off (it can be changed under “Settings” on this page).")}</div></div></div>` : "";
+  const nohelper = !n.helper ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("سرویس کمکی سیستم در دسترس نیست", "The system helper is not available")}</div><div class="b-text">${L("وضعیت دیده می‌شود ولی تغییر شبکه، پینگ از طریق سرویس کمکی، خاموش کردن و گزارش سیستم کار نمی‌کند. روی کیوسک: sudo systemctl restart kiosk-mav-helperd", "You can see the status, but changing the network, power actions and the system journal need it. On the kiosk: sudo systemctl restart kiosk-mav-helperd")}</div></div></div>` : n.backend === "none" ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("مدیر شبکه پشتیبانی‌شده‌ای پیدا نشد", "No supported network manager found")}</div><div class="b-text">${L("تغییر شبکه به NetworkManager یا netplan نیاز دارد.", "Changing the network needs NetworkManager or netplan.")}</div></div></div>` : "";
+  const lr = n.last_rollback;
+  box.innerHTML = `${top}<div class="stack">
+    ${pendingBanner(n.pending)}${blocked}${nohelper}
+    ${lr && lr.at && Date.now() / 1000 - lr.at < 86400 ? `<div class="banner info">${ic("undo")}<div class="b-body"><div class="b-title">${L("آخرین تغییر شبکه برگردانده شد", "The last network change was undone")}</div><div class="b-text">${esc(when(new Date(lr.at * 1000).toISOString()))} · ${esc(lr.iface || "")} · ${lr.reason === "timeout" ? L("تأیید نشد و خودکار برگشت", "not kept, undone automatically") : lr.reason === "boot" ? L("پیش از تأیید، دستگاه خاموش یا راه‌اندازی مجدد شد", "the kiosk restarted before it was kept") : L("با دست برگردانده شد", "undone by hand")}</div></div></div>` : ""}
+    <div class="section-title">${L("کارت‌های شبکه", "Network cards")}</div>
+    ${n.interfaces.length ? `<div class="group">${n.interfaces.map((i) => ifaceRow(i, n)).join("")}</div>` : `<div class="card">${emptyState("globe", L("کارت شبکه‌ای پیدا نشد", "No network card found"))}</div>`}
+    <div class="card"><dl class="kv">
+      <dt>${L("نام دستگاه", "Host name")}</dt><dd class="mono">${esc(n.hostname)}</dd>
+      <dt>${L("مسیر پیش‌فرض", "Default route")}</dt><dd class="mono">${esc(n.default_routes.map((d) => `${d.gateway} (${d.dev})`).join(", ") || "—")}</dd>
+      <dt>${L("سرورهای DNS", "DNS servers")}</dt><dd class="mono">${esc(n.dns.servers.join(", ") || "—")}${n.dns.search.length ? ` · ${esc(n.dns.search.join(" "))}` : ""}</dd>
+      <dt>${L("مدیر شبکه", "Network manager")}</dt><dd>${esc(n.backend)}</dd>
+    </dl></div>
+  </div>`;
+  $$("[data-iface]", box).forEach((b) => b.addEventListener("click", () => networkSheet(n.interfaces.find((i) => i.name === b.dataset.iface), n)));
+}
+function networkSheet(i, n) {
+  const c = i.configured || {};
+  const cur = (c.addresses && c.addresses[0]) || i.ipv4[0] || "";
+  const [addr0, pre0] = cur.split("/");
+  let mode = c.mode || (i.dhcp_lease ? "dhcp" : cur ? "static" : "dhcp");
+  const dns0 = (c.dns && c.dns.length ? c.dns : (n.dns.per_link || {})[i.name] || []).join(", ");
+  const s = sheet({
+    title: L(`تنظیمات شبکه ${i.name}`, `Network settings for ${i.name}`),
+    body: `${field(L("روش گرفتن نشانی", "How it gets an address"), `<div class="seg" role="radiogroup" id="nw-mode"><button type="button" role="radio" data-m="dhcp" aria-checked="${mode === "dhcp"}">${L("خودکار (DHCP)", "Automatic (DHCP)")}</button><button type="button" role="radio" data-m="static" aria-checked="${mode === "static"}">${L("دستی (IP ثابت)", "Manual (static IP)")}</button></div>`, L("بیشتر شبکه‌ها خودکار است. IP ثابت را فقط با نشانی‌ای که واحد شبکه داده بنویسید.", "Most networks are automatic. Enter a static IP only with the address your network team gave you."))}
+      <div id="nw-static" class="form-grid" ${mode === "static" ? "" : "hidden"}>
+        ${field(L("نشانی IP", "IP address"), `<input class="input ltr" id="nw-addr" value="${esc(addr0 || "")}" placeholder="192.168.10.25" inputmode="decimal" />`)}
+        ${field(L("ماسک یا طول پیشوند", "Subnet mask or prefix"), `<input class="input ltr" id="nw-prefix" value="${esc(pre0 || "24")}" placeholder="24 / 255.255.255.0" />`)}
+        <div class="span-2">${field(L("دروازه (Gateway)", "Gateway"), `<input class="input ltr" id="nw-gw" value="${esc(i.gateway || c.gateway || "")}" placeholder="192.168.10.1" inputmode="decimal" />`, L("معمولاً نشانی مودم یا روتر همان شبکه؛ باید داخل همان زیرشبکه باشد.", "Usually the router of the same network; it must be inside the same subnet."))}</div>
+      </div>
+      ${field(L("سرورهای DNS (اختیاری)", "DNS servers (optional)"), `<input class="input ltr" id="nw-dns" value="${esc(dns0)}" placeholder="192.168.10.1, 10.0.0.53" />`, L("حداکثر سه نشانی، با کاما. خالی در حالت خودکار یعنی همان DNS که شبکه می‌دهد.", "Up to three addresses, comma separated. Empty with automatic means the DNS the network hands out."))}
+      <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${L(`پس از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شد) تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک راه‌اندازی مجدد شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
+      <div class="missing-line hidden" id="nw-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="nw-apply">${L("اعمال", "Apply")}</button>`,
+  });
+  $$("[data-m]", s.el).forEach((b) => b.addEventListener("click", () => { mode = b.dataset.m; $$("[data-m]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); $("#nw-static", s.el).hidden = mode !== "static"; }));
+  $("#nw-apply", s.el).addEventListener("click", async (e) => {
+    const err = $("#nw-err", s.el);
+    const body = { iface: i.name, mode, address: val("nw-addr").trim(), prefix: val("nw-prefix").trim(), gateway: val("nw-gw").trim(), dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean) };
+    if (mode === "static" && (!body.address || !body.prefix)) { err.textContent = L("برای IP ثابت، نشانی IP و ماسک لازم است.", "A static IP needs the address and the mask."); err.classList.remove("hidden"); return; }
+    if (!(await confirmSheet({ title: L("تنظیمات شبکه اعمال شود؟", "Apply the network settings?"), text: L("ارتباط شبکه چند ثانیه قطع می‌شود. اگر از رایانه دیگری وصل هستید، ممکن است با نشانی تازه دوباره وصل شوید.", "The network drops for a few seconds. If you are connected from another computer, you may need to reconnect at the new address."), confirm: L("اعمال", "Apply") }))) return;
+    await busy(e.currentTarget, L("در حال اعمال…", "Applying…"), async () => {
+      try {
+        const r = await api("/api/admin/system/network/apply", { method: "POST", json: body });
+        sysPending = { deadline: r.deadline || Date.now() / 1000 + r.seconds };
+        s.close(); toast(L("اعمال شد. اگر شبکه کار می‌کند «نگه‌داشتن» را بزنید.", "Applied. If the network works, tap “Keep”."), "ok"); drawPage();
+      } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
+    });
+  });
+}
+
+/* ---- troubleshoot: ping, traceroute, reachability */
+function reachReason(x) {
+  if (x.ok && x.error === "udp") return L("فقط نام بررسی شد؛ UDP قابل آزمایش نیست", "Only the name was checked; UDP cannot be tested");
+  if (x.ok) return x.tls ? L(`اتصال امن برقرار شد (${x.tls.version || "TLS"})${x.ms != null ? `، ${num(x.ms)} میلی‌ثانیه` : ""}`, `Secure connection works (${x.tls.version || "TLS"})${x.ms != null ? `, ${x.ms} ms` : ""}`) : L(`پاسخ داد${x.ms != null ? ` در ${num(x.ms)} میلی‌ثانیه` : ""}`, `Answered${x.ms != null ? ` in ${x.ms} ms` : ""}`);
+  if (x.step === "config") return x.note === "ksc" ? L("نشانی کنسول کسپرسکی (KSC) را در «تنظیمات › مقصدهای دیگر» بنویسید، مثلاً ksc.example.local:13000", "Add the Kaspersky Security Center address under “Settings › Other targets”, e.g. ksc.example.local:13000") : L("نشانی تنظیم نشده", "No address set");
+  if (x.step === "dns") return L("نام پیدا نشد (DNS کار نمی‌کند یا نام غلط است)", "Name not found (DNS is not working or the name is wrong)");
+  if (x.step === "tcp") return L(`سرور جواب نداد یا پورت ${num(x.port, { useGrouping: false })} بسته است (دیوار آتش؟)`, `The server did not answer or port ${x.port} is closed (firewall?)`) + (x.error ? ` · ${x.error}` : "");
+  if (x.step === "tls") return L("اتصال امن (TLS) برقرار نشد؛ گواهی یا ساعت کیوسک را بررسی کنید", "The secure connection (TLS) failed; check the certificate or the kiosk clock") + ` · ${x.error}`;
+  if (x.step === "file") return L("فایل پیدا نشد", "File not found");
+  return x.error || L("ناموفق", "Failed");
+}
+/* One sentence that says where the chain breaks, from the cable outwards. */
+function reachVerdict(r) {
+  if (!r.link_up) return ["err", L("کابل شبکه وصل نیست یا کارت شبکه نشانی ندارد", "No network cable, or the network card has no address"), L("کابل و چراغ پورت را بررسی کنید؛ در حالت خودکار، سرور DHCP شبکه باید جواب دهد.", "Check the cable and the port light; with automatic settings the network's DHCP server must answer.")];
+  if (!r.has_default_route) return ["err", L("دروازه شبکه (Gateway) تنظیم نشده", "No gateway is set"), L("در «شبکه» دروازه را وارد کنید یا روش خودکار را انتخاب کنید.", "Enter the gateway under “Network” or choose automatic.")];
+  if (r.gateway && !r.gateway.ok) return ["warn", L("دروازه به پینگ جواب نمی‌دهد", "The gateway does not answer ping"), L("ممکن است دروازه فقط پینگ را بسته باشد؛ اگر بقیه موارد هم ناموفق‌اند، مشکل از شبکه محلی است.", "It may only block ping; if everything else fails too, the local network is the problem.")];
+  const res = r.results.filter((x) => x.step !== "config");
+  if (!r.dns_servers.length) return ["err", L("هیچ سرور DNS تنظیم نشده", "No DNS server is set"), L("در «شبکه» یک DNS وارد کنید.", "Enter a DNS server under “Network”.")];
+  const named = res.filter((x) => x.host && !/^[\d.:]+$/.test(x.host));
+  if (named.length && named.every((x) => x.step === "dns")) return ["err", L("DNS کار نمی‌کند", "DNS is not working"), L("هیچ نامی پیدا نشد. سرور DNS را در «شبکه» بررسی کنید یا با پینگ به نشانی DNS آن را آزمایش کنید.", "No name could be found. Check the DNS server under “Network” or ping its address.")];
+  const bad = res.filter((x) => !x.ok);
+  if (!res.length) return ["ok", L("شبکه محلی کار می‌کند", "The local network works"), L("هنوز سرویس بیرونی‌ای تنظیم نشده که بررسی شود.", "No outside service is set up yet to check.")];
+  if (!bad.length) return ["ok", L("همه چیز در دسترس است", "Everything is reachable"), L(`${num(res.length)} مقصد بررسی شد.`, `${res.length} targets checked.`)];
+  return ["warn", L(`${num(bad.length)} مقصد در دسترس نیست`, `${bad.length} target(s) are not reachable`), L("دلیل هر کدام زیرش نوشته شده است.", "The reason is written under each one.")];
+}
+async function sysTools(box, top) {
+  const n = await api("/api/admin/system/network");
+  sysPending = n.pending;
+  const gw = (n.default_routes[0] || {}).gateway;
+  const quick = [gw && [L("دروازه", "Gateway"), gw], ...n.dns.servers.slice(0, 2).map((d) => ["DNS", d])].filter(Boolean);
+  box.innerHTML = `${top}<div class="stack">
+    ${pendingBanner(n.pending)}
+    <div class="card"><div class="row wrap" style="justify-content:space-between"><div><div class="item-title">${L("بررسی دسترسی‌ها", "Reachability check")}</div>
+      <div class="item-sub">${L("از کابل تا سرویس‌ها: دروازه، DNS، منابع به‌روزرسانی آنتی‌ویروس، کنسول مرکزی، SIEM، ورود سازمانی و مقصدها؛ با دلیل هر خطا.", "From the cable to the services: gateway, DNS, antivirus update sources, central console, SIEM, company sign-in and destinations, with the reason for each failure.")}</div></div>
+      <button type="button" class="btn btn-primary" id="rc-run">${ic("activity")}<span>${L("بررسی کن", "Check now")}</span></button></div>
+      <div id="rc-out" style="margin-top:12px"></div></div>
+    <div class="card"><div class="item-title" style="margin-bottom:10px">${L("پینگ و مسیریابی (traceroute)", "Ping and traceroute")}</div>
+      <div class="input-row"><input class="input ltr" id="pt-host" placeholder="192.168.10.1 / update.example.local" autocomplete="off" spellcheck="false" />
+        <button type="button" class="btn btn-secondary" id="pt-ping">${L("پینگ", "Ping")}</button><button type="button" class="btn btn-secondary" id="pt-trace">${L("مسیریابی", "Traceroute")}</button></div>
+      ${quick.length ? `<div class="row wrap" style="margin-top:8px">${quick.map(([lab, h]) => `<button type="button" class="chip tint" data-qh="${esc(h)}">${esc(lab)} <bdi class="mono">${esc(h)}</bdi></button>`).join("")}</div>` : ""}
+      <div id="pt-out" style="margin-top:12px"></div></div>
+  </div>`;
+  $$("[data-qh]", box).forEach((b) => b.addEventListener("click", () => { $("#pt-host").value = b.dataset.qh; }));
+  const runTool = (kind) => async (e) => {
+    const host = val("pt-host").trim(); const out = $("#pt-out");
+    if (!host) { toast(L("نام یا نشانی مقصد را بنویسید.", "Type a host name or address."), "warn"); return; }
+    out.innerHTML = loadingBlock("connecting", kind === "ping" ? L("در حال پینگ…", "Pinging…") : L("در حال مسیریابی (تا یک دقیقه)…", "Tracing the route (up to a minute)…")); startOrbs(out);
+    await busy(e.currentTarget, "…", async () => {
+      try {
+        const r = await api(`/api/admin/system/${kind === "ping" ? "ping" : "traceroute"}`, { method: "POST", json: { host, count: 4 } });
+        const head = kind === "ping" ? `<div class="banner ${r.ok ? "ok" : "err"}">${ic(r.ok ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.ok ? L(`${esc(r.host)} جواب داد`, `${esc(r.host)} answered`) : L(`${esc(r.host)} جواب نداد`, `${esc(r.host)} did not answer`)}</div><div class="b-text">${L(`${num(r.received)} از ${num(r.sent)} بسته`, `${r.received} of ${r.sent} packets`)}${r.avg_ms != null ? L(` · میانگین ${num(r.avg_ms)} میلی‌ثانیه`, ` · average ${r.avg_ms} ms`) : ""}</div></div></div>` : "";
+        out.innerHTML = `${head}<pre class="pre" style="margin-top:8px">${esc(r.output)}</pre>`;
+      } catch (err) { out.innerHTML = `<div class="missing-line" role="alert">${esc(err.message)}</div>`; }
+    });
+  };
+  $("#pt-ping").addEventListener("click", runTool("ping"));
+  $("#pt-trace").addEventListener("click", runTool("trace"));
+  const runReach = async (btn) => {
+    const out = $("#rc-out");
+    out.innerHTML = loadingBlock("connecting", L("در حال بررسی… (چند ثانیه)", "Checking… (a few seconds)")); startOrbs(out);
+    await busy(btn, L("در حال بررسی…", "Checking…"), async () => {
+      try {
+        const r = await api("/api/admin/system/reachability", { method: "POST" });
+        const [kind, title, text] = reachVerdict(r);
+        const G = REACH_GROUPS();
+        const groups = {};
+        r.results.forEach((x) => { (groups[x.group] = groups[x.group] || []).push(x); });
+        const line = (ok, title2, sub) => `<div class="item"><span class="item-icon ${ok === null ? "neutral" : ok ? "ok" : "err"}">${ic(ok === null ? "info" : ok ? "check" : "x", "ic-sm")}</span><div class="grow" style="min-width:0"><div class="item-title">${title2}</div><div class="item-sub">${sub}</div></div><span class="item-end">${ok === null ? "" : stateChip(ok ? "ok" : "err", ok ? L("در دسترس", "Reachable") : L("ناموفق", "Failed"))}</span></div>`;
+        out.innerHTML = `<div class="banner ${kind}">${ic(kind === "ok" ? "check" : kind === "err" ? "octagon" : "alert")}<div class="b-body"><div class="b-title">${esc(title)}</div><div class="b-text">${esc(text)} <span class="faint">(${L(`${num(r.seconds)} ثانیه`, `${r.seconds} s`)})</span></div></div></div>
+          <div class="section-title" style="margin-top:12px">${L("شبکه محلی", "Local network")}</div>
+          <div class="group">${line(r.link_up, L("کابل و نشانی IP", "Cable and IP address"), r.link_up ? L("دست‌کم یک کارت شبکه وصل است و نشانی دارد", "At least one card is connected and has an address") : L("هیچ کارت شبکه‌ای وصل نیست یا نشانی ندارد", "No card is connected or has an address"))}
+            ${line(r.gateway ? r.gateway.ok : false, L("دروازه (Gateway)", "Gateway"), r.gateway ? `<bdi class="mono">${esc(r.gateway.address)}</bdi>${r.gateway.avg_ms != null ? ` · ${num(r.gateway.avg_ms)} ms` : ""}` : L("تنظیم نشده", "Not set"))}
+            ${line(r.dns_servers.length ? null : false, "DNS", r.dns_servers.length ? `<bdi class="mono">${esc(r.dns_servers.join(", "))}</bdi>` : L("تنظیم نشده", "Not set"))}</div>
+          ${Object.entries(groups).map(([g, list]) => `<div class="section-title" style="margin-top:12px">${esc(G[g] || g)}</div><div class="group">${list.map((x) => line(x.step === "config" ? null : x.ok, esc(x.name), `${x.host ? `<bdi class="mono">${esc(x.host)}${x.port ? ":" + esc(x.port) : ""}</bdi> · ` : ""}${esc(reachReason(x))}`)).join("")}</div>`).join("")}
+          ${!r.results.length ? `<p class="muted small" style="margin-top:12px">${L("هیچ سرویس بیرونی‌ای در تنظیمات کیوسک نیست. می‌توانید در «تنظیمات» مقصدهای دیگر (مثلاً کنسول KSC) اضافه کنید.", "No outside service is configured. You can add other targets (such as a KSC console) under “Settings”.")}</p>` : ""}`;
+      } catch (err) { out.innerHTML = `<div class="missing-line" role="alert">${esc(err.message)}</div>`; }
+    });
+  };
+  $("#rc-run").addEventListener("click", (e) => runReach(e.currentTarget));
+  if (S.cache.autoReach) { S.cache.autoReach = false; runReach($("#rc-run")); }
+}
+
+/* ---- maintenance: diagnostic export, restart, shut down */
+async function sysMaint(box, top) {
+  const [x, h] = await Promise.all([api("/api/admin/system/export"), api("/api/admin/system/health")]);
+  const sec = x.secure;
+  const secLine = !sec ? L("برای حساب شما حافظه امن سازمانی تعیین نشده است («کاربران › حافظه امن سازمانی»).", "No secure org storage is assigned to your account (“Users › Secure org storage”).")
+    : sec.available ? L(`مقصد: ${sec.label}`, `Destination: ${sec.label}`) : sec.reason;
+  box.innerHTML = `${top}<div class="stack" style="max-width:920px">
+    <div class="card"><div class="row wrap" style="justify-content:space-between;align-items:flex-start">
+      <div class="grow" style="min-width:240px"><div class="item-title">${L("خروجی گزارش عیب‌یابی", "Export a diagnostic report")}</div>
+        <div class="item-sub">${L("یک فایل tar.gz با سلامت سیستم، وضعیت و تنظیمات شبکه، نتیجه بررسی دسترسی‌ها، رویدادهای اخیر و لاگ سرویس‌ها؛ بدون هیچ رمز یا کلیدی. برای واحد پشتیبانی یا شبکه.", "One tar.gz with system health, network status and settings, the reachability check, recent events and the service logs; no passwords or keys. For the support or network team.")}</div>
+        <div class="item-sub" style="margin-top:6px">${ic(sec && sec.available ? "check" : "info", "ic-sm")} ${esc(secLine)}</div></div>
+      <div class="stack-sm"><button type="button" class="btn btn-primary" id="dx-secure" ${sec && sec.available ? "" : "disabled"}>${ic("usb")}<span>${L("ذخیره روی حافظه امن من", "Save to my secure storage")}</span></button>
+        <button type="button" class="btn btn-secondary" id="dx-download">${ic("download")}<span>${L("دانلود در همین مرورگر", "Download in this browser")}</span></button></div></div>
+      <div class="group" style="margin-top:12px">${toggleRow("dx-reach", L("بررسی دسترسی‌ها هم انجام شود", "Include a reachability check"), L("چند ثانیه بیشتر طول می‌کشد.", "Takes a few more seconds."), true)}</div>
+      <div id="dx-out" style="margin-top:8px"></div></div>
+    <div class="card"><div class="item-title">${L("راه‌اندازی مجدد و خاموش کردن", "Restart and shut down")}</div>
+      <div class="item-sub">${h.active_transfers ? L(`${num(h.active_transfers)} انتقال در حال اجراست؛ پیش از ادامه پرسیده می‌شود.`, `${h.active_transfers} transfer(s) running; you will be asked before going on.`) : L("هیچ انتقالی در حال اجرا نیست.", "No transfer is running.")}</div>
+      <div class="row wrap" style="margin-top:12px"><button type="button" class="btn btn-secondary" id="pw-reboot">${ic("refresh")}<span>${L("راه‌اندازی مجدد", "Restart")}</span></button>
+        <button type="button" class="btn btn-danger" id="pw-off">${ic("power")}<span>${L("خاموش کردن", "Shut down")}</span></button></div>
+      <p class="small muted" style="margin-top:10px">${L("پس از خاموش کردن، کیوسک فقط با دکمه پاور خود دستگاه روشن می‌شود.", "After shutting down, the kiosk only comes back with its own power button.")}</p></div>
+  </div>`;
+  const out = $("#dx-out");
+  const exp = (target) => async (e) => {
+    out.innerHTML = loadingBlock("solving", L("در حال جمع کردن گزارش…", "Collecting the report…")); startOrbs(out);
+    await busy(e.currentTarget, L("در حال آماده‌سازی…", "Preparing…"), async () => {
+      try {
+        if (target === "download") {
+          const res = await fetch("/api/admin/system/export", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": getCookie("kiosk_mav_csrf") }, body: JSON.stringify({ target, reachability: checked("dx-reach") }) });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(typeof d.detail === "string" ? d.detail : d.detail?.message || `HTTP ${res.status}`); }
+          const blob = await res.blob();
+          const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "kiosk-mav-diag.tar.gz";
+          const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          out.innerHTML = `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("دانلود شد", "Downloaded")}</div><div class="b-text mono">${esc(name)} · SHA-256 ${esc((res.headers.get("X-Content-SHA256") || "").slice(0, 16))}…</div></div></div>`;
+        } else {
+          const r = await api("/api/admin/system/export", { method: "POST", json: { target, reachability: checked("dx-reach") } });
+          out.innerHTML = `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("گزارش روی حافظه امن شما ذخیره شد", "The report is on your secure storage")}</div><div class="b-text">${L("پوشه Kiosk-MAV/Diagnostics", "Folder Kiosk-MAV/Diagnostics")} · <span class="mono">${esc(r.file)}</span> · ${bytes(r.size)}<br><span class="mono small">SHA-256 ${esc(r.sha256)}</span></div></div></div>`;
+        }
+      } catch (err) { out.innerHTML = `<div class="missing-line" role="alert">${esc(err.message)}</div>`; }
+    });
+  };
+  $("#dx-secure").addEventListener("click", exp("secure"));
+  $("#dx-download").addEventListener("click", exp("download"));
+  const power = (action) => async () => {
+    const reboot = action === "reboot";
+    if (!(await confirmSheet({ title: reboot ? L("کیوسک راه‌اندازی مجدد شود؟", "Restart the kiosk?") : L("کیوسک خاموش شود؟", "Shut the kiosk down?"),
+      text: reboot ? L("کیوسک حدود یک تا سه دقیقه در دسترس نیست و همه کاربران خارج می‌شوند.", "The kiosk is unavailable for about one to three minutes and everyone is signed out.") : L("کیوسک خاموش می‌شود و فقط با دکمه پاور خود دستگاه دوباره روشن می‌شود.", "The kiosk turns off and only comes back with its own power button."),
+      confirm: reboot ? L("راه‌اندازی مجدد", "Restart") : L("خاموش کردن", "Shut down"), danger: !reboot }))) return;
+    const go2 = async (force) => {
+      try {
+        await api("/api/admin/system/power", { method: "POST", json: { action, force } });
+        powerScreen(reboot);
+      } catch (err) {
+        if (err.payload?.code === "TRANSFERS_RUNNING" && !force) {
+          if (await confirmSheet({ title: L("انتقال در حال اجراست", "A transfer is running"), text: err.message, confirm: L("قطع انتقال و ادامه", "Stop it and go on"), danger: true })) await go2(true);
+        } else toast(err.message, "err");
+      }
+    };
+    await go2(false);
+  };
+  $("#pw-reboot").addEventListener("click", power("reboot"));
+  $("#pw-off").addEventListener("click", power("poweroff"));
+}
+function powerScreen(reboot) {
+  stopTimers(); stopIdleWatch();
+  const ov = document.createElement("div");
+  ov.className = "rv-overlay power-overlay"; ov.setAttribute("role", "status");
+  ov.innerHTML = `<div class="wait-block" style="margin:auto;color:#fff">${orb(reboot ? "connecting" : "breathing", 96, "", true)}<div style="font-size:20px;font-weight:700">${reboot ? L("کیوسک در حال راه‌اندازی مجدد است…", "The kiosk is restarting…") : L("کیوسک در حال خاموش شدن است…", "The kiosk is shutting down…")}</div><div class="small" style="opacity:.8">${reboot ? L("این صفحه پس از بالا آمدن خودش دوباره باز می‌شود.", "This page opens again by itself when it is back.") : L("اکنون می‌توانید برق را قطع کنید که چراغ دستگاه خاموش شد.", "You can remove power once the device light is off.")}</div></div>`;
+  document.body.appendChild(ov); startOrbs(ov);
+  if (reboot) setTimeout(function poll() { fetch("/api/health", { cache: "no-store" }).then((r) => { if (r.ok) location.reload(); else setTimeout(poll, 5000); }).catch(() => setTimeout(poll, 5000)); }, 30000);
+}
+
+/* ---- admin terminal */
+async function sysTerminal(box, top) {
+  const st = await api("/api/admin/system/shell");
+  let state;
+  if (!st.enabled) state = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl admin-shell on</span></div></div></div>`;
+  else if (!st.local) state = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("فقط روی صفحه خود کیوسک", "Only at the kiosk's own screen")}</div><div class="b-text">${L("ترمینال هرگز از شبکه باز نمی‌شود. برای کار از راه دور، از SSH سازمان استفاده کنید.", "The terminal never opens over the network. For remote work use your company's SSH.")}</div></div></div>`;
+  else if (!st.can_reauth) state = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("با این حساب ممکن نیست", "Not possible with this account")}</div><div class="b-text">${L("ترمینال به تأیید دوباره رمز نیاز دارد؛ با حساب محلی یا Active Directory وارد شوید.", "The terminal needs your password again; sign in with a local or Active Directory account.")}</div></div></div>`;
+  else state = `<div class="banner ${st.active ? "warn" : "ok"}">${ic(st.active ? "alert" : "check")}<div class="b-body"><div class="b-title">${st.active ? L("یک ترمینال باز است", "A terminal is open") : L("ترمینال آماده است", "The terminal is ready")}</div><div class="b-text">${L(`پس از ${num(st.idle_minutes)} دقیقه بی‌کاری و حداکثر پس از ${num(st.max_minutes)} دقیقه بسته می‌شود.`, `It closes after ${st.idle_minutes} idle minutes and after ${st.max_minutes} minutes at most.`)}</div>
+      <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="sh-open" ${st.active ? "disabled" : ""}>${ic("terminal", "ic-sm")}<span>${L("باز کردن ترمینال", "Open the terminal")}</span></button></div></div></div>`;
+  box.innerHTML = `${top}<div class="stack" style="max-width:920px">${state}
+    <div class="card"><div class="item-title">${L("چطور کار می‌کند", "How it works")}</div><ul class="small muted" style="margin:8px 0 0;padding-inline-start:20px;line-height:1.9">
+      <li>${L("ابتدا رمز حساب ادمین خود را دوباره وارد می‌کنید.", "First you enter your admin password again.")}</li>
+      <li>${L("سپس صفحه ورود خود لینوکس (login) باز می‌شود: با یک حساب کاربری لینوکس وارد شوید و برای کارهای مدیریتی از sudo استفاده کنید.", "Then Linux's own login prompt opens: sign in with a Linux user account and use sudo for administrative work.")}</li>
+      <li>${L("باز و بسته شدن ترمینال ثبت می‌شود؛ محتوای فرمان‌ها را برنامه ذخیره نمی‌کند (برای آن auditd سیستم‌عامل را روشن کنید).", "Opening and closing are logged; the app does not record the commands themselves (turn on the OS's auditd for that).")}</li>
+      <li>${L("به صفحه‌کلید فیزیکی نیاز دارد.", "It needs a physical keyboard.")}</li></ul></div></div>`;
+  const o = $("#sh-open", box);
+  if (o) o.addEventListener("click", () => shellReauthSheet());
+}
+function shellReauthSheet() {
+  const s = sheet({
+    title: L("تأیید دوباره هویت", "Confirm it's you"),
+    body: `<p class="muted">${L("برای باز کردن ترمینال، رمز حساب ادمین خود را دوباره وارد کنید.", "To open the terminal, enter your admin password again.")}</p>
+      ${field(L("رمز عبور", "Password"), `<input class="input ltr" type="password" id="sh-pw" autocomplete="current-password" />`)}
+      ${field(L("کد دومرحله‌ای (اگر فعال است)", "Two-step code (if turned on)"), `<input class="input ltr" id="sh-otp" inputmode="numeric" maxlength="8" autocomplete="one-time-code" />`)}
+      <div class="missing-line hidden" id="sh-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="sh-go">${L("ادامه", "Continue")}</button>`,
+  });
+  const go2 = (e) => busy(e.currentTarget || $("#sh-go", s.el), L("در حال بررسی…", "Checking…"), async () => {
+    try {
+      const r = await api("/api/admin/system/shell/ticket", { method: "POST", json: { password: val("sh-pw"), otp: val("sh-otp").trim() || null } });
+      s.close(); openTerminal(r.ticket);
+    } catch (err) { const el = $("#sh-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
+  });
+  $("#sh-go", s.el).addEventListener("click", go2);
+  $("#sh-pw", s.el).addEventListener("keydown", (e) => { if (e.key === "Enter") go2({ currentTarget: $("#sh-go", s.el) }); });
+}
+let xtermLoader = null;
+function loadXterm() {
+  if (window.Terminal && window.FitAddon) return Promise.resolve();
+  if (!xtermLoader) xtermLoader = new Promise((ok, fail) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "/static/vendor/xterm/xterm.css"; document.head.appendChild(css);
+    const a = document.createElement("script"); a.src = "/static/vendor/xterm/xterm.js";
+    a.onload = () => { const b = document.createElement("script"); b.src = "/static/vendor/xterm/addon-fit.js"; b.onload = () => (window.Terminal && window.FitAddon ? ok() : fail(new Error("terminal"))); b.onerror = () => { xtermLoader = null; fail(new Error("terminal")); }; document.head.appendChild(b); };
+    a.onerror = () => { xtermLoader = null; fail(new Error("terminal")); };
+    document.head.appendChild(a);
+  });
+  return xtermLoader;
+}
+async function openTerminal(ticket) {
+  if ($("#term-overlay")) return;
+  const ov = document.createElement("div");
+  ov.id = "term-overlay"; ov.className = "rv-overlay"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true");
+  ov.innerHTML = `<div class="rv-bar"><div class="rv-title">${ic("terminal", "ic-sm")} <span>${L("ترمینال مدیر", "Admin terminal")}</span><span class="chip" id="term-state">${L("در حال اتصال…", "Connecting…")}</span></div>
+    <button type="button" class="btn btn-danger btn-sm" id="term-close">${ic("x", "ic-sm")}<span>${L("بستن ترمینال", "Close the terminal")}</span></button></div>
+    <div class="term-stage" id="term-stage" dir="ltr"></div>`;
+  document.body.appendChild(ov);
+  const state = (t) => { const e = $("#term-state", ov); if (e) e.textContent = t; };
+  let ws = null; let term = null; let fit = null;
+  const onResize = () => { try { fit.fit(); } catch { /* not ready */ } };
+  const close = () => { try { if (ws) ws.close(); } catch { /* closed */ } window.removeEventListener("resize", onResize); if (term) term.dispose(); ov.remove(); if (S.view === "admin") drawPage(); };
+  $("#term-close", ov).addEventListener("click", close);
+  try { await loadXterm(); } catch { state(L("ترمینال بارگذاری نشد", "The terminal could not load")); return; }
+  term = new window.Terminal({ cursorBlink: true, fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 15, theme: { background: "#0b0d12" }, scrollback: 5000 });
+  fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open($("#term-stage", ov));
+  fit.fit();
+  window.addEventListener("resize", onResize);
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/admin/system/shell/ws?ticket=${encodeURIComponent(ticket)}&rows=${term.rows}&cols=${term.cols}`;
+  ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { state(L("وصل است", "Connected")); term.focus(); };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === "string") {
+      try { const m = JSON.parse(ev.data); if (m.t === "error") state(m.m); if (m.t === "closed") state(L(`بسته شد (${m.reason})`, `Closed (${m.reason})`)); } catch { /* ignore */ }
+      return;
+    }
+    term.write(new Uint8Array(ev.data));
+  };
+  ws.onclose = (ev) => { if (ev.code === 4401) state(L("اجازه داده نشد؛ دوباره تلاش کنید", "Not allowed; try again")); else if (ev.code === 4409) state(L("یک ترمینال دیگر باز است", "Another terminal is open")); else if (!/\(/.test($("#term-state", ov)?.textContent || "")) state(L("بسته شد", "Closed")); };
+  term.onData((d) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "i", d })); });
+  term.onResize(({ cols, rows }) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "r", c: cols, r: rows })); });
+}
+
+/* ---- settings */
+async function sysSettings(box, top) {
+  const c = await api("/api/admin/system/settings");
+  box.innerHTML = `${top}<div class="stack" style="max-width:920px">
+    <div class="card"><div class="form-grid">
+      ${field(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), `<div class="input-row"><input class="input ltr" type="number" min="30" max="600" id="sc-rb" value="${c.network_rollback_seconds}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`, L("اگر در این مدت «نگه‌داشتن» زده نشود، تنظیمات قبلی برمی‌گردد. ۳۰ تا ۶۰۰.", "If “Keep” is not tapped in this time, the previous settings come back. 30 to 600."))}
+      ${field(L("بستن ترمینال پس از بی‌کاری", "Close the terminal after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="sc-idle" value="${c.shell_idle_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+      ${field(L("بیشترین مدت ترمینال", "Longest terminal session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="480" id="sc-max" value="${c.shell_max_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+    </div></div>
+    <div class="group">
+      ${toggleRow("sc-remote", L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), L("پیشنهاد: خاموش. روی صفحه خود کیوسک همیشه ممکن است. اگر روشن کنید، بازگشت خودکار همچنان از قطع شدن دائمی جلوگیری می‌کند.", "Suggested: off. Always possible at the kiosk's own screen. If on, the automatic undo still prevents a permanent lock-out."), c.allow_remote_network_changes)}
+      ${toggleRow("sc-power", L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), L("از صفحه خود کیوسک و از شبکه‌های مجاز مدیر.", "From the kiosk's own screen and from the admin networks."), c.allow_power_actions)}
+    </div>
+    <div class="card">${field(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), `<textarea class="textarea ltr" id="sc-targets" rows="4" placeholder="ksc.example.local:13000\nhttps://mirror.example.local/\n10.0.0.20:443">${esc((c.extra_targets || []).join("\n"))}</textarea>`, L("هر خط یک مقصد: host:port یا نشانی https://… مثل کنسول Kaspersky Security Center یا سرور زمان. حداکثر ۳۰.", "One per line: host:port or an https://… address, such as the Kaspersky Security Center console or a time server. At most 30."))}</div>
+    <div class="banner ${c.shell_enabled ? "warn" : "info"}">${ic(c.shell_enabled ? "alert" : "lock")}<div class="b-body"><div class="b-title">${c.shell_enabled ? L("ترمینال مدیر روشن است", "The admin terminal is on") : L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("این کلید عمداً اینجا نیست؛ فقط root روی خود کیوسک:", "This switch is deliberately not here; only root on the kiosk itself:")} <span class="mono ltr">sudo kiosk-mav-ctl admin-shell ${c.shell_enabled ? "off" : "on"}</span></div></div></div>
+  </div>
+  <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="sc-save">${L("ذخیره", "Save")}</button></div></div>`;
+  $("#sc-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try {
+      await api("/api/admin/system/settings", { method: "PUT", json: { network_rollback_seconds: intVal("sc-rb"), shell_idle_minutes: intVal("sc-idle"), shell_max_minutes: intVal("sc-max"),
+        allow_remote_network_changes: checked("sc-remote"), allow_power_actions: checked("sc-power"), extra_targets: val("sc-targets").split("\n").map((x) => x.trim()).filter(Boolean) } });
+      toast(L("تنظیمات ذخیره شد.", "Settings saved."), "ok"); drawPage();
+    } catch (err) { toast(err.message, "err"); }
+  }));
+}
+
 PAGES.settings = async (box) => {
   const t = tabs("settings", [["general", L("عمومی", "General")], ["branding", L("ظاهر سازمان", "Branding")], ["siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)")], ["fleet", L("مدیریت متمرکز", "Central management")]]);
   if (t.cur === "branding") return drawBranding(box, t.html);
@@ -3283,6 +3723,10 @@ const SEARCH_INDEX = () => {
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
     ["settings", "branding", L("ظاهر سازمان", "Branding"), "branding logo colour ظاهر لوگو رنگ"],
     ["settings", "siem", L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"), "siem syslog"], ["settings", "fleet", L("مدیریت متمرکز", "Central management"), "fleet central"],
+    ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
+    ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
+    ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
+    ["system", "terminal", L("ترمینال مدیر", "Admin terminal"), "shell terminal bash console ssh linux شل ترمینال لینوکس"],
   ].map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
   const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
   const G = L("عمومی", "General");
@@ -3325,6 +3769,18 @@ const SEARCH_INDEX = () => {
     set(L("الان دریافت کن", "Poll now"), "settings", "fleet", L("مدیریت متمرکز", "Central management"), "#fl-poll", "fleet poll policy"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
     set(L("شروع جلسه از راه دور", "Start a remote session"), "support", null, null, "#rs-start", "remote vnc support screen ریموت راه دور پشتیبانی صفحه"),
+    set(L("عیب‌یابی کامل شبکه", "Full network check"), "system", "status", L("وضعیت", "Status"), "#sys-diagnose", "network down offline diagnose cable شبکه قطع وصل نیست عیب یابی"),
+    set(L("بررسی دسترسی‌ها", "Reachability check"), "system", "tools", L("عیب‌یابی", "Troubleshoot"), "#rc-run", "reachability update server central console ksc mirror دسترسی آپدیت کنسول مرکزی"),
+    set(L("پینگ و مسیریابی", "Ping and traceroute"), "system", "tools", L("عیب‌یابی", "Troubleshoot"), "#pt-host", "ping traceroute tracert tracepath پینگ تریس"),
+    set(L("خروجی گزارش عیب‌یابی", "Export a diagnostic report"), "system", "maint", L("نگه‌داری", "Maintenance"), "#dx-secure", "logs export diagnostics usb support bundle لاگ گزارش خروجی فلش"),
+    set(L("راه‌اندازی مجدد کیوسک", "Restart the kiosk"), "system", "maint", L("نگه‌داری", "Maintenance"), "#pw-reboot", "restart reboot ری استارت راه اندازی مجدد"),
+    set(L("خاموش کردن کیوسک", "Shut the kiosk down"), "system", "maint", L("نگه‌داری", "Maintenance"), "#pw-off", "shutdown power off خاموش"),
+    set(L("باز کردن ترمینال", "Open the terminal"), "system", "terminal", L("ترمینال", "Terminal"), "#sh-open", "shell terminal bash شل ترمینال"),
+    set(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-rb", "rollback undo confirm timeout بازگشت خودکار"),
+    set(L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-remote", "remote network change از راه دور"),
+    set(L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-power", "power reboot allow"),
+    set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("تنظیمات", "Settings"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
+    set(L("ورود اضطراری ادمین محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack آپدیت به روزرسانی آینه بسته آفلاین کنسول"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),

@@ -53,6 +53,11 @@ systemctl stop kiosk-mav-remote.service >/dev/null 2>&1 || true
 command -v nft >/dev/null 2>&1 && nft delete table inet kiosk_mav_remote >/dev/null 2>&1 || true
 systemctl disable --now kiosk-mav-display.service >/dev/null 2>&1 || true
 systemctl disable --now kiosk-mav.service kiosk-mav-helperd.service >/dev/null 2>&1 || true
+# 2.3: a network change still waiting for "Keep" is undone now (back to the last confirmed settings)
+if [ -x /usr/local/sbin/kiosk-mav-netctl ] && [ -e /var/lib/kiosk-mav-netctl/pending.json ]; then
+  /usr/local/sbin/kiosk-mav-netctl rollback manual >/dev/null 2>&1 && say "unconfirmed network change undone" || true
+fi
+systemctl disable kiosk-mav-net-guard.service >/dev/null 2>&1 || true
 say "services stopped"
 
 # --------------------------------------------------------------------------------------------- final backup
@@ -117,13 +122,16 @@ fi
 
 # --------------------------------------------------------------------------------------------- files
 step "Removing files"
-rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-display.service
+rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-display.service \
+      /etc/systemd/system/kiosk-mav-net-guard.service
+# the network settings themselves (e.g. /etc/netplan/90-kiosk-mav.yaml) are the machine's network now: kept on purpose
 rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/90-kiosk-mav.conf \
       /etc/udev/rules.d/99-kiosk-mav-usb.rules /etc/sudoers.d/kiosk-mav /var/log/kiosk-mav-install-apt.log
 for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote kiosk-mav-usb-diagnose; do
   rm -f "/usr/local/bin/$b"
 done
-rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd
+rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl
+rm -rf /var/lib/kiosk-mav-netctl
 rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote
 rm -rf /opt/kiosk-mav /opt/kiosk-mav.v1-*
 rm -rf /etc/kiosk-mav /var/lib/kiosk-mav

@@ -91,7 +91,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - Red is refused as the organisation colour so it never competes with threat warnings. Remote clients no longer
   see the product name or version in `/api/health`.
 
-## In-app guide (2.2.10)
+## In-app guide (2.3.1)
 
 - `frontend/guide.js` (static, readable before sign-in) holds only what every user may read. The administrators'
   guide (`backend/app/admin_guide.js`: admin chapters, which setting or command is behind a rule) is outside the
@@ -99,11 +99,48 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   the app drops it on sign-out. A user therefore cannot learn from the guide, its search or the static files what to
   ask an administrator to change to get round a rule. `tests/test_guide_roles.py` enforces this.
 
+## System & network console (2.3)
+- Admin only (live role, admin networks, 2FA if required); every action is audited (`system.*`,
+  `auth.breakglass_login`, `admin.system_console_settings_updated`) and goes to the SIEM.
+- **Break-glass sign-in**: with `auth.local_admin_breakglass` (default on) a LOCAL account with an admin role can
+  sign in at the kiosk's own screen (loopback) even when `auth.local_enabled` is off. Never from the network;
+  operators get nothing from it; brute-force throttling applies as usual. Turn it off to forbid this.
+- **Network changes** go through `kiosk-mav-helperd` op `net.apply` → `/usr/local/sbin/kiosk-mav-netctl`, which
+  re-validates everything (interface name, IPv4 address/prefix, gateway inside the subnet, ≤3 DNS servers,
+  30–600 s). One change at a time; the previous configuration is backed up (NetworkManager values or the whole
+  `/etc/netplan` directory, root-only `/var/lib/kiosk-mav-netctl`) and a transient systemd timer restores it
+  unless the admin keeps it. `kiosk-mav-net-guard.service` rolls back an unconfirmed change at boot. From
+  another computer changes are refused unless `system_console.allow_remote_network_changes` is on.
+- **Ping / traceroute** run as root through the helper with a strict host pattern (no leading `-`, no shell),
+  ≤10 packets / ≤20 hops. The **reachability check** only resolves, connects and does a TLS handshake (system
+  CA store, hostname checked); it sends no request and downloads nothing.
+- **Power**: `sys.power reboot|poweroff` via a 4 s systemd timer; refused while transfers run unless confirmed
+  again; can be switched off (`system_console.allow_power_actions`).
+- **Diagnostic bundle**: health, network, reachability, `ip`/`ss`/`lsblk` output, redacted config (keys whose
+  name contains password/secret/token/key are replaced; `secrets.json` and credentials are never read), the last
+  2000 audit events and the journal of the kiosk's units (`sys.journal`, capped at 900 KB). Written only to the
+  admin's own secure org storage (same pipeline as transfers, end-to-end SHA-256) or downloaded by that admin.
+- **Admin terminal — deliberate trade-off.** A shell is full control of the appliance and contradicts the
+  design rule that the web service never runs a shell. It is therefore:
+  off unless root creates `/etc/kiosk-mav/allow-admin-shell` (`kiosk-mav-ctl admin-shell on`), the web UI
+  cannot turn it on; only at the kiosk's own screen (loopback WebSocket, same origin); after re-entering the
+  admin password (+ TOTP; SSO accounts cannot re-authenticate and are refused) which yields a one-time ticket
+  valid 60 s and bound to that session; one terminal at a time; closed after `shell_idle_minutes` /
+  `shell_max_minutes` or when root removes the flag. The helper does **not** start a shell: it starts
+  `/bin/login` on a new PTY and passes only the master fd back (SCM_RIGHTS), so the operating system asks for a
+  Linux account (PAM, faillock, `login.defs` timeouts apply). A compromised web service therefore gains a login
+  prompt, not a shell. Residual risks: a Linux account with sudo is as powerful as root; keystrokes are not
+  recorded by the app (they may contain passwords) – use auditd/`pam_tty_audit` if session recording is
+  required; anyone at the unlocked kiosk screen during an admin session could use an open terminal (idle
+  timeout). Alternatives with less risk: no terminal at all (SSH from the admin network with keys, the vendor's
+  usual model), or a local text console (`kiosk-mav-ctl disable-monitor`). xterm.js (MIT) is vendored in
+  `frontend/vendor/xterm`.
+
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
 - Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key
   (`fleet.trusted_public_keys`). Bundles must carry a strictly increasing `serial`, cannot touch identity
-  wiring (`auth.ldap/oidc/local_enabled`) and cannot weaken production-locked settings.
+  wiring (`auth.ldap/oidc/local_enabled/local_admin_breakglass`), never the system console settings, and cannot weaken production-locked settings.
 
 ## Reporting
 Report vulnerabilities privately to the repository owner, not in public issues.
