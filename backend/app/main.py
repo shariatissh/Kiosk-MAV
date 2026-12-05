@@ -38,6 +38,7 @@ from backend.app.branding import router as branding_router
 from backend.app.central.agent import router as agent_admin_router
 from backend.app.central.console import agent_router as central_agent_router
 from backend.app.central.console import router as central_router
+from backend.app.mav import router as mav_router
 from backend.app.setup import router as setup_router
 from backend.app.support import router as support_router
 from backend.app.system_router import router as system_router
@@ -120,6 +121,12 @@ async def lifespan(_app: FastAPI):
         monitor.start()
     if cfg.agent.enrolled:
         agent_loop.start()
+    if cfg.deployment.role == "mav":
+        from backend.app.mav import recover_interrupted
+
+        n = recover_interrupted()
+        if n:
+            log.warning("%d web MAV scan(s) were interrupted by the restart", n)
     log.info("Kiosk-MAV %s (%s) started%s", __version__, cfg.deployment.role, " (DEV MODE)" if is_dev_mode() else "")
     try:
         yield
@@ -166,10 +173,14 @@ def collect_health() -> dict[str, Any]:
     finally:
         db.close()
 
+    role = cfg.deployment.role  # 2.5: a central console scans nothing; a web MAV server has no USB port in use
     need = max(cfg.policy.min_required_engines, cfg.policy.min_clean_verdicts_per_file)
-    checks["engines"] = {"ok": len(healthy) >= need, "enabled": len(engines), "healthy": healthy, "required": need}
-    if len(healthy) < need:
-        problems.append("engines")
+    if role == "central":
+        checks["engines"] = {"ok": True, "enabled": len(engines), "healthy": healthy, "required": 0}
+    else:
+        checks["engines"] = {"ok": len(healthy) >= need, "enabled": len(engines), "healthy": healthy, "required": need}
+        if len(healthy) < need:
+            problems.append("engines")
 
     scratch = _disk(cfg.paths.scratch_dir)
     scratch_ok = "error" not in scratch and scratch["used_percent"] < cfg.policy.scratch_max_usage_percent
@@ -178,12 +189,13 @@ def collect_health() -> dict[str, Any]:
         problems.append("scratch_disk")
 
     deep = deep_validation_available()
-    checks["deep_validation"] = {"ok": deep or not cfg.policy.require_deep_validation, "available": deep}
+    checks["deep_validation"] = {"ok": deep or not cfg.policy.require_deep_validation or role == "central",
+                                 "available": deep}
     if not checks["deep_validation"]["ok"]:
         problems.append("deep_validation")
 
     sb = sandbox_status()
-    checks["sandbox"] = {"ok": bool(sb.get("available")) or is_dev_mode(), "detail": sb.get("detail")}
+    checks["sandbox"] = {"ok": bool(sb.get("available")) or is_dev_mode() or role == "central", "detail": sb.get("detail")}
     checks["privileged_helper"] = {"ok": os.path.exists(HELPER_SOCKET) or is_dev_mode(), "socket": HELPER_SOCKET}
     checks["secrets_encryption"] = {"ok": bool(cm.secrets_encrypted) or is_dev_mode()}
     checks["siem"] = {"enabled": cfg.siem.enabled, "sent": siem.sent, "dropped": siem.dropped, "failures": siem.failures}
@@ -194,6 +206,8 @@ def collect_health() -> dict[str, Any]:
     from backend.app.hostsec import kernel_usb_cve_status
 
     checks["kernel_usb_cves"] = kernel_usb_cve_status()
+    if role != "kiosk":  # plug-time USB attacks need a USB port that takes drives: only a kiosk has one
+        checks["kernel_usb_cves"] = {**checks["kernel_usb_cves"], "ok": True, "not_applicable": True}
     if not checks["kernel_usb_cves"]["ok"]:
         problems.append("kernel_usb_cves")
     for name in ("sandbox", "privileged_helper"):
@@ -205,6 +219,7 @@ def collect_health() -> dict[str, Any]:
         "ready": not any(p in problems for p in ("database", "engines", "scratch_disk", "deep_validation")),
         "problems": problems,
         "version": __version__,
+        "role": role,
         "uptime_seconds": int(time.time() - _STARTED),
         "dev_mode": is_dev_mode(),
         "checks": checks,
@@ -265,6 +280,7 @@ def create_app() -> FastAPI:
     app.include_router(central_router)
     app.include_router(central_agent_router)
     app.include_router(agent_admin_router)
+    app.include_router(mav_router)
 
     @app.get("/api/health")
     def health(request: Request):

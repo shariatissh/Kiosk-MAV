@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Kiosk-MAV 2.x – fresh installation for Ubuntu 22.04 / 24.04 LTS (Debian 12+ works too).
 #
-#   sudo ./install.sh                 base install, no questions; then finish in the browser setup console
-#                                     (the installer prints the address and a one-time setup code)
+#   sudo ./install.sh                 base install; asks ONE question (2.5: the role of this installation:
+#                                     kiosk / central management console / web MAV), then finish in the browser
+#                                     setup console (the installer prints the address and a one-time setup code)
+#   sudo ./install.sh --role kiosk|central|mav   the same without the question (unattended installs)
 #   sudo ./install.sh --kiosk-screen [--touch] [--rotate left|right|inverted]   also lock the monitor to the kiosk
 #   sudo ./install.sh --no-usbguard   do not switch USBGuard on (remote install over a USB network adapter)
 #   sudo ./install.sh --classic       the old all-in-the-terminal wizard instead of the setup console

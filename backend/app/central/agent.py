@@ -312,6 +312,12 @@ def collect_facts() -> dict[str, Any]:
         transfers = tx.count()
         threats = tx.filter(TransferSession.status.in_(["aborted_malware", "aborted_spoof"])).count()
         threats += db.query(QuarantineRecord).filter(QuarantineRecord.created_at >= since).count()
+        if cfg.deployment.role == "mav":  # a web MAV server: uploaded files instead of transfers
+            from backend.app.db import MavScan
+
+            scans = db.query(MavScan).filter(MavScan.created_at >= since)
+            transfers = scans.count()
+            threats = scans.filter(MavScan.verdict == "infected").count()
         quarantine = db.query(QuarantineRecord).filter(QuarantineRecord.status == "quarantined").count()
         support = db.query(SupportRequest).filter(SupportRequest.status == "open").count()
     finally:

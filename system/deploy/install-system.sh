@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Kiosk-MAV v2 – system integration for one release directory (idempotent; used by fresh install and upgrade).
 #
-#   install-system.sh /opt/kiosk-mav/releases/<version> [--skip-usbguard] [--skip-nginx]
+#   install-system.sh /opt/kiosk-mav/releases/<version> [--skip-usbguard] [--skip-nginx] [--role kiosk|central|mav]
 #
 # Installs root-owned helpers, the privileged helper daemon, hardened systemd units, tmpfiles, nginx config,
 # generates the vault + manifest-signing credentials (once), removes the v1 sudoers grant and revokes the
@@ -13,14 +13,23 @@ shift
 SKIP_USBGUARD=0
 SKIP_NGINX=0
 ONLY_NGINX=0
-for a in "$@"; do
-  case "$a" in
+ROLE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --only-nginx) ONLY_NGINX=1 ;;
     --skip-usbguard) SKIP_USBGUARD=1 ;;
     --skip-nginx) SKIP_NGINX=1 ;;
-    *) echo "unknown option $a" >&2; exit 2 ;;
+    --role) shift; ROLE="${1:-}" ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
   esac
+  shift
 done
+# 2.5: the role of this installation (kiosk | central | mav). An upgrade passes none: read it from config.yaml
+# (a config without a "deployment" section is a kiosk, as every installation before 2.5).
+if [ -z "$ROLE" ]; then
+  ROLE="$(sed -n '/^deployment:/,/^[^ ]/s/^  role: *//p' /etc/kiosk-mav/config.yaml 2>/dev/null | tr -d "'\"" | head -1)"
+fi
+case "$ROLE" in kiosk|central|mav) ;; *) ROLE=kiosk ;; esac
 [ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
 [ -x "$REL/.venv/bin/python" ] || { echo "$REL/.venv is missing" >&2; exit 1; }
 
@@ -45,13 +54,24 @@ install_nginx() {
     rm -f /etc/nginx/sites-enabled/default
   fi
   rm -f /etc/nginx/sites-available/kiosk-mav.conf
+  # 2.5: a central console also opens the agent port (8443, mutual TLS) once its CA exists (central-init)
+  local agent=/etc/nginx/sites-available/kiosk-mav-agent
+  [ -d /etc/nginx/sites-available ] || agent=/etc/nginx/conf.d/kiosk-mav-agent.conf
+  if [ "$ROLE" = central ] && [ -s /etc/kiosk-mav/central/nginx-agent.conf ] && [ -s /etc/kiosk-mav/central/agent-server.crt ]; then
+    install -m 0644 "$REL/system/nginx/kiosk-mav-agent.conf" "$agent"
+    [ -d /etc/nginx/sites-enabled ] && ln -sfn "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
+  else
+    rm -f "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
+  fi
   if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null || true
     say "nginx config updated (X-Forwarded-For overwrite, rate limits, TLS ciphers)"
+    [ -e "$agent" ] && say "central console agent port 8443 (mutual TLS) is open in nginx"
   else
     echo "  ! nginx -t failed with the v2 config – previous config restored:" >&2
     nginx -t 2>&1 | sed 's/^/      /' >&2 || true
     if [ -n "$prev" ]; then cp -a "$prev" "$site"; else rm -f "$site" /etc/nginx/sites-enabled/kiosk-mav; fi
+    rm -f "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
   fi
   [ -n "$prev" ] && rm -f "$prev"
   return 0
@@ -104,7 +124,8 @@ apt_try() {  # $1 = package; 0 = installed
   env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install "${apt_opts[@]}" "$pkg" \
     </dev/null >>"$APT_LOG" 2>&1 || { echo "  - $pkg: installation failed (details: $APT_LOG)" >&2; return 1; }
 }
-if [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
+# 2.5: a central console scans and mounts nothing, so it needs none of these
+if [ "$ROLE" != central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
   for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
     dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || missing+=("$pkg")
@@ -213,7 +234,7 @@ say "systemd units installed (kiosk-mav-helperd, kiosk-mav, kiosk-mav-net-guard)
 [ "$SKIP_NGINX" = 0 ] && install_nginx
 
 # 9. USBGuard (mass storage only; HID that is not already attached stays blocked) ------------------------
-if [ "$SKIP_USBGUARD" = 0 ] && command -v usbguard >/dev/null 2>&1; then
+if [ "$SKIP_USBGUARD" = 0 ] && [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
   if [ -e /etc/usbguard/rules.conf ]; then cp -a /etc/usbguard/rules.conf "/etc/usbguard/rules.conf.pre-kiosk-mav-v2" 2>/dev/null || true; fi
   /usr/local/sbin/kiosk-mav-usbguard-policy >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
     || echo "  ! USBGuard policy not applied (run: sudo kiosk-mav-usbguard-policy)" >&2

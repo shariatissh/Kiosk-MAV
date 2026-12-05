@@ -128,6 +128,8 @@ def list_auth_providers(request: Request):
         "oidc_enabled": cfg.auth.oidc.enabled,
         "oidc_provider_name": cfg.auth.oidc.provider_name,
         "idle_timeout_minutes": cfg.auth.idle_timeout_minutes,
+        # 2.5: kiosk | central | mav, so the browser shows the screens of this installation's role
+        "app_role": cfg.deployment.role,
     }
 
 

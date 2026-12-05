@@ -223,9 +223,15 @@ class Janitor:
         pol = cfg.policy
         now = datetime.now(timezone.utc)
         report = {"auth_sessions": 0, "oidc_states": 0, "scratch_dirs": 0, "quarantine_purged": 0,
-                  "transfers_pruned": 0, "audit_pruned": 0, "stale_failed": 0}
+                  "transfers_pruned": 0, "audit_pruned": 0, "stale_failed": 0, "mav_pruned": 0}
         db = get_session_factory()()
         try:
+            # 0. 2.5: web MAV scan records older than mav.history_days
+            if cfg.deployment.role == "mav":
+                from backend.app.mav import purge_old
+
+                report["mav_pruned"] = purge_old(db)
+
             # 1. auth sessions and OIDC states
             report["auth_sessions"] = db.query(AuthSession).filter(
                 (AuthSession.expires_at < now) | (AuthSession.revoked_at.is_not(None))
@@ -255,7 +261,7 @@ class Janitor:
             scratch_root = Path(cfg.paths.scratch_dir)
             if scratch_root.is_dir():
                 for child in scratch_root.iterdir():
-                    if child.name == "_archives":  # 2.2: opened archives live until eject; stale ones go below
+                    if child.name in ("_archives", "mav"):  # 2.2 opened archives (until eject); 2.5 MAV uploads
                         continue
                     if child.is_dir() and child.name not in active_ids:
                         shutil.rmtree(child, ignore_errors=True)

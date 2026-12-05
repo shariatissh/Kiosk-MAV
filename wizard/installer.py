@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Kiosk-MAV installer.
 
-2.4: by default the installer asks NO questions. It lays down the base system (packages, service account,
+2.5: the installer asks ONE question, the role of this installation (or takes ``--role``; without a terminal it
+is a kiosk): **kiosk** (USB import kiosk), **central** (central management console for kiosks and MAV servers)
+or **mav** (web multi-antivirus scan service). The role decides which packages and lock-downs are installed and
+which steps the browser setup console shows.
+
+2.4: apart from that the installer asks NO questions. It lays down the base system (packages, service account,
 helper daemon, hardened units, USB lock-down, TLS, services), then opens first-run setup and prints a one-time
 setup code. Everything else (first administrator with two-step sign-in, management network, antivirus engines,
 policy, roles and formats, destinations, sign-in methods) is done step by step in the browser setup console.
 
     installer.py                       base install + open the setup console (default, used by install.sh)
+      --role kiosk|central|mav         2.5: the role of this installation (asked when not given)
       --no-usbguard                    do not switch USBGuard on (e.g. remote install over a USB network adapter)
       --kiosk-screen [--touch] [--rotate normal|left|right|inverted]   full-screen kiosk on the monitor
     installer.py --classic             the old all-in-the-terminal wizard (no setup console)
@@ -78,7 +84,35 @@ def ensure_system_user_and_dirs() -> None:
         Path(d).mkdir(parents=True, exist_ok=True)
 
 
-def install_os_packages() -> None:
+# 2.5: what each role needs. A central console scans nothing, so it gets no antivirus, media or USB tools.
+CENTRAL_PACKAGES = ["nginx", "openssl", "curl", "sqlite3", "acl"]
+MAV_SKIP = {"usbguard", "smbclient", "cifs-utils", "nfs-common", "rsync"}
+
+ROLES = {
+    "kiosk": ("Kiosk", "کیوسک", "USB import kiosk: users bring a drive, files are scanned and delivered."),
+    "central": ("Central management console", "پنل مدیریت مرکزی",
+                "Manages kiosks and MAV servers: profiles, monitoring, alerts and antivirus updates. Scans nothing."),
+    "mav": ("Web MAV", "MAV تحت وب", "Web multi-antivirus scan service: users upload a file in the browser."),
+}
+
+
+def choose_role(args: argparse.Namespace) -> str:
+    """The one question of the installer (2.5). ``--role`` answers it; without a terminal the answer is kiosk."""
+    if args.role:
+        return args.role
+    if not sys.stdin.isatty():
+        console.print("[yellow]![/yellow] No terminal to ask on: installing as a [bold]kiosk[/bold] (use --role to choose).")
+        return "kiosk"
+    console.print(Panel(
+        "[bold]What is this installation? / نقش این نصب چیست؟[/bold]\n\n" + "\n".join(
+            f"  [bold cyan]{i}[/bold cyan]  {en} / {fa}\n     [dim]{why}[/dim]"
+            for i, (key, (en, fa, why)) in enumerate(ROLES.items(), 1)),
+        border_style="cyan"))
+    pick = IntPrompt.ask("Role / نقش", choices=["1", "2", "3"], default=1)
+    return list(ROLES)[pick - 1]
+
+
+def install_os_packages(role: str = "kiosk") -> None:
     pkgs = [
         "ffmpeg",
         "libimage-exiftool-perl",
@@ -99,6 +133,10 @@ def install_os_packages() -> None:
         "curl",
         "sqlite3",
     ]
+    if role == "central":
+        pkgs = list(CENTRAL_PACKAGES)
+    elif role == "mav":
+        pkgs = [p for p in pkgs if p not in MAV_SKIP]
     console.print("[cyan]Installing required Ubuntu enterprise packages...[/cyan]")
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"
@@ -110,11 +148,11 @@ def install_os_packages() -> None:
     subprocess.run(["apt-get", "install", *opts, *pkgs], env=env, check=False, stdin=subprocess.DEVNULL)
 
 
-def deploy_system_integration() -> None:
+def deploy_system_integration(role: str = "kiosk") -> None:
     """v2: one idempotent script installs helpers, helper daemon, hardened units, tmpfiles, nginx and the
     credentials, and removes the v1 sudoers grant (no sudo rights for the service account at all)."""
     script = APP_ROOT / "system" / "deploy" / "install-system.sh"
-    proc = run_cmd(["bash", str(script), str(APP_ROOT), "--skip-usbguard"], check=False)
+    proc = run_cmd(["bash", str(script), str(APP_ROOT), "--skip-usbguard", "--role", role], check=False)
     if proc.returncode != 0:
         console.print(f"[bold red]System integration failed:[/bold red]\n{proc.stdout}\n{proc.stderr}")
         sys.exit(1)
@@ -685,25 +723,57 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--kiosk-screen", action="store_true", help="full-screen kiosk on the physical monitor")
     parser.add_argument("--touch", action="store_true", help="touch screen: on-screen FA/EN keyboard")
     parser.add_argument("--rotate", choices=["normal", "left", "right", "inverted"], default="normal")
+    parser.add_argument("--role", choices=list(ROLES), default=None,
+                        help="2.5: kiosk | central | mav (asked when not given; kiosk without a terminal)")
     return parser.parse_args(argv)
 
 
+def set_role(role: str) -> None:
+    from datetime import datetime, timezone
+
+    get_config_manager().update_section("deployment", {"role": role,
+                                                       "role_set_at": datetime.now(timezone.utc).isoformat()})
+
+
+def central_init() -> None:
+    """2.5: the console's own CA, the agent-port certificate and nginx's secret (once)."""
+    from backend.app.manage import _central_init
+
+    if _central_init(get_config_manager()) != 0:
+        console.print("[bold red]The central console's certificate authority could not be created.[/bold red]")
+        sys.exit(1)
+    console.print("[green]✓[/green] Central console certificate authority ready (devices connect on port 8443).")
+
+
 def main_base(args: argparse.Namespace) -> None:
+    role = choose_role(args)
+    title, title_fa, _ = ROLES[role]
     console.print(Panel.fit(
-        "[bold cyan]Kiosk-MAV — base installation[/bold cyan]\n"
-        "[white]No questions here: the rest is done step by step in the browser setup console.[/white]",
+        f"[bold cyan]Kiosk-MAV — base installation: {title} / {title_fa}[/bold cyan]\n"
+        "[white]No more questions: the rest is done step by step in the browser setup console.[/white]",
         border_style="cyan"))
+    if role != "kiosk" and args.kiosk_screen:
+        console.print("[yellow]![/yellow] --kiosk-screen is only for a kiosk; ignored for this role.")
+        args.kiosk_screen = False
     header(1, 4, "Packages, service account, helper daemon and hardened services")
-    install_os_packages()
+    install_os_packages(role)
     ensure_system_user_and_dirs()
-    deploy_system_integration()
+    deploy_system_integration(role)
     _env_for_root()
     cm = get_config_manager(Path("/etc/kiosk-mav/config.yaml"))
     cm.load()
+    set_role(role)
     init_db(cm.config.paths.database_url)
-    header(2, 4, "USB lock-down and antivirus preparation")
-    base_usb_and_screen(args)
-    base_clamav_prep()
+    if role == "kiosk":
+        header(2, 4, "USB lock-down and antivirus preparation")
+        base_usb_and_screen(args)
+        base_clamav_prep()
+    elif role == "mav":
+        header(2, 4, "Antivirus preparation (no USB lock-down: this is a server)")
+        base_clamav_prep()
+    else:
+        header(2, 4, "Central console certificate authority (mutual TLS for devices)")
+        central_init()
     header(3, 4, "Open the setup console")
     db = get_session_factory()()
     try:
@@ -713,19 +783,25 @@ def main_base(args: argparse.Namespace) -> None:
     header(4, 4, "TLS certificate and services")
     tls_ownership_and_services()
     ip = get_primary_ip()
+    extra = {
+        "kiosk": "administrator + two-step sign-in, network, antivirus, policy,\n     roles and formats, destinations, sign-in methods, final check.",
+        "central": "administrator + two-step sign-in, network, name, console address,\n     final check. Then add devices with a one-time connect code.",
+        "mav": "administrator + two-step sign-in, network, antivirus engines,\n     policy, sign-in methods, final check.",
+    }[role]
+    port_note = ("\n  Devices (kiosks, MAV servers) reach this console on TCP port [bold]8443[/bold]: allow it in the firewall."
+                 if role == "central" else "")
     if code:
         console.print(Panel(
-            "[bold green]Base installation complete.[/bold green]\n\n"
+            f"[bold green]Base installation complete ({title}).[/bold green]\n\n"
             f"  1. On a computer in the same network open  [bold cyan]https://{ip}/[/bold cyan]\n"
-            "     (or use the kiosk's own screen). Accept the self-signed certificate warning once.\n"
+            "     (or use this machine's own screen). Accept the self-signed certificate warning once.\n"
             f"  2. Type this one-time setup code:  [bold yellow]{code}[/bold yellow]\n"
-            "  3. Follow the steps: administrator + two-step sign-in, network, antivirus, policy,\n"
-            "     roles and formats, destinations, sign-in methods, final check.\n\n"
+            f"  3. Follow the steps: {extra}\n\n"
             "  The code works once and for 72 hours. Lost it? [bold]sudo kiosk-mav-ctl setup-code[/bold]\n"
-            "  Setup closes itself for good when you press Finish.",
+            f"  Setup closes itself for good when you press Finish.{port_note}",
             border_style="green"))
     else:
-        console.print(Panel(f"[bold green]Base installation complete.[/bold green]  Admin panel: https://{ip}/",
+        console.print(Panel(f"[bold green]Base installation complete ({title}).[/bold green]  Admin panel: https://{ip}/{port_note}",
                             border_style="green"))
 
 
@@ -746,6 +822,15 @@ def main() -> None:
     if not (args.classic or args.reconfigure):
         main_base(args)
         return
+    if args.role not in (None, "kiosk"):
+        console.print("[bold red]The terminal wizard sets up a kiosk only; leave out --classic for other roles.[/bold red]")
+        sys.exit(2)
+    if args.reconfigure and Path("/etc/kiosk-mav/config.yaml").exists():
+        _env_for_root()
+        current = get_config_manager(Path("/etc/kiosk-mav/config.yaml")).config.deployment.role
+        if current != "kiosk":
+            console.print(f"[bold red]This installation is a {current}, not a kiosk: manage it in its web panel.[/bold red]")
+            sys.exit(2)
 
     console.print(
         Panel.fit(

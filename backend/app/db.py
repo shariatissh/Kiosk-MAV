@@ -433,6 +433,26 @@ class CentralCheckin(Base):
     transfers: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class MavScan(Base):
+    """2.5 (web MAV): one uploaded file and every engine's verdict. The file itself is not kept."""
+
+    __tablename__ = "mav_scans"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    username: Mapped[str] = mapped_column(String(128), index=True, default="")
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), index=True, default="")
+    status: Mapped[str] = mapped_column(String(16), default="scanning", index=True)  # scanning | done | failed
+    verdict: Mapped[str] = mapped_column(String(16), default="")  # clean | infected | error | uncovered
+    reason: Mapped[str] = mapped_column(Text, default="")
+    engines_json: Mapped[str] = mapped_column(Text, default="[]")
+    source_ip: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+
+
 _engine = None
 _SessionLocal = None
 

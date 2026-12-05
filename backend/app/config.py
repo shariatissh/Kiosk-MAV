@@ -285,6 +285,13 @@ class CentralConfig(BaseModel):
     history_days: int = Field(default=30, ge=1, le=365)
 
 
+class MavConfig(BaseModel):
+    """2.5: the web multi-antivirus scan service (role ``mav``)."""
+
+    max_upload_mb: int = Field(default=2048, ge=1, le=3072)
+    history_days: int = Field(default=365, ge=1, le=3650)
+
+
 class AgentConfig(BaseModel):
     """2.5: this kiosk / MAV server as a device managed by a central console (the "MAV Agent").
 
@@ -311,6 +318,7 @@ class AppConfig(BaseModel):
     deployment: DeploymentConfig = Field(default_factory=DeploymentConfig)
     central: CentralConfig = Field(default_factory=CentralConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
+    mav: MavConfig = Field(default_factory=MavConfig)
 
 
 def deployment_role() -> str:

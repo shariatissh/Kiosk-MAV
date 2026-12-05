@@ -189,6 +189,7 @@ def setup_status(request: Request, db: Session = Depends(get_db)):
         "local": is_local_kiosk_client(request),
         "suggested_network": suggested_network(client_ip(request)),
         "password_min_length": get_config_manager().config.auth.password_min_length,
+        "role": get_config_manager().config.deployment.role,
     }
 
 
@@ -295,8 +296,21 @@ def _progress(admin: CurrentUser, db: Session) -> dict[str, Any]:
         "signin": {"ok": True, "ldap": cfg.auth.ldap.enabled, "oidc": cfg.auth.oidc.enabled, "users": users,
                    "required": False},
     }
+    # 2.5: which steps an installation has depends on its role (a central console scans and delivers nothing;
+    # a web MAV server scans but has no destinations or per-role formats)
+    role = cfg.deployment.role
+    if role == "central":
+        from backend.app.central import ca as central_ca
+
+        for k in ("engines", "policy", "roles", "destinations"):
+            steps.pop(k)
+        steps["console"] = {"ok": central_ca.is_initialised(), "required": True,
+                            "address": cfg.central.public_address, "port": cfg.central.agent_port}
+    elif role == "mav":
+        for k in ("roles", "destinations"):
+            steps.pop(k)
     blockers = [k for k, v in steps.items() if v.get("required") and not v["ok"]]
-    return {"open": True, "steps": steps, "blockers": blockers, "health": {
+    return {"open": True, "role": role, "steps": steps, "blockers": blockers, "health": {
         "status": health["status"], "ready": health["ready"], "problems": health["problems"]},
         "require_totp_for_admins": cfg.auth.require_totp_for_admins, "ldap_enabled": cfg.auth.ldap.enabled}
 
