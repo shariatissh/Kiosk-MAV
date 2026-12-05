@@ -130,6 +130,7 @@ def list_auth_providers(request: Request):
         "idle_timeout_minutes": cfg.auth.idle_timeout_minutes,
         # 2.5: kiosk | central | mav, so the browser shows the screens of this installation's role
         "app_role": cfg.deployment.role,
+        **({"mav_max_upload_mb": cfg.mav.max_upload_mb} if cfg.deployment.role == "mav" else {}),
     }
 
 

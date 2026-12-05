@@ -17,7 +17,7 @@ manage() {
 
 case "$CMD" in
   status)
-    echo "=== Kiosk-MAV $(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$APP_DIR/backend/app/__init__.py") ($(readlink -f "$APP_DIR")) ==="
+    echo "=== Kiosk-MAV $(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$APP_DIR/backend/app/__init__.py") ($(readlink -f "$APP_DIR")), role: $(manage role 2>/dev/null || echo kiosk) ==="
     systemctl --no-pager --lines=0 status kiosk-mav.service kiosk-mav-helperd.service nginx.service clamav-daemon.service \
       usbguard.service kiosk-mav-display.service 2>/dev/null || true
     curl -fsS --max-time 3 http://127.0.0.1:8440/api/health 2>/dev/null && echo || echo "API not answering"
@@ -110,6 +110,21 @@ PYEOF
     echo "It works once and for 72 hours; any older code stops working now."
     ;;
   setup-status) need_root; manage setup-status ;;
+  role) need_root; manage role ;;
+  central-init) need_root; manage central-init "$@" && systemctl reload nginx 2>/dev/null || true ;;
+  central-connect)
+    # 2.5: connect this kiosk / web MAV server to a central console with the code from "Devices › Add device"
+    need_root
+    manage central-connect "${1:?connect code from the central console}" && systemctl restart kiosk-mav.service
+    ;;
+  central-status) need_root; manage central-status ;;
+  central-leave)
+    # 2.5: back to fully local whatever the lockdown (root on the device always wins, like the ESXi DCUI)
+    need_root
+    read -r -p "Disconnect this device from its central console? [y/N] " ans
+    [ "${ans,,}" = "y" ] || exit 1
+    manage central-leave && systemctl restart kiosk-mav.service
+    ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
     need_root
@@ -155,6 +170,11 @@ Usage: kiosk-mav-ctl <command>
   create-admin USER      create/reset a local break-glass admin
   setup-code             first-run setup: print a new one-time code for the browser setup console
   setup-status           first-run setup: "open" or "completed"
+  role                   this installation's role: kiosk | central | mav (set by the installer)
+  central-init [--force] central console: make its certificate authority and device-port certificate
+  central-connect CODE   connect this kiosk / MAV server to a central console (code: Devices › Add device)
+  central-status         this device's connection to the central console
+  central-leave          disconnect from the central console, whatever the lockdown (audited)
   usb-open-media         USBGuard: any pure mass-storage stick may connect
   usb-approved-media [F] USBGuard: only sticks listed in F (default /etc/kiosk-mav/approved-media.list)
   usb-diagnose           why is my drive not offered/mounted? shows USBGuard verdict, bus, transport

@@ -101,13 +101,28 @@ def field(section: str, key: str) -> dict[str, Any] | None:
 
 
 def schema() -> list[dict[str, Any]]:
-    """The form description the console renders (choices as {value, fa, en})."""
+    """The form description the console renders (choices as {value, fa, en}; ``default`` = the product default,
+    used as the starting value when an administrator turns a setting on in a group profile)."""
+    from backend.app.config import AppConfig
+
+    defaults = AppConfig().model_dump(mode="json")
     out = []
     for f in FIELDS:
         d = {k: v for k, v in f.items() if k != "choices"}
         if "choices" in f:
             d["choices"] = [{"value": v, "fa": fa, "en": en} for v, fa, en in f["choices"]]
+        d["default"] = (defaults.get(f["section"]) or {}).get(f["key"])
         out.append(d)
+    return out
+
+
+def labels(keys: list[str]) -> list[dict[str, str]]:
+    """Persian and English names of managed keys ("policy.malware_action"), for the device's own banners."""
+    out = []
+    for k in keys:
+        section, _, key = k.partition(".")
+        f = field(section, key)
+        out.append({"key": k, "section": section, "fa": f["fa"] if f else k, "en": f["en"] if f else k})
     return out
 
 

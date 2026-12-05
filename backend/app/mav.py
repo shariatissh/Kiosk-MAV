@@ -26,10 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
-from backend.app.auth.security import CurrentUser, client_ip, get_current_user
+from backend.app.auth.security import CurrentUser, client_ip, get_current_user, require_admin
 from backend.app.config import get_config_manager
 from backend.app.db import MavScan, get_db, get_session_factory
 
@@ -212,3 +213,27 @@ def recover_interrupted() -> int:
             return len(rows)
         finally:
             db.close()
+
+
+class MavSettingsIn(BaseModel):
+    max_upload_mb: int | None = Field(default=None, ge=1, le=3072)
+    history_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+@router.get("/settings")
+def api_get_settings(_admin: CurrentUser = Depends(require_admin)):
+    require_mav()
+    return get_config_manager().config.mav.model_dump()
+
+
+@router.put("/settings")
+def api_put_settings(payload: MavSettingsIn, request: Request, admin: CurrentUser = Depends(require_admin)):
+    require_mav()
+    vals = payload.model_dump(exclude_none=True)
+    try:
+        get_config_manager().update_section("mav", vals)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    record_audit(action="mav.settings_updated", actor=admin.username, resource_type="mav", source_ip=client_ip(request),
+                 details=vals)
+    return get_config_manager().config.mav.model_dump()
