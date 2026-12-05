@@ -267,7 +267,7 @@ def test_installer_and_cli_wiring():
     inst = (ROOT / "wizard/installer.py").read_text()
     assert "def main_base" in inst and "--classic" in inst and "finish_classic_setup()" in inst
     sh = (ROOT / "install.sh").read_text()
-    assert "no questions" in sh and "Interactive setup wizard" not in sh
+    assert "only the role question" in sh and "Interactive setup wizard" not in sh
     ctl = (ROOT / "system/bin/kiosk-mav-ctl").read_text()
     assert "setup-code)" in ctl and "manage setup-code" in ctl and "setup-status) need_root" in ctl
     from backend.app.fleet import ALLOWED_SECTIONS

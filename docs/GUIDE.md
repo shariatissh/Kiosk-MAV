@@ -76,3 +76,5 @@ example "ask the admin to turn on X under Settings"). So the guide is split on t
    may be role-prefixed (`central:devices`, `mav:overview`) and win over the plain key. On central and mav,
    a section whose `where` points at a screen or setup step that role does not have is hidden automatically
    (`guideFits` in `frontend/app.js`), and `SEARCH_INDEX` entries are filtered the same way.
+6. The guide and `docs/` describe the same product. When a guide text changes a fact that `docs/` also states
+   (commands, ports, defaults, menu names, what the installer asks), change both; `docs/README.md` lists the files.

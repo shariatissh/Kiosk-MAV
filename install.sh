@@ -71,5 +71,5 @@ chmod -R go-w "$REL"
 ln -sfn "releases/$VERSION" "$BASE/current"
 [ -x "$BASE/current/.venv/bin/python" ] || { echo "[ERROR] $BASE/current does not point to a working release (releases/$VERSION)" >&2; exit 1; }
 
-echo "[4/4] Base system setup (no questions; the rest is done in the browser setup console)..."
+echo "[4/4] Base system setup (only the role question; the rest is done in the browser setup console)..."
 exec "$REL/.venv/bin/python" "$REL/wizard/installer.py" "$@"

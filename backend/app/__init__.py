@@ -1,3 +1,3 @@
 """Kiosk-MAV: Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk."""
 
-__version__ = "2.5.1"
+__version__ = "2.5.2"

@@ -1,0 +1,91 @@
+# راهنمای کاربر / User guide (2.5.2)
+
+این خلاصه برای آموزش کارکنان است. راهنمای کامل، با مثال و راه‌حل هر مشکل، روی خود کیوسک است: دکمه **?** بالای
+هر صفحه بخش همان صفحه را باز می‌کند. This is a summary for staff training; the full guide, with examples and fixes,
+is on the kiosk itself: the **?** button at the top of each screen opens the section for that screen.
+
+---
+
+## فارسی
+
+### کیوسک چیست؟
+کیوسک فایل‌های حافظه بیرونی شما (فلش، هارد، SSD، کارت دوربین، دیسک نوری) را پیش از ورود به شبکه سازمان با چند
+آنتی‌ویروس بررسی می‌کند و فقط فایل‌های سالم را بیت‌به‌بیت و بدون تغییر (همراه با متادیتا) به مقصد می‌فرستد. حافظه
+شما همیشه فقط‌خواندنی باز می‌شود؛ کیوسک چیزی رویش نمی‌نویسد.
+
+### ورود
+با نام کاربری و رمز سازمان (یا دکمه ورود یکپارچه سازمان) وارد شوید. اگر ورود دومرحله‌ای دارید، کد شش‌رقمی برنامه
+گوشی را هم بزنید. برای روشن کردن آن از منوی زیر نامتان **فعال‌سازی ورود دومرحله‌ای** را بزنید و **کد QR** را با برنامه
+تأیید هویت گوشی اسکن کنید. اگر چند دقیقه کاری نکنید، کیوسک برای امنیت شما را خارج می‌کند؛ وسط انتقال هرگز.
+
+### پنج قدم انتقال
+1. **حافظه**: حافظه را وصل کنید و رویش بزنید. حافظه رمزگذاری‌شده (BitLocker، FileVault، LUKS) رمز یا کلید بازیابی می‌خواهد که ذخیره نمی‌شود.
+2. **فایل‌ها**: همه فایل‌های مجاز، یا فقط پوشه‌ها و فایل‌های مشخص. فایل‌های فشرده (zip، 7z، rar، tar) مثل پوشه باز می‌شوند.
+3. **مقصد**: نام پروژه و جایی که فایل‌ها می‌روند؛ اگر مدیر برایتان حافظه امن سازمانی تعیین کرده، آن هم اینجاست.
+4. **بررسی**: کیوسک نوع واقعی هر فایل را می‌خواند و فهرست نهایی را نشان می‌دهد. فایل‌هایی که فرمتشان برای نقش شما مجاز نیست کنار گذاشته می‌شوند.
+5. **اسکن و انتقال**: آنتی‌ویروس‌ها فایل‌ها را بررسی می‌کنند و فایل‌های سالم کپی و با SHA-256 تأیید می‌شوند.
+
+با دکمه برگشت کنار دکمه اصلی (پایین صفحه) به قدم قبل برمی‌گردید و انتخاب‌هایتان می‌ماند.
+
+### نتیجه‌ها
+- **انتقال کامل شد**: همه فایل‌های سالم در مقصد هستند.
+- **انتقال با استثنا انجام شد**: فایل‌های سالم رفتند و فایل‌های آلوده یا جعلی در قرنطینه ماندند. حافظه را به واحد فناوری اطلاعات نشان دهید.
+- **بدافزار پیدا شد** یا **فایل جعلی پیدا شد**: برای امنیت هیچ فایلی از این انتقال نمانده. حافظه را بردارید و به فناوری اطلاعات بدهید.
+- **انتقال لغو شد**: فایل‌های نیمه‌کاره پاک شدند.
+- **انتقال طبق سیاست متوقف شد** یا **انتقال انجام نشد**: دوباره امتحان کنید یا به مدیر خبر دهید.
+
+در پایان **جدا کردن امن حافظه** را بزنید. **انتقال‌های من** همه انتقال‌های شما را با نتیجه تک‌تک فایل‌ها نشان می‌دهد.
+
+### گیر کرده‌اید؟
+دکمه **درخواست پشتیبانی** (حتی پیش از ورود) به مدیر با نام کیوسک و صفحه‌ای که در آن هستید خبر می‌دهد. اگر مدیر
+جلسه از راه دور باز کند، نوار هشداری روی صفحه می‌بینید و خودتان می‌توانید آن را تمام کنید.
+«انتقال فعلاً ممکن نیست» یعنی آنتی‌ویروس‌های کیوسک آماده نیستند؛ تا آماده شدن هیچ فایلی منتقل نمی‌شود.
+
+### بررسی فایل تحت وب (سرور MAV)
+اگر سازمان سرور بررسی فایل دارد: نشانی آن را در مرورگر باز کنید و وارد شوید، فایل را روی کادر رها کنید یا برای
+انتخاب بزنید؛ نتیجه در «فایل‌های من» است. **پاک** یعنی هیچ آنتی‌ویروسی تهدید پیدا نکرد و بررسی‌ها کافی بود.
+**آلوده**: فایل را باز نکنید، پاکش کنید و به واحد امنیت خبر دهید. **نامشخص** یا **بررسی ناکافی**: فایل پاک اعلام
+نشده؛ دوباره بفرستید یا از مدیر بپرسید. فایل بلافاصله پس از بررسی از سرور پاک می‌شود.
+
+---
+
+## English
+
+### What the kiosk does
+The kiosk checks the files on your external drive (USB stick, hard disk, SSD, camera card, optical disc) with several
+antivirus engines before they enter the company network, and sends only clean files to the destination, bit for bit
+with their metadata. Your drive is always opened read-only; the kiosk never writes to it.
+
+### Signing in
+Use your company user name and password (or the company sign-in button). With two-step sign-in, also type the
+six-digit code from your phone app. To turn it on, choose **Turn on two-step sign-in** in the menu under your name and
+scan the **QR code** with an authenticator app. After a few idle minutes the kiosk signs you out; never during a transfer.
+
+### The five steps
+1. **Drive**: plug in the drive and tap it. An encrypted drive (BitLocker, FileVault, LUKS) asks for its password or recovery key, which is not stored.
+2. **Files**: all allowed files, or only chosen folders and files. Archives (zip, 7z, rar, tar) open like folders.
+3. **Destination**: a project name and where the files go; your secure company storage is here too if the administrator gave you one.
+4. **Review**: the kiosk reads what each file really is and shows the final list. Files whose format your role may not transfer are left out.
+5. **Scan & transfer**: the engines check the files; clean files are copied and verified with SHA-256.
+
+The back button next to the main button returns to the previous step and keeps your choices.
+
+### Results
+- **Transfer complete**: every clean file is at the destination.
+- **Transferred with exceptions**: clean files went through, infected or disguised ones stayed in quarantine. Show the drive to IT.
+- **Malware found** or **A disguised file was found**: for safety no file from this transfer was kept. Remove the drive and hand it to IT.
+- **Transfer cancelled**: partly copied files were removed.
+- **Stopped by policy** or **The transfer failed**: try again or tell your administrator.
+
+Then tap **Eject the drive**. **My transfers** lists every transfer you made with the result for each file.
+
+### Stuck?
+**Request support** (also before signing in) tells the administrator which kiosk and screen you are on. During a
+remote session a banner stays on the screen and you can end it yourself. "Transfers are paused" means the kiosk's
+engines are not ready; nothing is transferred until they are.
+
+### Web file check (MAV server)
+If your organisation runs a file check server: open its address, sign in, drop the file on the box or tap to choose
+it; the result appears under "My files". **Clean**: no engine found a threat and enough engines checked it.
+**Infected**: do not open the file, delete it and tell your security team. **Undecided** or **Not enough checks**: the
+file was not called clean; send it again or ask your administrator. The file is deleted from the server right after the check.

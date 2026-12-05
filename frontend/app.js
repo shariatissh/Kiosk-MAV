@@ -1541,7 +1541,7 @@ async function showTransfer(id) {
 }
 
 /* ==================================================================================== first-run setup (2.4)
- * The installer asks no questions; this "setup console" walks the administrator through everything the kiosk
+ * The installer asks only the role question (2.5); this "setup console" walks the administrator through everything the kiosk
  * needs. Public part: welcome + one-time setup code + first administrator (one claim, then it closes). The rest
  * runs with the new administrator's session and embeds the normal admin pages, so every setting made here is the
  * same one the admin panel shows later. Finish closes setup for good (server side). */
