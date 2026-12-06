@@ -11,7 +11,7 @@ Result fields: ``id``, ``category`` (``baseline`` = applied by Kiosk-MAV, a fail
 ``recommended`` = good practice), ``severity`` (critical | warning | info), ``state`` (pass | fail | unknown |
 na), ``observed`` (short, never a secret), ``title``/``fix`` ({fa, en}) and ``command``.
 
-New checks are added to ``CHECKS``; the central console shows whatever a device reports, so an older console
+New checks are added to ``run_checks()``; the central console shows whatever a device reports, so an older console
 shows a newer kiosk's checks without an upgrade.
 """
 

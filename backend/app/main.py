@@ -306,6 +306,14 @@ def create_app() -> FastAPI:
     def admin_health(_admin: CurrentUser = Depends(require_admin)):
         return collect_health()
 
+    @app.get("/api/admin/hardening")
+    def admin_hardening(_admin: CurrentUser = Depends(require_admin)):
+        """2.5.3: this device's hardening baseline (the same checks the central console shows), fresh."""
+        from backend.app import hardening
+
+        res = hardening.run_checks()
+        return {"checks": res, "summary": hardening.summary(res)}
+
     @app.get("/api/guide/admin.js")
     def admin_guide(_admin: CurrentUser = Depends(require_admin)):
         # no-store/private: a shared kiosk's browser must not keep it for the next (non-admin) user

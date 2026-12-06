@@ -1,4 +1,4 @@
-# `config.yaml` reference (2.5.2)
+# `config.yaml` reference (2.5.3)
 
 File: `/etc/kiosk-mav/config.yaml` (override with `KIOSK_MAV_CONFIG`). Model and defaults: `backend/app/config.py`.
 Almost everything is set in the admin panel; edit the file by hand only where this page says so, then
@@ -97,6 +97,12 @@ Written by the installer and the setup API: `completed` (default **true**, so up
 | `connect_code_hours` | 24 | connect code lifetime (1–168) |
 | `device_cert_days` | 365 | device certificate lifetime |
 | `history_days` | 30 | check-in history |
+| `vuln_check_hours` | 24 | re-check every device against the vulnerability database (1–168; also on every change) — **Device security › Vulnerability database** (2.5.3) |
+| `vuln_feed_max_age_days` | 14 | the database counts as old (console alert) after this many days |
+| `vuln_alert_min_severity` | high | `medium` · `high` · `critical`: lowest severity of a fixable finding that raises a device alert |
+| `vuln_online_refresh` | false | fetch `vuln_feed_urls` every `vuln_check_hours` (needs internet or a mirror) |
+| `vuln_feed_urls` | OSV Ubuntu, Debian, PyPI `all.zip` | https only, up to 10 |
+| `vuln_include_ubuntu_pro` | false | count Ubuntu Pro (ESM) fixes as available |
 
 ## `agent` (2.5, kiosk and MAV)
 

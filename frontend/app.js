@@ -1950,7 +1950,17 @@ const HEALTH = () => ({
   privileged_helper: [L("سرویس کمکی سیستم", "System helper"), L("سوار و جدا کردن امن حافظه", "Safe mount and eject")],
   secrets_encryption: [L("رمزنگاری اسرار", "Secret encryption"), L("رمزها روی دیسک رمزنگاری شده‌اند", "Passwords are encrypted on disk")],
   kernel_usb_cves: [L("هسته لینوکس", "Linux kernel"), L("وصله آسیب‌پذیری‌های USB مثل USB2Shell", "USB vulnerabilities such as USB2Shell are patched")],
+  hardening: [L("هاردنینگ سیستم", "System hardening"), L("تنظیمات امنیتی نصب سر جایشان هستند", "The installed security settings are in place")],
 });
+/* 2.5.3: this device's hardening baseline with the fix for each problem (the same list the central console shows) */
+async function localHardeningSheet() {
+  let r;
+  try { r = await withPending(L("در حال بررسی…", "Checking…"), () => api("/api/admin/hardening")); } catch (err) { toast(err.message, "err"); return; }
+  sheet({ title: L("هاردنینگ سیستم", "System hardening"), wide: true,
+    sub: L(`${num(r.summary.passed)} درست · ${num(r.summary.failed)} ایراد · ${num(r.summary.unknown)} نامشخص`, `${r.summary.passed} OK · ${r.summary.failed} problem(s) · ${r.summary.unknown} unknown`),
+    body: `<div class="stack-sm"><p class="muted small">${L("دستورها را روی خود دستگاه در ترمینال (با دسترسی مدیر سیستم) بزنید. بیشتر ایرادها با یک دستور برطرف می‌شوند: sudo kiosk-mav-ctl harden", "Run the commands on the device itself in a terminal (as the system administrator). Most problems are fixed with one command: sudo kiosk-mav-ctl harden")}</p>${hardeningList(r.checks)}</div>`,
+    foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>` });
+}
 PAGES.overview = async (box) => {
   if (isCentral()) return centralOverview(box);
   if (isMav()) return mavOverview(box);
@@ -1960,6 +1970,7 @@ PAGES.overview = async (box) => {
   const bad = checks.filter(([, v]) => !v.ok);
   const H = HEALTH();
   const k = h?.checks?.kernel_usb_cves;
+  const hk = h?.checks?.hardening;
   // 2.5.1: every problem leads straight to the screen that fixes it (one tap from the overview)
   const FIX = { engines: "engines", scratch_disk: "system", sandbox: "system", privileged_helper: "system", database: "system", deep_validation: "system", secrets_encryption: "system" };
   const fixBtn = (key) => FIX[key] ? `<button type="button" class="btn btn-secondary btn-sm" data-open-page="${FIX[key]}">${L("رفع مشکل", "Fix")}${ic("chev-left", "ic-sm flip")}</button>` : "";
@@ -1968,7 +1979,11 @@ PAGES.overview = async (box) => {
     <div class="stack">
       ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div>${firstFix ? `<div class="b-actions">${fixBtn(firstFix)}</div>` : ""}</div></div>` : ""}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`هسته ${esc(k.kernel)} وصله نشده است`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
-        <div class="b-text">${esc((k.findings || []).filter((x) => x.state !== "patched" && x.state !== "not_affected").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
+        <div class="b-text">${esc((k.findings || []).filter((x) => x.state === "vulnerable").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
+      ${k && k.ok && k.verified === false && !k.not_applicable ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L(`وصله بودن هسته ${esc(k.kernel)} قابل بررسی نیست`, `Whether kernel ${esc(k.kernel)} is patched cannot be checked`)}</div>
+        <div class="b-text">${L("فهرست تغییرات هسته روی دستگاه نیست؛ این به معنی وصله‌نبودن نیست. با اطلاعیه سازنده مطابقت دهید یا دستگاه را به کنسول مرکزی وصل کنید تا بسته هسته با بانک آسیب‌پذیری بررسی شود.", "The kernel changelog is not on the device; this does not mean it is unpatched. Compare with the vendor advisory, or connect the device to a central console so the kernel package is checked against the vulnerability database.")}</div></div></div>` : ""}
+      ${hk && hk.failed_ids && hk.failed_ids.length ? `<div class="banner ${hk.critical ? "err" : "warn"}" id="ov-harden">${ic("shield-alert")}<div class="b-body"><div class="b-title">${L(`${num(hk.failed)} مورد از هاردنینگ سیستم ایراد دارد`, `${hk.failed} system hardening item(s) have a problem`)}</div>
+        <div class="b-text">${esc(hk.failed_ids.map((x) => HARDENING_NAMES()[x] || x).join(L("، ", ", ")))}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" id="ov-harden-show">${L("دیدن ایرادها و راه رفع", "See the problems and fixes")}</button></div></div></div>` : ""}
       ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`دیتابیس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} کهنه است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("موتور الزامی با دیتابیس کهنه سالم حساب نمی‌شود و انتقال‌ها را متوقف می‌کند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("این موتور تا به‌روز شدن در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
       ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
       <div class="kpis">
@@ -1999,6 +2014,7 @@ PAGES.overview = async (box) => {
     </div>`;
   $("#ov-ref").addEventListener("click", drawPage);
   $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
+  if ($("#ov-harden-show", box)) $("#ov-harden-show", box).addEventListener("click", () => localHardeningSheet());
   $("#ov-audit").addEventListener("click", async () => {
     try {
       const r = await withPending(L("در حال بررسی زنجیره…", "Verifying…"), () => api("/api/admin/audit-verify"));
@@ -3940,7 +3956,7 @@ function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
-  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و پروفایل‌ها", "Groups & profiles")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و پروفایل‌ها", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
@@ -3983,12 +3999,24 @@ function alertText(a) {
     emergency_open: [L("پنل دستگاه با کد اضطراری باز است", "The device panel was opened with an emergency code"), d.until ? L(`تا ${when(d.until)}`, `until ${when(d.until)}`) : ""],
     cert_expiring: [L("گواهی دستگاه به‌زودی منقضی می‌شود", "The device certificate expires soon"), d.not_after ? when(d.not_after) : ""],
     kernel_usb: [L("هسته لینوکس دستگاه وصله USB ندارد", "The device's Linux kernel lacks the USB patches"), ""],
+    hardening: [L("هاردنینگ دستگاه ایراد دارد", "The device's hardening has problems"), list((d.checks || []).map((c) => HARDENING_NAMES()[c] || c))],
+    vulnerable: [L("آسیب‌پذیری با وصله آماده روی دستگاه", "Vulnerabilities with a ready fix on the device"), [d.count ? L(`${num(d.count)} بسته`, `${d.count} package(s)`) : "", list(d.packages)].filter(Boolean).join(" · ")],
+    release_needed: [L("نسخه جدید Kiosk-MAV لازم است", "A new Kiosk-MAV release is needed"), list(d.components)],
+    vuln_feed: [d.reason === "stale" ? L("بانک آسیب‌پذیری کهنه است", "The vulnerability database is old") : L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded"), d.age_days ? L(`${num(Math.round(d.age_days))} روز`, `${Math.round(d.age_days)} days`) : ""],
     support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), d.count ? num(d.count) : ""],
     drift_corrected: [L("تغییر محلی به پروفایل برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
     threats_blocked: [L("تهدید پیدا و متوقف شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
     device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : d.reason || ""],
   })[a.kind] || [a.kind, ""];
 }
+const HARDENING_NAMES = () => ({
+  sysctl_file: L("فایل sysctl امنیتی", "hardening sysctl file"), sysctl_live: L("تنظیمات امنیتی هسته", "kernel hardening settings"),
+  udev_media_rule: L("قانون udev حافظه‌ها", "udev drive rule"), helpers_root_owned: L("ابزارهای سیستمی", "system tools"),
+  app_code_readonly: L("کد برنامه", "program code"), no_v1_sudoers: L("sudo قدیمی", "old sudo grant"), private_files: L("فایل‌های خصوصی", "private files"),
+  services: L("سرویس‌های امنیتی", "security services"), usbguard: "USBGuard", kernel_usb_cves: L("وصله USB هسته", "kernel USB patch"),
+  reboot_pending: L("راه‌اندازی مجدد معوق", "reboot pending"), usb_deny_before_bind: L("فقط حافظه‌های مجاز", "approved media"),
+  secure_boot: "Secure Boot", apparmor: "AppArmor", ssh: "SSH",
+});
 function ageText(h) { return h == null ? "—" : h < 48 ? L(`${num(Math.round(h))} ساعت`, `${Math.round(h)} h`) : L(`${num(Math.round(h / 24))} روز`, `${Math.round(h / 24)} days`); }
 async function copyText(t) { try { await navigator.clipboard.writeText(t); toast(L("کپی شد.", "Copied."), "ok"); } catch { toast(L("کپی ممکن نشد؛ متن را انتخاب کنید.", "Copy failed; select the text."), "warn"); } }
 
@@ -4161,6 +4189,8 @@ async function deviceSheet(id) {
           <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`دیتابیس ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div></div>
           <span class="item-end">${e.enabled ? stateChip(healthKind(e.health), healthLabel(e.health)) : stateChip("off", L("خاموش", "Off"))}</span></div>`).join("")}</div>`
           : `<p class="muted small">${L("دستگاه آنتی‌ویروسی گزارش نکرده است.", "The device reported no antivirus engine.")}</p>`}</div>
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div class="section-title" style="margin:0">${L("امنیت", "Security")}</div>
+        <button type="button" class="btn btn-secondary btn-sm" id="ds-sec">${ic("shield-alert", "ic-sm")}<span>${L("هاردنینگ و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button></div>
       <div><div class="section-title">${L("هشدارها", "Alerts")}</div>
         ${d.alert_list.length ? `<div class="group">${d.alert_list.slice(0, 15).map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<div class="item"><span class="item-icon ${a.status === "resolved" ? "neutral" : k || "neutral"}">${ic("bell", "ic-sm")}</span>
           <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([sub, when(a.opened_at), a.status === "resolved" ? L("برطرف شد", "resolved") : a.status === "acknowledged" ? L("دیده شد", "acknowledged") : ""].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(a.status === "resolved" ? "off" : k, l)}</span></div>`; }).join("")}</div>`
@@ -4174,6 +4204,7 @@ async function deviceSheet(id) {
     try { await api(`/api/central/devices/${id}/reapply`, { method: "POST" }); toast(L("پروفایل در تماس بعدی دستگاه دوباره اعمال می‌شود.", "The profile is applied again at the device's next check-in."), "ok"); } catch (err) { toast(err.message, "err"); }
   });
   if ($("#ds-reapply2", s.el)) $("#ds-reapply2", s.el).addEventListener("click", (e) => reapply(e.currentTarget));
+  $("#ds-sec", s.el).addEventListener("click", () => securitySheet(id));
   if ($("#ds-save", s.el)) $("#ds-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const g = val("ds-group");
     try {
@@ -4184,6 +4215,7 @@ async function deviceSheet(id) {
   if ($("#ds-more", s.el)) $("#ds-more", s.el).addEventListener("click", (e) => menu(e.currentTarget, [
     { label: L("اعمال دوباره پروفایل", "Apply the profile again"), icon: "refresh", run: () => reapply(null) },
     { label: L("کد اضطراری برای این دستگاه", "Emergency code for this device"), icon: "unlock", run: () => emergencySheet(d) },
+    { label: L("امنیت: هاردنینگ و آسیب‌پذیری‌ها", "Security: hardening and vulnerabilities"), icon: "shield-alert", run: () => securitySheet(id) },
     "-",
     { label: L("حذف از کنسول", "Remove from the console"), icon: "trash", danger: true, run: async () => {
       if (!(await confirmSheet({ title: L(`«${d.name}» از کنسول حذف شود؟`, `Remove “${d.name}” from the console?`), danger: true, confirm: L("حذف", "Remove"),
@@ -4358,6 +4390,173 @@ PAGES.alerts = async (box) => {
   $$("[data-ack]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
     try { await api(`/api/central/alerts/${b.dataset.ack}/ack`, { method: "POST" }); drawPage(); } catch (err) { toast(err.message, "err"); }
   })));
+};
+
+/* ---------------------------------------------------------------- central: device security (2.5.3)
+ * Hardening baseline each device reports in its check-ins (hardening.py) and the vulnerabilities the console finds
+ * by checking each device's software inventory against the offline OSV database (central/vulnscan.py). */
+const VSEV = () => ({ critical: ["err", L("بحرانی", "Critical")], high: ["err", L("بالا", "High")], medium: ["warn", L("متوسط", "Medium")], low: ["", L("کم", "Low")], negligible: ["off", L("ناچیز", "Negligible")], unknown: ["off", L("نامشخص", "Unknown")] });
+function vsevChip(s) { const [k, l] = VSEV()[s] || VSEV().unknown; return stateChip(k, l); }
+const FIX_PATH = () => ({
+  os_update: [L("به‌روزرسانی سیستم‌عامل", "Operating system update"), "ok"],
+  kiosk_mav_release: [L("نیاز به نسخه جدید Kiosk-MAV", "Needs a new Kiosk-MAV release"), "err"],
+  kiosk_mav_upgrade: [L("ارتقای Kiosk-MAV", "Upgrade Kiosk-MAV"), "warn"],
+  no_fix_yet: [L("هنوز وصله‌ای منتشر نشده", "No fix published yet"), "off"],
+});
+const USE_TEXT = () => ({ running_kernel: L("هسته در حال اجرا", "running kernel"), old_kernel: L("هسته قدیمی نصب‌شده (اجرا نمی‌شود)", "old kernel, installed but not running"), media: L("با حافظه و فایل‌های ناشناس کار می‌کند", "handles untrusted drives and files"), network: L("با شبکه کار می‌کند", "talks to the network"), kiosk_mav: L("داخل بسته Kiosk-MAV", "inside the Kiosk-MAV package") });
+const HSTATE = () => ({ pass: ["ok", L("درست", "OK")], fail: ["warn", L("ایراد", "Problem")], unknown: ["off", L("نامشخص", "Unknown")], na: ["off", L("نامربوط", "N/A")] });
+function hardeningList(items) {
+  if (!items) return `<p class="muted small">${L("این دستگاه هنوز نتیجه هاردنینگ نفرستاده است (نسخه ۲.۵.۳ به بعد می‌فرستد). دستگاه را ارتقا دهید.", "This device has not sent hardening results yet (version 2.5.3 and later do). Upgrade the device.")}</p>`;
+  const order = { fail: 0, unknown: 1, pass: 2, na: 3 };
+  const sevOrder = { critical: 0, warning: 1, info: 2 };
+  const rows = [...items].sort((a, b) => (order[a.state] - order[b.state]) || (sevOrder[a.severity] - sevOrder[b.severity]));
+  return `<div class="group">${rows.map((h) => { const [k, l] = HSTATE()[h.state] || ["", h.state]; const bad = h.state === "fail" || h.state === "unknown";
+    const kk = h.state === "fail" ? (h.severity === "critical" ? "err" : h.severity === "warning" ? "warn" : "neutral") : h.state === "pass" ? "ok" : "neutral";
+    return `<div class="item"><span class="item-icon ${kk}">${ic(h.state === "pass" ? "check" : h.state === "fail" ? "alert" : "info", "ic-sm")}</span>
+      <div class="grow"><div class="item-title">${esc((h.title || {})[S.lang] || (h.title || {}).en || h.id)}${h.category === "recommended" ? ` <span class="chip">${L("توصیه", "Recommended")}</span>` : ""}</div>
+        <div class="item-sub mono ltr" style="text-align:start">${esc(h.observed || "")}</div>
+        ${bad && h.fix && (h.fix[S.lang] || h.fix.en) ? `<div class="small" style="margin-top:4px">${esc(h.fix[S.lang] || h.fix.en)}</div>` : ""}
+        ${bad && h.command ? `<div class="path-box mono ltr small" style="margin-top:6px;user-select:all">${esc(h.command)}</div>` : ""}</div>
+      <span class="item-end">${stateChip(h.state === "fail" ? (h.severity === "critical" ? "err" : h.severity === "warning" ? "warn" : "") : k, h.state === "fail" ? ({ critical: L("بحرانی", "Critical"), warning: L("هشدار", "Warning"), info: L("توصیه", "Advice") })[h.severity] || l : l)}</span></div>`; }).join("")}</div>`;
+}
+function findingRow(f) {
+  const [pl, pk] = FIX_PATH()[f.fix_path] || [f.fix_path, ""];
+  return `<details class="card" style="padding:12px 14px"><summary style="cursor:pointer;list-style:none">
+      <div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><div class="item-title"><span class="mono ltr">${esc(f.package)}</span> <span class="small muted mono ltr">${esc(f.version)}</span></div>
+          <div class="small muted">${esc([f.ecosystem, USE_TEXT()[f.use] || ""].filter(Boolean).join(" · "))}</div></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">${vsevChip(f.severity)}${stateChip(pk, pl)}${f.cve_count ? stateChip("", `${num(f.cve_count)} CVE`) : ""}</div></div></summary>
+    <div class="stack-sm" style="margin-top:10px">
+      ${f.fixed ? `<div class="small">${L("نسخه‌ای که همه موارد قابل‌رفع را می‌بندد:", "Version that closes every fixable item:")} <span class="mono ltr">${esc(f.fixed)}</span>${f.unfixed ? L(` · ${num(f.unfixed)} مورد هنوز وصله ندارد`, ` · ${f.unfixed} item(s) have no fix yet`) : ""}</div>` : `<div class="small muted">${L("برای این بسته هنوز نسخه وصله‌شده‌ای منتشر نشده؛ در ارزیابی بعدی دوباره بررسی می‌شود.", "No fixed version of this package is published yet; it is checked again at the next assessment.")}</div>`}
+      ${f.binaries && f.binaries.length ? `<div class="small muted">${L("بسته‌های نصب‌شده:", "Installed packages:")} <span class="mono ltr">${esc(f.binaries.join(", "))}</span></div>` : ""}
+      <div class="small mono ltr" style="overflow-wrap:anywhere">${esc(f.cves.join(" "))}${f.cve_count > f.cves.length ? " …" : ""}</div>
+      <div class="table-scroll"><table class="table"><thead><tr><th>${L("شناسه", "ID")}</th><th>${L("شدت", "Severity")}</th><th>${L("رفع در", "Fixed in")}</th><th>${L("شرح", "Summary")}</th></tr></thead>
+        <tbody>${f.advisories.map((a) => `<tr><td class="mono small nowrap">${esc(a.id)}</td><td>${vsevChip(a.severity)}</td><td class="mono small ltr">${esc(a.fixed || "—")}</td><td class="small">${esc(a.summary)}</td></tr>`).join("")}</tbody></table></div>
+      ${f.advisory_count > f.advisories.length ? `<div class="small muted">${L(`${num(f.advisory_count - f.advisories.length)} مورد دیگر`, `${f.advisory_count - f.advisories.length} more`)}</div>` : ""}
+    </div></details>`;
+}
+async function securitySheet(id) {
+  let d;
+  try { d = await withPending(L("در حال بارگذاری…", "Loading…"), () => api(`/api/central/devices/${id}/security`)); } catch (err) { toast(err.message, "err"); return; }
+  const s = d.summary || {};
+  const inv = d.inventory;
+  const fixable = d.findings.filter((f) => f.fixed);
+  const nofix = d.findings.filter((f) => !f.fixed);
+  sheet({
+    title: L(`امنیت «${d.name}»`, `Security of “${d.name}”`), wide: true,
+    sub: inv ? esc([inv.os.pretty, inv.kernel, d.version && `Kiosk-MAV ${d.version}`].filter(Boolean).join(" · ")) : "",
+    body: `<div class="stack">
+      ${d.kernel_usb_cves_ok === false ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هسته این دستگاه در برابر حمله USB هنگام وصل کردن حافظه وصله نشده است", "This device's kernel is not patched against plug-time USB attacks")}</div><div class="b-text">${L("هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید؛ تا آن زمان حالت «فقط حافظه‌های مجاز» را روشن کنید.", "Update the kernel and reboot; until then turn on approved-media mode.")}</div></div></div>` : ""}
+      <div><div class="section-title">${L("هاردنینگ", "Hardening")}</div>${hardeningList(d.hardening)}</div>
+      <div><div class="section-title">${L("آسیب‌پذیری‌ها", "Vulnerabilities")}</div>
+        ${!inv ? `<p class="muted small">${L("این دستگاه هنوز فهرست نرم‌افزارهایش را نفرستاده است (نسخه ۲.۵.۳ به بعد پس از اولین تماس می‌فرستد).", "This device has not sent its software list yet (version 2.5.3 and later send it after the first check-in).")}</p>`
+          : !d.index_ready ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("بانک آسیب‌پذیری هنوز بارگذاری نشده است. در «امنیت دستگاه‌ها › بانک آسیب‌پذیری» فایل OSV را بفرستید.", "No vulnerability database is loaded yet. Send an OSV file under “Device security › Vulnerability database”.")}</div></div></div>`
+          : s.supported === false ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${L(`سیستم‌عامل «${esc(inv.os.pretty || inv.os.id)}» در بانک‌های Ubuntu/Debian نیست؛ فقط کتابخانه‌های داخل Kiosk-MAV بررسی شدند.`, `The operating system “${esc(inv.os.pretty || inv.os.id)}” is not in the Ubuntu/Debian databases; only the libraries inside Kiosk-MAV were checked.`)}</div></div></div>` : ""}
+        ${inv ? `<div class="small muted" style="margin-bottom:8px">${L(`${num(inv.packages)} بسته سیستم‌عامل و ${num(inv.bundled)} کتابخانه داخل Kiosk-MAV · فهرست ${when(inv.received_at)} · ارزیابی ${d.evaluated_at ? when(d.evaluated_at) : "در انتظار"}`, `${inv.packages} OS packages and ${inv.bundled} libraries inside Kiosk-MAV · list ${when(inv.received_at)} · checked ${d.evaluated_at ? when(d.evaluated_at) : "pending"}`)}</div>` : ""}
+        ${d.findings.length ? `<div class="stack-sm">
+            ${fixable.length ? `<div class="section-title small">${L(`قابل رفع (${num(fixable.length)} بسته)`, `Fixable (${fixable.length} packages)`)}</div>${fixable.map(findingRow).join("")}` : ""}
+            ${nofix.length ? `<div class="section-title small">${L(`بدون وصله منتشرشده (${num(nofix.length)} بسته)`, `No fix published (${nofix.length} packages)`)}</div>${nofix.map(findingRow).join("")}` : ""}
+          </div>` : inv && d.index_ready && d.evaluated_at ? `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow"><div class="item-title">${L("آسیب‌پذیری شناخته‌شده‌ای پیدا نشد", "No known vulnerability found")}</div></div></div>` : ""}
+      </div>
+    </div>`,
+    foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
+  });
+}
+PAGES.security = async (box) => {
+  const t = tabs("security", [["devices", L("دستگاه‌ها", "Devices")], ["db", L("بانک آسیب‌پذیری", "Vulnerability database")]]);
+  const v = await api("/api/central/security");
+  const head = pageHead(L("امنیت دستگاه‌ها", "Device security"), L("هاردنینگ هر دستگاه و آسیب‌پذیری‌های سیستم‌عامل، هسته و کتابخانه‌های آن، با بانک آفلاین OSV. بررسی خودکار و دوره‌ای است.", "Each device's hardening and the vulnerabilities of its operating system, kernel and libraries, against an offline OSV database. Checks run automatically and periodically."),
+    `<button type="button" class="btn btn-secondary" id="sec-recheck">${ic("refresh")}<span>${L("بررسی دوباره همه", "Check all again")}</span></button>`);
+  const fam = { ubuntu: "Ubuntu", debian: "Debian", pypi: "PyPI", npm: "npm", "kiosk-mav": "Kiosk-MAV" };
+  const age = v.feed_age_days;
+  const feedBanner = !v.feeds.length
+    ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded")}</div><div class="b-text">${L("بدون آن فقط هاردنینگ بررسی می‌شود. فایل‌های all.zip بانک OSV را در تب «بانک آسیب‌پذیری» بفرستید.", "Without it only hardening is checked. Send the OSV all.zip files on the “Vulnerability database” tab.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("رفتن به بانک آسیب‌پذیری", "Go to the database")}</button></div></div></div>`
+    : age != null && age > v.settings.vuln_feed_max_age_days ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک آسیب‌پذیری ${num(Math.round(age))} روزه است`, `The vulnerability database is ${Math.round(age)} days old`)}</div><div class="b-text">${L("آسیب‌پذیری‌های تازه دیده نمی‌شوند. فایل‌های تازه را بفرستید.", "New vulnerabilities are not seen. Send fresh files.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("به‌روز کردن بانک", "Update the database")}</button></div></div></div>` : "";
+  if (t.cur === "db") {
+    const st = v.settings;
+    box.innerHTML = `${head}${t.html}<div class="stack">${feedBanner}
+      <div class="card stack-sm">
+        <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div class="item-title">${L("فایل‌های بانک (OSV)", "Database files (OSV)")}</div><div class="small muted">${L("هر فایل تازه برای همان منبع جای فایل قبلی را می‌گیرد.", "A new file for the same source replaces the old one.")}</div></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="sec-up">${ic("arrow-up", "ic-sm")}<span>${L("فرستادن فایل OSV", "Send an OSV file")}</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="sec-fetch">${ic("download", "ic-sm")}<span>${L("دریافت از اینترنت", "Fetch from the internet")}</span></button></div></div>
+        ${v.feeds.length ? `<div class="table-scroll"><table class="table"><thead><tr><th>${L("فایل", "File")}</th><th>${L("منبع", "Source")}</th><th>${L("موارد", "Records")}</th><th>${L("تازه‌ترین تغییر", "Newest change")}</th><th>${L("بارگذاری", "Loaded")}</th><th></th></tr></thead>
+          <tbody>${v.feeds.map((f) => `<tr><td class="small">${esc(f.name)}<div class="muted">${bytes(f.size)}</div></td><td class="small">${esc(Object.keys(f.families).map((k) => fam[k] || k).join("، "))}</td><td class="small">${num(f.records)}</td>
+            <td class="small nowrap">${esc(f.newest ? when(f.newest) : "—")}</td><td class="small nowrap">${esc(when(f.imported_at))} · ${esc(f.by)}</td>
+            <td><button type="button" class="btn btn-quiet btn-sm" data-del-feed="${f.id}">${L("حذف", "Delete")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div>${emptyState("package", L("هنوز فایلی نیست", "No file yet"))}</div>`}
+      </div>
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("گرفتن فایل‌ها بدون اینترنت روی کنسول", "Getting the files without internet on the console")}</div><div class="b-text">${L("روی رایانه‌ای که به اینترنت دسترسی دارد این فایل‌ها را بگیرید و اینجا بفرستید (هر کدام که دستگاه‌هایتان دارند):", "On a computer with internet access download these files and send them here (whichever your devices run):")}
+        <div class="path-box mono ltr small" style="margin-top:6px;user-select:all">https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip<br>https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip<br>https://storage.googleapis.com/osv-vulnerabilities/PyPI/all.zip</div>
+        ${L("Ubuntu یا Debian برای سیستم‌عامل و هسته، و PyPI برای کتابخانه‌های داخل Kiosk-MAV. اطلاعیه‌های خود Kiosk-MAV (فایل JSON با اکوسیستم Kiosk-MAV) هم همین‌جا فرستاده می‌شوند.", "Ubuntu or Debian for the operating system and kernel, and PyPI for the libraries inside Kiosk-MAV. Kiosk-MAV's own advisories (a JSON file with the ecosystem Kiosk-MAV) are sent here too.")}</div></div></div>
+      <div class="card"><div class="form-grid">
+        ${field(L("بررسی دوره‌ای هر", "Check periodically every"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="sec-hours" value="${st.vuln_check_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`, L("دستگاه‌ها همچنین هر بار که نرم‌افزارشان یا بانک عوض شود بررسی می‌شوند.", "Devices are also checked whenever their software or the database changes."))}
+        ${field(L("هشدار کهنه بودن بانک پس از", "Warn that the database is old after"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="sec-age" value="${st.vuln_feed_max_age_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+        ${field(L("هشدار دستگاه برای شدت", "Device alert from severity"), `<select class="select" id="sec-min">${["medium", "high", "critical"].map((x) => `<option value="${x}" ${st.vuln_alert_min_severity === x ? "selected" : ""}>${esc(VSEV()[x][1])} ${L("و بالاتر", "and above")}</option>`).join("")}</select>`, L("فقط برای مواردی که وصله دارند. هسته قدیمی‌ای که اجرا نمی‌شود هشدار نمی‌دهد.", "Only for items that have a fix. An old kernel that is not running raises no alert."))}
+        <div class="span-2"><div class="group">
+          ${toggleRow("sec-online", L("دریافت خودکار از اینترنت", "Fetch automatically from the internet"), L("فقط اگر کنسول به نشانی‌های زیر دسترسی دارد. پیش‌فرض خاموش است چون در بسیاری از شبکه‌ها این نشانی‌ها بسته‌اند.", "Only if the console can reach the addresses below. Off by default because these addresses are blocked on many networks."), st.vuln_online_refresh)}
+          ${toggleRow("sec-pro", L("وصله‌های Ubuntu Pro (ESM) هم حساب شوند", "Count Ubuntu Pro (ESM) fixes too"), L("فقط اگر سازمان اشتراک Ubuntu Pro دارد.", "Only if your organisation has an Ubuntu Pro subscription."), st.vuln_include_ubuntu_pro)}
+        </div></div>
+        <div class="span-2">${field(L("نشانی‌های دریافت از اینترنت", "Addresses to fetch from"), `<textarea class="textarea ltr mono" id="sec-urls" rows="3">${esc(st.vuln_feed_urls.join("\n"))}</textarea>`, L("هر خط یک نشانی https؛ می‌تواند آینه داخلی سازمان باشد.", "One https address per line; it can be your organisation's internal mirror."))}</div>
+      </div><div style="margin-top:12px"><button type="button" class="btn btn-primary" id="sec-save">${L("ذخیره", "Save")}</button></div></div>
+    </div>`;
+    bindTabs(box, "security");
+    $("#sec-up", box).addEventListener("click", (e) => { const btn = e.currentTarget; const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,.json"; inp.addEventListener("change", () => { if (!inp.files.length) return; busy(btn, L("در حال فرستادن و خواندن…", "Uploading and reading…"), async () => {
+      const fd = new FormData(); fd.append("file", inp.files[0]);
+      try {
+        const res = await fetch("/api/central/security/feeds", { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${res.status}`);
+        toast(L(`${num(data.records)} مورد بارگذاری شد. دستگاه‌ها تا یک دقیقه دیگر بررسی می‌شوند.`, `${data.records} records loaded. Devices are checked within a minute.`), "ok"); drawPage();
+      } catch (err) { toast(err.message, "err"); }
+    }); }); inp.click(); });
+    $("#sec-fetch", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال دریافت… (ممکن است چند دقیقه طول بکشد)", "Fetching… (may take a few minutes)"), async () => {
+      try { const r = await api("/api/central/security/refresh", { method: "POST" }); const bad = r.results.filter((x) => !x.ok);
+        toast(bad.length ? L(`${num(bad.length)} نشانی دریافت نشد: ${bad[0].error}`, `${bad.length} address(es) failed: ${bad[0].error}`) : L("بانک به‌روز شد.", "Database updated."), bad.length ? "warn" : "ok"); drawPage();
+      } catch (err) { toast(err.message, "err"); }
+    }));
+    $$("[data-del-feed]", box).forEach((b) => b.addEventListener("click", async () => {
+      if (!(await confirmSheet({ title: L("این فایل حذف شود؟", "Delete this file?"), confirm: L("حذف", "Delete"), danger: true, text: L("آسیب‌پذیری‌هایی که فقط از این فایل می‌آمدند در بررسی بعدی دیگر دیده نمی‌شوند.", "Vulnerabilities that came only from this file are no longer seen at the next check.") }))) return;
+      try { await api(`/api/central/security/feeds/${b.dataset.delFeed}`, { method: "DELETE" }); drawPage(); } catch (err) { toast(err.message, "err"); }
+    }));
+    $("#sec-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+      try {
+        await api("/api/central/security/settings", { method: "PUT", json: { vuln_check_hours: intVal("sec-hours"), vuln_feed_max_age_days: intVal("sec-age"), vuln_alert_min_severity: val("sec-min"),
+          vuln_online_refresh: checked("sec-online"), vuln_include_ubuntu_pro: checked("sec-pro"), vuln_feed_urls: val("sec-urls").split("\n").map((x) => x.trim()).filter(Boolean) } });
+        toast(L("ذخیره شد.", "Saved."), "ok"); drawPage();
+      } catch (err) { toast(err.message, "err"); }
+    }));
+  } else {
+    const tt = v.totals;
+    box.innerHTML = `${head}${t.html}<div class="stack">${feedBanner}
+      <div class="kpis">
+        <div class="kpi ${tt.hardening_failed ? "warn" : ""}"><div class="k-label">${L("ایراد هاردنینگ", "Hardening problems")}</div><div class="k-value">${num(tt.hardening_failed)} / ${num(tt.devices)}</div><div class="k-hint">${L("دستگاه با بررسی پایه ردشده", "devices with a failed baseline check")}</div></div>
+        <div class="kpi ${tt.vulnerable ? "err" : ""}"><div class="k-label">${L("نیازمند وصله", "Need patching")}</div><div class="k-value">${num(tt.vulnerable)}</div><div class="k-hint">${L(`دستگاه با آسیب‌پذیری ${VSEV()[v.settings.vuln_alert_min_severity][1]} یا بالاتر که وصله دارد`, `devices with a ${v.settings.vuln_alert_min_severity}+ vulnerability that has a fix`)}</div></div>
+        <div class="kpi ${v.release.length ? "err" : ""}"><div class="k-label">${L("نسخه جدید Kiosk-MAV", "New Kiosk-MAV release")}</div><div class="k-value">${v.release.length ? L("لازم است", "Needed") : L("لازم نیست", "Not needed")}</div><div class="k-hint">${v.feeds.length ? L(`${num(v.release.length)} جزء داخل بسته`, `${v.release.length} component(s) inside the package`) : L("بدون بانک قابل بررسی نیست", "cannot be judged without a database")}</div></div>
+        <div class="kpi ${tt.no_inventory ? "warn" : ""}"><div class="k-label">${L("بدون گزارش", "Not reporting")}</div><div class="k-value">${num(tt.no_inventory)}</div><div class="k-hint">${L("دستگاه بدون فهرست نرم‌افزار (نسخه قدیمی)", "devices without a software list (older version)")}</div></div>
+      </div>
+      ${v.release.length ? `<div class="card stack-sm"><div class="row" style="gap:10px;align-items:flex-start"><span class="item-icon err">${ic("package", "ic-sm")}</span><div class="grow">
+          <div class="item-title">${L("یک نسخه جدید Kiosk-MAV لازم است", "A new Kiosk-MAV release is needed")}</div>
+          <div class="small muted">${L("این اجزا داخل بسته Kiosk-MAV می‌آیند؛ به‌روزرسانی سیستم‌عامل آن‌ها را درست نمی‌کند. نسخه‌ای با این اجزای به‌روزشده بسازید (یا از تأمین‌کننده بخواهید) و دستگاه‌ها را ارتقا دهید.", "These components ship inside the Kiosk-MAV package; an operating system update does not fix them. Build (or ask your supplier for) a release with these components updated and upgrade the devices.")}</div></div></div>
+        <div class="table-scroll"><table class="table"><thead><tr><th>${L("جزء", "Component")}</th><th>${L("نسخه فعلی", "Current")}</th><th>${L("رفع در", "Fixed in")}</th><th>${L("شدت", "Severity")}</th><th>${L("دستگاه‌ها", "Devices")}</th><th>CVE</th></tr></thead>
+          <tbody>${v.release.map((c) => `<tr><td class="mono small">${esc(c.package)} <span class="muted">(${esc(c.ecosystem)})</span></td><td class="mono small ltr">${esc(c.version)}</td><td class="mono small ltr">${esc(c.fixed || L("هنوز نیست", "none yet"))}</td><td>${vsevChip(c.severity)}</td><td class="small">${num(c.devices)}</td><td class="mono small ltr">${esc((c.cves || []).slice(0, 4).join(" "))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+      ${v.devices.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
+        <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("هاردنینگ", "Hardening")}</th><th>${L("آسیب‌پذیری قابل رفع", "Fixable vulnerabilities")}</th><th>${L("بدون وصله", "No fix yet")}</th><th>${L("هسته", "Kernel")}</th><th>${L("آخرین ارزیابی", "Last checked")}</th></tr></thead>
+        <tbody>${v.devices.map((d) => { const h = d.hardening; const s = d.summary || {}; const bs = s.by_severity || {};
+          return `<tr class="clickable" data-sec-dev="${d.id}"><td><div class="item-title">${esc(d.name)}</div><div class="small muted">${esc([ROLE_NAMES()[d.role] || d.role, d.version].filter(Boolean).join(" · "))}</div></td>
+          <td>${!d.hardening_reported ? stateChip("off", L("گزارش نشده", "Not reported")) : h.critical ? stateChip("err", L(`${num(h.critical)} بحرانی`, `${h.critical} critical`)) : h.warning ? stateChip("warn", L(`${num(h.warning)} ایراد`, `${h.warning} problem(s)`)) : stateChip("ok", L(`${num(h.passed)} درست`, `${h.passed} OK`))}${h.info ? ` <span class="small muted">${L(`${num(h.info)} توصیه`, `${h.info} advice`)}</span>` : ""}</td>
+          <td>${!d.inventory ? "—" : !v.feeds.length ? `<span class="small muted">${L("بانک نیست", "no database")}</span>` : s.action_needed ? `${stateChip(s.action_critical ? "err" : "warn", L(`${num(s.action_needed)} بسته`, `${s.action_needed} package(s)`))}<div class="small muted mono ltr">${esc((s.action_top || []).slice(0, 3).join(", "))}</div>` : s.fixable ? stateChip("", L(`${num(s.fixable)} کم‌اهمیت‌تر`, `${s.fixable} lower`)) : stateChip("ok", L("ندارد", "None"))}</td>
+          <td class="small">${s.no_fix != null ? num(s.no_fix) : "—"}</td>
+          <td class="small mono ltr">${esc(s.kernel || "—")}${s.kernel_findings && s.kernel_findings.cves ? `<div>${vsevChip(s.kernel_findings.severity)} <span class="muted">${num(s.kernel_findings.cves)} CVE</span></div>` : ""}</td>
+          <td class="small nowrap">${esc(d.evaluated_at ? when(d.evaluated_at) : "—")}</td></tr>`; }).join("")}</tbody></table></div></div>`
+        : `<div class="card">${emptyState("shield", L("هنوز دستگاهی وصل نیست", "No device is connected yet"))}</div>`}
+      <p class="muted small">${L("هاردنینگ در هر تماس دستگاه (پیش‌فرض هر ۵ دقیقه) بررسی می‌شود. روی هر دستگاه بزنید تا ایرادها و راه رفع هر کدام را ببینید. روی خود دستگاه: kiosk-mav-ctl host-check و برای برگرداندن هاردنینگ نصب: sudo kiosk-mav-ctl harden", "Hardening is checked at every device check-in (every 5 minutes by default). Tap a device to see each problem and how to fix it. On the device itself: kiosk-mav-ctl host-check, and to put the installed hardening back: sudo kiosk-mav-ctl harden")}</p>
+    </div>`;
+    bindTabs(box, "security");
+    $$("[data-sec-dev]", box).forEach((tr) => tr.addEventListener("click", () => securitySheet(Number(tr.dataset.secDev))));
+  }
+  $$("[data-sec-tab]", box).forEach((b) => b.addEventListener("click", () => { S.adminTab.security = b.dataset.secTab; drawPage(); }));
+  $("#sec-recheck", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال بررسی…", "Checking…"), async () => {
+    try { const r = await api("/api/central/security/recheck", { method: "POST" }); toast(L(`${num(r.evaluated)} دستگاه بررسی شد.`, `${r.evaluated} device(s) checked.`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
 };
 
 /* ---------------------------------------------------------------- central: antivirus updates */
@@ -5002,6 +5201,7 @@ const SEARCH_INDEX = () => {
       : ["settings", "central", L("کنسول مرکزی", "Central console"), "central console vcenter connect code lockdown fleet agent کنسول مرکزی اتصال قفل کد اتصال"],
     isMav() ? ["settings", "mav", L("بررسی فایل", "File checks"), "mav upload size limit history حجم فایل سقف"] : null,
     ["devices", "codes", L("کدهای اتصال", "Connect codes"), "connect code enroll token کد اتصال"],
+    ["security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "osv cve vulnerability database feed all.zip ubuntu debian pypi بانک آسیب پذیری فید"],
     ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
     ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
     ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
@@ -5052,6 +5252,10 @@ const SEARCH_INDEX = () => {
     set(L("گروه تازه و پروفایل تنظیمات", "New group and settings profile"), "groups", null, null, "#gr-add", "group profile lockdown strict normal exception users گروه پروفایل قفل"),
     set(L("فایل‌های رسمی ClamAV برای دستگاه‌ها", "Official ClamAV files for the devices"), "avupdates", null, null, "[data-cvd]", "cvd main.cvd daily.cvd clamav update offline آپدیت"),
     set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
+    set(L("فرستادن فایل بانک آسیب‌پذیری (OSV)", "Send a vulnerability database file (OSV)"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-up", "osv all.zip upload cve offline بانک آسیب پذیری آفلاین"),
+    set(L("بررسی دوره‌ای آسیب‌پذیری", "Periodic vulnerability check"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-hours", "periodic interval hours vulnerability scan دوره ای"),
+    set(L("دریافت خودکار بانک از اینترنت", "Fetch the database from the internet"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-online", "online refresh download internet mirror دریافت اینترنت آینه"),
+    set(L("هاردنینگ و نسخه جدید لازم", "Hardening and release needed"), "security", "devices", L("دستگاه‌ها", "Devices"), "#sec-recheck", "hardening baseline cis kernel patch release هاردنینگ امن سازی هسته وصله نسخه جدید"),
     set(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), "settings", "console", L("کنسول", "Console"), "#cs-addr", "address hostname ip public نشانی"),
     set(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
     set(L("بزرگ‌ترین فایل", "Largest file"), "settings", "mav", L("بررسی فایل", "File checks"), "#mv-max", "max upload size mb حجم"),
