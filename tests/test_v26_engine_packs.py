@@ -15,10 +15,12 @@ from typing import Any
 
 import pytest
 
-from backend.app.enginepack import contract, protocol as P
+from backend.app.enginepack import contract, protocol as P, resources, runtime
 from backend.app.enginepack.client import ShimClient
 from backend.app.enginepack.shim import Driver, Shim, make_server
-from backend.app.scanners.base import EICAR_TEST_STRING
+from backend.app.scanners.base import EICAR_TEST_STRING, ScanVerdict
+from backend.app.scanners.pack_scanner import PackScanner
+from tests.test_kiosk_mav import _login
 
 DIGEST = "sha256:" + "ab" * 32
 
@@ -270,3 +272,234 @@ def test_command_driver_maps_exit_codes(tmp_path):
     assert not list(tmp_path.glob("scan-*")), "the scratch copy is removed"
     with pytest.raises(ValueError):
         CommandDriver([str(script)], {0}, {1}, str(tmp_path))
+
+
+# ------------------------------------------------------------------------------ PackScanner + runtime
+
+
+@pytest.fixture()
+def pack_env(tmp_path, monkeypatch, signer):
+    """A signed fake pack installed under a temporary root, and a temporary engine socket folder."""
+    root = tmp_path / "engine-packs"
+    sockdir = tempfile.mkdtemp(prefix="kmav-eng-", dir="/tmp")
+    monkeypatch.setattr(runtime, "ENGINE_SOCKET_DIR", sockdir)
+    keys: list[bytes] = []
+    monkeypatch.setattr(contract, "packs_root", lambda: root)
+    monkeypatch.setattr(contract, "trusted_keys", lambda: keys)
+
+    def install(**over: Any) -> dict[str, Any]:
+        m = manifest(**over)
+        d = root / m["pack_id"]
+        d.mkdir(parents=True, exist_ok=True)
+        data = _bytes(m)
+        doc, pub = signer(data)
+        (d / "manifest.json").write_bytes(data)
+        (d / "manifest.sig").write_text(json.dumps(doc))
+        if pub not in keys:
+            keys.append(pub)
+        return m
+
+    return {"install": install, "sockdir": sockdir, "root": root, "keys": keys}
+
+
+def _scanner(runtime_kind: str = "host", max_age: int = 0, pack_id: str = "fake-av") -> PackScanner:
+    return PackScanner(engine_id=7, name="Fake pack", engine_type="pack", config={"pack_id": pack_id, "runtime": runtime_kind},
+                       timeout_seconds=10, max_db_age_hours=max_age)
+
+
+def _serve_at(path: str, driver: Driver, man: dict[str, Any], digest: str = DIGEST):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    srv = make_server(path, Shim(driver, man, image_digest=digest))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_pack_scanner_host_runtime_scans_and_is_healthy(tmp_path, pack_env):
+    m = pack_env["install"]()
+    srv = _serve_at(os.path.join(pack_env["sockdir"], "fake-av.sock"), FakeDriver(), m, digest="")
+    try:
+        s = _scanner("host")
+        assert s.scan_file(_file(tmp_path, "a.txt", b"hello")).verdict == ScanVerdict.CLEAN
+        r = s.scan_file(_file(tmp_path, "e.com", EICAR_TEST_STRING.encode()))
+        assert r.verdict == ScanVerdict.INFECTED and r.threat_name == "Eicar-Test-Signature" and r.db_version == "42"
+        h = s.check_health()
+        assert h.healthy and h.extra["runtime"] == "host" and h.db_version == "42"
+        # a database older than the engine's limit is "degraded", exactly like the built-in engines
+        stale = _scanner("host", max_age=1).check_health()
+        assert not stale.healthy and stale.status == "degraded" and "stale" in stale.message
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_pack_scanner_container_checks_the_signed_image_digest(tmp_path, pack_env):
+    m = pack_env["install"]()
+    sock = os.path.join(pack_env["sockdir"], "fake-av", "engine.sock")
+    srv = _serve_at(sock, FakeDriver(), m, digest="sha256:" + "cd" * 32)
+    try:
+        h = _scanner("container").check_health()
+        assert not h.healthy and "digest mismatch" in h.message
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    srv = _serve_at(sock, FakeDriver(), m, digest=DIGEST)
+    try:
+        assert _scanner("container").check_health().healthy
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_pack_scanner_is_fail_closed(tmp_path, pack_env):
+    f = _file(tmp_path, "a.txt", b"hello")
+    # not installed
+    assert _scanner(pack_id="nope").scan_file(f).verdict == ScanVerdict.ERROR
+    # installed but the shim is not running (stopped / crashed container)
+    pack_env["install"]()
+    r = _scanner("host").scan_file(f)
+    assert r.verdict == ScanVerdict.ERROR and "fake-av" in r.details
+    assert not _scanner("host").check_health().healthy
+    # a runtime the signed manifest does not allow
+    pack_env["install"](pack_id="host-only", runtimes=["host"], image={})
+    h = _scanner("container", pack_id="host-only").check_health()
+    assert not h.healthy and "does not allow the container runtime" in h.message
+    # signature no longer trusted (key removed)
+    pack_env["keys"].clear()
+    assert "cannot be used" in _scanner("host").scan_file(f).details
+    # an engine that crashes while scanning
+    pack_env["install"]()
+    srv = _serve_at(os.path.join(pack_env["sockdir"], "fake-av.sock"), FakeDriver("raise"), manifest(), digest="")
+    try:
+        assert _scanner("host").scan_file(f).verdict == ScanVerdict.ERROR
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_pack_on_another_socket_is_refused(tmp_path, pack_env):
+    pack_env["install"]()
+    other = pack_env["install"](pack_id="other-av")
+    srv = _serve_at(os.path.join(pack_env["sockdir"], "fake-av.sock"), FakeDriver(), other, digest="")
+    try:
+        h = _scanner("host").check_health()
+        assert not h.healthy and "not 'fake-av'" in h.message
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_registry_builds_pack_scanner_and_limits_parallel_engines(monkeypatch, tmp_path):
+    from backend.app.db import ScannerEngine
+    from backend.app.scanners import registry
+
+    row = ScannerEngine(id=1, name="P", engine_type="pack", config_json='{"pack_id": "x"}', required=True, max_file_size_mb=0,
+                        oversize_policy="skip_with_log", timeout_seconds=5, max_db_age_hours=0)
+    assert isinstance(registry.build_scanner_instance(row), PackScanner)
+
+    seen = {}
+
+    class Pool:
+        def __init__(self, max_workers):
+            seen["workers"] = max_workers
+            raise RuntimeError("stop")
+
+    monkeypatch.setattr(registry, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(resources, "mem_total_mb", lambda meminfo="/proc/meminfo": 3900)
+    with pytest.raises(RuntimeError):
+        registry.scan_file_multi_engine(tmp_path, [registry.build_scanner_instance(row)] * 4)
+    assert seen["workers"] == 2
+
+
+def test_memory_budget_for_4_and_8_gb_kiosks():
+    assert [resources.max_parallel(5, t) for t in (3900, 7900, 16000)] == [2, 3, 5]
+    assert resources.max_parallel(1, 3900) == 1 and resources.max_parallel(0, 3900) == 0
+
+    class R:
+        def __init__(self, i, t, cfg="{}", enabled=True):
+            self.id, self.name, self.engine_type, self.config_json, self.enabled = i, t, t, cfg, enabled
+
+    rows = [R(1, "clamav"), R(2, "kesl"), R(3, "icap"), R(4, "yara", enabled=False)]
+    b = resources.budget(rows, total_mb=3900)
+    assert b["engines_mb"] == 1300 + 900 and b["available_mb"] == 3900 - 1536 and not b["over"]
+    ok, info = resources.fits(rows, "pack", {"memory_mb": 1024}, total_mb=3900)
+    assert not ok and info["need_mb"] == 1024
+    assert resources.fits(rows, "pack", {"memory_mb": 1024}, total_mb=7900)[0]
+    assert resources.fits(rows, "pack", {}, total_mb=0)[0]  # unknown RAM: nothing to compare with
+    remote = R(5, "clamav", json.dumps({"mode": "tcp", "tcp_host": "10.0.0.9"}))
+    assert resources.budget([remote], total_mb=3900)["engines_mb"] == 0
+    meminfo = tempfile.NamedTemporaryFile("w", delete=False)
+    meminfo.write("MemTotal:        8040000 kB\nMemFree: 1 kB\n")
+    meminfo.close()
+    assert resources.mem_total_mb(meminfo.name) == 8040000 // 1024
+
+
+def test_quadlet_unit_is_locked_down_and_pinned():
+    m = contract.parse_manifest(_bytes(manifest()))
+    q = runtime.render_quadlet(m)
+    for line in ("Network=none", "ReadOnly=true", "NoNewPrivileges=true", "DropCapability=all",
+                 f"Image=localhost/kiosk-mav/engine-fake:42@{DIGEST}", "--memory=512m --memory-swap=512m",
+                 "MemoryMax=576M", "Tmpfs=/tmp:rw,size=64m", f"Environment=KMAV_IMAGE_DIGEST={DIGEST}"):
+        assert line in q, line
+    assert "Volume=" in q and ":/run/kmav:" in q
+    host = contract.parse_manifest(_bytes(manifest(runtimes=["host"], image={})))
+    with pytest.raises(ValueError):
+        runtime.runtime_for_pack({"runtime": "host"}, host).quadlet()
+
+
+def test_describe_every_kind_of_engine(monkeypatch):
+    monkeypatch.setattr(runtime, "package_version", lambda pkg: "1:1.4.1+dfsg-1" if pkg == "clamav-daemon" else "")
+    monkeypatch.setattr(runtime, "file_digest", lambda path: "sha256:" + "11" * 32)
+    c = runtime.describe("clamav", {"mode": "socket"})
+    assert c["runtime"] == "host" and c["source"] == "os_package" and c["source_detail"] == "clamav-daemon" and c["version"].startswith("1:1.4")
+    assert runtime.describe("clamav", {"mode": "tcp", "tcp_host": "10.1.1.1"})["runtime"] == "network"
+    assert runtime.describe("icap", {"host": "kwts", "port": 1344})["source_detail"] == "kwts:1344"
+    y = runtime.describe("custom_cli", {"binary_path": "/opt/x/scan"})
+    assert y["source"] == "program" and y["source_detail"] == "/opt/x/scan"
+    m = contract.parse_manifest(_bytes(manifest()))
+    p = runtime.describe("pack", {"pack_id": "fake-av", "runtime": "container"}, m)
+    assert (p["runtime"], p["source"], p["digest"], p["serial"], p["verified"]) == ("container", "pack", DIGEST, 3, True)
+    assert runtime.describe("pack", {"pack_id": "gone"}, None, "pack is not installed")["verified"] is False
+
+
+def test_real_file_digest_and_cache(tmp_path):
+    f = tmp_path / "prog"
+    f.write_bytes(b"abc")
+    runtime.clear_cache()
+    assert runtime.file_digest(str(f)) == "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert runtime.file_digest(str(tmp_path / "missing")) == ""
+
+
+# ----------------------------------------------------------------------------------------------- API
+
+
+def test_api_pack_engine_needs_a_signed_pack_and_enough_ram(env_ctx, pack_env, monkeypatch):
+    client = env_ctx["client"]
+    hdr = _login(client, "admin", "AdminPass123!")
+    # no pack installed: the choice is not offered and cannot be forced
+    assert "pack" not in [p["engine_type"] for p in client.get("/api/scanners/presets", headers=hdr).json()]
+    body = {"name": "Pack AV", "engine_type": "pack", "config": {"pack_id": "fake-av", "runtime": "container"}}
+    r = client.post("/api/scanners", json=body, headers=hdr)
+    assert r.status_code == 400 and "fake-av" in r.json()["detail"]
+    pack_env["install"]()
+    preset = next(p for p in client.get("/api/scanners/presets", headers=hdr).json() if p["engine_type"] == "pack")
+    assert next(f for f in preset["fields"] if f["key"] == "pack_id")["options"] == ["fake-av"]
+    assert client.get("/api/scanners/packs", headers=hdr).json()[0]["verified"] is True
+    # a runtime the manifest does not allow
+    pack_env["install"](pack_id="host-only", runtimes=["host"], image={})
+    r = client.post("/api/scanners", json={**body, "config": {"pack_id": "host-only", "runtime": "container"}}, headers=hdr)
+    assert r.status_code == 400
+    # not enough RAM on a small kiosk (the test kiosk already has its mock engine)
+    monkeypatch.setattr(resources, "mem_total_mb", lambda meminfo="/proc/meminfo": 1900)
+    r = client.post("/api/scanners", json=body, headers=hdr)
+    assert r.status_code == 409 and "رم" in r.json()["detail"]
+    monkeypatch.setattr(resources, "mem_total_mb", lambda meminfo="/proc/meminfo": 7900)
+    r = client.post("/api/scanners", json=body, headers=hdr)
+    assert r.status_code == 200, r.text
+    eng = r.json()
+    assert eng["runtime"]["runtime"] == "container" and eng["runtime"]["digest"] == DIGEST and eng["runtime"]["serial"] == 3
+    res = client.get("/api/scanners/resources", headers=hdr).json()
+    assert res["total_mb"] == 7900 and any(e["memory_mb"] == 512 for e in res["engines"]) and res["parallel"] >= 1
+    # a standard user sees no runtime details
+    uhdr = _login(client, "operator", "OperPass123!")
+    assert all(e["runtime"] is None for e in client.get("/api/scanners", headers=uhdr).json())
+    assert client.get("/api/scanners/resources", headers=uhdr).status_code == 403

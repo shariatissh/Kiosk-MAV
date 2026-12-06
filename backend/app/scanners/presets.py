@@ -274,5 +274,42 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+ENGINE_PRESETS["pack"] = {
+    "engine_type": "pack",
+    "label": "Engine Pack (signed engine + database, host or container)",
+    "label_fa": "بسته موتور (موتور و دیتابیس امضاشده، روی میزبان یا در کانتینر)",
+    "category": "pack",
+    "description": "An antivirus engine delivered as a signed Engine Pack (2.6). It runs separated from the kiosk "
+                   "application and is reached only through its socket; a crashed or unsigned pack is an error.",
+    "defaults": {
+        "max_file_size_mb": 0,
+        "oversize_policy": "skip_with_log",
+        "timeout_seconds": 300,
+        "max_db_age_hours": 72,
+        "required": True,
+        "config": {"pack_id": "", "runtime": "container"},
+    },
+    "fields": [
+        {"key": "pack_id", "label": "Engine Pack", "type": "select", "options": [], "default": ""},
+        {"key": "runtime", "label": "Runtime", "type": "select", "options": ["container", "host"], "default": "container"},
+    ],
+}
+
+
 def list_presets() -> list[dict[str, Any]]:
-    return list(ENGINE_PRESETS.values())
+    """2.6: the Engine Pack choice is offered only when a signed pack is installed on this kiosk, with the
+    installed packs as its options (a pack cannot be typed in by hand)."""
+    from backend.app.enginepack.contract import list_installed
+
+    out = []
+    for p in ENGINE_PRESETS.values():
+        if p["engine_type"] == "pack":
+            try:
+                ids = [x.pack_id for x in list_installed() if x.verified]
+            except Exception:
+                ids = []
+            if not ids:
+                continue
+            p = {**p, "fields": [{**f, "options": ids, "default": ids[0]} if f["key"] == "pack_id" else f for f in p["fields"]]}
+        out.append(p)
+    return out

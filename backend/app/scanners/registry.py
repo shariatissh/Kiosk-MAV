@@ -26,6 +26,7 @@ from backend.app.scanners.clamav_scanner import ClamAvScanner
 from backend.app.scanners.cli_scanner import CustomCliScanner
 from backend.app.scanners.icap_scanner import IcapScanner
 from backend.app.scanners.kesl_scanner import KeslScanner
+from backend.app.scanners.pack_scanner import PackScanner
 from backend.app.scanners.presets import ENGINE_PRESETS
 from backend.app.scanners.rest_scanner import RestApiScanner
 from backend.app.scanners.yara_scanner import YaraScanner
@@ -67,6 +68,8 @@ def build_scanner_instance(row: ScannerEngine) -> BaseScanner:
         return IcapScanner(**common)
     if row.engine_type == "rest":
         return RestApiScanner(**common)
+    if row.engine_type == "pack":  # 2.6: an Engine Pack behind the kmav-shim/1 socket (host or container)
+        return PackScanner(**common)
     # mdatp, eset, sophos, bitdefender, custom_cli all run safely via CustomCliScanner
     return CustomCliScanner(**common)
 
@@ -338,14 +341,19 @@ def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[d
 
 
 def scan_file_multi_engine(file_path: Path, scanners: list[BaseScanner]) -> list[ScanResult]:
-    """Scans a file in parallel across all active snapshot scanners."""
+    """Scans a file in parallel across all active snapshot scanners.
+
+    2.6: no more engines at once than the kiosk's RAM allows (2 on 4 GB, 3 on 8 GB, up to 6 above); the
+    others wait for a free slot, they are never skipped."""
+    from backend.app.enginepack.resources import max_parallel
+
     if not scanners:
         return []
     if len(scanners) == 1:
         return [scanners[0].scan_with_limits(file_path)]
 
     results: list[ScanResult] = []
-    with ThreadPoolExecutor(max_workers=min(len(scanners), 6)) as pool:
+    with ThreadPoolExecutor(max_workers=max_parallel(len(scanners))) as pool:
         future_map = {pool.submit(s.scan_with_limits, file_path): s for s in scanners}
         for fut in as_completed(future_map):
             scanner = future_map[fut]
