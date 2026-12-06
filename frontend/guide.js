@@ -45,6 +45,7 @@
         {
           id: "guide-use", title: T("از این راهنما چطور استفاده کنم؟", "How do I use this guide?"),
           summary: T("دکمه ؟ راهنمای همان صفحه را باز می‌کند، و «برو به این صفحه» شما را به جای درست می‌برد.", "The ? button opens the guide for the screen you are on, and “Go to this screen” takes you to the right place."),
+          shots: [{ img: "guide-home", cap: T("صفحه اول راهنما: جستجو، «چطور…» و فصل‌ها.", "The guide's first page: search, “How do I…” and the chapters.") }],
           pages: [],
           steps: [
             T("در هر صفحه دکمه **؟** بالای صفحه را بزنید؛ بخشی از راهنما که درباره همان صفحه است باز می‌شود.", "On any screen, tap **?** at the top; the part of the guide about that screen opens."),
@@ -52,7 +53,8 @@
             T("در هر بخش، **برو به این صفحه** را بزنید؛ صفحه مربوط باز می‌شود و جای دقیق آن برای لحظه‌ای روشن می‌شود.", "In a section, tap **Go to this screen**; that screen opens and the exact spot lights up for a moment."),
             T("با **بازگشت به راهنما** که پایین صفحه ظاهر می‌شود، به همان بخش برمی‌گردید.", "Tap **Back to the guide** at the bottom of the screen to return to the same section."),
           ],
-          tips: [T("در هر بخش یک مثال واقعی و قسمت «اگر چیزی درست کار نکرد» هست.", "Every section has a real example and an “If something goes wrong” part.")],
+          tips: [T("در هر بخش یک مثال واقعی و قسمت «اگر چیزی درست کار نکرد» هست.", "Every section has a real example and an “If something goes wrong” part."),
+            T("در بسیاری از بخش‌ها تصویر همان صفحه آمده است؛ روی تصویر بزنید تا بزرگ شود و با **×** آن را ببندید.", "Many sections show a picture of the screen; tap the picture to see it larger and close it with **×**.")],
           example: T("سارا احمدی در قدم «فایل‌ها» است و نمی‌داند فایل mov او مجاز است یا نه. دکمه ؟ را می‌زند و بخش «قدم ۲: انتخاب فایل‌ها» باز می‌شود که می‌گوید فهرست فرمت‌های مجاز کجاست.",
             "Sara Ahmadi is on the “Files” step and doesn't know whether her mov file is allowed. She taps ? and “Step 2: Choosing the files” opens and tells her where the list of allowed formats is."),
           keywords: T("راهنما کمک آموزش علامت سوال جستجو", "help guide manual question mark how search"),
@@ -60,6 +62,7 @@
         {
           id: "sign-in", title: T("ورود به کیوسک", "Signing in"),
           summary: T("با نام کاربری و رمز، حساب سازمانی (Active Directory) یا دکمه ورود سازمانی (SSO) وارد شوید.", "Sign in with your user name and password, your company account (Active Directory) or the company sign-in (SSO) button."),
+          shots: [{ img: "login", cap: T("صفحه ورود: نام کاربری و رمز خود را بنویسید.", "The sign-in screen: type your user name and password.") }],
           pages: ["login"], where: { view: "login", spot: "#login-username" },
           steps: [
             T("در **نام کاربری** نام خودتان را بنویسید (همان نامی که مدیر سیستم داده یا نام کاربری شبکه سازمان).", "Type your name in **User name** (the one your administrator gave you, or your company network user name)."),
@@ -204,6 +207,7 @@
         {
           id: "step-drive", title: T("قدم ۱: وصل کردن حافظه", "Step 1: Plugging in the drive"),
           summary: T("فلش، هارد یا SSD اکسترنال، یا کارت حافظه را وصل کنید؛ خودش در صفحه ظاهر می‌شود.", "Plug in a USB stick, an external disk or SSD, or a memory card; it appears on the screen by itself."),
+          shots: [{ img: "kiosk-1", cap: T("قدم ۱: حافظه وصل‌شده پیدا شده؛ روی آن بزنید.", "Step 1: the drive you plugged in was found; tap it.") }],
           pages: ["kiosk:1"], where: { view: "kiosk" },
           steps: [
             T("حافظه را وصل کنید: فلش USB، هارد یا SSD اکسترنال، NVMe در قاب USB، یا کارت حافظه دوربین با کارت‌خوان. صفحه **حافظه را به کیوسک وصل کنید** هر چند ثانیه خودش دوباره نگاه می‌کند.", "Plug in the drive: a USB stick, an external hard disk or SSD, an NVMe in a USB enclosure, or a camera card in a card reader. The **Plug in your drive** screen looks again every few seconds by itself."),
@@ -271,6 +275,7 @@
         {
           id: "step-files", title: T("قدم ۲: انتخاب فایل‌ها", "Step 2: Choosing the files"),
           summary: T("یا همه فایل‌های مجاز حافظه را بفرستید، یا خودتان پوشه‌ها و فایل‌ها را تیک بزنید.", "Either send every allowed file on the drive, or tick folders and files yourself."),
+          shots: [{ img: "kiosk-2", cap: T("قدم ۲: «همه فایل‌های مجاز» یا «خودم انتخاب می‌کنم».", "Step 2: “All allowed files” or “Let me choose”.") }, { img: "kiosk-2-pick", cap: T("با «خودم انتخاب می‌کنم» پوشه‌ها یا فایل‌ها را تیک بزنید.", "With “Let me choose”, tick the folders or files you want.") }],
           pages: ["kiosk:2"], where: { view: "kiosk" },
           steps: [
             T("**همه فایل‌های مجاز** ساده‌ترین راه است: همه فایل‌هایی که نقش شما اجازه می‌دهد.", "**All allowed files** is the simplest: every file your role allows."),
@@ -319,6 +324,7 @@
         {
           id: "step-dest", title: T("قدم ۳: نام پروژه و مقصد", "Step 3: Project name and destination"),
           summary: T("یک نام برای انتقال بنویسید تا در آرشیو پیدا شود، و اگر چند مقصد دارید یکی را انتخاب کنید.", "Give the transfer a name so it can be found in the archive, and pick a destination if you have several."),
+          shots: [{ img: "kiosk-3", cap: T("قدم ۳: نام پروژه را بنویسید و مقصد را ببینید.", "Step 3: type a project name and check the destination.") }],
           pages: ["kiosk:3"], where: { view: "kiosk", spot: "#tx-project" },
           steps: [
             T("در **نام پروژه یا رویداد** یک نام کوتاه و روشن بنویسید، مثلاً «گزارش خبری امروز».", "Type a short, clear name in **Project or event name**, for example “Today's news report”."),
@@ -364,6 +370,7 @@
         {
           id: "step-review", title: T("قدم ۴: بررسی پیش از انتقال", "Step 4: Review before the transfer"),
           summary: T("کیوسک نوع واقعی هر فایل را می‌خواند و نشان می‌دهد چه چیزی منتقل می‌شود و چه چیزی نه.", "The kiosk reads what each file really is and shows what will and won't be transferred."),
+          shots: [{ img: "kiosk-4", cap: T("قدم ۴: فهرست فایل‌هایی که منتقل می‌شوند و فایل‌هایی که منتقل نمی‌شوند.", "Step 4: the files that will be transferred and the ones that won't.") }],
           pages: ["kiosk:4"], where: { view: "kiosk" },
           steps: [
             T("صبر کنید تا **در حال بررسی فایل‌ها** تمام شود؛ برای حافظه‌های بزرگ ممکن است کمی طول بکشد.", "Wait until **Checking your files** finishes; large drives can take a moment."),
@@ -386,6 +393,7 @@
         {
           id: "step-run", title: T("قدم ۵: اسکن و انتقال", "Step 5: Scan and transfer"),
           summary: T("هر فایل با همه آنتی‌ویروس‌ها بررسی، کپی و با SHA-256 کنترل می‌شود. حافظه را برندارید.", "Every file is checked by every engine, copied and verified with SHA-256. Don't remove the drive."),
+          shots: [{ img: "kiosk-5-run", cap: T("در حین اسکن: پیشرفت، زمان باقی‌مانده و تعداد فایل‌های سالم.", "While scanning: progress, time left and how many files are clean.") }, { img: "kiosk-5", cap: T("پایان کار: فایل‌های سالم به مقصد رسیده‌اند؛ حافظه را جدا کنید.", "Done: the clean files reached the destination; remove the drive safely.") }],
           pages: ["kiosk:5"], where: { view: "kiosk" },
           steps: [
             T("نوار پیشرفت تعداد فایل‌های انجام‌شده، سرعت و زمان باقی‌مانده را نشان می‌دهد.", "The progress bar shows the files done, the speed and the time left."),
@@ -396,6 +404,8 @@
           tips: [
             T("با لغو، فایل‌هایی که تا آن لحظه کپی شده‌اند هم از مقصد پاک می‌شوند.", "Cancelling also removes the files already copied to the destination."),
             T("**جزئیات فنی** شناسه انتقال و رویدادهای لحظه‌ای را برای مدیر سیستم نشان می‌دهد.", "**Technical details** shows the transfer ID and the live events for your administrator."),
+            T("گاهی اسکن چند ثانیه مکث می‌کند، مثلاً وقتی یک آنتی‌ویروس امضاهای تازه را بار می‌کند. عادی است؛ حافظه را برندارید.", "Sometimes the scan pauses for a few seconds, for example while an antivirus loads new signatures. That is normal; leave the drive in."),
+            T("هر آنتی‌ویروس جدا از برنامه کیوسک کار می‌کند. اگر یکی از آن‌ها وسط بررسی یک فایل از کار بیفتد، آن فایل هرگز «سالم» حساب نمی‌شود و منتقل نمی‌شود؛ دوباره امتحان کنید یا به مدیر خبر دهید.", "Each antivirus works separately from the kiosk application. If one of them fails while checking a file, that file is never counted as clean and is not transferred; try again or tell your administrator."),
           ],
           example: T("انتقال ۲۳۹ فایل (۱۸ گیگابایت) با سرعت ۴۵ مگابایت بر ثانیه حدود هفت دقیقه طول می‌کشد. سارا در این مدت حافظه را برنمی‌دارد.", "The transfer of 239 files (18 GB) at 45 MB/s takes about seven minutes. Sara leaves the drive in."),
           trouble: [
@@ -406,6 +416,7 @@
         {
           id: "results", title: T("نتیجه انتقال یعنی چه؟", "What does the result mean?"),
           summary: T("شش نتیجه ممکن است؛ هر کدام می‌گوید چه شد و قدم بعدی چیست.", "There are six possible results; each says what happened and what to do next."),
+          shots: [{ img: "kiosk-5-details", cap: T("«گزارش فایل به فایل»: نتیجه هر آنتی‌ویروس برای هر فایل.", "“File-by-file report”: every engine's result for each file.") }],
           pages: [],
           steps: [
             T("**انتقال کامل شد**: همه فایل‌های سالم در مقصد هستند.", "**Transfer complete**: every clean file is at the destination."),
@@ -421,6 +432,7 @@
         {
           id: "history", title: T("انتقال‌های من و رسیدها", "My transfers and receipts"),
           summary: T("هر انتقالی که انجام داده‌اید با نتیجه تک‌تک فایل‌ها اینجاست.", "Every transfer you made is here, with the result for each file."),
+          shots: [{ img: "history", cap: T("«انتقال‌های من»: همه انتقال‌ها با نتیجه؛ روی هر کدام بزنید تا رسیدش باز شود.", "“My transfers”: every transfer with its result; tap one to open its receipt.") }],
           pages: ["history"], where: { view: "history" },
           steps: [
             T("در نوار بالا **انتقال‌های من** را بزنید.", "Tap **My transfers** in the top bar."),
@@ -561,6 +573,7 @@
         {
           id: "p-disguised", roles: ["kiosk"], title: T("«فایل جعلی پیدا شد»", "“A disguised file was found”"),
           summary: T("اسم فایل با محتوای واقعی‌اش نمی‌خواند (مثلاً برنامه‌ای با نام عکس یا سند)؛ این نشانه حمله است.", "A file's name does not match its real content (a program named like a photo or document); this is a sign of attack."),
+          shots: [{ img: "kiosk-5-disguised", cap: T("وقتی فایل جعلی پیدا شود هیچ فایلی از آن انتقال ذخیره نمی‌شود.", "When a disguised file is found, no file from that transfer is saved.") }],
           pages: [],
           steps: [
             T("فایل را باز نکنید و حافظه را روی رایانه دیگری هم نزنید.", "Don't open the file and don't plug the drive into another computer."),

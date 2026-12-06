@@ -77,7 +77,59 @@ def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[s
         "last_db_updated_at": row.last_db_updated_at,
         "last_tested_at": row.last_tested_at,
         "update": _update_view(row),
+        # 2.6: where the engine runs and which build scans (admin only)
+        "runtime": _runtime_view(row) if include_config else None,
     }
+
+
+def _runtime_view(row: ScannerEngine) -> dict[str, Any]:
+    from backend.app.enginepack.runtime import describe_json
+
+    try:
+        info = describe_json(row.engine_type, row.config_json)
+    except Exception as exc:  # the page must still load
+        info = {"runtime": "host", "source": "unknown", "version": "", "digest": "", "message": str(exc)[:200]}
+    if row.engine_type == "clamav":
+        info["db_slots"] = updates.clamav_slots_view(row)
+    return info
+
+
+def _pack_memory(rows: list[ScannerEngine]) -> dict[int, int]:
+    from backend.app.enginepack.contract import load_installed
+
+    out: dict[int, int] = {}
+    for r in rows:
+        if r.engine_type == "pack":
+            try:
+                inst = load_installed(str(json.loads(r.config_json or "{}").get("pack_id") or ""))
+            except ValueError:
+                continue
+            if inst.verified and inst.manifest:
+                out[r.id] = inst.manifest.memory_mb
+    return out
+
+
+def _check_pack(db: Session, engine_type: str, config: dict[str, Any], enabled: bool, exclude_id: int | None = None) -> None:
+    """2.6: an Engine Pack must be installed, signed by a trusted key, allow the chosen runtime and fit in RAM."""
+    if engine_type != "pack":
+        return
+    from backend.app.enginepack.contract import load_installed
+    from backend.app.enginepack.resources import fits
+
+    inst = load_installed(str(config.get("pack_id") or ""))
+    if not inst.verified or not inst.manifest:
+        raise HTTPException(status_code=400, detail=f"بسته موتور «{str(config.get('pack_id') or '')[:40]}» قابل استفاده نیست: {inst.message}")
+    runtime = str(config.get("runtime") or inst.manifest.runtimes[0])
+    if runtime not in inst.manifest.runtimes:
+        raise HTTPException(status_code=400, detail=f"این بسته اجرای «{runtime}» را مجاز نمی‌داند (مجاز: {', '.join(inst.manifest.runtimes)}).")
+    if not enabled:
+        return
+    rows = db.query(ScannerEngine).filter(ScannerEngine.enabled.is_(True)).all()
+    ok, b = fits(rows, "pack", config, exclude_id=exclude_id, pack_memory_mb=inst.manifest.memory_mb)
+    if not ok:
+        raise HTTPException(status_code=409, detail=(
+            f"رم این کیوسک کافی نیست: موتورهای روشن {b['engines_mb']} مگابایت دارند و این بسته {b['need_mb']} مگابایت می‌خواهد، "
+            f"ولی از {b['total_mb']} مگابایت رم فقط {b['available_mb']} مگابایت برای موتورها می‌ماند. یک موتور دیگر را خاموش کنید."))
 
 
 def _update_view(row: ScannerEngine) -> dict[str, Any]:
@@ -133,6 +185,7 @@ def api_create_scanner(
     existing = db.query(ScannerEngine).filter(ScannerEngine.name == payload.name.strip()).first()
     if existing:
         raise HTTPException(status_code=409, detail="An AV engine with this name already exists")
+    _check_pack(db, payload.engine_type, payload.config, payload.enabled)
 
     row = ScannerEngine(
         name=payload.name.strip(),
@@ -191,6 +244,10 @@ def api_update_scanner(
                     f"{min_req} active AV engine(s). Add/enable another engine first or adjust policy."
                 ),
             )
+
+    if row.engine_type == "pack" and (payload.config is not None or payload.enabled):
+        cfg = payload.config if payload.config is not None else json.loads(row.config_json or "{}")
+        _check_pack(db, row.engine_type, cfg, payload.enabled if payload.enabled is not None else row.enabled, exclude_id=row.id)
 
     if payload.name is not None:
         row.name = payload.name.strip()
@@ -440,3 +497,39 @@ def api_gate_status(
 ):
     ok, message, snapshots = check_fail_closed_gate(db=db)
     return {"ok": ok, "message": message, "engines": snapshots}
+
+
+@router.get("/resources")
+def api_engine_resources(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.6: memory the enabled engines need against this kiosk's RAM, and how many scan a file at once."""
+    from backend.app.enginepack.resources import budget
+
+    rows = db.query(ScannerEngine).all()
+    return budget(rows, pack_memory=_pack_memory(rows))
+
+
+@router.get("/packs")
+def api_engine_packs(_admin: CurrentUser = Depends(require_admin)):
+    """2.6: Engine Packs installed on this kiosk, each with its signature check."""
+    from backend.app.enginepack.contract import list_installed
+
+    return [p.to_dict() for p in list_installed()]
+
+
+@router.post("/{engine_id}/rollback-db")
+def api_rollback_db(engine_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.6: ClamAV back to the previous database (the other A/B slot), with the same live test as an update."""
+    from backend.app.scanners.registry import refresh_engine_health
+
+    row = db.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scanner engine not found")
+    try:
+        result = updates.rollback_clamav_db(row, admin.username)
+    except updates.PackRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    try:
+        result["health"] = refresh_engine_health(row.id, db=db).to_dict()
+    except Exception as exc:
+        result["health"] = {"status": "error", "message": str(exc)[:200]}
+    return result

@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.5.2** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.6.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -40,16 +40,17 @@
 11. **سه نقش نصب در یک بسته (۲.۵):** **کیوسک** (پیش‌فرض)، **کنسول مدیریت مرکزی** و **سرور بررسی فایل تحت وب (MAV)**. نقش فقط هنگام نصب تعیین می‌شود و منو، گام‌های راه‌اندازی، سلامت، راهنما و جستجو از آن پیروی می‌کنند.
 12. **کنسول مدیریت مرکزی شبیه vCenter/ESXi (۲.۵):** اتصال دستگاه با **کد اتصال یک‌بارمصرف** که اثرانگشت مرجع گواهی کنسول را دارد، ارتباط فقط با **mTLS روی درگاه 8443** و فقط از دستگاه به کنسول، **پروفایل تنظیمات امضاشده** برای هر گروه (فهرست مجاز، سریال افزایشی، اعمال همه یا هیچ)، **قفل اختیاری** هر گروه (خاموش / عادی / سخت‌گیرانه) با کاربران استثنا، **کد اضطراری** چالش‌وپاسخ که بدون شبکه هم کار می‌کند، هشدارها (به SIEM هم می‌رود) و توزیع به‌روزرسانی آنتی‌ویروس. دستگاهی که جدا شود فوراً کاملاً محلی است.
 13. **بررسی فایل تحت وب (۲.۵):** کاربر از رایانه خودش فایل را در مرورگر می‌فرستد (تا ۳ گیگابایت)، همه موتورها هم‌زمان با همان قواعد Fail-Closed کیوسک بررسی می‌کنند و رأی هر موتور نشان داده می‌شود؛ فایل بلافاصله پس از بررسی پاک می‌شود.
-14. **راهنمای داخل برنامه و منوهای ساده (۲.۳.۱ تا ۲.۵.۱):** راهنمای کامل فارسی و انگلیسی با دکمه **?** در هر صفحه و «برو به این صفحه»؛ بخش مدیران فقط پس از ورود مدیر از سرور فرستاده می‌شود تا کاربر راه دور زدن قواعد را از راهنما یاد نگیرد. منوی مدیریت بر اساس کار گروه‌بندی شده (روزانه، حفاظت فایل، انتقال، گزارش‌ها، مدیریت)، کلید «انتقال / مدیریت» در وسط نوار بالا ثابت است و هر مشکل در نمای کلی دکمه **رفع** دارد.
+14. **بسته موتور و جابه‌جایی امن دیتابیس (۲.۶):** قرارداد «بسته موتور» (Engine Pack) با امضای Ed25519 و پروتکل `kmav-shim/1` روی سوکت محلی برای جدا کردن موتورها از برنامه (آماده اجرای ایزوله در ۲.۶.۱)، صفحه آنتی‌ویروس‌ها با منبع اجرا، نسخه موتور و اثرانگشت، سقف موتورهای هم‌زمان بر اساس حافظه (کیوسک ۴ یا ۸ گیگابایت)، و دیتابیس ClamAV با دو جای A/B: امضای جدید پیش از جایگزینی با EICAR و فایل سالم آزموده می‌شود و اگر درست کار نکند خودکار به دیتابیس قبلی برمی‌گردد. جزئیات: [docs/ENGINE-PACKS.md](docs/ENGINE-PACKS.md).
+15. **راهنمای داخل برنامه و منوهای ساده (۲.۳.۱ تا ۲.۵.۱):** راهنمای کامل فارسی و انگلیسی با دکمه **?** در هر صفحه و «برو به این صفحه»؛ بخش مدیران فقط پس از ورود مدیر از سرور فرستاده می‌شود تا کاربر راه دور زدن قواعد را از راهنما یاد نگیرد. منوی مدیریت بر اساس کار گروه‌بندی شده (روزانه، حفاظت فایل، انتقال، گزارش‌ها، مدیریت)، کلید «انتقال / مدیریت» در وسط نوار بالا ثابت است و هر مشکل در نمای کلی دکمه **رفع** دارد.
 
 ---
 
-## نصب سریع روی Ubuntu 22.04 / 24.04 LTS
+## نصب سریع روی Ubuntu 24.04 / 26.04 LTS
 
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-tar -xzf kiosk-mav-2.5.2.tar.gz && cd kiosk-mav-2.5.2
+tar -xzf kiosk-mav-2.6.0.tar.gz && cd kiosk-mav-2.6.0
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -96,6 +97,7 @@ sudo kiosk-mav-ctl logs
 | راهنمای کاربر (فارسی و انگلیسی) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
 | کنسول مدیریت مرکزی و قفل | [docs/CENTRAL.md](docs/CENTRAL.md) |
 | به‌روزرسانی آنتی‌ویروس بدون اینترنت | [docs/AV-UPDATES.md](docs/AV-UPDATES.md) |
+| بسته موتور، منبع اجرا و سقف حافظه (۲.۶) | [docs/ENGINE-PACKS.md](docs/ENGINE-PACKS.md) |
 | نکات امنیتی | [docs/SECURITY.md](docs/SECURITY.md) |
 | معماری | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | مرجع config.yaml | [docs/CONFIG.md](docs/CONFIG.md) |
@@ -106,7 +108,7 @@ sudo kiosk-mav-ctl logs
 
 ## English summary
 
-Kiosk-MAV is an on-premise appliance (Ubuntu 22.04/24.04) with three install roles from one package:
+Kiosk-MAV is an on-premise appliance (Ubuntu 24.04/26.04) with three install roles from one package:
 
 - **Kiosk**: a person brings an external drive; files are opened read-only, classified by content, checked by several
   antivirus engines (ClamAV, YARA, Kaspersky KESL, Defender/ESET/Sophos/Bitdefender presets, ICAP, REST, custom
@@ -119,6 +121,10 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 22.04/24.04) with three install rol
   distribution.
 - **Web MAV server** (2.5): users upload a file in the browser and see every engine's verdict; the file is deleted
   after the check.
+- **Engine Packs** (2.6): a signed engine contract and a local `kmav-shim/1` socket protocol that separate engines
+  from the application (isolated containers follow in 2.6.1), engine source/version/digest on the Engines page, a
+  RAM-based limit on parallel engines, and an A/B ClamAV database that is tested (EICAR + clean file) after every
+  update and rolled back automatically if it does not work.
 
 Installation asks one question (the role); the rest is a step-by-step browser setup with a one-time code and
 mandatory two-step sign-in (QR) for the first administrator. Administrators also get a system & network console

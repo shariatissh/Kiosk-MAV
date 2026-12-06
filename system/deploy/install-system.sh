@@ -173,6 +173,18 @@ if [ -f "$REL/system/udev/99-kiosk-mav-usb.rules" ] && [ -d /etc/udev/rules.d ];
 fi
 say "helpers installed"
 
+# 3a. 2.6: ClamAV database A/B slots (atomic switch with automatic rollback). Idempotent; nothing to do on a
+# central console or without ClamAV. An upgrade moves the existing database into slot-a, nothing is downloaded.
+if [ "$ROLE" != central ] && [ -d /var/lib/clamav ] && [ -f /etc/clamav/clamd.conf ]; then
+  if /usr/local/bin/kiosk-mav-av-update clamav --init-slots >/tmp/kiosk-mav-slots.log 2>&1; then
+    say "ClamAV database slots ready (A/B switch with automatic rollback)"
+  else
+    say "ClamAV database slots not set up yet ($(tail -1 /tmp/kiosk-mav-slots.log)); the next database update retries"
+  fi
+  sed 's/^/      /' /tmp/kiosk-mav-slots.log
+  rm -f /tmp/kiosk-mav-slots.log
+fi
+
 # 4. v1 privilege grants are gone ------------------------------------------------------------------------
 if [ -e /etc/sudoers.d/kiosk-mav ]; then
   rm -f /etc/sudoers.d/kiosk-mav

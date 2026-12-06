@@ -2045,7 +2045,7 @@ function readDynFields(fields, prefix = "cfg") {
 
 /* ---------------------------------------------------------------- antivirus engines */
 function healthKind(st) { return st === "healthy" ? "ok" : st === "degraded" ? "warn" : st === "unknown" || !st ? "" : "err"; }
-function healthLabel(st) { return ({ healthy: L("سالم", "Healthy"), degraded: L("ناقص", "Degraded"), unhealthy: L("خراب", "Unhealthy"), unknown: L("بررسی نشده", "Not checked") })[st] || st || L("بررسی نشده", "Not checked"); }
+function healthLabel(st) { return ({ healthy: L("سالم", "Healthy"), degraded: L("ناقص", "Degraded"), unhealthy: L("خراب", "Unhealthy"), error: L("خطا", "Error"), unknown: L("بررسی نشده", "Not checked") })[st] || st || L("بررسی نشده", "Not checked"); }
 /* 2.3.3: the engine health texts the backend stores in English, said in the admin's language with what to do. */
 function engineHealthText(e) {
   const m = String(e.last_health_message || "");
@@ -2066,13 +2066,57 @@ function cdnBlockedText(until) {
   return L(`سرورهای ClamAV (CDN) به این کیوسک دیتابیس نمی‌دهند (HTTP 403 یا 429). این سرورها نشانی‌های برخی کشورها، از جمله ایران، را مسدود می‌کنند و تکرار کمکی نمی‌کند. «منبع به‌روزرسانی…» را «آینه داخلی سازمان» کنید، یا «بسته آفلاین» و فایل‌های رسمی .cvd را بارگذاری کنید.${until ? ` freshclam تا ${until} (به وقت کیوسک) دوباره تلاش نمی‌کند.` : ""}`,
     `The ClamAV servers (CDN) refuse to give this kiosk the database (HTTP 403 or 429). They block some countries, Iran among them, and trying again does not help. Set “Update source…” to “Company mirror”, or choose “Offline package” and upload the official .cvd files.${until ? ` freshclam will not try again before ${until} (kiosk time).` : ""}`);
 }
+/* 2.6: where an engine runs (this machine, a container, the network), which build scans, and the ClamAV database slots. */
+const RUNTIME_LABEL = () => ({ host: L("روی همین دستگاه", "On this machine"), container: L("در کانتینر جداشده", "In an isolated container"), network: L("سرور شبکه", "Network server") });
+function shortDigest(d) { const h = String(d || "").replace(/^sha256:/, ""); return h ? `sha256:${h.slice(0, 12)}…` : ""; }
+function engineRuntimeLine(e) {
+  const r = e.runtime;
+  if (!r) return "";
+  const kind = { os_package: L("بسته سیستم‌عامل", "OS package"), pack: L("بسته موتور", "Engine Pack"), network: L("سرویس شبکه", "network service"), program: L("برنامه", "program") }[r.source] || "";
+  const src = kind ? `${esc(kind)} <span class="mono">${esc(r.source_detail || "")}</span>${r.source === "pack" && r.serial ? ` ${esc(L(`سریال ${num(r.serial)}`, `serial ${r.serial}`))}` : ""}` : "";
+  const icon = { host: "monitor", container: "package", network: "server" }[r.runtime] || "monitor";
+  return `<div class="item-sub">${ic(icon, "ic-sm")} ${esc(RUNTIME_LABEL()[r.runtime] || r.runtime)}${src ? ` · ${L("منبع", "source")}: ${src}` : ""}${r.version ? ` · ${L("نسخه", "version")} <span class="mono">${esc(r.version)}</span>` : ""}${r.digest ? ` · <span class="mono" title="${esc(r.digest)}">${esc(shortDigest(r.digest))}</span>` : ""}</div>
+    ${r.source === "pack" && !r.verified ? `<div class="item-sub" style="color:var(--err)">${ic("octagon", "ic-sm")} ${esc(L(`این بسته موتور قابل استفاده نیست و فایل‌ها با آن بررسی نمی‌شوند: ${r.message || ""}`, `This Engine Pack cannot be used; files are not checked with it: ${r.message || ""}`))}</div>` : ""}
+    ${engineSlotsLine(e)}`;
+}
+const SLOT_NAME = (k) => (k === "slot-b" ? "B" : "A");
+function engineSlotsLine(e) {
+  const s = e.runtime?.db_slots;
+  if (!s || !s.enabled) return "";
+  const d = (x) => (x && x.daily_version ? L(`daily ${num(x.daily_version, { useGrouping: false })}`, `daily ${x.daily_version}`) : L("خالی", "empty"));
+  return `<div class="item-sub">${ic("history", "ic-sm")} ${L("دیتابیس فعال", "Active database")}: ${L("جای", "slot")} ${SLOT_NAME(s.active)} (${esc(d(s.active_db))}) · ${L("دیتابیس قبلی", "previous database")}: ${s.can_rollback ? `${L("جای", "slot")} ${SLOT_NAME(s.previous)} (${esc(d(s.previous_db))})` : L("هنوز نیست", "none yet")}</div>`;
+}
+async function rollbackDb(e) {
+  const s = e.runtime?.db_slots || {};
+  const prev = s.previous_db?.daily_version;
+  if (!(await confirmSheet({
+    title: L(`برگشت «${e.name}» به دیتابیس قبلی؟`, `Return “${e.name}” to the previous database?`),
+    text: L(`ClamAV به دیتابیس قبلی${prev ? ` (daily ${num(prev, { useGrouping: false })})` : ""} برمی‌گردد و همان آزمایش زنده به‌روزرسانی را می‌گذراند (فایل آزمایشی EICAR باید گرفته شود). اگر آزمایش رد شود، دیتابیس فعلی می‌ماند. دیتابیس قدیمی‌تر ممکن است کهنه حساب شود و انتقال‌ها را تا به‌روزرسانی بعدی متوقف کند.`,
+      `ClamAV returns to the previous database${prev ? ` (daily ${prev})` : ""} and runs the same live test as an update (the EICAR test file must be caught). If the test fails, the current database stays. An older database may count as stale and stop transfers until the next update.`),
+    confirm: L("برگشت به دیتابیس قبلی", "Use the previous database"),
+  }))) return;
+  const sh = sheet({ title: e.name, body: loadingBlock("solving", L("در حال برگشت و آزمایش…", "Switching back and testing…")) });
+  try {
+    const r = await api(`/api/scanners/${e.id}/rollback-db`, { method: "POST" });
+    $(".sheet-body", sh.el).innerHTML = `<div class="banner ${r.ok ? "ok" : "warn"}">${ic(r.ok ? "check" : "alert")}<div class="b-body"><div class="b-title">${r.ok ? L("دیتابیس قبلی فعال شد", "The previous database is active") : L("برگشت انجام نشد", "The switch back did not happen")}</div><div class="b-text">${esc(r.ok ? L("آزمایش زنده موفق بود (فایل EICAR گرفته شد و فایل سالم رد نشد).", "The live test passed (EICAR was caught and a clean file passed).") : r.message || "")}</div></div></div>
+      ${r.output ? `<details><summary class="muted small" style="cursor:pointer">${L("خروجی کامل", "Full output")}</summary><pre class="pre" style="margin-top:8px">${esc(r.output)}</pre></details>` : ""}`;
+    drawPage();
+  } catch (err) { $(".sheet-body", sh.el).innerHTML = errorBlock(err); }
+}
+function memoryBanner(res) {
+  if (!res || !res.total_mb) return "";
+  const gb = (mb) => (mb / 1024).toLocaleString(S.lang === "fa" ? "fa-IR" : "en-US", { maximumFractionDigits: 1 });
+  if (res.over) return `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("رم برای این همه موتور کافی نیست", "Not enough memory for all these engines")}</div><div class="b-text">${L(`موتورهای روشن حدود ${gb(res.engines_mb)} گیگابایت رم می‌خواهند، ولی از ${gb(res.total_mb)} گیگابایت رم این دستگاه فقط ${gb(res.available_mb)} گیگابایت برای موتورها می‌ماند. ممکن است اسکن کند شود یا موتوری از کار بیفتد (که فایل را رد می‌کند، نه قبول). یک موتور را خاموش کنید یا رم را بیشتر کنید.`, `The enabled engines need about ${gb(res.engines_mb)} GB of RAM, but of this machine's ${gb(res.total_mb)} GB only ${gb(res.available_mb)} GB is left for engines. Scans may slow down or an engine may fail (which holds the file back, never passes it). Turn an engine off or add memory.`)}</div></div></div>`;
+  return `<p class="muted small" style="margin:-4px 0 14px">${ic("activity", "ic-sm")} ${L(`رم: موتورها حدود ${gb(res.engines_mb)} از ${gb(res.available_mb)} گیگابایت در دسترس را می‌گیرند (کل ${gb(res.total_mb)} گیگ). هر فایل هم‌زمان با حداکثر ${num(res.parallel)} موتور بررسی می‌شود و بقیه پشت سر هم.`, `Memory: engines use about ${gb(res.engines_mb)} of the ${gb(res.available_mb)} GB available (${gb(res.total_mb)} GB in total). Each file is checked by up to ${res.parallel} engines at once, the rest one after another.`)}</p>`;
+}
 PAGES.engines = async (box) => {
-  const [presets, engines] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners")]);
+  const [presets, engines, res] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners"), api("/api/scanners/resources").catch(() => null)]);
   S.cache.presets = presets;
   const active = engines.filter((e) => e.enabled);
   const healthy = active.filter((e) => e.last_health_status === "healthy");
   box.innerHTML = `${pageHead(L("آنتی‌ویروس‌ها", "Antivirus engines"), L("هر فایل پیش از انتقال با همه موتورهای فعال بررسی می‌شود. بدون کدنویسی موتور اضافه یا حذف کنید.", "Every file is checked by every active engine before transfer. Add or remove engines without code."),
     `<button type="button" class="btn btn-primary" id="add-engine">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}
+    ${memoryBanner(res)}
     ${active.length && healthy.length < active.length ? `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L(`${num(active.length - healthy.length)} موتور سالم نیست`, `${active.length - healthy.length} engine(s) not healthy`)}</div><div class="b-text">${L("تا وقتی موتور الزامی سالم نشود، انتقال‌ها مسدود می‌مانند. «بررسی سلامت» یا «به‌روزرسانی دیتابیس» را امتحان کنید.", "Transfers stay blocked until every required engine is healthy. Try “Check health” or “Update database”.")}</div></div></div>` : ""}
     ${engines.length ? `<div class="group">${engines.map((e) => `
       <div class="item">
@@ -2083,6 +2127,7 @@ PAGES.engines = async (box) => {
             ${e.required ? stateChip("tint", L("الزامی", "Required")) : stateChip("", L("مشورتی", "Advisory"))}</div>
           <div class="item-sub">${esc((presets.find((p) => p.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || e.engine_type)}
             · ${L("دیتابیس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
+          ${engineRuntimeLine(e)}
           ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(engineHealthText(e))}</div>` : ""}
           ${e.enabled && e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor" ? `<div class="item-sub" style="color:var(--warn)">${ic("alert", "ic-sm")} ${esc(cdnBlockedText(e.update.last_result.until))}</div>` : ""}
           ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی دیتابیس", "Update database")}</span></button></div>` : ""}
@@ -2101,6 +2146,7 @@ PAGES.engines = async (box) => {
       { label: L("بررسی سلامت", "Check health"), icon: "activity", run: () => engineAction(e, "health") },
       { label: L("به‌روزرسانی دیتابیس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
       ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
+      ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به دیتابیس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : []),
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
       { label: L("ویرایش", "Edit"), icon: "sliders", run: () => engineSheet(e) },
       { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
@@ -2129,15 +2175,17 @@ async function engineAction(e, kind) {
     } else if (kind === "update-db") {
       // 2.3.3: four outcomes, each with its own title: updated; refused by the ClamAV CDN; the run failed;
       // the run worked but the engine is still not healthy (e.g. the source itself has an old database).
-      const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused";
+      const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused" || r.code === "rolled_back";
       const ran = r.ran !== undefined ? r.ran : r.ok;
       const title = r.ok ? L("دیتابیس به‌روز شد", "Database updated")
         : r.code === "cdn_blocked" ? L("سرورهای ClamAV دیتابیس نمی‌دهند", "The ClamAV servers refuse the download")
         : r.code === "mirror_refused" ? L("آینه داخلی درخواست را رد کرد", "The company mirror refused the request")
+        : r.code === "rolled_back" ? L("دیتابیس جدید رد شد و دیتابیس قبلی ماند", "The new database was refused; the previous one stays")
         : ran ? L("به‌روزرسانی اجرا شد ولی موتور هنوز سالم نیست", "The update ran but the engine is still not healthy")
         : L("به‌روزرسانی انجام نشد", "Update failed");
       const text = r.code === "cdn_blocked" ? cdnBlockedText(r.cooldown_until)
         : r.code === "mirror_refused" ? L("آینه داخلی با HTTP 403 یا 429 جواب داد. نشانی آینه و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
+        : r.code === "rolled_back" ? L(`دیتابیس جدید آزمایش را نگذراند (فایل خراب بود، ClamAV آن را بار نکرد یا فایل آزمایشی EICAR را نگرفت)، پس ClamAV خودکار روی دیتابیس قبلی ماند و اسکن‌ها بدون وقفه ادامه دارد. علت: ${String(r.message || "").replace(/^.*علت:\s*/, "")}`, `The new database failed its test (a damaged file, ClamAV did not load it, or it missed the EICAR test file), so ClamAV stayed on the previous database and scanning goes on. Reason: ${String(r.output || "").match(/KMAV-ROLLED-BACK (.*)/)?.[1] || ""}`)
         : ran && !r.ok ? engineHealthText({ last_health_message: r.health?.message || "" }) : (r.message || "");
       body = `<div class="banner ${r.ok ? "ok" : blocked || ran ? "warn" : "err"}">${ic(r.ok ? "check" : blocked || ran ? "alert" : "octagon")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div></div></div>
         ${!r.ok && (e.update?.sources || []).length > 1 ? `<div style="margin:12px 0"><button type="button" class="btn btn-secondary" id="ea-src">${ic("download")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button></div>` : ""}
@@ -4158,7 +4206,8 @@ async function deviceSheet(id) {
       <div><div class="section-title">${L("آنتی‌ویروس‌ها", "Antivirus engines")}</div>
         ${engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
           <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div>
-          <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`دیتابیس ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div></div>
+          <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`دیتابیس ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div>
+          ${e.runtime ? `<div class="item-sub">${esc([RUNTIME_LABEL()[e.runtime] || e.runtime, e.engine_version].filter(Boolean).join(" · "))}${e.digest ? ` · <span class="mono" title="${esc(e.digest)}">${esc(shortDigest(e.digest))}</span>` : ""}</div>` : ""}</div>
           <span class="item-end">${e.enabled ? stateChip(healthKind(e.health), healthLabel(e.health)) : stateChip("off", L("خاموش", "Off"))}</span></div>`).join("")}</div>`
           : `<p class="muted small">${L("دستگاه آنتی‌ویروسی گزارش نکرده است.", "The device reported no antivirus engine.")}</p>`}</div>
       <div><div class="section-title">${L("هشدارها", "Alerts")}</div>
@@ -4919,6 +4968,7 @@ function renderGuide(main) {
         <h1 class="g-title">${esc(gt(s.title))}</h1>
         <p class="g-summary">${rich(gt(s.summary))}</p>
         ${go ? `<div class="g-actions">${go}</div>` : ""}
+        ${guideShots(s)}
         ${(s.steps || []).length ? `<div class="section-title">${L("قدم به قدم", "Step by step")}</div>
           <ol class="g-steps">${s.steps.map((st, n) => `<li><span class="g-n">${num(n + 1)}</span><span>${rich(gt(st))}</span></li>`).join("")}</ol>` : ""}
         ${(s.tips || []).length ? `<div class="g-tips">${s.tips.map((t) => `<div class="g-tip">${ic("bulb", "ic-sm")}<span>${rich(gt(t))}</span></div>`).join("")}</div>` : ""}
@@ -4955,6 +5005,8 @@ function renderGuide(main) {
   }
   main.innerHTML = `<div class="page guide">${html}</div>`;
   main.addEventListener("click", guideClicks);
+  // a missing picture (e.g. an admin picture outside the management network) is left out, not shown broken
+  $$(".g-shot img", main).forEach((im) => im.addEventListener("error", () => im.closest("figure")?.remove(), { once: true }));
   if ($("#g-q", main)) {
     const draw = (v) => {
       S.guide.q = v;
@@ -4968,7 +5020,29 @@ function renderGuide(main) {
     if (g.q) draw(g.q);
   }
 }
+/* 2.6: screenshots of the screens a section talks about (`shots: [{ img, cap }]`), in the reader's language.
+ * Users' pictures are public files (frontend/guide-img/<img>-<fa|en>.webp); a picture of an admin screen is named
+ * admin-… and comes from GET /api/guide/img/ only for a signed-in administrator, like admin_guide.js. */
+function guideImgUrl(img) {
+  if (!/^[a-z0-9-]{1,80}$/.test(img || "")) return "";
+  const file = `${img}-${S.lang === "en" ? "en" : "fa"}.webp`;
+  return img.startsWith("admin-") ? (isAdmin() ? `/api/guide/img/${file}` : "") : `/static/guide-img/${file}`;
+}
+function guideShots(s) {
+  const list = (s.shots || []).map((x) => ({ url: guideImgUrl(x.img), cap: gt(x.cap) })).filter((x) => x.url);
+  if (!list.length) return "";
+  return `<div class="g-shots ${list.length > 1 ? "two" : ""}">${list.map((x) => `<figure class="g-shot">
+    <button type="button" class="g-shot-btn" data-gimg="${esc(x.url)}" data-gcap="${esc(x.cap)}" aria-label="${esc(L(`بزرگ‌تر: ${x.cap}`, `Enlarge: ${x.cap}`))}">
+      <img src="${esc(x.url)}" alt="${esc(x.cap)}" width="1280" height="800" loading="lazy" decoding="async" /></button>
+    <figcaption>${rich(x.cap)}</figcaption></figure>`).join("")}</div>`;
+}
 function guideClicks(e) {
+  const im = e.target.closest("[data-gimg]");
+  if (im && S.view === "guide") {
+    e.preventDefault();
+    sheet({ title: im.dataset.gcap || L("تصویر صفحه", "Screenshot"), wide: true, body: `<img class="g-shot-big" src="${esc(im.dataset.gimg)}" alt="${esc(im.dataset.gcap || "")}" />` });
+    return;
+  }
   const a = e.target.closest("[data-gs], [data-ggo]");
   if (!a || S.view !== "guide") return;
   e.preventDefault();
@@ -5071,6 +5145,8 @@ const SEARCH_INDEX = () => {
     set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
     set(L("ورود اضطراری ادمین محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
+    set(L("برگشت به دیتابیس قبلی ClamAV", "Use the previous ClamAV database"), "engines", null, null, "[data-eng]", "rollback previous database slot a b undo clamav برگشت دیتابیس قبلی جای"),
+    set(L("محل اجرا، نسخه و digest موتورها", "Engine runtime, version and digest"), "engines", null, null, "#add-engine", "runtime container podman host engine pack digest sha256 version memory ram کانتینر بسته موتور رم حافظه نسخه"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack cvd main.cvd daily.cvd cvdupdate 403 429 cdn blocked آپدیت به روزرسانی آینه بسته آفلاین کنسول فایل رسمی مسدود دیتابیس کهنه"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),

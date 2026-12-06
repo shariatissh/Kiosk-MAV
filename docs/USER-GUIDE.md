@@ -1,8 +1,9 @@
-# راهنمای کاربر / User guide (2.5.2)
+# راهنمای کاربر / User guide (2.6.0)
 
 این خلاصه برای آموزش کارکنان است. راهنمای کامل، با مثال و راه‌حل هر مشکل، روی خود کیوسک است: دکمه **?** بالای
-هر صفحه بخش همان صفحه را باز می‌کند. This is a summary for staff training; the full guide, with examples and fixes,
-is on the kiosk itself: the **?** button at the top of each screen opens the section for that screen.
+هر صفحه بخش همان صفحه را باز می‌کند و از ۲.۶ تصویر همان صفحه را هم نشان می‌دهد (برای بزرگ‌نمایی روی تصویر بزنید). This
+is a summary for staff training; the full guide, with examples, fixes and (since 2.6) pictures of each screen, is on
+the kiosk itself: the **?** button at the top of each screen opens the section for that screen.
 
 ---
 
