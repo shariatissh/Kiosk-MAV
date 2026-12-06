@@ -213,26 +213,54 @@ def test_overview_lists_engines_held_back_by_an_old_database(env_ctx):
 
 
 # ------------------------------------------------------------------------------------------ helper
-def _run_helper(tmp: Path, freshclam_script: str, *args: str) -> tuple[int, str, Path]:
-    """Runs a copy of kiosk-mav-av-update with fake freshclam/systemctl/clamdscan first in PATH."""
+FAKE_PRELUDE = r'''for a in "$@"; do case $a in --config-file=*) CONF=${a#--config-file=};; esac; done
+DBDIR=$(sed -n 's/^DatabaseDirectory //p' "${CONF:-/dev/null}" | tail -1)
+'''
+# 2.6: a fake clamd behind clamdscan: it "loads" whatever database current/ points at (its daily version is in the
+# --version reply), catches the EICAR string unless the database holds the word NOEICAR, and fails to reload a
+# database that holds BADRELOAD (it keeps the old one, as clamd does).
+FAKE_CLAMDSCAN = r'''DB="$KIOSK_MAV_CLAMAV_DB/current"
+case "${1:-}" in
+  --reload) exit 0 ;;
+  --version) { [[ -e "$KIOSK_MAV_CLAMAV_DB/STUCK" ]] || grep -qs BADRELOAD "$DB"/*; } && { echo "ClamAV 1.0.5/1/Mon Dec  7 04:10:00 2026"; exit 0; }; v=$(head -c 512 "$DB/daily.cvd" 2>/dev/null | tr -d '\0' | awk -F: '{print $3}'); echo "ClamAV 1.0.5/${v:-0}/Mon Dec  7 04:10:00 2026"; exit 0 ;;
+  --no-summary) data=$(cat); if [[ "$data" == *EICAR-STANDARD* ]]; then grep -qs NOEICAR "$DB"/* && { echo "stdin: OK"; exit 0; }; echo "stdin: Eicar-Signature FOUND"; exit 1; fi; echo "stdin: OK"; exit 0 ;;
+esac
+exit 0
+'''
+
+
+def cvd(version: int, extra: bytes = b"") -> bytes:
+    head = f"ClamAV-VDB:06 Dec 2026 04-10 +0000:{version}:100:90:x:y:z:1796530200".encode()
+    return head + b"\0" * (512 - len(head)) + extra
+
+
+def _run_helper(tmp: Path, freshclam_script: str, *args: str, mem_kb: int = 16_000_000) -> tuple[int, str, Path]:
+    """Runs a copy of kiosk-mav-av-update with fake freshclam/systemctl/clamdscan/sigtool first in PATH."""
     bin_dir = tmp / "bin"
     bin_dir.mkdir(exist_ok=True)
-    for name, body in {"freshclam": freshclam_script, "systemctl": "exit 0", "clamdscan": "exit 0"}.items():
+    fakes = {"freshclam": FAKE_PRELUDE + freshclam_script, "systemctl": "exit 0", "clamdscan": FAKE_CLAMDSCAN,
+             "sigtool": 'grep -qs CORRUPT "${2:-}" && exit 1; exit 0', "chown": "exit 0"}
+    for name, body in fakes.items():
         p = bin_dir / name
         p.write_text("#!/usr/bin/env bash\n" + body + "\n")
         p.chmod(0o755)
     db = tmp / "clamdb"
     db.mkdir(exist_ok=True)
-    etc = tmp / "freshclam.conf"
-    etc.write_text("DatabaseMirror database.clamav.net\n")
+    etc = tmp / "etc-clamav"
+    etc.mkdir(exist_ok=True)
+    if not (etc / "freshclam.conf").exists():
+        (etc / "freshclam.conf").write_text("DatabaseMirror database.clamav.net\nDatabaseDirectory /var/lib/clamav\nNotifyClamd /etc/clamav/clamd.conf\n")
+        (etc / "clamd.conf").write_text("LocalSocket /var/run/clamav/clamd.ctl\nDatabaseDirectory /var/lib/clamav\n")
+    (tmp / "meminfo").write_text(f"MemTotal:       {mem_kb} kB\n")
     src = (ROOT / "system/bin/kiosk-mav-av-update").read_text()
     src = src.replace("export PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"export PATH={bin_dir}:/usr/sbin:/usr/bin:/sbin:/bin")
-    src = src.replace("/etc/clamav/freshclam.conf", str(etc)).replace("/run/kiosk-mav-freshclam.", f"{tmp}/fc.")
+    src = src.replace("/run/kiosk-mav-freshclam.", f"{tmp}/fc.").replace("/run/kiosk-mav-av-update.lock", f"{tmp}/lock")
     script = tmp / "av-update"
     script.write_text(src)
     script.chmod(0o755)
-    env = dict(os.environ, KIOSK_MAV_CLAMAV_DB=str(db))
-    p = subprocess.run([str(script), *args], capture_output=True, text=True, env=env, timeout=30)
+    env = dict(os.environ, KIOSK_MAV_CLAMAV_DB=str(db), KIOSK_MAV_CLAMAV_CONF=str(etc), KIOSK_MAV_MEMINFO=str(tmp / "meminfo"),
+               KIOSK_MAV_VERIFY_WAIT="4", KIOSK_MAV_AVPACK_ROOT=str(tmp / "av-packs"))
+    p = subprocess.run([str(script), *args], capture_output=True, text=True, env=env, timeout=60)
     return p.returncode, p.stdout + p.stderr, db
 
 
@@ -254,14 +282,15 @@ def test_helper_succeeds_normally_and_ignores_an_expired_cooldown(tmp_path):
 def test_mirror_run_clears_the_cdn_cooldown_once(tmp_path):
     # first call: still on the CDN's cool-down; after freshclam.dat is gone it works
     log = COOLDOWN_LOG.replace("\n", "\\n")
-    script = f'''if [[ -e "$KIOSK_MAV_CLAMAV_DB/freshclam.dat" ]]; then printf "{log}"; exit 0; fi
+    script = f'''if [[ -e "$DBDIR/freshclam.dat" ]]; then printf "{log}"; exit 0; fi
 echo "daily.cvd updated from mirror"; exit 0'''
     (tmp_path / "clamdb").mkdir()
     (tmp_path / "clamdb" / "freshclam.dat").write_bytes(b"x")
     rc, out, db = _run_helper(tmp_path, script, "clamav", "--mirror", "http://av-mirror.corp.local/clamav")
     assert rc == 0, out
     assert "clearing the ClamAV CDN cool-down" in out and "updated from mirror" in out
-    assert not (db / "freshclam.dat").exists()
+    # 2.6: the mirror wrote into the other slot, which is now the active one, without the CDN's cool-down file
+    assert not (db / "current" / "freshclam.dat").exists() and (db / "slot-a" / "freshclam.dat").exists()
     # a mirror that itself answers 403 is reported as the mirror refusing
     rc, out, _ = _run_helper(tmp_path, 'echo "WARNING: Received error code 403"; exit 0', "clamav", "--mirror", "http://m.corp/c")
     assert rc == 30 and "KMAV-CDN-BLOCKED mirror" in out

@@ -32,9 +32,9 @@ class ClamAvScanner(BaseScanner):
 
     def _db_headers(self) -> dict[str, dict]:
         """2.3.3: version and build time from the headers of the database files the kiosk can see."""
-        from backend.app.scanners.updates import read_cvd_header
+        from backend.app.scanners.updates import clamav_active_dir, read_cvd_header
 
-        db_dir = Path(self.config.get("db_dir", "/var/lib/clamav"))
+        db_dir = clamav_active_dir(Path(self.config.get("db_dir", "/var/lib/clamav")))
         out: dict[str, dict] = {}
         for base in ("main", "daily", "bytecode"):
             for ext in ("cld", "cvd"):
@@ -58,7 +58,9 @@ class ClamAvScanner(BaseScanner):
         return data if data.startswith("ClamAV ") else ""
 
     def _db_freshness(self) -> tuple[str, datetime | None, float | None]:
-        db_dir = Path(self.config.get("db_dir", "/var/lib/clamav"))
+        from backend.app.scanners.updates import clamav_active_dir
+
+        db_dir = clamav_active_dir(Path(self.config.get("db_dir", "/var/lib/clamav")))
         latest_mtime: float | None = None
         for fname in ("daily.cld", "daily.cvd", "main.cld", "main.cvd", "bytecode.cld", "bytecode.cvd"):
             fp = db_dir / fname

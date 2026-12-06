@@ -69,7 +69,9 @@ LOGIN_BIN = "/bin/login"
 MAX_CONSOLES = 1
 _consoles: set[int] = set()
 # 2.2: the update source (the helper re-validates the URL / package folder itself)
-MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir"}}
+# 2.6: --rollback switches ClamAV back to the previous database slot (the slot set-up itself is root-only:
+# installer / upgrade run --init-slots and --undo-slots directly, never through the web service)
+MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir", "--rollback"}}
 # 2.2: operations that receive a secret (BitLocker/LUKS/FileVault passphrase) on stdin. The secret is never
 # put on a command line (visible in ps) and never written to syslog.
 STDIN_OPS = {"usb.unlock", "remote.start"}

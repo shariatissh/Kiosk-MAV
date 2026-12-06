@@ -329,7 +329,72 @@ def read_cvd_header(path: Path) -> dict[str, Any] | None:
     return {"version": version, "sigs": sigs, "built": built}
 
 
+def clamav_active_dir(db_dir: Path) -> Path:
+    """2.6: the folder clamd reads. With A/B slots that is ``<db_dir>/current`` (a symlink to slot-a or slot-b);
+    an installation that has not been switched yet still has its files directly in ``db_dir``."""
+    cur = db_dir / "current"
+    return cur if cur.is_symlink() and cur.is_dir() else db_dir
+
+
+def _slot_info(d: Path) -> dict[str, Any]:
+    out: dict[str, Any] = {"files": []}
+    for base in ("main", "daily", "bytecode"):
+        best = None
+        for ext in ("cld", "cvd"):
+            h = read_cvd_header(d / f"{base}.{ext}")
+            if h and (best is None or h["version"] > best["version"]):
+                best = h
+        if best:
+            out["files"].append({"name": base, "version": best["version"],
+                                 "built": best["built"].isoformat() if best["built"] else None})
+            if base == "daily":
+                out["daily_version"] = best["version"]
+                out["daily_built"] = best["built"].isoformat() if best["built"] else None
+    return out
+
+
+def clamav_slots_view(row: Any) -> dict[str, Any]:
+    """2.6: which database slot is active and what the other one (the previous database) holds."""
+    try:
+        cfg = json.loads(row.config_json or "{}")
+    except (ValueError, AttributeError, TypeError):
+        cfg = {}
+    db_dir = Path((cfg or {}).get("db_dir") or "/var/lib/clamav")
+    cur = db_dir / "current"
+    if not cur.is_symlink():
+        return {"enabled": False}
+    try:
+        active = "slot-b" if Path(cur.readlink()).name == "slot-b" else "slot-a"
+    except OSError:
+        return {"enabled": False}
+    other = "slot-a" if active == "slot-b" else "slot-b"
+    a, o = _slot_info(db_dir / active), _slot_info(db_dir / other)
+    return {"enabled": True, "active": active, "previous": other, "active_db": a, "previous_db": o,
+            "can_rollback": bool(o["files"])}
+
+
+def rollback_clamav_db(row: Any, actor: str) -> dict[str, Any]:
+    """2.6: back to the previous ClamAV database (the other slot), with the same live test as an update."""
+    from backend.app.audit import record_audit
+
+    if row.engine_type != "clamav":
+        raise PackRejected("برگشت به دیتابیس قبلی فقط برای ClamAV است.")
+    before = clamav_slots_view(row)
+    if not before.get("can_rollback"):
+        raise PackRejected("دیتابیس قبلی برای برگشت وجود ندارد (هنوز به‌روزرسانی‌ای با روش جدید انجام نشده است).")
+    ok, out = run_helper("clamav", ["clamav", "--rollback"])
+    known = classify_output("clamav", ok, out)
+    record_audit(action="scanner.db_rollback" if ok else "scanner.db_rollback_failed", actor=actor,
+                 severity="WARNING", resource_type="scanner_engine", resource_id=str(row.id),
+                 details={"engine": row.name, "from": before.get("active"), "to": before.get("previous"),
+                          "output": out[-300:] if not ok else ""})
+    return {"ok": ok, "output": out, "code": known.get("code", "") if known else "",
+            "message": (known or {}).get("message") or ("دیتابیس قبلی فعال شد و آزمایش زنده را گذراند." if ok else out[-300:]),
+            "slots": clamav_slots_view(row)}
+
+
 def installed_cvd_version(db_dir: Path, base: str) -> int | None:
+    db_dir = clamav_active_dir(db_dir)
     best = None
     for ext in ("cvd", "cld"):
         h = read_cvd_header(db_dir / f"{base}.{ext}")
@@ -420,6 +485,13 @@ def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
     if engine_type != "clamav" or ok and "KMAV-CDN-BLOCKED" not in out:
         return {}
     text = out or ""
+    # 2.6: the new database failed its test (damaged file, clamd did not load it, EICAR not caught) and clamd
+    # was switched straight back to the previous one
+    rb = re.search(r"KMAV-ROLLED-BACK (.*)", text)
+    if rb:
+        return {"code": "rolled_back", "until": "",
+                "message": "دیتابیس جدید آزمایش را نگذراند و ClamAV خودکار به دیتابیس قبلی برگشت؛ اسکن‌ها با دیتابیس قبلی "
+                           f"ادامه دارد. علت: {rb.group(1).strip()[:200]}"}
     blocked = "KMAV-CDN-BLOCKED" in text or re.search(
         r"error code (429|403)|on cool-down until|forbidden from downloading|rate limited or blocked", text, re.I)
     if not blocked:

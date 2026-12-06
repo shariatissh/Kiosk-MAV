@@ -111,6 +111,13 @@ restore_from_backup() {
     info "current -> releases/$PREV_VERSION"
   fi
 
+  # 2.6: a version before 2.6 reads the ClamAV databases from /var/lib/clamav itself, not from the A/B slots;
+  # the active database goes back there (this must run before the old helpers are restored)
+  if [ -x /usr/local/bin/kiosk-mav-av-update ] && [ -L /var/lib/clamav/current ] \
+     && [ "$(printf '%s\n' "$PREV_VERSION" 2.6.0 | sort -V | head -1)" != 2.6.0 ]; then
+    /usr/local/bin/kiosk-mav-av-update clamav --undo-slots || info "ClamAV database slots could not be undone; run: sudo kiosk-mav-av-update clamav --undo-slots"
+  fi
+
   # configuration, units, sudoers, nginx, usbguard, X wrapper exactly as before
   # files the new version created that did not exist before are removed, everything else is restored
   local listing p

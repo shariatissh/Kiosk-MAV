@@ -89,6 +89,8 @@ def _runtime_view(row: ScannerEngine) -> dict[str, Any]:
         info = describe_json(row.engine_type, row.config_json)
     except Exception as exc:  # the page must still load
         info = {"runtime": "host", "source": "unknown", "version": "", "digest": "", "message": str(exc)[:200]}
+    if row.engine_type == "clamav":
+        info["db_slots"] = updates.clamav_slots_view(row)
     return info
 
 
@@ -512,3 +514,22 @@ def api_engine_packs(_admin: CurrentUser = Depends(require_admin)):
     from backend.app.enginepack.contract import list_installed
 
     return [p.to_dict() for p in list_installed()]
+
+
+@router.post("/{engine_id}/rollback-db")
+def api_rollback_db(engine_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.6: ClamAV back to the previous database (the other A/B slot), with the same live test as an update."""
+    from backend.app.scanners.registry import refresh_engine_health
+
+    row = db.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scanner engine not found")
+    try:
+        result = updates.rollback_clamav_db(row, admin.username)
+    except updates.PackRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    try:
+        result["health"] = refresh_engine_health(row.id, db=db).to_dict()
+    except Exception as exc:
+        result["health"] = {"status": "error", "message": str(exc)[:200]}
+    return result
