@@ -111,7 +111,7 @@ def api_start_transfer(
     else:
         dest = db.get(StorageDestination, dest_id)
         if dest is None or not dest.enabled:
-            raise HTTPException(status_code=400, detail="مقصد انتخاب‌شده وجود ندارد یا غیرفعال است.")
+            raise HTTPException(status_code=400, detail="مقصد انتخاب‌شده وجود ندارد یا خاموش است.")
         is_secure = dest.driver == SECURE_DRIVER
 
     # 2.2: a registered org drive is a destination only, never a source
@@ -142,7 +142,7 @@ def api_start_transfer(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not files:
-        raise HTTPException(status_code=400, detail="هیچ فایلی در مسیر انتخاب‌شده روی USB یافت نشد.")
+        raise HTTPException(status_code=400, detail="در پوشه انتخاب‌شده روی حافظه هیچ فایلی پیدا نشد.")
 
     pf = evaluate_preflight(files, policy, role_pol)
     spoofed = [i.to_dict() for i in pf.spoofed]
@@ -153,7 +153,7 @@ def api_start_transfer(
                      resource_type="usb_device", resource_id=payload.device_id, details={"spoofed_files": spoofed[:20]})
         raise HTTPException(status_code=400, detail={
             "code": "PREFLIGHT_SPOOFED",
-            "message": "فایل تغییرنام‌یافته/جعلی پیش از شروع اسکن شناسایی و مسدود شد! ادامه انتقال مجاز نیست.",
+            "message": "پیش از اسکن، فایل جعلی پیدا و مسدود شد (پسوندش با محتوایش جور نیست)؛ این انتقال ادامه پیدا نمی‌کند.",
             "spoofed_files": spoofed[:50], "blocked_files": blocked[:50],
         })
     if blocked and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
@@ -161,7 +161,7 @@ def api_start_transfer(
                      resource_type="usb_device", resource_id=payload.device_id, details={"blocked_files": blocked[:30]})
         raise HTTPException(status_code=400, detail={
             "code": "PREFLIGHT_BLOCKED",
-            "message": "فایل‌های غیرمجاز یا خارج از محدودیت نقش شما در لیست انتخاب‌شده وجود دارند.",
+            "message": "بین فایل‌های انتخاب‌شده فایل‌هایی هست که نقش شما اجازه نمی‌دهد یا از محدودیت‌های نقش بیشتر است.",
             "blocked_files": blocked[:50], "spoofed_files": [],
         })
     if pf.quota_violations:
@@ -169,7 +169,7 @@ def api_start_transfer(
             "code": "PREFLIGHT_QUOTA", "message": " | ".join(pf.quota_violations), "blocked_files": [], "spoofed_files": [],
         })
     if not pf.valid:
-        raise HTTPException(status_code=400, detail="هیچ فایل مجازی برای انتقال وجود ندارد؛ همه فایل‌های انتخاب‌شده با سیاست نقش شما رد شدند.")
+        raise HTTPException(status_code=400, detail="هیچ فایل مجازی برای انتقال نیست؛ نقش شما اجازه هیچ‌کدام از فایل‌های انتخاب‌شده را نمی‌دهد.")
 
     with _start_lock:  # check + insert must be atomic, otherwise two clicks start two transfers (I9)
         sf = get_session_factory()()
@@ -177,7 +177,7 @@ def api_start_transfer(
             active = sf.query(TransferSession).filter(TransferSession.status.in_(list(ACTIVE_STATUSES)))
             if active.filter(TransferSession.usb_device_id == payload.device_id).first():
                 raise HTTPException(status_code=409, detail={
-                    "code": "DEVICE_BUSY", "message": "یک انتقال دیگر روی همین حافظه USB در حال اجراست."})
+                    "code": "DEVICE_BUSY", "message": "یک انتقال دیگر روی همین حافظه در جریان است."})
             if active.filter(TransferSession.username == user.username,
                              TransferSession.auth_provider == user.provider).first():
                 raise HTTPException(status_code=409, detail={

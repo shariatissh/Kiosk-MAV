@@ -202,11 +202,11 @@ def parse_lsblk(data: dict[str, Any], allow_external_nvme: bool = False,
                 if not _is_unlocked(name):
                     status, reason = "locked", f"{ENCRYPTED_FILESYSTEMS[fs_low]}: رمز یا کلید بازیابی لازم است"
             elif not fs_low:
-                status, reason = "unsupported", "فایل‌سیستمی پیدا نشد (فرمت‌نشده یا آسیب‌دیده)"
+                status, reason = "unsupported", "این حافظه خوانده نشد (قالب‌بندی نشده یا آسیب دیده)"
             elif fs_low == "lvm2_member":
-                status, reason = "unsupported", "دیسک LVM لینوکس پشتیبانی نمی‌شود"
+                status, reason = "unsupported", "دیسک LVM لینوکس خوانده نمی‌شود"
             elif fs_low not in SUPPORTED_FILESYSTEMS:
-                status, reason = "unsupported", f"فایل‌سیستم {fstype} پشتیبانی نمی‌شود"
+                status, reason = "unsupported", f"نوع حافظه {fstype} خوانده نمی‌شود"
             display_name = label or f"{vendor} {model}".strip() or name
             devices.append(UsbDeviceInfo(
                 id=name, device_path=f"/dev/{name}", name=display_name, vendor=vendor or "Unknown",

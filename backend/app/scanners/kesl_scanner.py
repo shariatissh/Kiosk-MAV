@@ -228,7 +228,7 @@ class KeslScanner(BaseScanner):
             out = f"{res.stdout}\n{res.stderr}".strip()
             ok = res.ok
         except subprocess.TimeoutExpired:
-            out = "آپدیت دیتابیس KESL در پس‌زمینه ادامه دارد (Timeout پس از 600 ثانیه)."
+            out = "به‌روزرسانی بانک ویروس KESL بعد از ۶۰۰ ثانیه هنوز تمام نشده و در پس‌زمینه ادامه دارد."
             ok = False
         except Exception as exc:
             out = f"KESL update error: {exc}"
@@ -239,7 +239,7 @@ class KeslScanner(BaseScanner):
             "ok": ok and health.healthy,
             "supported": True,
             "duration_ms": int((time.monotonic() - t0) * 1000),
-            "message": "دیتابیس Kaspersky KESL با موفقیت بروزرسانی شد" if ok else f"نتیجه آپدیت KESL: {out[:300]}",
+            "message": "بانک ویروس Kaspersky KESL به‌روز شد" if ok else f"نتیجه به‌روزرسانی KESL: {out[:300]}",
             "output": out[:1000],
             "health": health.to_dict(),
         }

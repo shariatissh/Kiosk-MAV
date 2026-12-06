@@ -18,12 +18,13 @@ files are for the people who install, run, audit and develop the appliance.
 | Explain the kiosk or the web file check to staff / به کاربران توضیح بدهم | [USER-GUIDE.md](USER-GUIDE.md) (فارسی + English) |
 | Manage many kiosks from one place / کنسول مرکزی | [CENTRAL.md](CENTRAL.md) |
 | Keep antivirus signatures fresh without internet (ClamAV CDN blocked in Iran) / به‌روزرسانی آنتی‌ویروس | [AV-UPDATES.md](AV-UPDATES.md) |
-| Understand Engine Packs, engine runtimes and the RAM budget (2.6) / بسته‌های موتور و محل اجرای آنتی‌ویروس | [ENGINE-PACKS.md](ENGINE-PACKS.md) |
+| Understand Engine Packs, engine runtimes and the RAM budget (2.6) / بسته‌های آنتی‌ویروس و محل اجرای آنتی‌ویروس | [ENGINE-PACKS.md](ENGINE-PACKS.md) |
 | Review the security design / بررسی امنیتی | [SECURITY.md](SECURITY.md) |
 | Understand how it is built / معماری | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Look up a `config.yaml` setting / مرجع تنظیمات | [CONFIG.md](CONFIG.md) |
 | Develop, test or build a release / توسعه و تست | [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Change the in-app guide / تغییر راهنمای داخل برنامه | [GUIDE.md](GUIDE.md) |
+| Write or change Persian text / نوشتن یا تغییر متن فارسی | [FA-STYLE.md](FA-STYLE.md) |
 | Change the UI / تغییر ظاهر | [DESIGN-LANGUAGE.md](DESIGN-LANGUAGE.md) |
 | See what changed in each version / تغییرات هر نسخه | [../CHANGELOG.md](../CHANGELOG.md) |
 

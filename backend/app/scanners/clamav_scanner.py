@@ -304,7 +304,7 @@ class ClamAvScanner(BaseScanner):
             "ok": ok and health.healthy,
             "supported": True,
             "duration_ms": int((time.monotonic() - t0) * 1000),
-            "message": "دیتابیس ClamAV با موفقیت بروزرسانی شد" if ok else f"خطا در آپدیت ClamAV: {out[:300]}",
+            "message": "بانک ویروس ClamAV به‌روز شد" if ok else f"به‌روزرسانی ClamAV انجام نشد:  {out[:300]}",
             "output": out[:1000],
             "health": health.to_dict(),
         }

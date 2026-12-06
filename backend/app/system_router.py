@@ -97,7 +97,7 @@ def _helper(op: str, args: list[str] | None = None, timeout: float = 60):
     try:
         return privileged.run_privileged(op, args or [], timeout=timeout)
     except privileged.HelperUnavailable as exc:
-        raise HTTPException(status_code=503, detail="سرویس کمکی سیستم (kiosk-mav-helperd) روی این دستگاه در دسترس نیست.") from exc
+        raise HTTPException(status_code=503, detail="برنامه کمکی سیستم (kiosk-mav-helperd) روی این دستگاه در دسترس نیست.") from exc
 
 
 def _helper_error(res, default: str) -> str:
@@ -132,7 +132,7 @@ def api_network_apply(payload: NetworkChange, request: Request, admin: CurrentUs
     ip = client_ip(request)
     if not is_local_kiosk_client(request) and not cfg.allow_remote_network_changes:
         raise HTTPException(status_code=403, detail="تغییر شبکه از رایانه دیگر خاموش است؛ این کار را روی صفحه خود کیوسک انجام دهید "
-                                                    "(یا در «سیستم و شبکه › تنظیمات» اجازه دهید).")
+                                                    "(یا در «سیستم و شبکه › قواعد ایمنی» اجازه‌اش را بدهید).")
     try:
         prefix: int | None = None
         if payload.mode == "static":
@@ -167,7 +167,7 @@ def api_network_apply(payload: NetworkChange, request: Request, admin: CurrentUs
 def api_network_confirm(request: Request, admin: CurrentUser = Depends(require_admin)):
     res = _helper("net.confirm", timeout=30)
     if not res.ok:
-        raise HTTPException(status_code=409, detail="تغییری منتظر تأیید نیست (شاید زمانش تمام شده و برگردانده شده است).")
+        raise HTTPException(status_code=409, detail="هیچ تغییری منتظر تأیید نیست (شاید وقتش تمام شده و خودش برگشته است).")
     record_audit(action="system.network_kept", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
                  resource_type="network", details={})
     return {"ok": True}
@@ -177,7 +177,7 @@ def api_network_confirm(request: Request, admin: CurrentUser = Depends(require_a
 def api_network_rollback(request: Request, admin: CurrentUser = Depends(require_admin)):
     res = _helper("net.rollback", timeout=240)
     if not res.ok:
-        raise HTTPException(status_code=400, detail=_helper_error(res, "بازگرداندن تنظیمات قبلی ممکن نشد."))
+        raise HTTPException(status_code=400, detail=_helper_error(res, "تنظیمات قبلی برگردانده نشد."))
     try:
         done = bool(json.loads(res.stdout or "{}").get("rolled_back"))
     except ValueError:
@@ -254,11 +254,11 @@ def api_save_settings(payload: ConsoleSettings, request: Request, admin: Current
 def api_power(payload: PowerRequest, request: Request, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     cfg = get_config_manager().config.system_console
     if not cfg.allow_power_actions:
-        raise HTTPException(status_code=403, detail="خاموش و راه‌اندازی مجدد از پنل مدیریت خاموش است (سیستم و شبکه › تنظیمات).")
+        raise HTTPException(status_code=403, detail="خاموش کردن و راه‌اندازی مجدد از پنل مدیریت اجازه داده نشده (سیستم و شبکه › قواعد ایمنی).")
     active = _active_transfers(db)
     if active and not payload.force:
         raise HTTPException(status_code=409, detail={"code": "TRANSFERS_RUNNING", "active": active,
-                                                     "message": f"{active} انتقال در حال اجراست؛ با ادامه، آن انتقال‌ها قطع و برگردانده می‌شوند."})
+                                                     "message": f"{active} انتقال در جریان است؛ اگر ادامه دهید، آن انتقال‌ها قطع و پاک‌سازی می‌شوند."})
     record_audit(action=f"system.{payload.action}", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
                  resource_type="system", details={"active_transfers": active, "forced": bool(payload.force and active),
                                                   "from_kiosk_screen": is_local_kiosk_client(request)})
@@ -342,7 +342,7 @@ def _reauth(db: Session, user: CurrentUser, payload: Reauth, ip: str) -> None:
     elif user.provider == "ldap":
         ok = authenticate_ldap(user.username, payload.password) is not None
     else:
-        raise HTTPException(status_code=400, detail="ترمینال به حساب محلی یا Active Directory نیاز دارد (ورود SSO دوباره قابل تأیید نیست).")
+        raise HTTPException(status_code=400, detail="ترمینال به حساب محلی یا Active Directory نیاز دارد (با حساب SSO نمی‌شود رمز را دوباره تأیید کرد).")
     if not ok:
         throttle.register_failure(db, user.username, ip)
         record_audit(action="system.shell_reauth_failed", actor=user.username, severity="WARNING", source_ip=ip,

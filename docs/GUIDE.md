@@ -91,3 +91,6 @@ example "ask the admin to turn on X under Settings"). So the guide is split on t
    Ahmadi, "News archive"), no real host names, paths or keys. A change that alters a pictured screen retakes its
    picture in both languages in the same PR. `tests/test_v26_guide_shots.py` checks that every picture exists, that
    none is unused and that admin pictures are not static files.
+8. Persian is written from the meaning, for a non-technical operator, with one word per concept. Follow
+   [FA-STYLE.md](FA-STYLE.md) (rule and glossary). When a Persian label changes, keep the old word in the section's
+   `keywords` and add it to `OLD_WORDS` in `frontend/app.js`, so searches by habit still find it.

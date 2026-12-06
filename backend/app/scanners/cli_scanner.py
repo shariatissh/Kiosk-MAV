@@ -254,7 +254,7 @@ class CustomCliScanner(BaseScanner):
             "ok": ok and health.healthy,
             "supported": True,
             "duration_ms": int((time.monotonic() - t0) * 1000),
-            "message": "دیتابیس موتور بروزرسانی شد" if ok else f"خطا در بروزرسانی: {out[:300]}",
+            "message": "بانک ویروس به‌روز شد" if ok else f"به‌روزرسانی انجام نشد:  {out[:300]}",
             "output": out[:1000],
             "health": health.to_dict(),
         }

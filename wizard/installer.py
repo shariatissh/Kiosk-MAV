@@ -90,9 +90,9 @@ MAV_SKIP = {"usbguard", "smbclient", "cifs-utils", "nfs-common", "rsync"}
 
 ROLES = {
     "kiosk": ("Kiosk", "کیوسک", "USB import kiosk: users bring a drive, files are scanned and delivered."),
-    "central": ("Central management console", "پنل مدیریت مرکزی",
+    "central": ("Central management console", "کنسول مدیریت مرکزی",
                 "Manages kiosks and MAV servers: profiles, monitoring, alerts and antivirus updates. Scans nothing."),
-    "mav": ("Web MAV", "MAV تحت وب", "Web multi-antivirus scan service: users upload a file in the browser."),
+    "mav": ("Web MAV", "سرور بررسی فایل تحت وب (MAV)", "Web multi-antivirus scan service: users upload a file in the browser."),
 }
 
 

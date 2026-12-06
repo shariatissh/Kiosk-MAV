@@ -36,6 +36,26 @@ and PackScanner; Podman in 2.6.1, build pipeline in 2.6.2, Kaspersky pack in 2.6
   `INSTALL.md`, `UPGRADE.md`, `ADMIN-GUIDE.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATUS.md` and tests updated.
 - Not yet tested on real hardware.
 
+**Plain Persian everywhere** (Saeed: titles, descriptions and the guides read like literal translations and
+sometimes miss the meaning)
+- Every Persian text was rewritten from the meaning for a non-technical operator: all screens, messages and
+  confirmations in `frontend/app.js`, both in-app guides (user and admin), backend messages and the group-setting
+  labels the central console sends, the installer role names, `README.md` and `docs/USER-GUIDE.md`. Behaviour,
+  keys and the English text are unchanged.
+- One word per concept (`docs/FA-STYLE.md`): «آنتی‌ویروس» instead of «موتور», «بانک ویروس» instead of «دیتابیس»,
+  «تنظیمات بررسی» instead of «سیاست»، «تنظیمات گروه» instead of «پروفایل»، «ارتباط» instead of «تماس»،
+  «ایمن‌سازی» instead of «هاردنینگ»، «قدیمی» instead of «کهنه»، «قطع» instead of «بی‌ارتباط», and jargon
+  explained the first time (gateway, digest, fail-closed, manifest). Users see «طبق قوانین سازمان» where a scan
+  policy stopped a transfer.
+- Renamed Persian labels (English unchanged), for example «بررسی دست‌نخوردگی سوابق» (Verify chain), «سرور
+  به‌روزرسانی داخلی سازمان (آینه)» (Company mirror), «بارگذاری و نصب بسته», «بازنشسته کردن حافظه», «خارج کردن
+  کاربر از همه جا», «خروج خودکار اگر کاری انجام نشود», «همین حالا به کنسول وصل شو». Every bold button name in both
+  guides was checked against the screen.
+- Old words still find things: guide keywords keep them, and the admin search maps them (`OLD_WORDS`).
+- The admin guide section about the older signed-policy method described a settings tab that no longer exists; it
+  now describes the collapsed «تنظیمات امضاشده روش قدیمی» box in Settings › Central console (both languages).
+- New rule 8 in `docs/GUIDE.md`; new `docs/FA-STYLE.md` (rule and glossary).
+
 ## 2.5.3
 
 **The kernel USB check was wrong on Ubuntu; fixed** (Saeed: "kernel 7.0.0-44-generic is not patched" was the only

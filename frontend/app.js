@@ -91,7 +91,7 @@ async function api(url, opts = {}) {
     const d = data.detail;
     let msg = typeof d === "string" ? d : d?.message || (Array.isArray(d) ? d.map((x) => x.msg).join(" · ") : "") || `HTTP ${res.status}`;
     if (d?.errors) msg = d.errors.join(" · ");
-    if (/CENTRALLY_MANAGED/.test(msg)) msg = L("این تنظیم را کنسول مرکزی مدیریت می‌کند و قفل دستگاه روشن است؛ آن را در پروفایل گروه این دستگاه در کنسول عوض کنید.", "The central console manages this setting and the device is in lockdown; change it in this device's group profile in the console.");
+    if (/CENTRALLY_MANAGED/.test(msg)) msg = L("این تنظیم از کنسول مرکزی کنترل می‌شود و قفل مدیریت مرکزی این دستگاه روشن است؛ برای تغییرش، تنظیمات گروه این دستگاه را در کنسول مرکزی عوض کنید.", "The central console manages this setting and the device is in lockdown; change it in this device's group profile in the console.");
     const err = new Error(msg);
     err.payload = d; err.status = res.status;
     throw err;
@@ -416,7 +416,7 @@ async function supportSheet() {
   const ctx = supportContext();
   const s = sheet({
     title: L("درخواست پشتیبانی", "Request support"),
-    body: `<p class="muted">${L("با فرستادن این درخواست، مدیر سیستم در پنل مدیریت و سامانه رویدادها باخبر می‌شود. این‌ها همراه درخواست فرستاده می‌شوند:", "This tells the administrator in the admin panel and the event system. These go with the request:")}</p>
+    body: `<p class="muted">${L("با فرستادن این درخواست، مدیر سیستم باخبر می‌شود. این اطلاعات هم همراه درخواست فرستاده می‌شود:", "This tells the administrator in the admin panel and the event system. These go with the request:")}</p>
       <ul class="plain-list" style="margin:8px 0 14px">
         <li>${ic("monitor", "ic-sm")} ${L("نام و نشانی این کیوسک", "This kiosk's name and address")}</li>
         <li>${ic("user", "ic-sm")} ${S.user ? L(`نام شما (${esc(S.user.display_name || S.user.username)})`, `Your name (${esc(S.user.display_name || S.user.username)})`) : L("بدون نام (هنوز وارد نشده‌اید)", "No name (you have not signed in)")}</li>
@@ -519,7 +519,7 @@ function renderLogin(main) {
             <button type="button" data-p="auto" aria-pressed="true">${L("خودکار", "Automatic")}</button>
             <button type="button" data-p="local" aria-pressed="false">${L("حساب محلی", "Local")}</button>
             <button type="button" data-p="ldap" aria-pressed="false">Active Directory</button></div></details>` : ""}
-        ${p.breakglass ? `<div class="small muted" id="login-breakglass">${ic("key", "ic-sm")} ${L("ورود حساب محلی اینجا خاموش است، ولی ادمین محلی روی همین صفحه کیوسک می‌تواند وارد شود (مثلاً وقتی شبکه قطع است).", "Local accounts are off here, but a local admin can sign in at this kiosk screen (for example when the network is down).")}</div>` : ""}
+        ${p.breakglass ? `<div class="small muted" id="login-breakglass">${ic("key", "ic-sm")} ${L("ورود با حساب‌های محلی اینجا بسته است، ولی مدیرِ محلی می‌تواند از روی صفحه خود کیوسک وارد شود (مثلاً وقتی شبکه قطع است).", "Local accounts are off here, but a local admin can sign in at this kiosk screen (for example when the network is down).")}</div>` : ""}
         <div class="missing-line hidden" id="login-error" role="alert"></div>
         <button type="submit" class="btn btn-primary btn-lg btn-block" id="login-btn">${ic("login")}<span>${L("ورود", "Sign in")}</span></button>
         ${p.oidc_enabled ? `<div class="divider">${L("یا", "or")}</div>
@@ -613,11 +613,11 @@ function bumpIdle() {
   if (!S.user) return;
   clearTimeout(idleTimer); clearTimeout(idleWarn);
   const ms = Math.max(1, S.idleMin) * 60000;
-  idleWarn = setTimeout(() => { if (!transferRunning()) toast(L("به‌خاطر عدم فعالیت تا ۳۰ ثانیه دیگر خارج می‌شوید.", "Signing out in 30 seconds because of inactivity."), "warn"); }, Math.max(0, ms - 30000));
+  idleWarn = setTimeout(() => { if (!transferRunning()) toast(L("چون مدتی کاری انجام نشده، تا ۳۰ ثانیه دیگر از حساب خارج می‌شوید. برای ماندن، جایی از صفحه را بزنید.", "Signing out in 30 seconds because of inactivity."), "warn"); }, Math.max(0, ms - 30000));
   idleTimer = setTimeout(async () => {
     if (transferRunning()) { bumpIdle(); return; }
     try { await api("/api/auth/logout", { method: "POST", allow401: true }); } catch { /* gone */ }
-    signedOut(L("به‌خاطر عدم فعالیت خارج شدید.", "Signed out because of inactivity."));
+    signedOut(L("چون مدتی کاری انجام نشد، از حساب خارج شدید.", "Signed out because of inactivity."));
   }, ms);
 }
 let idleBound = false;
@@ -638,7 +638,7 @@ function openPasswordChange(forced) {
     closable: !forced,
     body: `
       ${field(L("رمز فعلی", "Current password"), `<input class="input ltr" type="password" id="pw-cur" autocomplete="current-password" />`)}
-      ${field(L("رمز تازه", "New password"), `<input class="input ltr" type="password" id="pw-new" autocomplete="new-password" />`, L("دست‌کم ۱۲ نویسه؛ ترکیبی از حرف و عدد.", "At least 12 characters, letters and numbers."))}
+      ${field(L("رمز تازه", "New password"), `<input class="input ltr" type="password" id="pw-new" autocomplete="new-password" />`, L("دست‌کم ۱۲ حرف، ترکیبی از حرف و عدد.", "At least 12 characters, letters and numbers."))}
       ${field(L("تکرار رمز تازه", "Repeat new password"), `<input class="input ltr" type="password" id="pw-new2" autocomplete="new-password" />`)}
       <div class="missing-line hidden" id="pw-err" role="alert"></div>`,
     foot: `${forced ? `<button type="button" class="btn btn-quiet" id="pw-out">${L("خروج", "Sign out")}</button>` : `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>`}
@@ -809,14 +809,14 @@ const MEDIA_CAPS = () => ({
   luks: ["LUKS", L("حافظه‌های رمزگذاری‌شده لینوکس", "Encrypted Linux drives")],
   ext_xfs_btrfs: ["ext4, XFS, Btrfs", L("حافظه‌های لینوکسی", "Linux drives")],
   optical: ["CD / DVD / Blu-ray", L("دیسک‌های داده (ISO9660 و UDF)", "Data discs (ISO9660 and UDF)")],
-  external_nvme: [L("NVMe تاندربولت / USB4", "Thunderbolt / USB4 NVMe"), L("برای امنیت پیش‌فرض خاموش است (این دستگاه‌ها به حافظه کیوسک دسترسی مستقیم دارند). NVMe در قاب USB همیشه کار می‌کند.", "Off by default for security (these devices get direct memory access). NVMe in a USB enclosure always works.")],
+  external_nvme: [L("NVMe تاندربولت / USB4", "Thunderbolt / USB4 NVMe"), L("برای امنیت، به طور پیش‌فرض کار نمی‌کند، چون این نوع اتصال می‌تواند مستقیم به حافظه داخلی کیوسک دسترسی پیدا کند. NVMe در قاب USB همیشه کار می‌کند.", "Off by default for security (these devices get direct memory access). NVMe in a USB enclosure always works.")],
 });
 /* ---- step 1: drive ---- */
 const DEVICE_KINDS = () => ({
   flash: { icon: "usb", name: L("فلش USB", "USB flash drive") },
-  ssd: { icon: "ssd", name: L("SSD اکسترنال", "External SSD") },
-  nvme: { icon: "ssd", name: L("NVMe اکسترنال", "External NVMe") },
-  hdd: { icon: "drive", name: L("هارد اکسترنال", "External hard disk") },
+  ssd: { icon: "ssd", name: L("SSD بیرونی", "External SSD") },
+  nvme: { icon: "ssd", name: L("NVMe بیرونی", "External NVMe") },
+  hdd: { icon: "drive", name: L("هارد بیرونی", "External hard disk") },
   card: { icon: "card", name: L("کارت حافظه", "Memory card") },
   optical: { icon: "disc", name: L("دیسک نوری", "Optical disc") },
   mock: { icon: "usb", name: L("حافظه آزمایشی", "Test drive") },
@@ -851,7 +851,7 @@ function stepDrive() {
       html: `<div class="hero-wait">
         <div class="usb-art">${ic("usb")}</div>
         <div class="hw-title">${L("حافظه را به کیوسک وصل کنید", "Plug in your drive")}</div>
-        <div class="hw-text">${L("فلش، هارد یا SSD اکسترنال، یا کارت حافظه دوربین (با کارت‌خوان) را به کیوسک وصل کنید. همین‌جا خودکار پیدا می‌شود.", "Connect a USB stick, an external hard disk or SSD, or a camera card (in a card reader). It will appear here by itself.")}</div>
+        <div class="hw-text">${L("فلش، هارد یا SSD بیرونی، یا کارت حافظه دوربین (با کارت‌خوان) را به کیوسک وصل کنید. کیوسک خودش آن را پیدا می‌کند.", "Connect a USB stick, an external hard disk or SSD, or a camera card (in a card reader). It will appear here by itself.")}</div>
         <div class="wait-line">${orb("searching", 20, L("در انتظار حافظه", "Waiting for a drive"))}<span>${L("در انتظار اتصال…", "Waiting for a drive…")}</span></div>
       </div>`,
     };
@@ -916,8 +916,8 @@ function unlockSheet(d) {
       : L("این حافظه رمزگذاری شده است (BitLocker، FileVault مک یا LUKS لینوکس). رمز آن را وارد کنید.", "This drive is encrypted (BitLocker, Mac FileVault or Linux LUKS). Enter its password.")}</p>
       ${field(bl ? L("رمز یا کلید بازیابی", "Password or recovery key") : L("رمز حافظه", "Drive password"),
         `<input class="input input-lg ltr" type="password" id="ul-secret" autocomplete="off" maxlength="1024" />`,
-        L("حافظه فقط‌خواندنی باز می‌شود. رمز ذخیره نمی‌شود و در هیچ گزارشی نمی‌آید. با ۵ بار اشتباه، حافظه ۱۵ دقیقه قفل می‌ماند.", "The drive opens read-only. The password is never stored or logged. After 5 wrong tries the drive stays locked for 15 minutes."))}
-      ${bl ? `<details class="small"><summary class="muted" style="cursor:pointer">${L("کلید بازیابی کجاست؟", "Where is the recovery key?")}</summary><p class="muted" style="margin-top:6px">${L("کلید بازیابی ۸ گروه ۶ رقمی است. معمولاً در حساب مایکروسافت صاحب حافظه (account.microsoft.com/devicerecoverykey)، در فایل یا برگه‌ای که هنگام فعال کردن BitLocker ذخیره شد، یا نزد واحد IT سازمان است.", "The recovery key is 8 groups of 6 digits. It is usually in the owner's Microsoft account (account.microsoft.com/devicerecoverykey), in the file or printout saved when BitLocker was turned on, or with your IT department.")}</p></details>` : ""}
+        L("کیوسک فقط فایل‌های حافظه را می‌خواند و چیزی روی آن نمی‌نویسد. رمز جایی ذخیره نمی‌شود و در هیچ گزارشی نمی‌آید. اگر رمز ۵ بار اشتباه وارد شود، تا ۱۵ دقیقه نمی‌شود دوباره امتحان کرد.", "The drive opens read-only. The password is never stored or logged. After 5 wrong tries the drive stays locked for 15 minutes."))}
+      ${bl ? `<details class="small"><summary class="muted" style="cursor:pointer">${L("کلید بازیابی کجاست؟", "Where is the recovery key?")}</summary><p class="muted" style="margin-top:6px">${L("کلید بازیابی ۸ گروه ۶ رقمی است. معمولاً در حساب مایکروسافت صاحب حافظه (account.microsoft.com/devicerecoverykey)، در فایل یا کاغذی که هنگام فعال کردن BitLocker ذخیره یا چاپ شد، یا نزد واحد فناوری اطلاعات سازمان است.", "The recovery key is 8 groups of 6 digits. It is usually in the owner's Microsoft account (account.microsoft.com/devicerecoverykey), in the file or printout saved when BitLocker was turned on, or with your IT department.")}</p></details>` : ""}
       <div class="missing-line hidden" id="ul-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
            <button type="button" class="btn btn-primary" id="ul-ok">${ic("unlock")}<span>${L("باز کردن", "Unlock")}</span></button>`,
@@ -930,7 +930,7 @@ function unlockSheet(d) {
       await api(`/api/usb/devices/${encodeURIComponent(d.id)}/unlock`, { method: "POST", json: { secret: inp.value } });
       inp.value = "";
       s.close();
-      toast(L("قفل حافظه باز شد (فقط‌خواندنی).", "The drive is unlocked (read-only)."), "ok");
+      toast(L("قفل حافظه باز شد. کیوسک فقط فایل‌ها را می‌خواند و چیزی روی حافظه نمی‌نویسد.", "The drive is unlocked (read-only)."), "ok");
       await loadDevices(true);
       const f = S.flow;
       if (f) {
@@ -963,7 +963,7 @@ function archivePasswordSheet(path) {
   const s = sheet({
     title: L("رمز فایل فشرده", "Archive password"),
     sub: esc(name),
-    body: `<p class="muted">${L("این فایل فشرده رمز دارد. رمز آن را وارد کنید تا در محیط امن کیوسک باز شود.", "This archive has a password. Enter it so the kiosk can open it in its safe area.")}</p>
+    body: `<p class="muted">${L("این فایل فشرده رمز دارد. رمز را وارد کنید تا کیوسک آن را در فضای امن خودش باز کند.", "This archive has a password. Enter it so the kiosk can open it in its safe area.")}</p>
       ${field(L("رمز فایل فشرده", "Archive password"), `<input class="input input-lg ltr" type="password" id="ap-secret" autocomplete="off" maxlength="1024" />`,
         L("رمز فقط همین یک بار به کار می‌رود و ذخیره نمی‌شود. حافظه شما تغییر نمی‌کند.", "The password is used only this once and is not stored. Your drive is not changed."))}
       <div class="missing-line hidden" id="ap-err" role="alert"></div>`,
@@ -1000,12 +1000,12 @@ function stepFiles() {
         ${exts.length > 12 ? `<div style="margin-top:8px;max-width:360px">${searchField("op-fmt-q", L("آیا فرمت من مجاز است؟ مثلاً mov", "Is my format allowed? e.g. mov"))}</div>` : ""}
         <div class="ext-cloud" id="op-fmt" style="margin-top:8px">${exts.map((e) => `<span class="chip" data-x="${esc(fold(e))}">${esc(e)}</span>`).join("")}</div>
         <div class="muted small hidden" id="op-fmt-none" style="margin-top:6px">${L("این فرمت برای نقش شما مجاز نیست. اگر لازم دارید، به مدیر سیستم بگویید.", "Your role does not allow this format. Ask your administrator if you need it.")}</div></details>`
-    : `<div class="banner warn" style="margin-top:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("هیچ فرمتی برای نقش شما مجاز نیست", "Your role allows no file formats")}</div><div class="b-text">${L("مدیر سیستم باید فرمت‌های مجاز نقش شما را تعیین کند.", "Ask your administrator to set the formats for your role.")}</div></div></div>`;
+    : `<div class="banner warn" style="margin-top:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("هیچ فرمتی برای نقش شما مجاز نیست", "Your role allows no file formats")}</div><div class="b-text">${L("هنوز هیچ نوع فایلی برای شما مجاز نشده است؛ به مدیر سیستم بگویید.", "Ask your administrator to set the formats for your role.")}</div></div></div>`;
   let html = `${stepHead(L("چه چیزی منتقل شود؟", "What should be transferred?"), dev ? esc(dev.label || dev.name) : "")}
     <div class="choices" role="radiogroup">
       <button type="button" class="choice" role="radio" data-mode="all" aria-checked="${f.mode === "all"}">
         <span class="c-icon">${ic("drive")}</span><span><span class="c-title">${L("همه فایل‌های مجاز", "All allowed files")}</span>
-        <span class="c-text" style="display:block">${L("همه فایل‌هایی که نقش شما مجاز است. ساده‌ترین راه.", "Every file your role may transfer. The simplest way.")}</span></span></button>
+        <span class="c-text" style="display:block">${L("هر فایلی که شما اجازه انتقالش را دارید. ساده‌ترین راه.", "Every file your role may transfer. The simplest way.")}</span></span></button>
       <button type="button" class="choice" role="radio" data-mode="pick" aria-checked="${f.mode === "pick"}">
         <span class="c-icon">${ic("folder")}</span><span><span class="c-title">${L("خودم انتخاب می‌کنم", "Let me choose")}</span>
         <span class="c-text" style="display:block">${L("پوشه‌ها یا فایل‌های مشخص را از هر جای حافظه انتخاب کنید.", "Pick folders or files from anywhere on the drive.")}</span></span></button>
@@ -1033,7 +1033,7 @@ function stepFiles() {
       $("#back-btn").addEventListener("click", () => { f.step = 1; f.missing = ""; rerenderFlow(); });
       $("#next-btn").addEventListener("click", () => {
         if (!f.mode) { f.missing = L("یکی از دو گزینه را انتخاب کنید.", "Choose one of the two options."); rerenderFlow(); return; }
-        if (f.mode === "pick" && !f.picked.size) { f.missing = L("برای ادامه دست‌کم یک پوشه یا فایل را تیک بزنید، یا «همه فایل‌های مجاز» را انتخاب کنید.", "Tick at least one folder or file, or choose “All allowed files”."); rerenderFlow(); return; }
+        if (f.mode === "pick" && !f.picked.size) { f.missing = L("برای ادامه دست‌کم یک پوشه یا فایل را علامت بزنید، یا «همه فایل‌های مجاز» را انتخاب کنید.", "Tick at least one folder or file, or choose “All allowed files”."); rerenderFlow(); return; }
         f.missing = ""; f.step = 3; f.review = null; rerenderFlow();
       });
     },
@@ -1044,7 +1044,7 @@ function browserHtml() {
   const f = S.flow;
   if (f.entries === null) return `<div class="browser">${loadingBlock("searching", L("در حال خواندن پوشه…", "Reading the folder…"))}</div>`;
   const parts = f.crumbs || f.path.split("/").filter(Boolean).map((p, i, a) => ({ name: p, path: a.slice(0, i + 1).join("/") }));
-  const crumbs = [`<button type="button" data-cd="">${ic("drive", "ic-sm")} ${L("ریشه حافظه", "Drive")}</button>`]
+  const crumbs = [`<button type="button" data-cd="">${ic("drive", "ic-sm")} ${L("حافظه", "Drive")}</button>`]
     .concat(parts.map((c) => `<span class="sep">›</span><button type="button" data-cd="${esc(c.path)}">${c.archive ? ic("package", "ic-sm") + " " : ""}${esc(c.name)}</button>`)).join("");
   const selectable = f.entries.filter((e) => !e.is_junk && (e.is_dir || e.allowed));
   const allHere = selectable.length && selectable.every((e) => f.picked.has(e.relative_path));
@@ -1058,7 +1058,7 @@ function browserHtml() {
       <input type="checkbox" class="tick" data-pick="${esc(e.relative_path)}" ${f.picked.has(e.relative_path) ? "checked" : ""} ${off ? "disabled" : ""} aria-label="${esc(e.name)}" />
       ${e.is_dir ? `<button type="button" class="e-open" data-cd="${esc(e.relative_path)}">` : `<div class="e-open" style="cursor:default">`}
         <span class="e-icon ${e.is_dir ? "dir" : ""}">${ic(icon)}</span>
-        <span class="grow"><span class="e-name" style="display:block">${esc(e.name)}</span>${off && e.deny_reason ? `<span class="e-why">${esc(e.deny_reason)}</span>` : ""}${e.is_archive ? `<span class="e-why">${esc(L(`پوشه تازه از فایل فشرده «${e.archive_name}»؛ حافظه شما تغییر نمی‌کند`, `New folder from the archive “${e.archive_name}”; your drive is not changed`))}</span>` : ""}</span>
+        <span class="grow"><span class="e-name" style="display:block">${esc(e.name)}</span>${off && e.deny_reason ? `<span class="e-why">${esc(e.deny_reason)}</span>` : ""}${e.is_archive ? `<span class="e-why">${esc(L(`محتوای فایل فشرده «${e.archive_name}»؛ چیزی روی حافظه شما نوشته نمی‌شود`, `New folder from the archive “${e.archive_name}”; your drive is not changed`))}</span>` : ""}</span>
         ${e.is_dir ? ic("chev-left", "flip faint") : `<span class="e-size">${bytes(e.size_bytes)}</span>`}
       ${e.is_dir ? "</button>" : "</div>"}
     </div>`;
@@ -1133,15 +1133,15 @@ function stepDestination() {
   const q = quotaText(S.user?.role_policy);
   let destHtml;
   if (f.dests === null) destHtml = `<div class="wait-line">${orb("connecting", 20)}<span>${L("در حال خواندن مقصدها…", "Loading destinations…")}</span></div>`;
-  else if (!f.dests.length) destHtml = `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("مقصدی برای نقش شما تعریف نشده", "No destination for your role")}</div><div class="b-text">${L("بدون مقصد نمی‌توان فایلی منتقل کرد. به مدیر سیستم خبر دهید.", "Files cannot be transferred without a destination. Tell your administrator.")}</div></div></div>`;
+  else if (!f.dests.length) destHtml = `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("مقصدی برای نقش شما تعریف نشده", "No destination for your role")}</div><div class="b-text">${L("تا مقصدی برای شما تعیین نشود، نمی‌توانید فایلی منتقل کنید. به مدیر سیستم خبر دهید.", "Files cannot be transferred without a destination. Tell your administrator.")}</div></div></div>`;
   else if (f.dests.length === 1 && !f.dests[0].secure) destHtml = `<div class="group"><div class="item"><span class="item-icon">${ic("server")}</span><div class="grow"><div class="item-title">${esc(f.dests[0].name)}</div><div class="item-sub">${L("فایل‌ها به این مقصد فرستاده می‌شوند", "Files go to this destination")}</div></div></div></div>`;
   else destHtml = `<div class="choices" role="radiogroup">${f.dests.map((d) => d.secure ? secureChoice(d, f) : `
       <button type="button" class="choice" role="radio" data-dest="${d.id}" aria-checked="${f.destId === d.id}">
         <span class="c-icon">${ic("server")}</span><span><span class="c-title">${esc(d.name)}</span>${d.is_default ? `<span class="c-text" style="display:block">${L("پیش‌فرض", "Default")}</span>` : ""}</span></button>`).join("")}</div>`;
   return {
-    html: `${stepHead(L("به کجا برود؟", "Where should it go?"), L("یک نام برای این انتقال بنویسید تا در آرشیو پیدا شود.", "Give this transfer a name so it is easy to find in the archive."))}
+    html: `${stepHead(L("به کجا برود؟", "Where should it go?"), L("یک نام برای این انتقال بنویسید تا بعداً در آرشیو راحت پیدایش کنید.", "Give this transfer a name so it is easy to find in the archive."))}
       <div class="stack">
-        ${field(L("نام پروژه یا رویداد", "Project or event name"), `<input class="input input-lg" id="tx-project" maxlength="120" value="${esc(f.project)}" placeholder="${L("مثلاً: گزارش خبری امروز", "e.g. Today's news report")}" />`, L("نام پوشه‌ای که فایل‌ها در آرشیو داخل آن قرار می‌گیرند.", "The archive folder your files are placed in."))}
+        ${field(L("نام پروژه یا رویداد", "Project or event name"), `<input class="input input-lg" id="tx-project" maxlength="120" value="${esc(f.project)}" placeholder="${L("مثلاً: گزارش خبری امروز", "e.g. Today's news report")}" />`, L("فایل‌ها در آرشیو داخل پوشه‌ای با همین نام ذخیره می‌شوند.", "The archive folder your files are placed in."))}
         <div class="field"><label>${L("مقصد", "Destination")}</label>${destHtml}</div>
         ${q ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("محدودیت‌های نقش شما:", "Your role's limits:")} ${esc(q)}</div></div></div>` : ""}
       </div>${missingLine(f)}`,
@@ -1189,8 +1189,8 @@ function reviewNumbers() {
   const size = kept.reduce((a, x) => a + (x.size_bytes || 0), 0);
   const rp = r.role_policy || {};
   const over = [];
-  if (rp.max_files_per_session > 0 && kept.length > rp.max_files_per_session) over.push(L(`نقش شما در هر انتقال حداکثر ${num(rp.max_files_per_session)} فایل مجاز است؛ ${num(kept.length - rp.max_files_per_session)} فایل را بردارید.`, `Your role allows ${rp.max_files_per_session} files per transfer; untick ${kept.length - rp.max_files_per_session}.`));
-  if (rp.max_session_size_mb > 0 && size > rp.max_session_size_mb * 1048576) over.push(L(`حجم انتخاب (${bytes(size)}) از سقف نقش شما (${bytes(rp.max_session_size_mb * 1048576)}) بیشتر است.`, `The selection (${bytes(size)}) is over your role's limit (${bytes(rp.max_session_size_mb * 1048576)}).`));
+  if (rp.max_files_per_session > 0 && kept.length > rp.max_files_per_session) over.push(L(`شما در هر انتقال حداکثر ${num(rp.max_files_per_session)} فایل می‌توانید بفرستید؛ علامت ${num(kept.length - rp.max_files_per_session)} فایل را بردارید.`, `Your role allows ${rp.max_files_per_session} files per transfer; untick ${kept.length - rp.max_files_per_session}.`));
+  if (rp.max_session_size_mb > 0 && size > rp.max_session_size_mb * 1048576) over.push(L(`حجم فایل‌های انتخاب‌شده (${bytes(size)}) از حد مجاز شما (${bytes(rp.max_session_size_mb * 1048576)}) بیشتر است.`, `The selection (${bytes(size)}) is over your role's limit (${bytes(rp.max_session_size_mb * 1048576)}).`));
   return { kept, size, over };
 }
 function stepReview() {
@@ -1205,7 +1205,7 @@ function stepReview() {
       },
     };
   }
-  if (!f.review) return { html: `${stepHead(L("در حال بررسی فایل‌ها", "Checking your files"))}${loadingBlock("searching", L("نوع واقعی هر فایل بررسی می‌شود… ممکن است کمی طول بکشد.", "Reading what every file really is… this can take a moment."))}`, bar: { back: L("مقصد", "Destination") }, bind() { $("#back-btn").addEventListener("click", () => { f.step = 3; rerenderFlow(); }); } };
+  if (!f.review) return { html: `${stepHead(L("در حال بررسی فایل‌ها", "Checking your files"))}${loadingBlock("searching", L("کیوسک محتوای هر فایل را نگاه می‌کند تا نوع واقعی‌اش را بفهمد… ممکن است کمی طول بکشد.", "Reading what every file really is… this can take a moment."))}`, bar: { back: L("مقصد", "Destination") }, bind() { $("#back-btn").addEventListener("click", () => { f.step = 3; rerenderFlow(); }); } };
   const r = f.review;
   const { kept, size, over } = reviewNumbers();
   const spoofBlocks = r.spoofed_count > 0 && r.spoof_action !== "per_file_quarantine";
@@ -1213,16 +1213,16 @@ function stepReview() {
   if (r.spoofed_count > 0) {
     banners.push(`<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L(`${num(r.spoofed_count)} فایل جعلی پیدا شد`, `${r.spoofed_count} disguised file(s) found`)}</div>
       <div class="b-text">${spoofBlocks
-        ? L("پسوند این فایل‌ها با محتوای واقعی‌شان نمی‌خواند (مثلاً فایل اجرایی با نام عکس یا سند). طبق سیاست امنیتی، این حافظه منتقل نمی‌شود. آن را به واحد فناوری اطلاعات تحویل دهید.", "These files' names do not match their real content (an executable named like a photo or document, for example). By security policy this drive cannot be transferred. Hand it to IT.")
-        : L("پسوند این فایل‌ها با محتوای واقعی‌شان نمی‌خواند و منتقل نمی‌شوند.", "These files' names do not match their real content. They will not be transferred.")}</div></div></div>`);
+        ? L("پسوند این فایل‌ها با محتوای واقعی‌شان جور نیست (مثلاً یک برنامه اجرایی که اسمش شبیه عکس یا سند است). طبق قوانین امنیتی سازمان، هیچ فایلی از این حافظه منتقل نمی‌شود. حافظه را به واحد فناوری اطلاعات تحویل دهید.", "These files' names do not match their real content (an executable named like a photo or document, for example). By security policy this drive cannot be transferred. Hand it to IT.")
+        : L("پسوند این فایل‌ها با محتوای واقعی‌شان جور نیست، پس منتقل نمی‌شوند.", "These files' names do not match their real content. They will not be transferred.")}</div></div></div>`);
   }
   if (!r.valid_count && !r.spoofed_count) {
-    banners.push(`<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("فایل مجازی برای انتقال پیدا نشد", "No file can be transferred")}</div><div class="b-text">${L("فایل‌های انتخاب‌شده با فرمت‌ها یا محدودیت‌های نقش شما جور نیستند.", "The chosen files do not match your role's formats or limits.")}</div></div></div>`);
+    banners.push(`<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("فایل مجازی برای انتقال پیدا نشد", "No file can be transferred")}</div><div class="b-text">${L("فایل‌هایی که انتخاب کرده‌اید یا از نوعی هستند که برای شما مجاز نیست، یا از حد مجاز بزرگ‌ترند.", "The chosen files do not match your role's formats or limits.")}</div></div></div>`);
   }
   const facts = [];
   if (r.blocked_count) facts.push(`<div class="fact"><span class="f-v" style="color:var(--warn)">${num(r.blocked_count)}</span><span class="f-l">${L("منتقل نمی‌شود", "won't transfer")}</span></div>`);
   if (r.spoofed_count) facts.push(`<div class="fact"><span class="f-v" style="color:var(--err)">${num(r.spoofed_count)}</span><span class="f-l">${L("جعلی", "disguised")}</span></div>`);
-  if (r.junk_count) facts.push(`<div class="fact"><span class="f-v">${num(r.junk_count)}</span><span class="f-l">${L("فایل سیستمی (نادیده)", "system files (ignored)")}</span></div>`);
+  if (r.junk_count) facts.push(`<div class="fact"><span class="f-v">${num(r.junk_count)}</span><span class="f-l">${L("فایل سیستمی (کنار گذاشته شد)", "system files (ignored)")}</span></div>`);
   const dirs = (r.directories || []).filter((d) => (d.valid_files || []).length);
   const dirHtml = dirs.map((d, i) => {
     const inDir = d.valid_files.filter((x) => f.keep.has(x.path)).length;
@@ -1238,9 +1238,9 @@ function stepReview() {
   const problemHtml = problems.length ? `<details class="fold"><summary><span class="item-icon warn">${ic("alert", "ic-sm")}</span><span class="grow item-title">${L(`فایل‌هایی که منتقل نمی‌شوند (${num(problems.length)})`, `Files that will not be transferred (${problems.length})`)}</span>${ic("chev-down", "chev")}</summary>
     <div class="fold-body">${problems.slice(0, 500).map((x) => `<div class="file-row"><span class="dot ${x.kind}"></span><span class="grow" style="min-width:0"><span class="fr-name mono" style="display:block">${esc(x.path)}</span><span class="fr-why">${esc(x.reason || "")}</span></span></div>`).join("")}</div></details>` : "";
   const blockedReason = spoofBlocks ? L("به‌خاطر فایل جعلی، این انتقال مجاز نیست.", "This transfer is not allowed because of the disguised files.")
-    : !kept.length ? L("دست‌کم یک فایل را تیک بزنید.", "Tick at least one file.") : over[0] || "";
+    : !kept.length ? L("دست‌کم یک فایل را علامت بزنید.", "Tick at least one file.") : over[0] || "";
   return {
-    html: `${stepHead(L("بررسی پیش از انتقال", "Check before transfer"), L("فایل‌هایی را که نمی‌خواهید، تیکشان را بردارید.", "Untick anything you don't want to send."))}
+    html: `${stepHead(L("بررسی پیش از انتقال", "Check before transfer"), L("فایل‌هایی را که نمی‌خواهید، علامتشان را بردارید.", "Untick anything you don't want to send."))}
       <div class="stack">
         <div class="summary-hero">
           <div class="item-icon ok" style="width:64px;height:64px;border-radius:18px">${ic("check-circle", "ic-lg")}</div>
@@ -1365,16 +1365,16 @@ function stepRun() {
         <div class="progress" aria-hidden="true"><span id="live-bar" style="width:${pct}%"></span></div>
         <div class="lc-line" id="live-line">${liveLine(p, total, done)}</div>
         <div class="counters" id="live-counters">${counters(p)}</div>
-        <p class="muted small" style="max-width:520px">${L("هر فایل با همه آنتی‌ویروس‌ها بررسی و بعد بیت‌به‌بیت و با کنترل SHA-256 کپی می‌شود. حافظه را جدا نکنید.", "Every file is checked by every antivirus engine, then copied bit for bit and verified with SHA-256. Do not remove the drive.")}</p>
+        <p class="muted small" style="max-width:520px">${L("هر فایل با همه آنتی‌ویروس‌ها بررسی و بعد بدون هیچ تغییری در مقصد ذخیره می‌شود، و کیوسک مطمئن می‌شود نسخه ذخیره‌شده دقیقاً همان فایل اصلی است. تا پایان کار حافظه را بیرون نکشید.", "Every file is checked by every antivirus engine, then copied bit for bit and verified with SHA-256. Do not remove the drive.")}</p>
       </div>
       <details class="fold" style="margin-top:16px"><summary><span class="item-icon neutral">${ic("activity", "ic-sm")}</span><span class="grow item-title">${L("جزئیات فنی", "Technical details")}</span>${ic("chev-down", "chev")}</summary>
-        <div class="fold-body" style="padding:12px 16px"><div class="small muted">${L("شناسه انتقال", "Transfer ID")}: <span class="mono">${esc(f.txId)}</span></div>
+        <div class="fold-body" style="padding:12px 16px"><div class="small muted">${L("شماره انتقال", "Transfer ID")}: <span class="mono">${esc(f.txId)}</span></div>
           <div class="small muted" id="live-msg" style="margin-top:4px">${esc(p.message || "")}</div>
           <div class="pre" id="live-log" style="margin-top:8px">${logText(f.log)}</div></div></details>`,
     bar: { info: `<span class="num">${L(`${num(pct)}٪`, `${pct}%`)}</span>`, extra: `<button type="button" class="btn btn-danger-text" id="cancel-btn">${ic("x")}<span>${L("لغو انتقال", "Cancel transfer")}</span></button>` },
     bind() {
       $("#cancel-btn").addEventListener("click", async (e) => {
-        const ok = await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی که تا الان کپی شده‌اند هم از مقصد پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
+        const ok = await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی هم که تا الان به مقصد رسیده‌اند پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
         if (!ok) return;
         await busy(e.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
           try { await api(`/api/transfers/${encodeURIComponent(f.txId)}/cancel`, { method: "POST" }); } catch (err) { toast(err.message, "err"); }
@@ -1391,7 +1391,7 @@ function liveLine(p, total, done) {
   return parts.join(" · ") || L("در حال آماده‌سازی…", "Getting ready…");
 }
 function logText(log) {
-  return esc(log.map((e) => `${(e.status || "").toUpperCase().padEnd(14)} ${e.path}`).join("\n")) || L("هنوز رویدادی نیست", "No events yet");
+  return esc(log.map((e) => `${(e.status || "").toUpperCase().padEnd(14)} ${e.path}`).join("\n")) || L("هنوز اتفاقی ثبت نشده", "No events yet");
 }
 function updateLive() {
   const f = S.flow; const p = f.live || {};
@@ -1417,7 +1417,7 @@ function resultView(p) {
   } else if (st === "completed") {
     kind = "warn"; icon = "alert";
     title = L("انتقال با استثنا انجام شد", "Transferred with exceptions");
-    text = L(`${num(p.clean_files)} فایل سالم منتقل شد. ${num(p.infected_files)} فایل آلوده یا جعلی بود و در قرنطینه ماند. حافظه را به واحد فناوری اطلاعات نشان دهید.`, `${p.clean_files} clean files were transferred. ${p.infected_files} infected or disguised files stayed in quarantine. Show the drive to IT.`);
+    text = L(`${num(p.clean_files)} فایل سالم منتقل شد. ${num(p.infected_files)} فایل آلوده یا جعلی بود و به جای آرشیو در قرنطینه نگه داشته شد. حافظه را به واحد فناوری اطلاعات نشان دهید.`, `${p.clean_files} clean files were transferred. ${p.infected_files} infected or disguised files stayed in quarantine. Show the drive to IT.`);
   } else if (st === "aborted_malware" || st === "aborted_spoof") {
     kind = "err"; icon = st === "aborted_malware" ? "bug" : "octagon";
     title = st === "aborted_malware" ? L("بدافزار پیدا شد", "Malware found") : L("فایل جعلی پیدا شد", "A disguised file was found");
@@ -1425,11 +1425,11 @@ function resultView(p) {
   } else if (st === "aborted_user") {
     kind = "warn"; icon = "x";
     title = L("انتقال لغو شد", "Transfer cancelled");
-    text = L("فایل‌های نیمه‌کاره پاک شدند. هر وقت خواستید می‌توانید دوباره شروع کنید.", "Partly copied files were removed. You can start again any time.");
+    text = L("فایل‌هایی که نیمه‌کاره منتقل شده بودند پاک شدند. هر وقت خواستید می‌توانید دوباره شروع کنید.", "Partly copied files were removed. You can start again any time.");
   } else if (st === "aborted_policy") {
     kind = "warn"; icon = "alert";
-    title = L("انتقال طبق سیاست متوقف شد", "Stopped by policy");
-    text = esc(p.message || L("بعضی فایل‌ها با سیاست امنیتی جور نبودند.", "Some files did not meet the security policy."));
+    title = L("انتقال طبق قوانین سازمان متوقف شد", "Stopped by policy");
+    text = esc(p.message || L("بعضی فایل‌ها با قوانین امنیتی سازمان جور نبودند.", "Some files did not meet the security policy."));
   } else {
     kind = "err"; icon = "octagon";
     title = L("انتقال انجام نشد", "The transfer failed");
@@ -1473,7 +1473,7 @@ function statusInfo(st, t = {}) {
     pending: ["tint", L("در صف", "Queued"), "history"],
     aborted_malware: ["err", L("بدافزار", "Malware"), "bug"],
     aborted_spoof: ["err", L("فایل جعلی", "Disguised file"), "octagon"],
-    aborted_policy: ["warn", L("توقف طبق سیاست", "Stopped by policy"), "alert"],
+    aborted_policy: ["warn", L("توقف طبق قوانین سازمان", "Stopped by policy"), "alert"],
     aborted_user: ["", L("لغو شد", "Cancelled"), "x"],
     failed: ["err", L("ناموفق", "Failed"), "octagon"],
   };
@@ -1554,27 +1554,27 @@ const SETUP_ALL = () => [
   { id: "welcome", icon: "shield", color: "#1d5bd6", title: L("خوش آمدید", "Welcome"), pub: true,
     sub: L("زبان را انتخاب و کد راه‌اندازی را وارد کنید.", "Choose the language and type the setup code.") },
   { id: "admin", icon: "user", color: "#1d5bd6", title: L("مدیر اصلی", "First administrator"), pub: true, req: true,
-    sub: L("حساب مدیر محلی با رمز قوی؛ همیشه حتی بدون شبکه و سرور سازمان کار می‌کند.", "A local administrator with a strong password; it always works, even without the network or the directory server.") },
+    sub: L("یک حساب مدیر روی خود دستگاه، با رمز قوی؛ حتی وقتی شبکه یا سرورهای سازمان در دسترس نیستند هم کار می‌کند.", "A local administrator with a strong password; it always works, even without the network or the directory server.") },
   { id: "totp", icon: "fingerprint", color: "#1d5bd6", title: L("ورود دومرحله‌ای", "Two-step sign-in"), req: true,
-    sub: L("کد QR را با برنامه تأیید هویت گوشی اسکن کنید. برای مدیر اصلی اجباری است.", "Scan the QR code with an authenticator app on your phone. Required for the first administrator.") },
+    sub: L("کد QR را با برنامه تأیید هویت روی گوشی اسکن کنید. برای مدیر اصلی این کار اجباری است.", "Scan the QR code with an authenticator app on your phone. Required for the first administrator.") },
   { id: "access", icon: "globe", color: "#059669", title: L("شبکه مدیریت", "Management network"),
-    sub: L("از کدام رایانه‌ها می‌شود وارد پنل مدیریت شد. صفحه خود کیوسک همیشه مجاز است.", "Which computers may open the admin panel. The kiosk's own screen is always allowed.") },
+    sub: L("تعیین کنید از کدام رایانه‌ها می‌شود وارد پنل مدیریت شد. از روی صفحه خود کیوسک همیشه می‌شود.", "Which computers may open the admin panel. The kiosk's own screen is always allowed.") },
   { id: "organization", icon: "sliders", color: "#059669", title: L("نام و ظاهر", "Name and look"), page: "settings",
     sub: L("نام کیوسک، زبان پیش‌فرض، حالت لمسی و در صورت تمایل لوگو و رنگ سازمان.", "Kiosk name, default language, touch mode and, if you like, your organisation's logo and colour.") },
   { id: "console", icon: "server", color: "#1d5bd6", title: L("نشانی کنسول", "Console address"), req: true,
-    sub: L("نشانی‌ای که کیوسک‌ها و سرورها با آن به این کنسول وصل می‌شوند. گواهی‌های امنیتی را نصب‌کننده ساخته است.", "The address kiosks and servers use to reach this console. The installer already made the security certificates.") },
+    sub: L("نشانی‌ای که کیوسک‌ها و سرورها با آن به این کنسول وصل می‌شوند. گواهی‌های امنیتی لازم را نصب‌کننده از قبل ساخته است.", "The address kiosks and servers use to reach this console. The installer already made the security certificates.") },
   { id: "engines", icon: "bug", color: "#e11d48", title: L("آنتی‌ویروس‌ها", "Antivirus engines"), page: "engines", req: true,
-    sub: L("موتورهای نصب‌شده را اضافه و آزمایش کنید. دست‌کم به تعداد «حداقل موتور سالم» در سیاست، موتور سالم لازم است.", "Add and test the installed engines. You need at least as many healthy engines as the policy's minimum.") },
-  { id: "policy", icon: "shield-alert", color: "#e11d48", title: L("سیاست بررسی", "Scan policy"), page: "policy",
-    sub: L("با فایل آلوده یا جعلی چه شود و چند موتور باید فایل را پاک اعلام کنند. پیش‌فرض‌ها امن‌اند.", "What happens to an infected or disguised file and how many engines must call a file clean. The defaults are safe.") },
+    sub: L("آنتی‌ویروس‌های نصب‌شده را اضافه و آزمایش کنید. تعداد آنتی‌ویروس‌های آماده باید دست‌کم به اندازه عددی باشد که در «تنظیمات بررسی» تعیین شده است.", "Add and test the installed engines. You need at least as many healthy engines as the policy's minimum.") },
+  { id: "policy", icon: "shield-alert", color: "#e11d48", title: L("تنظیمات بررسی", "Scan policy"), page: "policy",
+    sub: L("با فایل آلوده یا جعلی چه شود و چند آنتی‌ویروس باید فایل را پاک بدانند. مقدارهای پیش‌فرض امن‌اند.", "What happens to an infected or disguised file and how many engines must call a file clean. The defaults are safe.") },
   { id: "roles", icon: "key", color: "#059669", title: L("نقش‌ها و فرمت‌ها", "Roles and formats"), page: "roles",
-    sub: L("هر نقش چه فرمت‌هایی، با چه حجمی و به کدام مقصد می‌تواند منتقل کند.", "Which formats each role may transfer, how much, and to which destinations.") },
+    sub: L("کاربران هر نقش چه نوع فایل‌هایی را، تا چه حجمی و به کدام مقصدها می‌توانند منتقل کنند.", "Which formats each role may transfer, how much, and to which destinations.") },
   { id: "destinations", icon: "server", color: "#b45309", title: L("مقصدها", "Destinations"), page: "destinations", req: true,
-    sub: L("فایل‌های پاک به کجا بروند (پوشه اشتراکی ویندوز، SFTP، NFS یا پوشه محلی). دست‌کم یک مقصد لازم است.", "Where clean files go (Windows share, SFTP, NFS or a local folder). At least one destination is needed.") },
+    sub: L("فایل‌های سالم کجا ذخیره شوند (پوشه اشتراکی ویندوز، SFTP، NFS یا پوشه‌ای روی همین دستگاه). دست‌کم یک مقصد لازم است.", "Where clean files go (Windows share, SFTP, NFS or a local folder). At least one destination is needed.") },
   { id: "signin", icon: "users", color: "#059669", title: L("کاربران و ورود سازمانی", "Users and company sign-in"), page: "auth",
-    sub: L("اختیاری: Active Directory/LDAP یا SSO سازمان، یا ساختن حساب محلی برای کاربران.", "Optional: Active Directory/LDAP or company SSO, or local accounts for the users.") },
+    sub: L("اختیاری: وصل کردن به حساب‌های شبکه سازمان (Active Directory/LDAP) یا ورود یکپارچه (SSO)، یا ساختن حساب برای کاربران روی همین دستگاه.", "Optional: Active Directory/LDAP or company SSO, or local accounts for the users.") },
   { id: "review", icon: "check-circle", color: "#6b7280", title: L("بررسی نهایی", "Final check"),
-    sub: L("همه‌چیز یک‌جا بررسی می‌شود؛ با «پایان» راه‌اندازی برای همیشه بسته می‌شود.", "Everything is checked in one place; Finish closes setup for good.") },
+    sub: L("همه‌چیز یک‌جا بررسی می‌شود؛ با زدن «پایان»، راه‌اندازی تمام و این صفحه برای همیشه بسته می‌شود.", "Everything is checked in one place; Finish closes setup for good.") },
 ];
 function setupStepIndex(id) { return Math.max(0, SETUP_STEPS().findIndex((x) => x.id === id)); }
 function setupStepOk(id) {
@@ -1655,9 +1655,9 @@ async function refreshSetupProgress(stepId) {
   const st = S.setupProgress.steps[stepId];
   if (!line || !st) return;
   let msg = "";
-  if (stepId === "engines") msg = st.ok ? L(`${num(st.healthy.length)} موتور سالم؛ حداقل لازم ${num(st.need)}.`, `${st.healthy.length} healthy engine(s); minimum ${st.need}.`) : L(`موتور سالم: ${num(st.healthy.length)} از ${num(st.need)} لازم. موتور را اضافه کنید و «آزمایش سلامت» را بزنید.`, `Healthy engines: ${st.healthy.length} of ${st.need} needed. Add an engine and run its health test.`);
-  if (stepId === "destinations") msg = st.ok ? (st.tested_ok.length ? L(`${num(st.enabled)} مقصد فعال؛ ${num(st.tested_ok.length)} مقصد آزمایش موفق داشته.`, `${st.enabled} enabled destination(s); ${st.tested_ok.length} passed the test.`) : L("مقصد فعال هست ولی هنوز آزمایش موفق نداشته؛ «آزمایش» را بزنید.", "A destination is enabled but has not passed a test yet; press Test.")) : L("هنوز هیچ مقصد فعالی نیست. «افزودن مقصد» را بزنید.", "No destination is enabled yet. Press “Add destination”.");
-  if (stepId === "roles") msg = st.ok ? L(`نقش‌های دارای فرمت: ${st.with_formats.join("، ")}`, `Roles with formats: ${st.with_formats.join(", ")}`) : L("هیچ نقش کاربری هنوز فرمتی ندارد؛ کاربران آن نقش‌ها هیچ فایلی نمی‌توانند منتقل کنند.", "No user role has any format yet; users of those roles cannot transfer any file.");
+  if (stepId === "engines") msg = st.ok ? L(`${num(st.healthy.length)} آنتی‌ویروس آماده؛ حداقل لازم ${num(st.need)}.`, `${st.healthy.length} healthy engine(s); minimum ${st.need}.`) : L(`آنتی‌ویروس آماده: ${num(st.healthy.length)} از ${num(st.need)} تای لازم. آنتی‌ویروس اضافه کنید و «آزمایش سلامت» را بزنید.`, `Healthy engines: ${st.healthy.length} of ${st.need} needed. Add an engine and run its health test.`);
+  if (stepId === "destinations") msg = st.ok ? (st.tested_ok.length ? L(`${num(st.enabled)} مقصد فعال؛ ${num(st.tested_ok.length)} مقصد آزمایش را با موفقیت گذرانده است.`, `${st.enabled} enabled destination(s); ${st.tested_ok.length} passed the test.`) : L("مقصد فعال هست ولی هنوز آزمایشش موفق نبوده؛ «آزمایش» را بزنید.", "A destination is enabled but has not passed a test yet; press Test.")) : L("هنوز هیچ مقصد فعالی نیست. «افزودن مقصد» را بزنید.", "No destination is enabled yet. Press “Add destination”.");
+  if (stepId === "roles") msg = st.ok ? L(`نقش‌های دارای فرمت: ${st.with_formats.join("، ")}`, `Roles with formats: ${st.with_formats.join(", ")}`) : L("هنوز برای هیچ نقشی نوع فایل مجاز تعیین نشده؛ تا وقتی این کار را نکنید، کاربران هیچ فایلی نمی‌توانند منتقل کنند.", "No user role has any format yet; users of those roles cannot transfer any file.");
   if (!msg) return;
   const kind = st.ok ? (stepId === "destinations" && !st.tested_ok.length ? "warn" : "ok") : st.required ? "warn" : "info";
   line.innerHTML = `<div class="banner ${kind}" style="margin-bottom:16px">${ic(st.ok ? "check-circle" : "info")}<div class="b-body"><div class="b-text">${esc(msg)}</div></div></div>`;
@@ -1671,21 +1671,21 @@ function setupWelcome(box) {
       ${field(L("زبان", "Language"), `<div class="seg" role="group"><button type="button" data-sl="fa" aria-pressed="${S.lang === "fa"}">فارسی</button><button type="button" data-sl="en" aria-pressed="${S.lang === "en"}">English</button></div>`)}
       <div><strong>${L("در این راه‌اندازی چه لازم است:", "What you need for this setup:")}</strong>
         <ul class="setup-need">
-          <li>${L("گوشی با یک برنامه تأیید هویت (Google یا Microsoft Authenticator) برای ورود دومرحله‌ای مدیر.", "A phone with an authenticator app (Google or Microsoft Authenticator) for the administrator's two-step sign-in.")}</li>
+          <li>${L("یک گوشی با برنامه تأیید هویت (Google یا Microsoft Authenticator) برای ورود دومرحله‌ای مدیر.", "A phone with an authenticator app (Google or Microsoft Authenticator) for the administrator's two-step sign-in.")}</li>
           <li>${L("نشانی شبکه‌ای که مدیران از آن کار می‌کنند (مثلاً 192.168.10.0/24).", "The network administrators work from (for example 192.168.10.0/24).")}</li>
           ${setupRole() === "central" ? `<li>${L("نام یا نشانی IP ثابتی که کیوسک‌ها این کنسول را با آن می‌بینند، و باز بودن درگاه 8443 از شبکه کیوسک‌ها به این سرور.", "A fixed name or IP address the kiosks reach this console at, and port 8443 open from the kiosks' network to this server.")}</li>`
-            : `<li>${L("اگر شبکه اینترنت ندارد: بسته به‌روزرسانی امضاشده آنتی‌ویروس‌ها؛ برای کسپرسکی، مجوز آن.", "Without internet: the signed antivirus update packages; for Kaspersky, its licence.")}</li>`}
-          ${setupRole() === "kiosk" ? `<li>${L("مشخصات مقصد (پوشه اشتراکی و حساب سرویسِ فقط‌نوشتنی آن) و در صورت نیاز مشخصات Active Directory یا SSO.", "The destination details (share and its write-only service account) and, if used, your Active Directory or SSO details.")}</li>`
+            : `<li>${L("اگر شبکه به اینترنت وصل نیست: بسته به‌روزرسانی امضاشده آنتی‌ویروس‌ها، و برای کسپرسکی، فایل مجوز (لایسنس) آن.", "Without internet: the signed antivirus update packages; for Kaspersky, its licence.")}</li>`}
+          ${setupRole() === "kiosk" ? `<li>${L("مشخصات مقصد (پوشه اشتراکی و حسابی که فقط اجازه نوشتن در آن را دارد) و در صورت نیاز مشخصات Active Directory یا SSO.", "The destination details (share and its write-only service account) and, if used, your Active Directory or SSO details.")}</li>`
             : `<li>${L("در صورت نیاز مشخصات Active Directory یا SSO سازمان.", "If used, your Active Directory or SSO details.")}</li>`}
         </ul></div>
-      <div class="muted small">${L("هر گام را می‌شود رها کرد و بعداً برگشت؛ تا «پایان» را نزنید، دستگاه برای کاربران باز نمی‌شود.", "You can leave any step and come back; users cannot use the device until you press Finish.")}</div>
+      <div class="muted small">${L("هر گام را می‌شود نیمه‌کاره گذاشت و بعداً برگشت؛ تا «پایان» را نزنید، کاربران نمی‌توانند از دستگاه استفاده کنند.", "You can leave any step and come back; users cannot use the device until you press Finish.")}</div>
     </div>
     ${valid ? "" : `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("کد راه‌اندازی معتبری وجود ندارد", "There is no valid setup code")}</div>
-      <div class="b-text">${L("کد استفاده شده، منقضی شده یا با چند تلاش اشتباه باطل شده است. روی خود کیوسک (یا با SSH) این فرمان را بزنید تا کد تازه چاپ شود:", "It was used, expired, or was cancelled after too many wrong tries. On the kiosk (or over SSH) run this to print a new code:")}</div>
+      <div class="b-text">${L("کد قبلاً استفاده شده، وقتش تمام شده، یا چون چند بار اشتباه وارد شده باطل شده است. روی خود کیوسک (یا با SSH) این دستور را اجرا کنید تا کد تازه‌ای نشان داده شود:", "It was used, expired, or was cancelled after too many wrong tries. On the kiosk (or over SSH) run this to print a new code:")}</div>
       <div class="path-box" style="margin-top:8px">sudo kiosk-mav-ctl setup-code</div></div></div>`}
     <div class="card stack-sm">
       ${field(L("کد راه‌اندازی", "Setup code"), `<input class="input input-lg ltr mono" id="su-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" value="${esc(S.setupCode || "")}" />`,
-        L("نصب‌کننده این کد ۱۶ حرفی را در پایان نصب چاپ کرده است. فقط یک بار و تا ۷۲ ساعت کار می‌کند. گم شده؟ روی کیوسک بزنید: sudo kiosk-mav-ctl setup-code", "The installer printed this 16-character code at the end. It works once and for 72 hours. Lost it? On the kiosk run: sudo kiosk-mav-ctl setup-code"))}
+        L("این کد ۱۶ حرفی در پایان نصب نشان داده شده است. فقط یک بار و تا ۷۲ ساعت بعد از نصب کار می‌کند. اگر گمش کرده‌اید، روی کیوسک این دستور را اجرا کنید: sudo kiosk-mav-ctl setup-code", "The installer printed this 16-character code at the end. It works once and for 72 hours. Lost it? On the kiosk run: sudo kiosk-mav-ctl setup-code"))}
       <div class="missing-line hidden" id="su-code-err" role="alert"></div>
       <div><button type="button" class="btn btn-primary btn-lg" id="su-code-go">${L("ادامه", "Continue")}${ic("chev-left", "flip")}</button></div>
     </div></div>`;
@@ -1713,7 +1713,7 @@ function setupWelcome(box) {
 function pwChecks(pw, user, min) {
   const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
   return [
-    [pw.length >= min, L(`دست‌کم ${num(min)} نویسه`, `At least ${min} characters`)],
+    [pw.length >= min, L(`دست‌کم ${num(min)} حرف`, `At least ${min} characters`)],
     [classes >= 3, L("سه نوع از: حرف کوچک، حرف بزرگ، عدد، نماد", "Three of: lower case, upper case, digit, symbol")],
     [Boolean(pw) && !(user && pw.toLowerCase().includes(user.toLowerCase())), L("نام کاربری داخل رمز نباشد", "Does not contain the user name")],
   ];
@@ -1732,8 +1732,8 @@ function setupAdmin(box) {
     </div></div>
     <div class="card stack-sm">
       ${field(L("شبکه مدیریت", "Management network"), `<input class="input ltr" id="su-nets" value="${esc(sugg)}" placeholder="192.168.10.0/24, 10.0.0.5" />`,
-        local ? L("شما روی صفحه خود کیوسک هستید که همیشه مجاز است. اگر می‌خواهید از رایانه دیگری هم مدیریت کنید، شبکه آن را بنویسید؛ خالی بماند یعنی فقط صفحه کیوسک.", "You are on the kiosk's own screen, which is always allowed. To manage from another computer too, enter its network; empty means the kiosk screen only.")
-          : L("شبکه رایانه‌ای که الان با آن کار می‌کنید از پیش نوشته شده و باید بماند، وگرنه از گام بعد بیرون می‌مانید. چند شبکه را با ویرگول جدا کنید.", "The network of the computer you are using now is filled in and must stay, or you are locked out of the next step. Separate several with commas."))}
+        local ? L("شما روی صفحه خود کیوسک کار می‌کنید و از اینجا همیشه می‌شود وارد پنل مدیریت شد. اگر می‌خواهید از رایانه دیگری هم کیوسک را مدیریت کنید، نشانی شبکه آن را بنویسید؛ اگر خالی بماند، فقط از روی صفحه کیوسک می‌شود مدیریت کرد.", "You are on the kiosk's own screen, which is always allowed. To manage from another computer too, enter its network; empty means the kiosk screen only.")
+          : L("نشانی شبکه رایانه‌ای که الان با آن کار می‌کنید از قبل نوشته شده است؛ آن را پاک نکنید، وگرنه در گام بعد دیگر نمی‌توانید وارد شوید. چند شبکه را با ویرگول از هم جدا کنید.", "The network of the computer you are using now is filled in and must stay, or you are locked out of the next step. Separate several with commas."))}
     </div>
     <div class="missing-line hidden" id="su-admin-err" role="alert"></div>
     <div><button type="button" class="btn btn-primary btn-lg" id="su-claim">${ic("user")}<span>${L("ساختن مدیر و ادامه", "Create administrator and continue")}</span></button></div>
@@ -1750,7 +1750,7 @@ function setupAdmin(box) {
     const username = val("su-user").trim();
     const pw = val("su-pw");
     const checks = pwChecks(pw, username, min);
-    if (!username || checks.some(([ok]) => !ok)) { err.textContent = L("رمز همه شرط‌های بالا را ندارد.", "The password does not meet all the rules above."); err.classList.remove("hidden"); return; }
+    if (!username || checks.some(([ok]) => !ok)) { err.textContent = L("رمز هنوز همه شرط‌های بالا را ندارد.", "The password does not meet all the rules above."); err.classList.remove("hidden"); return; }
     if (pw !== val("su-pw2")) { err.textContent = L("تکرار رمز با رمز یکی نیست.", "The two passwords are different."); err.classList.remove("hidden"); return; }
     try {
       await api("/api/setup/claim", { method: "POST", allow401: true, json: { code: S.setupCode, username, password: pw, display_name: val("su-name").trim(), management_networks: val("su-nets").trim() } });
@@ -1772,10 +1772,10 @@ function setupAdmin(box) {
 
 /* ---- two-step sign-in with a QR code (required for the local administrator) ---- */
 async function setupTotp(box) {
-  if (S.user.provider !== "local") { box.innerHTML = `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ورود دومرحله‌ای شما را سرور ورود سازمان انجام می‌دهد.", "Your company sign-in server handles your two-step sign-in.")}</div></div></div>`; return; }
+  if (S.user.provider !== "local") { box.innerHTML = `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ورود دومرحله‌ای شما را سیستم ورود سازمان کنترل می‌کند، نه این دستگاه.", "Your company sign-in server handles your two-step sign-in.")}</div></div></div>`; return; }
   if (S.user.totp_enabled) {
     box.innerHTML = `<div class="banner ok" style="max-width:720px">${ic("check-circle")}<div class="b-body"><div class="b-title">${L("ورود دومرحله‌ای فعال است", "Two-step sign-in is on")}</div>
-      <div class="b-text">${L("از این به بعد هنگام ورود، کد ۶ رقمی گوشی هم پرسیده می‌شود. گوشی را گم کردید؟ با مدیر دیگری یا فرمان sudo kiosk-mav-ctl create-admin حساب تازه بسازید.", "From now on, signing in also asks for the 6-digit code from the phone. Lost the phone? Use another administrator or sudo kiosk-mav-ctl create-admin to make a new account.")}</div></div></div>`;
+      <div class="b-text">${L("از این به بعد هنگام ورود، کد ۶ رقمی گوشی هم پرسیده می‌شود. اگر گوشی را گم کردید، مدیر دیگری می‌تواند ورود دومرحله‌ای شما را از نو تنظیم کند، یا با دستور sudo kiosk-mav-ctl create-admin حساب مدیر تازه‌ای بسازید.", "From now on, signing in also asks for the 6-digit code from the phone. Lost the phone? Use another administrator or sudo kiosk-mav-ctl create-admin to make a new account.")}</div></div></div>`;
     return;
   }
   const r = await api("/api/auth/totp/setup", { method: "POST" });
@@ -1806,11 +1806,11 @@ async function setupAccess(box) {
       <dt>${L("رایانه شما", "Your computer")}</dt><dd class="mono ltr">${you.local ? L("صفحه خود کیوسک", "the kiosk's own screen") : esc(you.ip || "—")}</dd></dl></div>
     <div class="card stack-sm">
       ${field(L("شبکه‌های مدیریت", "Management networks"), `<input class="input ltr" id="su-nets2" value="${esc(nets.join(", "))}" placeholder="192.168.10.0/24, 10.0.0.5" />`,
-        L("یک محدوده (192.168.10.0/24)، یک نشانی (10.0.0.5) یا چندتا با ویرگول. خالی یعنی فقط صفحه کیوسک. کاربران عادی همیشه فقط پشت خود کیوسک وارد می‌شوند.", "A range (192.168.10.0/24), one address (10.0.0.5) or several with commas. Empty means the kiosk screen only. Ordinary users always sign in at the kiosk itself."))}
+        L("یک محدوده نشانی (مثل 192.168.10.0/24)، یک نشانی تکی (مثل 10.0.0.5) یا چند مورد که با ویرگول جدا شده‌اند. اگر خالی بماند، فقط از روی صفحه کیوسک می‌شود مدیریت کرد. کاربران عادی همیشه فقط از روی صفحه خود کیوسک وارد می‌شوند.", "A range (192.168.10.0/24), one address (10.0.0.5) or several with commas. Empty means the kiosk screen only. Ordinary users always sign in at the kiosk itself."))}
       <div class="missing-line hidden" id="su-nets-err" role="alert"></div>
       <div><button type="button" class="btn btn-secondary" id="su-nets-save">${L("ذخیره", "Save")}</button></div>
     </div>
-    <div class="muted small">${L("نشانی IP خود کیوسک همان است که هنگام نصب اوبونتو تنظیم شده؛ بعد از راه‌اندازی در «سیستم و شبکه › شبکه کیوسک» (با بازگشت خودکار اگر اتصال قطع شود) عوض می‌شود. این فهرست را بعداً با sudo kiosk-mav-ctl admin-networks هم می‌شود دید و عوض کرد.", "The kiosk's own IP address is the one set while installing Ubuntu; after setup it is changed under “System & network › Kiosk network” (with automatic roll-back if the connection is lost). This list can later also be shown and changed with sudo kiosk-mav-ctl admin-networks.")}</div>
+    <div class="muted small">${L("نشانی IP خود کیوسک همانی است که هنگام نصب اوبونتو تنظیم شده است. بعد از راه‌اندازی می‌توانید آن را در «سیستم و شبکه › شبکه کیوسک» عوض کنید؛ اگر با تغییر نشانی ارتباط قطع شود، تنظیم قبلی خودکار برمی‌گردد. این فهرست را بعداً با sudo kiosk-mav-ctl admin-networks هم می‌شود دید و عوض کرد.", "The kiosk's own IP address is the one set while installing Ubuntu; after setup it is changed under “System & network › Kiosk network” (with automatic roll-back if the connection is lost). This list can later also be shown and changed with sudo kiosk-mav-ctl admin-networks.")}</div>
   </div>`;
   $("#su-nets-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#su-nets-err");
@@ -1835,13 +1835,13 @@ async function setupReview(box) {
     if (x.id === "admin") detail = st.username;
     if (x.id === "access") detail = (st.networks || []).join(", ") || L("فقط صفحه کیوسک", "kiosk screen only");
     if (x.id === "organization") detail = `${st.name} · ${st.language === "en" ? "English" : "فارسی"}`;
-    if (x.id === "engines") detail = L(`${num(st.healthy.length)} سالم از ${num(st.enabled)} فعال؛ لازم ${num(st.need)}`, `${st.healthy.length} healthy of ${st.enabled} enabled; need ${st.need}`);
-    if (x.id === "policy") detail = st.malware_action === "strict_abort_rollback" ? L("با اولین فایل آلوده کل انتقال لغو می‌شود", "the whole transfer stops at the first infected file") : L("فقط فایل آلوده قرنطینه می‌شود", "only the infected file is quarantined");
-    if (x.id === "roles") detail = st.with_formats.length ? st.with_formats.join(", ") : L("هیچ نقشی فرمت ندارد", "no role has formats");
-    if (x.id === "destinations") detail = L(`${num(st.enabled)} فعال، ${num(st.tested_ok.length)} آزمایش‌شده`, `${st.enabled} enabled, ${st.tested_ok.length} tested`);
+    if (x.id === "engines") detail = L(`${num(st.healthy.length)} آماده از ${num(st.enabled)} روشن؛ حداقل لازم ${num(st.need)}`, `${st.healthy.length} healthy of ${st.enabled} enabled; need ${st.need}`);
+    if (x.id === "policy") detail = st.malware_action === "strict_abort_rollback" ? L("با پیدا شدن اولین فایل آلوده، کل انتقال لغو می‌شود", "the whole transfer stops at the first infected file") : L("فقط خود فایل آلوده به قرنطینه می‌رود", "only the infected file is quarantined");
+    if (x.id === "roles") detail = st.with_formats.length ? st.with_formats.join(", ") : L("برای هیچ نقشی نوع فایل مجاز تعیین نشده", "no role has formats");
+    if (x.id === "destinations") detail = L(`${num(st.enabled)} فعال، ${num(st.tested_ok.length)} آزمایش‌شده و سالم`, `${st.enabled} enabled, ${st.tested_ok.length} tested`);
     if (x.id === "signin") detail = [st.ldap ? "LDAP/AD" : "", st.oidc ? "SSO" : "", L(`${num(st.users)} حساب محلی`, `${st.users} local account(s)`)].filter(Boolean).join(" · ");
     if (x.id === "totp") detail = st.ok ? L("فعال", "on") : L("فعال نیست", "off");
-    if (x.id === "console") detail = st.ok ? (st.address ? `${st.address}:${st.port}` : L("نشانی خودکار", "automatic address")) : L("گواهی‌های کنسول ساخته نشده", "the console certificates are missing");
+    if (x.id === "console") detail = st.ok ? (st.address ? `${st.address}:${st.port}` : L("نشانی خودکار", "automatic address")) : L("گواهی‌های امنیتی کنسول ساخته نشده‌اند", "the console certificates are missing");
     return `<button type="button" class="item" data-setup="${x.id}"><span class="item-icon ${kind}">${ic(st.ok ? "check" : st.required ? "x" : "alert")}</span>
       <span style="min-width:0"><div class="item-title">${esc(x.title)}</div><div class="item-sub truncate">${esc(detail || "")}</div></span>
       <span class="item-end">${st.ok ? "" : st.required ? `<span class="chip err">${L("لازم", "Required")}</span>` : `<span class="chip warn">${L("پیشنهادی", "Recommended")}</span>`}${ic("chev-left", "ic-sm flip")}</span></button>`;
@@ -1850,14 +1850,14 @@ async function setupReview(box) {
   const probs = (h.problems || []).map((k) => (HEALTH()[k] || [k])[0]);
   box.innerHTML = `<div class="stack" style="max-width:820px">
     <div class="group">${rows}</div>
-    ${probs.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هشدارهای سلامت سیستم", "System health warnings")}</div><div class="b-text">${esc(probs.join("، "))}</div></div></div>` : `<div class="banner ok">${ic("check-circle")}<div class="b-body"><div class="b-text">${L("بررسی سلامت سیستم مشکلی نشان نمی‌دهد.", "The system health check shows no problem.")}</div></div></div>`}
+    ${probs.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هشدارهای سلامت سیستم", "System health warnings")}</div><div class="b-text">${esc(probs.join("، "))}</div></div></div>` : `<div class="banner ok">${ic("check-circle")}<div class="b-body"><div class="b-text">${L("بررسی سلامت سیستم هیچ مشکلی پیدا نکرد.", "The system health check shows no problem.")}</div></div></div>`}
     <div class="group">${toggleRow("su-req-totp", L("ورود دومرحله‌ای برای همه مدیران اجباری باشد", "Require two-step sign-in for every administrator"),
-      p.ldap_enabled ? L("هشدار: مدیرانی که با Active Directory وارد می‌شوند کد دومرحله‌ای ندارند و با روشن بودن این گزینه وارد پنل نمی‌شوند.", "Warning: administrators who sign in with Active Directory have no two-step code and cannot open the panel while this is on.")
-        : L("پیشنهادی. مدیری که آن را فعال نکرده باشد فقط پس از فعال کردنش به پنل مدیریت دسترسی دارد.", "Recommended. An administrator who has not turned it on reaches the admin panel only after doing so."), !p.ldap_enabled)}</div>
+      p.ldap_enabled ? L("هشدار: مدیرانی که با حساب Active Directory وارد می‌شوند کد دومرحله‌ای ندارند؛ اگر این گزینه روشن باشد، نمی‌توانند وارد پنل مدیریت شوند.", "Warning: administrators who sign in with Active Directory have no two-step code and cannot open the panel while this is on.")
+        : L("پیشنهاد می‌شود. مدیری که ورود دومرحله‌ای را روشن نکرده، تا آن را روشن نکند نمی‌تواند از پنل مدیریت استفاده کند.", "Recommended. An administrator who has not turned it on reaches the admin panel only after doing so."), !p.ldap_enabled)}</div>
     ${p.blockers.length ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("هنوز نمی‌شود تمام کرد", "You cannot finish yet")}</div><div class="b-text">${esc(p.blockers.map((b) => SETUP_STEPS().find((x) => x.id === b)?.title || b).join("، "))}</div></div></div>` : ""}
     <div class="missing-line hidden" id="su-fin-err" role="alert"></div>
     <div><button type="button" class="btn btn-primary btn-lg" id="su-finish" ${p.blockers.length ? "disabled" : ""}>${ic("check-circle")}<span>${L("پایان راه‌اندازی", "Finish setup")}</span></button></div>
-    <div class="muted small">${L("پس از پایان، این صفحه برای همیشه بسته می‌شود و همه این تنظیمات در پنل مدیریت در دسترس‌اند.", "After Finish this page closes for good and every setting stays available in the admin panel.")}</div>
+    <div class="muted small">${L("پس از پایان، این صفحه برای همیشه بسته می‌شود. همه این تنظیمات را بعداً هم می‌توانید در پنل مدیریت عوض کنید.", "After Finish this page closes for good and every setting stays available in the admin panel.")}</div>
   </div>`;
   $$("[data-setup]", box).forEach((b) => b.addEventListener("click", () => setupGo(b.dataset.setup)));
   $("#su-finish", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال پایان…", "Finishing…"), async () => {
@@ -1873,7 +1873,7 @@ function renderSetupDone(main) {
   main.innerHTML = `<div class="login-wrap"><div class="login-card" style="max-width:560px">
     <div class="l-mark" style="background:var(--ok)">${ic("check")}</div>
     <div><h1>${setupRole() === "central" ? L("کنسول مرکزی آماده است", "The central console is ready") : setupRole() === "mav" ? L("سرور بررسی فایل آماده است", "The file check server is ready") : L("کیوسک آماده است", "The kiosk is ready")}</h1>
-      <p class="muted" style="margin-top:6px">${setupRole() === "central" ? L("راه‌اندازی بسته شد. حالا در «دستگاه‌ها» کد اتصال بسازید و کیوسک‌ها را یکی‌یکی وصل کنید.", "Setup is closed. Now make a connect code under “Devices” and connect the kiosks one by one.") : setupRole() === "mav" ? L("راه‌اندازی بسته شد. کاربران حالا می‌توانند با مرورگر وارد شوند و فایل بفرستند.", "Setup is closed. Users can now sign in with a browser and send files.") : L("راه‌اندازی بسته شد و دیگر از شبکه در دسترس نیست. کاربران حالا می‌توانند پشت کیوسک وارد شوند.", "Setup is closed and can no longer be reached from the network. Users can now sign in at the kiosk.")}</p></div>
+      <p class="muted" style="margin-top:6px">${setupRole() === "central" ? L("راه‌اندازی تمام شد. حالا در «دستگاه‌ها» کد اتصال بسازید و کیوسک‌ها را یکی‌یکی به کنسول وصل کنید.", "Setup is closed. Now make a connect code under “Devices” and connect the kiosks one by one.") : setupRole() === "mav" ? L("راه‌اندازی تمام شد. کاربران حالا می‌توانند با مرورگر وارد شوند و فایل بفرستند.", "Setup is closed. Users can now sign in with a browser and send files.") : L("راه‌اندازی تمام شد و این صفحه دیگر از شبکه باز نمی‌شود. کاربران حالا می‌توانند از روی صفحه کیوسک وارد شوند.", "Setup is closed and can no longer be reached from the network. Users can now sign in at the kiosk.")}</p></div>
     <button type="button" class="btn btn-primary btn-lg btn-block" id="sd-admin">${ic("dashboard")}<span>${L("رفتن به پنل مدیریت", "Open the admin panel")}</span></button>
     <button type="button" class="btn btn-secondary btn-lg btn-block" id="sd-guide">${ic("book")}<span>${L("راهنمای کار روزانه مدیر", "Guide for daily administration")}</span></button>
   </div></div>`;
@@ -1887,7 +1887,7 @@ const NAV = () => (isCentral() ? CENTRAL_NAV() : isMav() ? MAV_NAV() : KIOSK_NAV
    The first group has no title (daily look); every page id is unchanged, so guide links and search still work. */
 const KIOSK_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
   { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
   { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
@@ -1942,23 +1942,23 @@ const manageBtn = (attr) => `<button type="button" class="btn btn-secondary btn-
 
 /* ---------------------------------------------------------------- overview */
 const HEALTH = () => ({
-  database: [L("پایگاه داده", "Database"), L("ذخیره سوابق و تنظیمات", "Records and settings")],
-  engines: [L("آنتی‌ویروس‌ها", "Antivirus engines"), L("تعداد موتور سالم کافی است", "Enough healthy engines")],
-  scratch_disk: [L("فضای کار موقت", "Scratch space"), L("جای کافی برای بررسی فایل‌ها", "Room to check files")],
+  database: [L("پایگاه داده", "Database"), L("جای نگه‌داری سوابق و تنظیمات", "Records and settings")],
+  engines: [L("آنتی‌ویروس‌ها", "Antivirus engines"), L("تعداد آنتی‌ویروس آماده کافی است", "Enough healthy engines")],
+  scratch_disk: [L("فضای موقت بررسی", "Scratch space"), L("جای خالی کافی برای بررسی فایل‌ها", "Room to check files")],
   deep_validation: [L("بررسی عمیق ویدیو", "Deep video check"), "ffprobe"],
   sandbox: [L("جعبه شنی", "Sandbox"), "bubblewrap"],
-  privileged_helper: [L("سرویس کمکی سیستم", "System helper"), L("سوار و جدا کردن امن حافظه", "Safe mount and eject")],
-  secrets_encryption: [L("رمزنگاری اسرار", "Secret encryption"), L("رمزها روی دیسک رمزنگاری شده‌اند", "Passwords are encrypted on disk")],
-  kernel_usb_cves: [L("هسته لینوکس", "Linux kernel"), L("وصله آسیب‌پذیری‌های USB مثل USB2Shell", "USB vulnerabilities such as USB2Shell are patched")],
-  hardening: [L("هاردنینگ سیستم", "System hardening"), L("تنظیمات امنیتی نصب سر جایشان هستند", "The installed security settings are in place")],
+  privileged_helper: [L("برنامه کمکی سیستم", "System helper"), L("باز کردن و جدا کردن امن حافظه‌ها", "Safe mount and eject")],
+  secrets_encryption: [L("رمزگذاری اطلاعات محرمانه", "Secret encryption"), L("رمزها و کلیدها روی دیسک رمزگذاری شده‌اند", "Passwords are encrypted on disk")],
+  kernel_usb_cves: [L("هسته لینوکس", "Linux kernel"), L("وصله امنیتی ضعف‌های USB (مثل USB2Shell) نصب است", "USB vulnerabilities such as USB2Shell are patched")],
+  hardening: [L("ایمن‌سازی سیستم", "System hardening"), L("تنظیمات امنیتی که هنگام نصب اعمال شد، هنوز سر جایشان هستند", "The installed security settings are in place")],
 });
 /* 2.5.3: this device's hardening baseline with the fix for each problem (the same list the central console shows) */
 async function localHardeningSheet() {
   let r;
   try { r = await withPending(L("در حال بررسی…", "Checking…"), () => api("/api/admin/hardening")); } catch (err) { toast(err.message, "err"); return; }
-  sheet({ title: L("هاردنینگ سیستم", "System hardening"), wide: true,
+  sheet({ title: L("ایمن‌سازی سیستم", "System hardening"), wide: true,
     sub: L(`${num(r.summary.passed)} درست · ${num(r.summary.failed)} ایراد · ${num(r.summary.unknown)} نامشخص`, `${r.summary.passed} OK · ${r.summary.failed} problem(s) · ${r.summary.unknown} unknown`),
-    body: `<div class="stack-sm"><p class="muted small">${L("دستورها را روی خود دستگاه در ترمینال (با دسترسی مدیر سیستم) بزنید. بیشتر ایرادها با یک دستور برطرف می‌شوند: sudo kiosk-mav-ctl harden", "Run the commands on the device itself in a terminal (as the system administrator). Most problems are fixed with one command: sudo kiosk-mav-ctl harden")}</p>${hardeningList(r.checks)}</div>`,
+    body: `<div class="stack-sm"><p class="muted small">${L("دستورها را روی خود دستگاه در ترمینال و با دسترسی root (sudo) اجرا کنید. بیشتر ایرادها با همین یک دستور برطرف می‌شوند: sudo kiosk-mav-ctl harden", "Run the commands on the device itself in a terminal (as the system administrator). Most problems are fixed with one command: sudo kiosk-mav-ctl harden")}</p>${hardeningList(r.checks)}</div>`,
     foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>` });
 }
 PAGES.overview = async (box) => {
@@ -1977,20 +1977,20 @@ PAGES.overview = async (box) => {
   const firstFix = bad.map(([key]) => key).find((key) => FIX[key]);
   box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("وضعیت کیوسک در یک نگاه", "The kiosk at a glance"))}
     <div class="stack">
-      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت رد شده است.", "A health check failed.")}</div>${firstFix ? `<div class="b-actions">${fixBtn(firstFix)}</div>` : ""}</div></div>` : ""}
-      ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`هسته ${esc(k.kernel)} وصله نشده است`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
-        <div class="b-text">${esc((k.findings || []).filter((x) => x.state === "vulnerable").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله هنگام وصل کردن حافظه و پیش از هر اسکنی رخ می‌دهد. هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید و تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده ولی هنوز راه‌اندازی مجدد نشده.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
-      ${k && k.ok && k.verified === false && !k.not_applicable ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L(`وصله بودن هسته ${esc(k.kernel)} قابل بررسی نیست`, `Whether kernel ${esc(k.kernel)} is patched cannot be checked`)}</div>
-        <div class="b-text">${L("فهرست تغییرات هسته روی دستگاه نیست؛ این به معنی وصله‌نبودن نیست. با اطلاعیه سازنده مطابقت دهید یا دستگاه را به کنسول مرکزی وصل کنید تا بسته هسته با بانک آسیب‌پذیری بررسی شود.", "The kernel changelog is not on the device; this does not mean it is unpatched. Compare with the vendor advisory, or connect the device to a central console so the kernel package is checked against the vulnerability database.")}</div></div></div>` : ""}
-      ${hk && hk.failed_ids && hk.failed_ids.length ? `<div class="banner ${hk.critical ? "err" : "warn"}" id="ov-harden">${ic("shield-alert")}<div class="b-body"><div class="b-title">${L(`${num(hk.failed)} مورد از هاردنینگ سیستم ایراد دارد`, `${hk.failed} system hardening item(s) have a problem`)}</div>
-        <div class="b-text">${esc(hk.failed_ids.map((x) => HARDENING_NAMES()[x] || x).join(L("، ", ", ")))}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" id="ov-harden-show">${L("دیدن ایرادها و راه رفع", "See the problems and fixes")}</button></div></div></div>` : ""}
-      ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`دیتابیس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} کهنه است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("موتور الزامی با دیتابیس کهنه سالم حساب نمی‌شود و انتقال‌ها را متوقف می‌کند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("این موتور تا به‌روز شدن در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
-      ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
+      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت سیستم مشکل نشان داده است.", "A health check failed.")}</div>${firstFix ? `<div class="b-actions">${fixBtn(firstFix)}</div>` : ""}</div></div>` : ""}
+      ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`وصله امنیتی هسته لینوکس (${esc(k.kernel)}) نصب نیست`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
+        <div class="b-text">${esc((k.findings || []).filter((x) => x.state === "vulnerable").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله همان لحظه وصل کردن حافظه انجام می‌شود، پیش از آنکه اسکنی شروع شود. هسته را به‌روز کنید و دستگاه را دوباره راه‌اندازی کنید؛ تا آن موقع حالت «فقط حافظه‌های تأییدشده» (USBGuard) را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده، ولی دستگاه هنوز دوباره راه‌اندازی نشده است.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
+      ${k && k.ok && k.verified === false && !k.not_applicable ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L(`نمی‌شود فهمید وصله امنیتی هسته (${esc(k.kernel)}) نصب است یا نه`, `Whether kernel ${esc(k.kernel)} is patched cannot be checked`)}</div>
+        <div class="b-text">${L("فهرست تغییرات هسته روی دستگاه پیدا نشد؛ این به آن معنا نیست که وصله نصب نیست. نسخه هسته را با اطلاعیه امنیتی سازنده مقایسه کنید، یا دستگاه را به کنسول مرکزی وصل کنید تا هسته با بانک آسیب‌پذیری‌ها بررسی شود.", "The kernel changelog is not on the device; this does not mean it is unpatched. Compare with the vendor advisory, or connect the device to a central console so the kernel package is checked against the vulnerability database.")}</div></div></div>` : ""}
+      ${hk && hk.failed_ids && hk.failed_ids.length ? `<div class="banner ${hk.critical ? "err" : "warn"}" id="ov-harden">${ic("shield-alert")}<div class="b-body"><div class="b-title">${L(`${num(hk.failed)} مورد از ایمن‌سازی سیستم ایراد دارد`, `${hk.failed} system hardening item(s) have a problem`)}</div>
+        <div class="b-text">${esc(hk.failed_ids.map((x) => HARDENING_NAMES()[x] || x).join(L("، ", ", ")))}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" id="ov-harden-show">${L("دیدن ایرادها و راه حلشان", "See the problems and fixes")}</button></div></div></div>` : ""}
+      ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک ویروس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} قدیمی است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("آنتی‌ویروس الزامی که بانک ویروسش قدیمی است آماده حساب نمی‌شود، و تا به‌روز نشود انتقال‌ها متوقف می‌مانند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("تا این آنتی‌ویروس به‌روز نشود، نتیجه‌اش در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
+      ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی از روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
       <div class="kpis">
-        <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
-        <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد کار موقت", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
-        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div><div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر تهدید متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
-        <button type="button" class="kpi kpi-link ${o.quarantine_count ? "err" : ""}" data-open-page="quarantine"><div class="k-label">${L("در قرنطینه", "In quarantine")}</div><div class="k-value">${num(o.quarantine_count)}</div><div class="k-hint">${o.quarantine_count ? L("نیاز به بررسی", "Needs a look") : L("خالی", "Empty")}</div></button>
+        <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس آماده", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
+        <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد برای بررسی", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
+        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div><div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر فایل خطرناک متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
+        <button type="button" class="kpi kpi-link ${o.quarantine_count ? "err" : ""}" data-open-page="quarantine"><div class="k-label">${L("در قرنطینه", "In quarantine")}</div><div class="k-value">${num(o.quarantine_count)}</div><div class="k-hint">${o.quarantine_count ? L("باید بررسی شوند", "Needs a look") : L("خالی", "Empty")}</div></button>
       </div>
       <div class="cols">
         <div><div class="section-title">${L("سلامت سیستم", "System health")}</div>
@@ -2006,9 +2006,9 @@ PAGES.overview = async (box) => {
             <span class="item-end">${stateChip(m.ok ? "ok" : m.optional ? "" : "warn", m.ok ? L("آماده", "Ready") : m.optional ? L("خاموش", "Off") : L("نصب نیست", "Not installed"))}</span></div>`; }).join("")}</div></div>` : ""}
         <div><div class="section-title">${L("ابزارها", "Tools")}</div>
           <div class="group">
-            <button type="button" class="item" id="ov-audit"><span class="item-icon">${ic("link", "ic-sm")}</span><div class="grow"><div class="item-title">${L("بررسی زنجیره رویدادها", "Verify the event chain")}</div><div class="item-sub">${L("نشان می‌دهد سوابق ممیزی دست‌کاری نشده‌اند", "Shows the audit records were not altered")}</div></div>${ic("chev-left", "flip faint")}</button>
-            <button type="button" class="item" id="ov-key"><span class="item-icon">${ic("key", "ic-sm")}</span><div class="grow"><div class="item-title">${L("کلید عمومی امضای مانیفست", "Manifest signing key")}</div><div class="item-sub">${L("برای kiosk-mav-verify روی سرور آرشیو", "For kiosk-mav-verify on the archive server")}</div></div>${ic("chev-left", "flip faint")}</button>
-            <button type="button" class="item" id="ov-ref"><span class="item-icon neutral">${ic("refresh", "ic-sm")}</span><div class="grow"><div class="item-title">${L("بروزرسانی این صفحه", "Refresh this page")}</div></div></button>
+            <button type="button" class="item" id="ov-audit"><span class="item-icon">${ic("link", "ic-sm")}</span><div class="grow"><div class="item-title">${L("بررسی دست‌نخوردگی سوابق", "Verify the event chain")}</div><div class="item-sub">${L("نشان می‌دهد کسی سوابق را پنهانی تغییر نداده است", "Shows the audit records were not altered")}</div></div>${ic("chev-left", "flip faint")}</button>
+            <button type="button" class="item" id="ov-key"><span class="item-icon">${ic("key", "ic-sm")}</span><div class="grow"><div class="item-title">${L("کلید بررسی امضای فهرست فایل‌ها (مانیفست)", "Manifest signing key")}</div><div class="item-sub">${L("برای kiosk-mav-verify روی سرور آرشیو", "For kiosk-mav-verify on the archive server")}</div></div>${ic("chev-left", "flip faint")}</button>
+            <button type="button" class="item" id="ov-ref"><span class="item-icon neutral">${ic("refresh", "ic-sm")}</span><div class="grow"><div class="item-title">${L("به‌روز کردن این صفحه", "Refresh this page")}</div></div></button>
           </div></div>
       </div>
     </div>`;
@@ -2017,18 +2017,18 @@ PAGES.overview = async (box) => {
   if ($("#ov-harden-show", box)) $("#ov-harden-show", box).addEventListener("click", () => localHardeningSheet());
   $("#ov-audit").addEventListener("click", async () => {
     try {
-      const r = await withPending(L("در حال بررسی زنجیره…", "Verifying…"), () => api("/api/admin/audit-verify"));
-      if (r.ok) toast(L(`زنجیره سالم است (${num(r.checked)} رکورد).`, `The chain is intact (${r.checked} records).`), "ok");
-      else toast(L(`زنجیره در رکورد ${num(r.broken_at_id)} شکسته است: ${r.reason}`, `The chain breaks at record ${r.broken_at_id}: ${r.reason}`), "err");
+      const r = await withPending(L("در حال بررسی سوابق…", "Verifying…"), () => api("/api/admin/audit-verify"));
+      if (r.ok) toast(L(`سوابق دست‌نخورده‌اند (${num(r.checked)} مورد بررسی شد).`, `The chain is intact (${r.checked} records).`), "ok");
+      else toast(L(`سوابق از مورد شماره ${num(r.broken_at_id)} به بعد دست‌کاری شده‌اند: ${r.reason}`, `The chain breaks at record ${r.broken_at_id}: ${r.reason}`), "err");
     } catch (err) { toast(err.message, "err"); }
   });
   $("#ov-key").addEventListener("click", async () => {
     try {
       const kk = await api("/api/admin/signing-key");
-      const s = sheet({ title: L("کلید عمومی امضای مانیفست", "Manifest signing key"), sub: `Ed25519 · <span class="mono">${esc(kk.key_id)}</span>`,
-        body: `<p class="muted">${L("این کلید را روی سرور آرشیو در kiosk-mav-verify ثبت کنید تا امضای هر _SCAN_MANIFEST.json بررسی شود.", "Pin this key in kiosk-mav-verify on the archive server so every _SCAN_MANIFEST.json signature is checked.")}</p><pre class="pre" style="user-select:all">${esc(kk.public_key_pem)}</pre>`,
+      const s = sheet({ title: L("کلید بررسی امضای فهرست فایل‌ها (مانیفست)", "Manifest signing key"), sub: `Ed25519 · <span class="mono">${esc(kk.key_id)}</span>`,
+        body: `<p class="muted">${L("این کلید را روی سرور آرشیو در ابزار kiosk-mav-verify ثبت کنید؛ با آن می‌شود ثابت کرد هر فایل _SCAN_MANIFEST.json را واقعاً همین کیوسک ساخته و دست نخورده است.", "Pin this key in kiosk-mav-verify on the archive server so every _SCAN_MANIFEST.json signature is checked.")}</p><pre class="pre" style="user-select:all">${esc(kk.public_key_pem)}</pre>`,
         foot: `<button type="button" class="btn btn-primary" id="copy-key">${ic("copy")}<span>${L("کپی", "Copy")}</span></button>` });
-      $("#copy-key", s.el).addEventListener("click", async () => { try { await navigator.clipboard.writeText(kk.public_key_pem); toast(L("کپی شد.", "Copied."), "ok"); } catch { toast(L("کپی ممکن نشد؛ متن را انتخاب کنید.", "Copy failed; select the text."), "warn"); } });
+      $("#copy-key", s.el).addEventListener("click", async () => { try { await navigator.clipboard.writeText(kk.public_key_pem); toast(L("کپی شد.", "Copied."), "ok"); } catch { toast(L("کپی نشد؛ متن را خودتان انتخاب و کپی کنید.", "Copy failed; select the text."), "warn"); } });
     } catch (err) { toast(err.message, "err"); }
   });
 };
@@ -2042,7 +2042,7 @@ function dynFields(fields, values = {}, prefix = "cfg") {
     if (f.type === "select") return field(esc(f.label), `<select class="select" id="${id}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`);
     const shown = Array.isArray(v) ? v.join(", ") : v ?? "";
     const type = f.type === "password" ? "password" : f.type === "number" ? "number" : "text";
-    return field(esc(f.label), `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی = بدون تغییر", "empty = keep")}" autocomplete="new-password"` : ""} />`);
+    return field(esc(f.label), `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی بگذارید تا عوض نشود", "empty = keep")}" autocomplete="new-password"` : ""} />`);
   }).join("");
 }
 function readDynFields(fields, prefix = "cfg") {
@@ -2069,17 +2069,17 @@ function engineHealthText(e) {
   if (x) {
     const age = Number(x[1]), lim = Number(x[2]);
     const days = age >= 48 ? L(` (حدود ${num(Math.round(age / 24))} روز)`, ` (about ${Math.round(age / 24)} days)`) : "";
-    return L(`دیتابیس کهنه است: آخرین امضاها ${num(Math.round(age))} ساعت پیش ساخته شده‌اند${days}، بیشتر از حد مجاز ${num(lim)} ساعت. تا به‌روز نشود این موتور سالم حساب نمی‌شود.`,
+    return L(`بانک ویروس قدیمی است: آخرین به‌روزرسانی آن ${num(Math.round(age))} ساعت پیش منتشر شده${days}، که از حد مجاز (${num(lim)} ساعت) بیشتر است. تا به‌روز نشود، این آنتی‌ویروس آماده حساب نمی‌شود.`,
       `Database too old: the newest signatures were built ${Math.round(age)} hours ago${days}, more than the ${lim}-hour limit. The engine is not counted as healthy until it is updated.`);
   }
-  if (/signature files not found/i.test(m)) return L("فایل‌های دیتابیس ClamAV پیدا نشد؛ یک بار دیتابیس را به‌روز کنید یا فایل‌های رسمی را بارگذاری کنید.", "No ClamAV database files were found; update the database once or upload the official files.");
-  if (/signature age could not be determined/i.test(m)) return L("سن دیتابیس معلوم نشد؛ clamd نسخه را نمی‌دهد و فایل‌های دیتابیس روی همین دستگاه نیستند.", "The database age is unknown: clamd does not report its version and the database files are not on this machine.");
+  if (/signature files not found/i.test(m)) return L("فایل‌های بانک ویروس ClamAV پیدا نشد؛ یک بار بانک ویروس را به‌روز کنید یا فایل‌های رسمی آن را بارگذاری کنید.", "No ClamAV database files were found; update the database once or upload the official files.");
+  if (/signature age could not be determined/i.test(m)) return L("معلوم نیست بانک ویروس چقدر قدیمی است؛ ClamAV تاریخ آن را گزارش نمی‌کند و فایل‌هایش روی همین دستگاه نیستند.", "The database age is unknown: clamd does not report its version and the database files are not on this machine.");
   if (/clamd unreachable/i.test(m)) return L(`سرویس ClamAV (clamd) پاسخ نمی‌دهد: ${m.replace(/^clamd unreachable:\s*/i, "")}`, m);
   return m;
 }
 function isStale(e) { return /database is stale|signature files not found/i.test(String(e.last_health_message || "")); }
 function cdnBlockedText(until) {
-  return L(`سرورهای ClamAV (CDN) به این کیوسک دیتابیس نمی‌دهند (HTTP 403 یا 429). این سرورها نشانی‌های برخی کشورها، از جمله ایران، را مسدود می‌کنند و تکرار کمکی نمی‌کند. «منبع به‌روزرسانی…» را «آینه داخلی سازمان» کنید، یا «بسته آفلاین» و فایل‌های رسمی .cvd را بارگذاری کنید.${until ? ` freshclam تا ${until} (به وقت کیوسک) دوباره تلاش نمی‌کند.` : ""}`,
+  return L(`سرورهای ClamAV (CDN) بانک ویروس را به این کیوسک نمی‌دهند (HTTP 403 یا 429). این سرورها دسترسی برخی کشورها، از جمله ایران، را بسته‌اند و تلاش دوباره فایده‌ای ندارد. «منبع به‌روزرسانی» را روی «سرور به‌روزرسانی داخلی سازمان (آینه)» بگذارید، یا «بسته آفلاین» را انتخاب کنید و فایل‌های رسمی .cvd را بارگذاری کنید.${until ? ` freshclam تا ${until} (به وقت کیوسک) دوباره تلاش نمی‌کند.` : ""}`,
     `The ClamAV servers (CDN) refuse to give this kiosk the database (HTTP 403 or 429). They block some countries, Iran among them, and trying again does not help. Set “Update source…” to “Company mirror”, or choose “Offline package” and upload the official .cvd files.${until ? ` freshclam will not try again before ${until} (kiosk time).` : ""}`);
 }
 /* 2.6: where an engine runs (this machine, a container, the network), which build scans, and the ClamAV database slots. */
@@ -2088,11 +2088,11 @@ function shortDigest(d) { const h = String(d || "").replace(/^sha256:/, ""); ret
 function engineRuntimeLine(e) {
   const r = e.runtime;
   if (!r) return "";
-  const kind = { os_package: L("بسته سیستم‌عامل", "OS package"), pack: L("بسته موتور", "Engine Pack"), network: L("سرویس شبکه", "network service"), program: L("برنامه", "program") }[r.source] || "";
+  const kind = { os_package: L("بسته سیستم‌عامل", "OS package"), pack: L("بسته آنتی‌ویروس", "Engine Pack"), network: L("سرویس شبکه", "network service"), program: L("برنامه", "program") }[r.source] || "";
   const src = kind ? `${esc(kind)} <span class="mono">${esc(r.source_detail || "")}</span>${r.source === "pack" && r.serial ? ` ${esc(L(`سریال ${num(r.serial)}`, `serial ${r.serial}`))}` : ""}` : "";
   const icon = { host: "monitor", container: "package", network: "server" }[r.runtime] || "monitor";
   return `<div class="item-sub">${ic(icon, "ic-sm")} ${esc(RUNTIME_LABEL()[r.runtime] || r.runtime)}${src ? ` · ${L("منبع", "source")}: ${src}` : ""}${r.version ? ` · ${L("نسخه", "version")} <span class="mono">${esc(r.version)}</span>` : ""}${r.digest ? ` · <span class="mono" title="${esc(r.digest)}">${esc(shortDigest(r.digest))}</span>` : ""}</div>
-    ${r.source === "pack" && !r.verified ? `<div class="item-sub" style="color:var(--err)">${ic("octagon", "ic-sm")} ${esc(L(`این بسته موتور قابل استفاده نیست و فایل‌ها با آن بررسی نمی‌شوند: ${r.message || ""}`, `This Engine Pack cannot be used; files are not checked with it: ${r.message || ""}`))}</div>` : ""}
+    ${r.source === "pack" && !r.verified ? `<div class="item-sub" style="color:var(--err)">${ic("octagon", "ic-sm")} ${esc(L(`این بسته آنتی‌ویروس قابل استفاده نیست و فایل‌ها با آن بررسی نمی‌شوند: ${r.message || ""}`, `This Engine Pack cannot be used; files are not checked with it: ${r.message || ""}`))}</div>` : ""}
     ${engineSlotsLine(e)}`;
 }
 const SLOT_NAME = (k) => (k === "slot-b" ? "B" : "A");
@@ -2100,21 +2100,21 @@ function engineSlotsLine(e) {
   const s = e.runtime?.db_slots;
   if (!s || !s.enabled) return "";
   const d = (x) => (x && x.daily_version ? L(`daily ${num(x.daily_version, { useGrouping: false })}`, `daily ${x.daily_version}`) : L("خالی", "empty"));
-  return `<div class="item-sub">${ic("history", "ic-sm")} ${L("دیتابیس فعال", "Active database")}: ${L("جای", "slot")} ${SLOT_NAME(s.active)} (${esc(d(s.active_db))}) · ${L("دیتابیس قبلی", "previous database")}: ${s.can_rollback ? `${L("جای", "slot")} ${SLOT_NAME(s.previous)} (${esc(d(s.previous_db))})` : L("هنوز نیست", "none yet")}</div>`;
+  return `<div class="item-sub">${ic("history", "ic-sm")} ${L("بانک ویروس فعال", "Active database")}: ${L("جای", "slot")} ${SLOT_NAME(s.active)} (${esc(d(s.active_db))}) · ${L("بانک ویروس قبلی", "previous database")}: ${s.can_rollback ? `${L("جای", "slot")} ${SLOT_NAME(s.previous)} (${esc(d(s.previous_db))})` : L("هنوز نیست", "none yet")}</div>`;
 }
 async function rollbackDb(e) {
   const s = e.runtime?.db_slots || {};
   const prev = s.previous_db?.daily_version;
   if (!(await confirmSheet({
-    title: L(`برگشت «${e.name}» به دیتابیس قبلی؟`, `Return “${e.name}” to the previous database?`),
-    text: L(`ClamAV به دیتابیس قبلی${prev ? ` (daily ${num(prev, { useGrouping: false })})` : ""} برمی‌گردد و همان آزمایش زنده به‌روزرسانی را می‌گذراند (فایل آزمایشی EICAR باید گرفته شود). اگر آزمایش رد شود، دیتابیس فعلی می‌ماند. دیتابیس قدیمی‌تر ممکن است کهنه حساب شود و انتقال‌ها را تا به‌روزرسانی بعدی متوقف کند.`,
+    title: L(`برگشت «${e.name}» به بانک ویروس قبلی؟`, `Return “${e.name}” to the previous database?`),
+    text: L(`ClamAV به بانک ویروس قبلی${prev ? ` (daily ${num(prev, { useGrouping: false })})` : ""} برمی‌گردد و مثل هر به‌روزرسانی، اول با فایل آزمایشی EICAR امتحان می‌شود (باید آن را ویروس تشخیص دهد). اگر امتحان رد شود، بانک ویروس فعلی سر جایش می‌ماند. بانک ویروسِ قدیمی‌تر ممکن است «قدیمی» حساب شود و تا به‌روزرسانی بعدی جلوی انتقال‌ها را بگیرد.`,
       `ClamAV returns to the previous database${prev ? ` (daily ${prev})` : ""} and runs the same live test as an update (the EICAR test file must be caught). If the test fails, the current database stays. An older database may count as stale and stop transfers until the next update.`),
-    confirm: L("برگشت به دیتابیس قبلی", "Use the previous database"),
+    confirm: L("برگشت به بانک ویروس قبلی", "Use the previous database"),
   }))) return;
   const sh = sheet({ title: e.name, body: loadingBlock("solving", L("در حال برگشت و آزمایش…", "Switching back and testing…")) });
   try {
     const r = await api(`/api/scanners/${e.id}/rollback-db`, { method: "POST" });
-    $(".sheet-body", sh.el).innerHTML = `<div class="banner ${r.ok ? "ok" : "warn"}">${ic(r.ok ? "check" : "alert")}<div class="b-body"><div class="b-title">${r.ok ? L("دیتابیس قبلی فعال شد", "The previous database is active") : L("برگشت انجام نشد", "The switch back did not happen")}</div><div class="b-text">${esc(r.ok ? L("آزمایش زنده موفق بود (فایل EICAR گرفته شد و فایل سالم رد نشد).", "The live test passed (EICAR was caught and a clean file passed).") : r.message || "")}</div></div></div>
+    $(".sheet-body", sh.el).innerHTML = `<div class="banner ${r.ok ? "ok" : "warn"}">${ic(r.ok ? "check" : "alert")}<div class="b-body"><div class="b-title">${r.ok ? L("بانک ویروس قبلی فعال شد", "The previous database is active") : L("برگشت انجام نشد", "The switch back did not happen")}</div><div class="b-text">${esc(r.ok ? L("آزمایش موفق بود: فایل آزمایشی ویروس (EICAR) شناخته شد و فایل سالم هم بی‌دلیل رد نشد.", "The live test passed (EICAR was caught and a clean file passed).") : r.message || "")}</div></div></div>
       ${r.output ? `<details><summary class="muted small" style="cursor:pointer">${L("خروجی کامل", "Full output")}</summary><pre class="pre" style="margin-top:8px">${esc(r.output)}</pre></details>` : ""}`;
     drawPage();
   } catch (err) { $(".sheet-body", sh.el).innerHTML = errorBlock(err); }
@@ -2122,18 +2122,18 @@ async function rollbackDb(e) {
 function memoryBanner(res) {
   if (!res || !res.total_mb) return "";
   const gb = (mb) => (mb / 1024).toLocaleString(S.lang === "fa" ? "fa-IR" : "en-US", { maximumFractionDigits: 1 });
-  if (res.over) return `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("رم برای این همه موتور کافی نیست", "Not enough memory for all these engines")}</div><div class="b-text">${L(`موتورهای روشن حدود ${gb(res.engines_mb)} گیگابایت رم می‌خواهند، ولی از ${gb(res.total_mb)} گیگابایت رم این دستگاه فقط ${gb(res.available_mb)} گیگابایت برای موتورها می‌ماند. ممکن است اسکن کند شود یا موتوری از کار بیفتد (که فایل را رد می‌کند، نه قبول). یک موتور را خاموش کنید یا رم را بیشتر کنید.`, `The enabled engines need about ${gb(res.engines_mb)} GB of RAM, but of this machine's ${gb(res.total_mb)} GB only ${gb(res.available_mb)} GB is left for engines. Scans may slow down or an engine may fail (which holds the file back, never passes it). Turn an engine off or add memory.`)}</div></div></div>`;
-  return `<p class="muted small" style="margin:-4px 0 14px">${ic("activity", "ic-sm")} ${L(`رم: موتورها حدود ${gb(res.engines_mb)} از ${gb(res.available_mb)} گیگابایت در دسترس را می‌گیرند (کل ${gb(res.total_mb)} گیگ). هر فایل هم‌زمان با حداکثر ${num(res.parallel)} موتور بررسی می‌شود و بقیه پشت سر هم.`, `Memory: engines use about ${gb(res.engines_mb)} of the ${gb(res.available_mb)} GB available (${gb(res.total_mb)} GB in total). Each file is checked by up to ${res.parallel} engines at once, the rest one after another.`)}</p>`;
+  if (res.over) return `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("حافظه (رم) این دستگاه برای این تعداد آنتی‌ویروس کافی نیست", "Not enough memory for all these engines")}</div><div class="b-text">${L(`آنتی‌ویروس‌های روشن روی هم حدود ${gb(res.engines_mb)} گیگابایت رم لازم دارند، ولی از ${gb(res.total_mb)} گیگابایت رم این دستگاه فقط ${gb(res.available_mb)} گیگابایت برای آن‌ها می‌ماند. ممکن است اسکن کند شود یا یکی از آنتی‌ویروس‌ها از کار بیفتد (در این حالت فایل رد می‌شود، نه اینکه بی‌بررسی قبول شود). یک آنتی‌ویروس را خاموش کنید یا رم دستگاه را بیشتر کنید.`, `The enabled engines need about ${gb(res.engines_mb)} GB of RAM, but of this machine's ${gb(res.total_mb)} GB only ${gb(res.available_mb)} GB is left for engines. Scans may slow down or an engine may fail (which holds the file back, never passes it). Turn an engine off or add memory.`)}</div></div></div>`;
+  return `<p class="muted small" style="margin:-4px 0 14px">${ic("activity", "ic-sm")} ${L(`رم: آنتی‌ویروس‌ها حدود ${gb(res.engines_mb)} گیگابایت از ${gb(res.available_mb)} گیگابایت آزاد را مصرف می‌کنند (کل رم: ${gb(res.total_mb)} گیگابایت). هر فایل هم‌زمان با حداکثر ${num(res.parallel)} آنتی‌ویروس بررسی می‌شود و بقیه نوبتی.`, `Memory: engines use about ${gb(res.engines_mb)} of the ${gb(res.available_mb)} GB available (${gb(res.total_mb)} GB in total). Each file is checked by up to ${res.parallel} engines at once, the rest one after another.`)}</p>`;
 }
 PAGES.engines = async (box) => {
   const [presets, engines, res] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners"), api("/api/scanners/resources").catch(() => null)]);
   S.cache.presets = presets;
   const active = engines.filter((e) => e.enabled);
   const healthy = active.filter((e) => e.last_health_status === "healthy");
-  box.innerHTML = `${pageHead(L("آنتی‌ویروس‌ها", "Antivirus engines"), L("هر فایل پیش از انتقال با همه موتورهای فعال بررسی می‌شود. بدون کدنویسی موتور اضافه یا حذف کنید.", "Every file is checked by every active engine before transfer. Add or remove engines without code."),
+  box.innerHTML = `${pageHead(L("آنتی‌ویروس‌ها", "Antivirus engines"), L("هر فایل پیش از انتقال با همه آنتی‌ویروس‌های روشن بررسی می‌شود. اینجا می‌توانید بدون برنامه‌نویسی آنتی‌ویروس اضافه یا حذف کنید.", "Every file is checked by every active engine before transfer. Add or remove engines without code."),
     `<button type="button" class="btn btn-primary" id="add-engine">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}
     ${memoryBanner(res)}
-    ${active.length && healthy.length < active.length ? `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L(`${num(active.length - healthy.length)} موتور سالم نیست`, `${active.length - healthy.length} engine(s) not healthy`)}</div><div class="b-text">${L("تا وقتی موتور الزامی سالم نشود، انتقال‌ها مسدود می‌مانند. «بررسی سلامت» یا «به‌روزرسانی دیتابیس» را امتحان کنید.", "Transfers stay blocked until every required engine is healthy. Try “Check health” or “Update database”.")}</div></div></div>` : ""}
+    ${active.length && healthy.length < active.length ? `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L(`${num(active.length - healthy.length)} آنتی‌ویروس آماده نیست`, `${active.length - healthy.length} engine(s) not healthy`)}</div><div class="b-text">${L("تا وقتی همه آنتی‌ویروس‌های الزامی آماده نشوند، انتقال‌ها متوقف می‌مانند. «بررسی سلامت» یا «به‌روزرسانی بانک ویروس» را امتحان کنید.", "Transfers stay blocked until every required engine is healthy. Try “Check health” or “Update database”.")}</div></div></div>` : ""}
     ${engines.length ? `<div class="group">${engines.map((e) => `
       <div class="item">
         <span class="item-icon ${e.enabled ? healthKind(e.last_health_status) || "neutral" : "neutral"}">${ic("bug", "ic-sm")}</span>
@@ -2142,16 +2142,16 @@ PAGES.engines = async (box) => {
             ${e.enabled ? stateChip(healthKind(e.last_health_status), healthLabel(e.last_health_status)) : stateChip("", L("خاموش", "Off"))}
             ${e.required ? stateChip("tint", L("الزامی", "Required")) : stateChip("", L("مشورتی", "Advisory"))}</div>
           <div class="item-sub">${esc((presets.find((p) => p.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || e.engine_type)}
-            · ${L("دیتابیس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
+            · ${L("بانک ویروس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
           ${engineRuntimeLine(e)}
           ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(engineHealthText(e))}</div>` : ""}
           ${e.enabled && e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor" ? `<div class="item-sub" style="color:var(--warn)">${ic("alert", "ic-sm")} ${esc(cdnBlockedText(e.update.last_result.until))}</div>` : ""}
-          ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی دیتابیس", "Update database")}</span></button></div>` : ""}
+          ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی بانک ویروس", "Update database")}</span></button></div>` : ""}
           ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES()[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
         </div>
         <span class="item-end">${manageBtn(`data-eng="${e.id}"`)}</span>
       </div>`).join("")}</div>`
-    : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("بدون آنتی‌ویروس هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}`;
+    : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("تا آنتی‌ویروسی اضافه نشود، هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}`;
   $("#add-engine").addEventListener("click", () => engineSheet());
   const a2 = $("#add-engine-2"); if (a2) a2.addEventListener("click", () => engineSheet());
   $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", () => updateSourceSheet(engines.find((x) => x.id === Number(b.dataset.engSrc)))));
@@ -2160,31 +2160,31 @@ PAGES.engines = async (box) => {
     const e = engines.find((x) => x.id === Number(b.dataset.eng));
     menu(b, [
       { label: L("بررسی سلامت", "Check health"), icon: "activity", run: () => engineAction(e, "health") },
-      { label: L("به‌روزرسانی دیتابیس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
+      { label: L("به‌روزرسانی بانک ویروس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
       ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
-      ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به دیتابیس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : []),
+      ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به بانک ویروس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : []),
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
       { label: L("ویرایش", "Edit"), icon: "sliders", run: () => engineSheet(e) },
       { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
-        try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/scanners/${e.id}`, { method: "PUT", json: { enabled: !e.enabled } })); toast(e.enabled ? L("موتور خاموش شد.", "Engine turned off.") : L("موتور روشن شد.", "Engine turned on."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+        try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/scanners/${e.id}`, { method: "PUT", json: { enabled: !e.enabled } })); toast(e.enabled ? L("آنتی‌ویروس خاموش شد.", "Engine turned off.") : L("آنتی‌ویروس روشن شد.", "Engine turned on."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
       "-",
       { label: L("حذف", "Delete"), icon: "trash", danger: true, run: async () => {
-        if (!(await confirmSheet({ title: L(`«${e.name}» حذف شود؟`, `Delete “${e.name}”?`), text: L("فایل‌ها دیگر با این موتور بررسی نمی‌شوند.", "Files will no longer be checked by this engine."), confirm: L("حذف موتور", "Delete engine"), danger: true }))) return;
-        try { await api(`/api/scanners/${e.id}`, { method: "DELETE" }); toast(L("موتور حذف شد.", "Engine deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+        if (!(await confirmSheet({ title: L(`«${e.name}» حذف شود؟`, `Delete “${e.name}”?`), text: L("فایل‌ها دیگر با این آنتی‌ویروس بررسی نمی‌شوند.", "Files will no longer be checked by this engine."), confirm: L("حذف آنتی‌ویروس", "Delete engine"), danger: true }))) return;
+        try { await api(`/api/scanners/${e.id}`, { method: "DELETE" }); toast(L("آنتی‌ویروس حذف شد.", "Engine deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
     ]);
   }));
 };
 async function engineAction(e, kind) {
-  const labels = { health: L("در حال بررسی سلامت…", "Checking health…"), "update-db": L("در حال به‌روزرسانی دیتابیس…", "Updating database…"), selftest: L("در حال آزمایش…", "Testing…") };
+  const labels = { health: L("در حال بررسی سلامت…", "Checking health…"), "update-db": L("در حال به‌روزرسانی بانک ویروس…", "Updating database…"), selftest: L("در حال آزمایش…", "Testing…") };
   const s = sheet({ title: e.name, body: loadingBlock(kind === "update-db" ? "connecting" : "solving", labels[kind]) });
   try {
     const r = await api(`/api/scanners/${e.id}/${kind}`, { method: "POST" });
     let body;
     if (kind === "selftest") {
       body = `<div class="banner ${r.passed ? "ok" : "err"}">${ic(r.passed ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.passed ? L("آزمایش موفق بود", "The test passed") : L("آزمایش رد شد", "The test failed")}</div>
-        <div class="b-text">${r.passed ? L("فایل سالم سالم شناخته شد و فایل آزمایشی EICAR گرفته شد.", "The clean file passed and the EICAR test file was caught.") : L("موتور فایل آزمایشی را درست تشخیص نداد.", "The engine did not classify the test file correctly.")}</div></div></div>
+        <div class="b-text">${r.passed ? L("فایل سالم، سالم شناخته شد و فایل آزمایشی ویروس (EICAR) هم شناخته شد.", "The clean file passed and the EICAR test file was caught.") : L("آنتی‌ویروس فایل آزمایشی را درست تشخیص نداد؛ به نتیجه‌اش نمی‌شود اعتماد کرد.", "The engine did not classify the test file correctly.")}</div></div></div>
         <dl class="kv"><dt>${L("سلامت", "Health")}</dt><dd>${esc(r.health?.status)} — ${esc(r.health?.message)}</dd>
         <dt>${L("فایل سالم", "Clean file")}</dt><dd>${esc(r.clean_test?.verdict)} (${num(r.clean_test?.duration_ms)} ms)</dd>
         <dt>EICAR</dt><dd>${esc(r.eicar_test?.verdict)} <span class="mono">${esc(r.eicar_test?.threat_name || "")}</span> (${num(r.eicar_test?.duration_ms)} ms)</dd></dl>`;
@@ -2193,15 +2193,15 @@ async function engineAction(e, kind) {
       // the run worked but the engine is still not healthy (e.g. the source itself has an old database).
       const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused" || r.code === "rolled_back";
       const ran = r.ran !== undefined ? r.ran : r.ok;
-      const title = r.ok ? L("دیتابیس به‌روز شد", "Database updated")
-        : r.code === "cdn_blocked" ? L("سرورهای ClamAV دیتابیس نمی‌دهند", "The ClamAV servers refuse the download")
-        : r.code === "mirror_refused" ? L("آینه داخلی درخواست را رد کرد", "The company mirror refused the request")
-        : r.code === "rolled_back" ? L("دیتابیس جدید رد شد و دیتابیس قبلی ماند", "The new database was refused; the previous one stays")
-        : ran ? L("به‌روزرسانی اجرا شد ولی موتور هنوز سالم نیست", "The update ran but the engine is still not healthy")
+      const title = r.ok ? L("بانک ویروس به‌روز شد", "Database updated")
+        : r.code === "cdn_blocked" ? L("سرورهای ClamAV به این کیوسک به‌روزرسانی نمی‌دهند", "The ClamAV servers refuse the download")
+        : r.code === "mirror_refused" ? L("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد", "The company mirror refused the request")
+        : r.code === "rolled_back" ? L("بانک ویروس جدید پذیرفته نشد و بانک ویروس قبلی سر جایش ماند", "The new database was refused; the previous one stays")
+        : ran ? L("به‌روزرسانی انجام شد ولی آنتی‌ویروس هنوز آماده نیست", "The update ran but the engine is still not healthy")
         : L("به‌روزرسانی انجام نشد", "Update failed");
       const text = r.code === "cdn_blocked" ? cdnBlockedText(r.cooldown_until)
-        : r.code === "mirror_refused" ? L("آینه داخلی با HTTP 403 یا 429 جواب داد. نشانی آینه و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
-        : r.code === "rolled_back" ? L(`دیتابیس جدید آزمایش را نگذراند (فایل خراب بود، ClamAV آن را بار نکرد یا فایل آزمایشی EICAR را نگرفت)، پس ClamAV خودکار روی دیتابیس قبلی ماند و اسکن‌ها بدون وقفه ادامه دارد. علت: ${String(r.message || "").replace(/^.*علت:\s*/, "")}`, `The new database failed its test (a damaged file, ClamAV did not load it, or it missed the EICAR test file), so ClamAV stayed on the previous database and scanning goes on. Reason: ${String(r.output || "").match(/KMAV-ROLLED-BACK (.*)/)?.[1] || ""}`)
+        : r.code === "mirror_refused" ? L("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد (پاسخ HTTP 403 یا 429). نشانی آن سرور و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
+        : r.code === "rolled_back" ? L(`بانک ویروس جدید در آزمایش رد شد (فایلش خراب بود، ClamAV نتوانست آن را بخواند، یا فایل آزمایشی ویروس EICAR را نشناخت). برای همین ClamAV خودکار با بانک ویروس قبلی کار می‌کند و اسکن‌ها بدون وقفه ادامه دارند. علت:  ${String(r.message || "").replace(/^.*علت:\s*/, "")}`, `The new database failed its test (a damaged file, ClamAV did not load it, or it missed the EICAR test file), so ClamAV stayed on the previous database and scanning goes on. Reason: ${String(r.output || "").match(/KMAV-ROLLED-BACK (.*)/)?.[1] || ""}`)
         : ran && !r.ok ? engineHealthText({ last_health_message: r.health?.message || "" }) : (r.message || "");
       body = `<div class="banner ${r.ok ? "ok" : blocked || ran ? "warn" : "err"}">${ic(r.ok ? "check" : blocked || ran ? "alert" : "octagon")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div></div></div>
         ${!r.ok && (e.update?.sources || []).length > 1 ? `<div style="margin:12px 0"><button type="button" class="btn btn-secondary" id="ea-src">${ic("download")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button></div>` : ""}
@@ -2218,11 +2218,11 @@ async function engineAction(e, kind) {
   } catch (err) { $(".sheet-body", s.el).innerHTML = errorBlock(err); }
 }
 const UPDATE_SOURCES = () => ({
-  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک مستقیم از اینترنت از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود. کیوسک باید به اینترنت دسترسی داشته باشد. سرورهای ClamAV نشانی‌های ایران و چند کشور دیگر را مسدود می‌کنند؛ آنجا آینه داخلی یا بسته آفلاین را انتخاب کنید.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access. The ClamAV servers block Iran and some other countries; there, choose a company mirror or an offline package.")],
-  mirror: [L("آینه داخلی سازمان", "Company mirror"), L("یک سرور داخلی که نسخه‌ای از دیتابیس‌ها را نگه می‌دارد (مثلاً آینه ClamAV یا پوشه به‌روزرسانی کسپرسکی روی وب‌سرور داخلی).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror or a Kaspersky update folder on an internal web server).")],
-  console: [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), L("به‌روزرسانی از سرور مدیریت Kaspersky Security Center که این کیوسک در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
-  offline: [L("بسته آفلاین", "Offline package"), L("برای شبکه بدون اینترنت: بسته‌ای که با kiosk-mav-avpack ساخته و با کلید سازمان امضا شده، یا برای ClamAV فایل‌های رسمی main.cvd و daily.cvd و bytecode.cvd را همین‌جا بارگذاری کنید.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key or, for ClamAV, the official main.cvd, daily.cvd and bytecode.cvd files.")],
-  central: [L("از مدیریت متمرکز", "From central management"), L("کیوسک همان بسته امضاشده را خودش از سرور مدیریت متمرکز دریافت می‌کند؛ کافی است بسته یک بار روی سرور منتشر شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
+  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک از راه اینترنت، مستقیم از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود، پس باید به اینترنت دسترسی داشته باشد. سرورهای ClamAV به نشانی‌های ایران و چند کشور دیگر سرویس نمی‌دهند؛ در این کشورها «سرور داخلی سازمان» یا «بسته آفلاین» را انتخاب کنید.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access. The ClamAV servers block Iran and some other countries; there, choose a company mirror or an offline package.")],
+  mirror: [L("سرور به‌روزرسانی داخلی سازمان (آینه)", "Company mirror"), L("سروری در شبکه خود سازمان که یک نسخه از به‌روزرسانی‌های آنتی‌ویروس‌ها را نگه می‌دارد (مثلاً آینه ClamAV، یا پوشه به‌روزرسانی کسپرسکی روی یک وب‌سرور داخلی).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror or a Kaspersky update folder on an internal web server).")],
+  console: [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), L("کیوسک به‌روزرسانی را از سرور مدیریت کسپرسکی (Kaspersky Security Center) می‌گیرد که در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
+  offline: [L("بسته آفلاین", "Offline package"), L("برای شبکه‌ای که اینترنت ندارد: بسته‌ای را که با ابزار kiosk-mav-avpack ساخته و با کلید سازمان امضا شده همین‌جا بارگذاری کنید؛ یا برای ClamAV، فایل‌های رسمی main.cvd و daily.cvd و bytecode.cvd را.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key or, for ClamAV, the official main.cvd, daily.cvd and bytecode.cvd files.")],
+  central: [L("از مدیریت متمرکز", "From central management"), L("کیوسک بسته امضاشده را خودش از سرور مدیریت متمرکز می‌گیرد؛ کافی است بسته یک بار روی آن سرور گذاشته شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
 });
 async function uploadForm(url, file) {
   const fd = new FormData();
@@ -2237,29 +2237,29 @@ async function uploadForm(url, file) {
 function updateSourceSheet(e) {
   const u = e.update || {};
   const SRC = UPDATE_SOURCES();
-  const lastPack = u.last_pack ? L(`آخرین بسته: «${u.last_pack.label}» ساخته ${when(u.last_pack.created_at)}، اعمال ${when(u.last_pack.applied_at)}، کلید ${u.last_pack.key_id}`, `Last package: “${u.last_pack.label}” built ${when(u.last_pack.created_at)}, applied ${when(u.last_pack.applied_at)}, key ${u.last_pack.key_id}`) : "";
+  const lastPack = u.last_pack ? L(`آخرین بسته: «${u.last_pack.label}»، ساخته‌شده در ${when(u.last_pack.created_at)}، نصب‌شده در ${when(u.last_pack.applied_at)}، با کلید ${u.last_pack.key_id}`, `Last package: “${u.last_pack.label}” built ${when(u.last_pack.created_at)}, applied ${when(u.last_pack.applied_at)}, key ${u.last_pack.key_id}`) : "";
   const s = sheet({
     title: L(`منبع به‌روزرسانی «${e.name}»`, `Update source for “${e.name}”`), wide: true,
     body: `<div class="choices" role="radiogroup" id="us-src">${u.sources.map((k) => `
         <button type="button" class="choice" role="radio" data-src="${k}" aria-checked="${u.source === k}"><span class="c-icon">${ic({ vendor: "globe", mirror: "server", console: "dashboard", offline: "package", central: "link" }[k] || "download")}</span>
           <span><span class="c-title">${esc(SRC[k][0])}</span><span class="c-text" style="display:block">${esc(SRC[k][1])}</span></span></button>`).join("")}</div>
-      <div id="us-mirror" class="stack" style="margin-top:16px">${field(L("نشانی آینه داخلی", "Mirror address"), `<input class="input ltr" id="us-url" maxlength="512" value="${esc(u.mirror_url || "")}" placeholder="${e.engine_type === "kesl" ? "http://ksc.corp.local/kesl-updates" : "http://av-mirror.corp.local/clamav"}" />`,
-        e.engine_type === "kesl" ? L("پوشه به‌روزرسانی کسپرسکی که روی یک وب‌سرور داخلی منتشر شده است (مثلاً خروجی Kaspersky Update Utility).", "A Kaspersky update folder published on an internal web server (for example Kaspersky Update Utility output).")
-          : L("سروری که فایل‌های main.cvd و daily.cvd و bytecode.cvd را منتشر می‌کند (مثلاً با cvdupdate). فقط http یا https.", "A server that publishes main.cvd, daily.cvd and bytecode.cvd (for example with cvdupdate). http or https only."))}</div>
-      <div id="us-interval" style="margin-top:12px">${field(L("به‌روزرسانی خودکار هر چند ساعت", "Update automatically every (hours)"), `<input class="input ltr" id="us-hours" type="number" min="0" max="168" value="${num(u.interval_hours ?? 4, { useGrouping: false })}" style="max-width:140px" />`, L("۰ یعنی فقط با دکمه «به‌روزرسانی دیتابیس».", "0 means only with the “Update database” button."))}</div>
+      <div id="us-mirror" class="stack" style="margin-top:16px">${field(L("نشانی سرور داخلی (آینه)", "Mirror address"), `<input class="input ltr" id="us-url" maxlength="512" value="${esc(u.mirror_url || "")}" placeholder="${e.engine_type === "kesl" ? "http://ksc.corp.local/kesl-updates" : "http://av-mirror.corp.local/clamav"}" />`,
+        e.engine_type === "kesl" ? L("پوشه به‌روزرسانی کسپرسکی که روی یک وب‌سرور داخلی گذاشته شده است (مثلاً خروجی Kaspersky Update Utility).", "A Kaspersky update folder published on an internal web server (for example Kaspersky Update Utility output).")
+          : L("سروری که فایل‌های main.cvd و daily.cvd و bytecode.cvd را در اختیار می‌گذارد (مثلاً با ابزار cvdupdate). نشانی باید با http یا https شروع شود.", "A server that publishes main.cvd, daily.cvd and bytecode.cvd (for example with cvdupdate). http or https only."))}</div>
+      <div id="us-interval" style="margin-top:12px">${field(L("به‌روزرسانی خودکار هر چند ساعت", "Update automatically every (hours)"), `<input class="input ltr" id="us-hours" type="number" min="0" max="168" value="${num(u.interval_hours ?? 4, { useGrouping: false })}" style="max-width:140px" />`, L("۰ یعنی فقط با دکمه «به‌روزرسانی بانک ویروس».", "0 means only with the “Update database” button."))}</div>
       <div id="us-offline" class="stack" style="margin-top:16px">
-        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("روی رایانه‌ای که به اینترنت یا آینه دسترسی دارد بسازید:", "Build it on a computer that can reach the internet or the mirror:")} <span class="mono ltr" style="display:block;margin-top:4px">kiosk-mav-avpack build --engine ${esc(e.engine_type)} --from ${e.engine_type === "kesl" ? "/srv/kesl-updates" : "/var/lib/clamav"} --key org.pem</span></div></div></div>
-        ${field(L("فایل بسته (.kmavpack)", "Package file (.kmavpack)"), `<input class="input" type="file" id="us-file" accept=".kmavpack,application/x-tar" />`, L("بسته فقط وقتی اعمال می‌شود که امضای کلید سازمان را داشته باشد، هیچ فایلی دست نخورده باشد و از بسته قبلی جدیدتر باشد.", "A package is applied only if it carries the organisation key's signature, no file was changed and it is newer than the previous one."))}
-        <div><button type="button" class="btn btn-secondary" id="us-upload">${ic("download")}<span>${L("بارگذاری و اعمال بسته", "Upload and apply package")}</span></button></div>
+        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("بسته را روی رایانه‌ای بسازید که به اینترنت یا سرور داخلی دسترسی دارد:", "Build it on a computer that can reach the internet or the mirror:")} <span class="mono ltr" style="display:block;margin-top:4px">kiosk-mav-avpack build --engine ${esc(e.engine_type)} --from ${e.engine_type === "kesl" ? "/srv/kesl-updates" : "/var/lib/clamav"} --key org.pem</span></div></div></div>
+        ${field(L("فایل بسته (.kmavpack)", "Package file (.kmavpack)"), `<input class="input" type="file" id="us-file" accept=".kmavpack,application/x-tar" />`, L("بسته فقط وقتی نصب می‌شود که با کلید سازمان امضا شده باشد، هیچ فایلی در آن دست نخورده باشد و از بسته قبلی جدیدتر باشد.", "A package is applied only if it carries the organisation key's signature, no file was changed and it is newer than the previous one."))}
+        <div><button type="button" class="btn btn-secondary" id="us-upload">${ic("download")}<span>${L("بارگذاری و نصب بسته", "Upload and apply package")}</span></button></div>
         ${u.accepts_cvd ? `<div class="card" style="padding:14px;margin-top:8px" id="us-cvd">
           <div class="c-title" style="font-weight:600">${L("یا: فایل‌های رسمی ClamAV (.cvd)، بدون کلید سازمان", "Or: the official ClamAV files (.cvd), no organisation key")}</div>
-          <p class="muted small" style="margin:6px 0 10px">${L("فایل‌های main.cvd، daily.cvd و bytecode.cvd را از آینه سازمان (cvdupdate) یا از رایانه‌ای که به سرورهای ClamAV دسترسی دارد بیاورید (مثلاً روی فلش و از رایانه خودتان در پنل). هر فایل امضای دیجیتال Cisco Talos را دارد و پیش از نصب بررسی می‌شود؛ فایل قدیمی‌تر از دیتابیس فعلی و فایل‌های .cld و .cud (که امضا ندارند) پذیرفته نمی‌شوند.", "Bring main.cvd, daily.cvd and bytecode.cvd from the company mirror (cvdupdate) or from a computer that can reach the ClamAV servers (for example on a USB stick, through the panel from your own computer). Each file carries Cisco Talos' digital signature, which is checked before install; a file older than the current database and .cld/.cud files (which are not signed) are refused.")}</p>
+          <p class="muted small" style="margin:6px 0 10px">${L("فایل‌های main.cvd، daily.cvd و bytecode.cvd را از سرور داخلی سازمان (cvdupdate) یا از رایانه‌ای که به سرورهای ClamAV دسترسی دارد بیاورید (مثلاً روی فلش) و از رایانه خودتان در همین پنل بارگذاری کنید. هر فایل امضای دیجیتال سازنده (Cisco Talos) را دارد و پیش از نصب بررسی می‌شود. فایلی که از بانک ویروس فعلی قدیمی‌تر باشد، و فایل‌های .cld و .cud (که امضا ندارند) پذیرفته نمی‌شوند.", "Bring main.cvd, daily.cvd and bytecode.cvd from the company mirror (cvdupdate) or from a computer that can reach the ClamAV servers (for example on a USB stick, through the panel from your own computer). Each file carries Cisco Talos' digital signature, which is checked before install; a file older than the current database and .cld/.cud files (which are not signed) are refused.")}</p>
           ${field(L("فایل‌های .cvd", ".cvd files"), `<input class="input" type="file" id="us-cvd-files" multiple accept=".cvd" />`)}
           <div><button type="button" class="btn btn-secondary" id="us-cvd-upload">${ic("download")}<span>${L("بارگذاری و نصب فایل‌ها", "Upload and install files")}</span></button></div>
           ${u.last_cvd ? `<p class="muted small" style="margin-top:8px">${L("آخرین نصب", "Last install")}: ${esc((u.last_cvd.files || []).map((f) => `${f.file} v${f.version}`).join("، "))} (${esc(when(u.last_cvd.applied_at))})</p>` : ""}
         </div>` : ""}</div>
-      <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز تنظیم نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
-      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید عمومی سازمان تنظیم نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط با کلید عمومی مورد اعتماد پذیرفته می‌شوند. برای امنیت، این کلید فقط روی خود کیوسک در config.yaml (fleet.trusted_public_keys) وارد می‌شود، همان کلیدی که سیاست‌های مدیریت متمرکز را امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
+      <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز وارد نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
+      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید امضای سازمان هنوز تعریف نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط وقتی پذیرفته می‌شوند که با کلیدی امضا شده باشند که کیوسک به آن اعتماد دارد. برای امنیت، این کلید فقط روی خود کیوسک و در فایل config.yaml (fleet.trusted_public_keys) وارد می‌شود؛ همان کلیدی که تنظیمات ارسالی مدیریت متمرکز را هم امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
       ${lastPack ? `<p class="muted small" style="margin-top:12px">${esc(lastPack)}</p>` : ""}
       ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.code === "cdn_blocked" ? cdnBlockedText(u.last_result.until) : u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
       <div class="missing-line hidden" id="us-err" role="alert"></div>`,
@@ -2300,20 +2300,20 @@ function updateSourceSheet(e) {
       const txt = await res.text();
       let data = {};
       try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
-      if (!res.ok) { const d = data.detail; throw new Error(typeof d === "string" ? d : d?.message || (res.status === 413 ? L("فایل برای سرور وب بزرگ است.", "The file is too large for the web server.") : `HTTP ${res.status}`)); }
+      if (!res.ok) { const d = data.detail; throw new Error(typeof d === "string" ? d : d?.message || (res.status === 413 ? L("این فایل برای بارگذاری بیش از حد بزرگ است.", "The file is too large for the web server.") : `HTTP ${res.status}`)); }
       s.close();
-      toast(data.ok ? L("فایل‌های ClamAV نصب شد و موتور سالم است.", "The ClamAV files were installed and the engine is healthy.") : L(`فایل‌ها نصب شد ولی موتور هنوز سالم نیست: ${engineHealthText({ last_health_message: data.health?.message || "" })}`, `The files were installed but the engine is still not healthy: ${data.health?.message || ""}`), data.ok ? "ok" : "warn");
+      toast(data.ok ? L("فایل‌های ClamAV نصب شد و آنتی‌ویروس آماده است.", "The ClamAV files were installed and the engine is healthy.") : L(`فایل‌ها نصب شد ولی آنتی‌ویروس هنوز آماده نیست:  ${engineHealthText({ last_health_message: data.health?.message || "" })}`, `The files were installed but the engine is still not healthy: ${data.health?.message || ""}`), data.ok ? "ok" : "warn");
       drawPage();
     } catch (ex) { err(ex.message); }
   }));
-  $("#us-upload", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و اعمال بسته…", "Checking and applying…"), async () => {
+  $("#us-upload", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و نصب بسته…", "Checking and applying…"), async () => {
     const f = $("#us-file", s.el).files[0];
     if (!f) { err(L("فایل بسته را انتخاب کنید.", "Choose the package file.")); return; }
     try {
       if (pick() !== u.source) await save();
       const r = await uploadForm(`/api/scanners/${e.id}/update-pack`, f);
       s.close();
-      toast(L(`بسته «${r.pack?.label || ""}» اعمال شد.`, `Package “${r.pack?.label || ""}” applied.`), r.ok ? "ok" : "warn");
+      toast(L(`بسته «${r.pack?.label || ""}» نصب شد.`, `Package “${r.pack?.label || ""}” applied.`), r.ok ? "ok" : "warn");
       drawPage();
     } catch (ex) { err(ex.message); }
   }));
@@ -2332,12 +2332,12 @@ function engineSheet(existing = null) {
       <div class="form-grid">
         ${field(L("نام نمایشی", "Display name"), `<input class="input" id="eng-name" value="${esc(existing?.name || "")}" />`)}
         ${field(L("مهلت بررسی هر فایل", "Time limit per file"), `<div class="input-row"><input class="input ltr" type="number" min="5" id="eng-timeout" value="${existing?.timeout_seconds ?? 300}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`)}
-        ${field(L("بزرگ‌ترین فایل قابل بررسی", "Largest file it checks"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-max" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون سقف. فایل بزرگ‌تر را موتورهای دیگر بررسی می‌کنند.", "0 means no limit. Bigger files are left to the other engines."))}
-        ${field(L("بیشترین عمر دیتابیس", "Oldest database allowed"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-age" value="${existing?.max_db_age_hours ?? 72}" /><span class="input-suffix">${L("ساعت", "h")}</span></div>`, L("صفر یعنی بررسی نشود.", "0 means not checked."))}
+        ${field(L("بزرگ‌ترین فایل قابل بررسی", "Largest file it checks"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-max" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون محدودیت. فایل بزرگ‌تر از این را فقط آنتی‌ویروس‌های دیگر بررسی می‌کنند.", "0 means no limit. Bigger files are left to the other engines."))}
+        ${field(L("حداکثر قدمت مجاز بانک ویروس", "Oldest database allowed"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-age" value="${existing?.max_db_age_hours ?? 72}" /><span class="input-suffix">${L("ساعت", "h")}</span></div>`, L("صفر یعنی قدمت بانک ویروس بررسی نشود.", "0 means not checked."))}
       </div>
       <div class="group">
         ${toggleRow("eng-enabled", L("روشن باشد", "Turned on"), "", existing ? existing.enabled : true)}
-        ${toggleRow("eng-required", L("الزامی", "Required"), L("اگر این موتور سالم نباشد، انتقال‌ها متوقف می‌شوند.", "If this engine is not healthy, transfers stop."), existing ? existing.required : true)}
+        ${toggleRow("eng-required", L("الزامی", "Required"), L("اگر این آنتی‌ویروس آماده نباشد، انتقال‌ها متوقف می‌شوند.", "If this engine is not healthy, transfers stop."), existing ? existing.required : true)}
       </div>
       <div class="section-title" style="margin:8px 0 0">${L("اتصال", "Connection")}</div>
       <div class="stack" id="eng-fields"></div>
@@ -2388,43 +2388,43 @@ PAGES.policy = async (box) => {
   const choice = (name, value, title, text, current) => `<button type="button" class="choice" role="radio" data-choice="${name}" data-value="${value}" aria-checked="${current === value}">
     <span><span class="c-title" style="font-size:16px">${title}</span><span class="c-text" style="display:block">${text}</span></span></button>`;
   const draft = { ...p };
-  box.innerHTML = `${pageHead(L("سیاست بررسی", "Scan policy"), L("کیوسک با فایل آلوده، جعلی یا غیرمجاز چه کند.", "What the kiosk does with infected, disguised or disallowed files."))}
+  box.innerHTML = `${pageHead(L("تنظیمات بررسی", "Scan policy"), L("کیوسک با فایل آلوده، جعلی یا غیرمجاز چه کند، و چند آنتی‌ویروس باید یک فایل را بررسی کنند.", "What the kiosk does with infected, disguised or disallowed files."))}
     <div class="stack">
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("فرمت‌های مجاز برای هر نقش جداگانه تعیین می‌شود", "Allowed formats are set per role")}</div>
-        <div class="b-text">${L("لیست سراسری فرمت‌ها حذف شده است؛ هر نقش فقط فرمت‌هایی را منتقل می‌کند که در «نقش‌ها و فرمت‌ها» برایش انتخاب شده.", "There is no global format list any more: each role transfers only the formats chosen for it in “Roles & formats”.")}</div></div>
+        <div class="b-text">${L("فهرست کلی فرمت‌ها دیگر وجود ندارد؛ کاربران هر نقش فقط فرمت‌هایی را منتقل می‌کنند که در «نقش‌ها و فرمت‌ها» برای آن نقش انتخاب شده است.", "There is no global format list any more: each role transfers only the formats chosen for it in “Roles & formats”.")}</div></div>
         <button type="button" class="btn btn-secondary btn-sm" id="to-roles">${L("نقش‌ها و فرمت‌ها", "Roles & formats")}</button></div>
       <div><div class="section-title">${L("وقتی بدافزار پیدا شد", "When malware is found")}</div>
-        <div class="choices">${choice("malware_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("هیچ فایلی از آن حافظه به آرشیو نمی‌رسد. پیشنهادی.", "No file from that drive reaches the archive. Recommended."), p.malware_action)}
+        <div class="choices">${choice("malware_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("هیچ فایلی از آن حافظه به آرشیو نمی‌رسد. پیشنهاد می‌شود.", "No file from that drive reaches the archive. Recommended."), p.malware_action)}
           ${choice("malware_action", "per_file_quarantine", L("فقط همان فایل قرنطینه شود", "Quarantine only that file"), L("فایل‌های سالم دیگر منتقل می‌شوند.", "The other clean files are transferred."), p.malware_action)}</div></div>
       <div><div class="section-title">${L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")}</div>
-        <div class="choices">${choice("spoof_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("فایلی که خود را چیز دیگری جا زده (مثلاً برنامه با نام عکس یا سند) نشانه حمله است. پیشنهادی.", "A file pretending to be something else (a program named like a photo or document) is a sign of attack. Recommended."), p.spoof_action)}
+        <div class="choices">${choice("spoof_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("فایلی که خودش را چیز دیگری جا زده (مثلاً برنامه‌ای که اسمش شبیه عکس یا سند است) نشانه حمله است. پیشنهاد می‌شود.", "A file pretending to be something else (a program named like a photo or document) is a sign of attack. Recommended."), p.spoof_action)}
           ${choice("spoof_action", "per_file_quarantine", L("فقط همان فایل قرنطینه شود", "Quarantine only that file"), L("فایل‌های سالم دیگر منتقل می‌شوند.", "The other clean files are transferred."), p.spoof_action)}</div></div>
       <div><div class="section-title">${L("فایل‌هایی که نقش کاربر اجازه نمی‌دهد", "Files the user's role does not allow")}</div>
-        <div class="choices">${choice("unsupported_action", "block_preflight", L("پیش از اسکن کنار گذاشته شوند", "Leave them out before the scan"), L("کاربر در صفحه بررسی می‌بیند کدام فایل‌ها منتقل نمی‌شوند. پیشنهادی.", "The user sees on the review screen which files stay behind. Recommended."), p.unsupported_action)}
-          ${choice("unsupported_action", "skip_and_log", L("بی‌صدا رد و ثبت شوند", "Skip and log them"), L("بقیه فایل‌ها ادامه می‌دهند.", "The rest continue."), p.unsupported_action)}
+        <div class="choices">${choice("unsupported_action", "block_preflight", L("پیش از اسکن کنار گذاشته شوند", "Leave them out before the scan"), L("کاربر در صفحه بررسی می‌بیند کدام فایل‌ها منتقل نمی‌شوند. پیشنهاد می‌شود.", "The user sees on the review screen which files stay behind. Recommended."), p.unsupported_action)}
+          ${choice("unsupported_action", "skip_and_log", L("بدون پیام کنار گذاشته شوند (فقط در گزارش ثبت شود)", "Skip and log them"), L("بقیه فایل‌ها ادامه می‌دهند.", "The rest continue."), p.unsupported_action)}
           ${choice("unsupported_action", "strict_abort_rollback", L("کل انتقال متوقف شود", "Stop the whole transfer"), L("سخت‌گیرانه‌ترین حالت.", "The strictest choice."), p.unsupported_action)}</div></div>
       <div><div class="section-title">${L("آنتی‌ویروس‌ها", "Engines")}</div>
         <div class="card"><div class="form-grid">
-          ${field(L("کمترین تعداد موتور سالم", "Fewest healthy engines"), `<input class="input ltr" type="number" min="1" max="10" id="pol-min" value="${p.min_required_engines}" />`, L("کمتر از این، انتقال‌ها مسدود می‌شوند.", "Below this, transfers are blocked."))}
-          ${field(L("کمترین رأی «سالم» برای هر فایل", "Fewest “clean” verdicts per file"), `<input class="input ltr" type="number" min="1" max="10" id="pol-votes" value="${p.min_clean_verdicts_per_file}" />`, L("موتوری که فایل را رد کرده یا خطا داده حساب نمی‌شود.", "An engine that skipped or failed on the file does not count."))}
+          ${field(L("کمترین تعداد آنتی‌ویروس آماده", "Fewest healthy engines"), `<input class="input ltr" type="number" min="1" max="10" id="pol-min" value="${p.min_required_engines}" />`, L("اگر تعداد آنتی‌ویروس‌های آماده کمتر از این شود، انتقال‌ها متوقف می‌شوند.", "Below this, transfers are blocked."))}
+          ${field(L("چند آنتی‌ویروس باید فایل را سالم بدانند", "Fewest “clean” verdicts per file"), `<input class="input ltr" type="number" min="1" max="10" id="pol-votes" value="${p.min_clean_verdicts_per_file}" />`, L("آنتی‌ویروسی که فایل را بررسی نکرده یا خطا داده، شمرده نمی‌شود.", "An engine that skipped or failed on the file does not count."))}
         </div></div></div>
       <div><div class="section-title">${L("محافظت‌ها", "Protections")}</div>
         <div class="group">
-          ${toggleRow("pol-fc-err", L("خطای آنتی‌ویروس یعنی رد فایل", "An engine error rejects the file"), L("فایل بدون رأی قطعی منتقل نمی‌شود.", "No file passes without a clear verdict."), p.fail_closed_on_av_error)}
-          ${toggleRow("pol-fc-db", L("دیتابیس قدیمی یعنی توقف", "An old database stops transfers"), "", p.fail_closed_on_stale_db)}
-          ${toggleRow("pol-ffprobe", L("بررسی ساختار ویدیو (ffprobe)", "Check video structure (ffprobe)"), L("بدون تغییر فایل یا متادیتا", "The file and its metadata are not changed"), p.verify_ffprobe_media)}
-          ${toggleRow("pol-deep", L("بدون بررسی عمیق، فایل رد شود", "Reject when the deep check cannot run"), "", p.require_deep_validation)}
-          ${toggleRow("pol-trailing", L("رد فایل با داده اضافه در انتها", "Reject data appended after the file"), L("جلوی فایل‌های چندچهره را می‌گیرد", "Stops polyglot files"), p.reject_trailing_data)}
-          ${toggleRow("pol-sha", L("کنترل SHA-256 از ابتدا تا مقصد", "End-to-end SHA-256 check"), "", p.verify_end_to_end_sha256)}
-          ${toggleRow("pol-cdr", L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), L("عکس‌ها دوباره ساخته و متادیتایشان پاک می‌شود؛ فایل دیگر بیت‌به‌بیت همان نیست.", "Photos are re-encoded and their metadata removed, so the file is no longer bit-identical."), p.cdr_images)}
+          ${toggleRow("pol-fc-err", L("اگر آنتی‌ویروس خطا داد، فایل رد شود", "An engine error rejects the file"), L("فایلی که نتیجه بررسی‌اش قطعی نیست منتقل نمی‌شود.", "No file passes without a clear verdict."), p.fail_closed_on_av_error)}
+          ${toggleRow("pol-fc-db", L("اگر بانک ویروس قدیمی است، انتقال متوقف شود", "An old database stops transfers"), "", p.fail_closed_on_stale_db)}
+          ${toggleRow("pol-ffprobe", L("بررسی ساختار ویدیو (ffprobe)", "Check video structure (ffprobe)"), L("فایل و اطلاعات همراهش (متادیتا) تغییری نمی‌کنند", "The file and its metadata are not changed"), p.verify_ffprobe_media)}
+          ${toggleRow("pol-deep", L("اگر بررسی دقیق ساختار ممکن نشد، فایل رد شود", "Reject when the deep check cannot run"), "", p.require_deep_validation)}
+          ${toggleRow("pol-trailing", L("فایلی که در انتهایش داده اضافه چسبانده شده رد شود", "Reject data appended after the file"), L("جلوی فایل‌هایی را می‌گیرد که هم‌زمان دو نوع فایل‌اند (مثلاً عکسی که یک برنامه پشتش چسبانده شده)", "Stops polyglot files"), p.reject_trailing_data)}
+          ${toggleRow("pol-sha", L("اطمینان از یکی بودن فایل مقصد با فایل اصلی (SHA-256)", "End-to-end SHA-256 check"), "", p.verify_end_to_end_sha256)}
+          ${toggleRow("pol-cdr", L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), L("عکس‌ها از نو ساخته می‌شوند و اطلاعات همراهشان (متادیتا) پاک می‌شود؛ پس فایل مقصد دیگر دقیقاً همان فایل اصلی نیست.", "Photos are re-encoded and their metadata removed, so the file is no longer bit-identical."), p.cdr_images)}
         </div>
-        <div class="hint" style="margin:8px 16px 0">${ic("lock", "ic-sm")} ${L("خاموش کردن محافظت‌های اصلی فقط روی خود دستگاه (config.yaml) ممکن است.", "The main protections can only be turned off on the appliance itself (config.yaml).")}</div></div>
+        <div class="hint" style="margin:8px 16px 0">${ic("lock", "ic-sm")} ${L("محافظت‌های اصلی را فقط روی خود دستگاه (در فایل config.yaml) می‌شود خاموش کرد.", "The main protections can only be turned off on the appliance itself (config.yaml).")}</div></div>
       <details class="fold"><summary><span class="item-icon neutral">${ic("sliders", "ic-sm")}</span><span class="grow item-title">${L("پیشرفته", "Advanced")}</span>${ic("chev-down", "chev")}</summary>
         <div class="fold-body" style="padding:16px"><div class="stack">
-          ${field(L("فایل‌های سیستمی که نادیده گرفته می‌شوند", "System files that are ignored"), `<textarea class="textarea mono" id="pol-junk" rows="6">${esc((p.junk_patterns || []).join("\n"))}</textarea>`, L("هر خط یک الگو، مثل .DS_Store یا Thumbs.db", "One pattern per line, e.g. .DS_Store or Thumbs.db"))}
+          ${field(L("فایل‌های سیستمی که کنار گذاشته می‌شوند", "System files that are ignored"), `<textarea class="textarea mono" id="pol-junk" rows="6">${esc((p.junk_patterns || []).join("\n"))}</textarea>`, L("هر خط یک الگو، مثل .DS_Store یا Thumbs.db", "One pattern per line, e.g. .DS_Store or Thumbs.db"))}
           <div class="form-grid">
             ${field(L("انتقال هم‌زمان", "Transfers at the same time"), `<input class="input ltr" type="number" min="1" max="16" id="pol-workers" value="${p.max_concurrent_workers}" />`)}
-            ${field(L("سقف پر شدن فضای موقت", "Scratch space limit"), `<div class="input-row"><input class="input ltr" type="number" min="50" max="98" id="pol-scratch" value="${p.scratch_max_usage_percent}" /><span class="input-suffix">%</span></div>`)}
+            ${field(L("حداکثر پر شدن فضای موقت", "Scratch space limit"), `<div class="input-row"><input class="input ltr" type="number" min="50" max="98" id="pol-scratch" value="${p.scratch_max_usage_percent}" /><span class="input-suffix">%</span></div>`)}
             ${field(L("نگه‌داری قرنطینه", "Keep quarantine for"), `<div class="input-row"><input class="input ltr" type="number" min="1" id="pol-qdays" value="${p.quarantine_retention_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
             ${field(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), `<div class="input-row"><input class="input ltr" type="number" min="7" id="pol-tdays" value="${p.transfer_retention_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
           </div></div></div></details>
@@ -2455,7 +2455,7 @@ PAGES.policy = async (box) => {
   $("#pol-save").addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try {
       await api("/api/admin/policy", { method: "PUT", json: changes() });
-      toast(L("سیاست بررسی ذخیره شد.", "Scan policy saved."), "ok");
+      toast(L("تنظیمات بررسی ذخیره شد.", "Scan policy saved."), "ok");
       drawPage();
     } catch (err) { toast(err.message, "err"); }
   }));
@@ -2468,7 +2468,7 @@ const FMT_GROUPS = () => ({
   camera: [L("فایل‌های فهرست کارت دوربین (AVCHD، پیش‌نمایش)", "Camera card index files (AVCHD, proxies)"), "camera"],
   document: [L("سند (PDF، RTF)", "Documents (PDF, RTF)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، ODF)", "Office (Word, Excel, PowerPoint, ODF)"), "file-text"],
   text: [L("متن ساده", "Plain text"), "file-text"], data: [L("داده (CSV، JSON)", "Data (CSV, JSON)"), "file-text"],
-  custom: [L("فرمت‌های سفارشی (فقط بررسی امضا)", "Custom formats (signature check only)"), "sliders"],
+  custom: [L("فرمت‌های سفارشی (فقط چند بایت اول فایل بررسی می‌شود)", "Custom formats (signature check only)"), "sliders"],
   other: [L("سایر", "Other"), "file"],
 });
 function mbText(mb) { return mb ? bytes(mb * 1024 * 1024) : L("بدون سقف", "no limit"); }
@@ -2477,7 +2477,7 @@ PAGES.roles = async (box) => {
   if (t.cur === "custom") return drawCustomFormats(box, t.html);
   const [roles, cat, dests] = await Promise.all([api("/api/admin/roles"), api("/api/admin/formats"), api("/api/destinations")]);
   S.cache.formats = cat; S.cache.dests = dests;
-  box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("هر کاربر یک نقش دارد و نقش تعیین می‌کند چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل شود. تنظیم فرمت جای دیگری ندارد.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
+  box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("هر کاربر یک نقش دارد و نقش تعیین می‌کند چه نوع فایل‌هایی را، تا چه حجمی و به کدام مقصد می‌تواند منتقل کند. فرمت‌های مجاز فقط همین‌جا تعیین می‌شوند.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
     `<button type="button" class="btn btn-primary" id="add-role">${ic("plus")}<span>${L("نقش تازه", "New role")}</span></button>`)}
     ${t.html}
     <div class="group">${roles.map((r) => {
@@ -2488,8 +2488,8 @@ PAGES.roles = async (box) => {
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
             ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
-            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل فشرده باز نمی‌شود", "Archives stay closed")) : ""}</div>
-          <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی؛ این نقش چیزی منتقل نمی‌کند", "No formats: this role transfers nothing")}</span>`}
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}</div>
+          <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی ندارد؛ کاربران این نقش هیچ فایلی منتقل نمی‌کنند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
           ${r.description ? `<div class="item-sub">${esc(r.description)}</div>` : ""}
@@ -2519,7 +2519,7 @@ function roleSheet(existing) {
   const groups = {};
   const meta = {};
   cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
-  const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط امضای ابتدای فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
+  const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
   const act = existing?.active_content_action || "block";
   const arc = existing?.archive_action || "extract";
   const s = sheet({
@@ -2527,13 +2527,13 @@ function roleSheet(existing) {
     wide: true,
     body: `
       <div class="form-grid">
-        ${existing ? "" : field(L("نام فنی", "Technical name"), `<input class="input ltr" id="role-name" placeholder="editor" />`, L("فقط حروف انگلیسی، عدد، - و _. بعداً تغییر نمی‌کند.", "Latin letters, digits, - and _. Cannot be changed later."))}
+        ${existing ? "" : field(L("نام فنی", "Technical name"), `<input class="input ltr" id="role-name" placeholder="editor" />`, L("فقط حروف انگلیسی، عدد، - و _. بعداً قابل تغییر نیست.", "Latin letters, digits, - and _. Cannot be changed later."))}
         ${field(L("نام نمایشی", "Display name"), `<input class="input" id="role-display" value="${esc(existing?.display_name || "")}" />`)}
         <div class="span-2">${field(L("توضیح", "Description"), `<input class="input" id="role-desc" value="${esc(existing?.description || "")}" />`)}</div>
       </div>
       <div>
         <div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="section-title" style="margin:0">${L("فرمت‌های مجاز", "Allowed formats")}</div><span class="muted small" id="fmt-count"></span></div>
-        <p class="muted small" style="margin:0 0 10px">${L("فقط فرمت‌هایی فهرست شده‌اند که کیوسک می‌تواند محتوای واقعی‌شان را بررسی کند. هر فایل دیگری پیش از اسکن کنار گذاشته می‌شود.", "Only formats whose real content the kiosk can verify are listed. Every other file is left out before the scan.")}</p>
+        <p class="muted small" style="margin:0 0 10px">${L("فقط فرمت‌هایی در این فهرست هستند که کیوسک می‌تواند محتوای واقعی‌شان را بررسی کند. هر فایل دیگری پیش از اسکن کنار گذاشته می‌شود.", "Only formats whose real content the kiosk can verify are listed. Every other file is left out before the scan.")}</p>
         <div class="fmt-search">${searchField("fmt-q", L("جستجوی فرمت، مثلاً mp4، raw یا صدا", "Search formats, e.g. mp4, raw or audio"))}
           <div class="seg" role="group" id="fmt-show" aria-label="${L("نمایش", "Show")}"><button type="button" data-show="all" aria-pressed="true">${L("همه", "All")}</button><button type="button" data-show="on" aria-pressed="false">${L("انتخاب‌شده", "Ticked")}</button></div></div>
         <div class="fmt-match hidden" id="fmt-match"><span class="muted small grow" id="fmt-match-n"></span>
@@ -2548,25 +2548,25 @@ function roleSheet(existing) {
       </div>
       <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
         <div class="choices" role="radiogroup" id="role-active">
-          <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که ماکرو، JavaScript، شیء جاسازی‌شده، الگوی راه دور یا رمز دارد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
-          <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند پس از اسکن منتقل می‌شود و یافته‌ها در رویدادها و مانیفست ثبت می‌شوند.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که کد خودکار (ماکرو یا JavaScript)، شیء جاسازی‌شده، الگویی که از اینترنت خوانده می‌شود یا رمز داشته باشد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند بعد از اسکن منتقل می‌شود و آنچه در آن پیدا شده در رویدادها و فهرست امضاشده انتقال ثبت می‌شود.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
         </div></div>
       <div><div class="section-title">${L("فایل‌های فشرده (zip، 7z، rar، tar)", "Archives (zip, 7z, rar, tar)")}</div>
         <div class="choices" role="radiogroup" id="role-archive">
-          <button type="button" class="choice" role="radio" data-arc="extract" aria-checked="${arc === "extract"}"><span class="c-icon">${ic("package")}</span><span><span class="c-title">${L("مثل پوشه باز شوند (پیشنهادی)", "Open them like folders (recommended)")}</span><span class="c-text" style="display:block">${L("کیوسک فایل فشرده را در محیط امن خودش باز می‌کند و کنارش یک پوشه تازه نشان می‌دهد. هر فایل داخل آن مثل بقیه بررسی و اسکن می‌شود و فقط فرمت‌های مجاز همین نقش منتقل می‌شوند.", "The kiosk opens the archive in its own safe area and shows a new folder next to it. Every file inside is checked and scanned like any other, and only this role's allowed formats are transferred.")}</span></span></button>
-          <button type="button" class="choice" role="radio" data-arc="block" aria-checked="${arc === "block"}"><span class="c-icon">${ic("archive-x")}</span><span><span class="c-title">${L("باز نشوند", "Don't open them")}</span><span class="c-text" style="display:block">${L("فایل فشرده فقط یک فایل است؛ اگر فرمتش برای نقش مجاز نباشد، منتقل نمی‌شود.", "An archive is just a file; if its format is not allowed for the role, it is not transferred.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-arc="extract" aria-checked="${arc === "extract"}"><span class="c-icon">${ic("package")}</span><span><span class="c-title">${L("مثل پوشه باز شوند (پیشنهادی)", "Open them like folders (recommended)")}</span><span class="c-text" style="display:block">${L("کیوسک فایل فشرده را در فضای امن خودش باز می‌کند و کنارش یک پوشه تازه نشان می‌دهد. هر فایل داخل آن مثل بقیه بررسی و اسکن می‌شود و فقط فرمت‌هایی منتقل می‌شوند که برای همین نقش مجاز است.", "The kiosk opens the archive in its own safe area and shows a new folder next to it. Every file inside is checked and scanned like any other, and only this role's allowed formats are transferred.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-arc="block" aria-checked="${arc === "block"}"><span class="c-icon">${ic("archive-x")}</span><span><span class="c-title">${L("باز نشوند", "Don't open them")}</span><span class="c-text" style="display:block">${L("فایل فشرده مثل یک فایل معمولی است و باز نمی‌شود؛ اگر فرمتش برای این نقش مجاز نباشد، منتقل نمی‌شود.", "An archive is just a file; if its format is not allowed for the role, it is not transferred.")}</span></span></button>
         </div></div>
       <div><div class="section-title">${L("سقف‌ها", "Limits")}</div>
         <div class="form-grid">
           ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="role-file" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`)}
           ${field(L("حجم هر انتقال", "Size per transfer"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="role-sess" value="${existing?.max_session_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`)}
-          ${field(L("تعداد فایل در هر انتقال", "Files per transfer"), `<input class="input ltr" type="number" min="0" id="role-count" value="${existing?.max_files_per_session ?? 0}" />`, L("صفر یعنی بدون سقف.", "0 means no limit."))}
+          ${field(L("تعداد فایل در هر انتقال", "Files per transfer"), `<input class="input ltr" type="number" min="0" id="role-count" value="${existing?.max_files_per_session ?? 0}" />`, L("صفر یعنی بدون محدودیت.", "0 means no limit."))}
         </div></div>
       <div><div class="section-title">${L("مقصدهای مجاز", "Allowed destinations")}</div>
         <div class="group">${dests.length ? dests.map((d) => `<label class="item" for="rd-${d.id}"><input type="checkbox" class="tick" id="rd-${d.id}" data-dest="${d.id}" ${destPicked.has(d.id) ? "checked" : ""}/>
           <div class="grow"><div class="item-title">${esc(d.name)}</div><div class="item-sub">${esc(d.driver.toUpperCase())}${d.enabled ? "" : " · " + L("خاموش", "off")}</div></div></label>`).join("")
           : `<div class="item no-icon"><div class="grow muted">${L("هنوز مقصدی تعریف نشده.", "No destination yet.")}</div></div>`}</div>
-        <div class="hint" style="margin:6px 16px 0">${L("اگر هیچ‌کدام انتخاب نشود، همه مقصدهای روشن مجازند.", "If none is ticked, every enabled destination is allowed.")}</div></div>
+        <div class="hint" style="margin:6px 16px 0">${L("اگر هیچ‌کدام را علامت نزنید، همه مقصدهای فعال مجازند.", "If none is ticked, every enabled destination is allowed.")}</div></div>
       <div class="group">${toggleRow("role-admin", L("دسترسی مدیریت", "Admin access"), L("می‌تواند تنظیمات، کاربران و گزارش‌ها را ببیند و تغییر دهد.", "Can see and change settings, users and reports."), existing ? existing.is_admin : false, { disabled: existing?.name === "admin" })}</div>
       <div class="missing-line hidden" id="role-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="role-save">${existing ? L("ذخیره تغییرات", "Save changes") : L("ساختن نقش", "Create role")}</button>`,
@@ -2607,7 +2607,7 @@ function roleSheet(existing) {
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
     const show = (m) => { err.textContent = m; err.classList.remove("hidden"); };
-    if (!picked.size) return show(L("دست‌کم یک فرمت انتخاب کنید؛ نقش بدون فرمت هیچ فایلی منتقل نمی‌کند.", "Pick at least one format: a role without formats transfers nothing."));
+    if (!picked.size) return show(L("دست‌کم یک فرمت انتخاب کنید؛ کاربرانِ نقشی که فرمت ندارد هیچ فایلی نمی‌توانند منتقل کنند.", "Pick at least one format: a role without formats transfers nothing."));
     const body = {
       display_name: val("role-display").trim(), description: val("role-desc").trim(), is_admin: checked("role-admin"),
       max_file_size_mb: intVal("role-file"), max_session_size_mb: intVal("role-sess"), max_files_per_session: intVal("role-count"),
@@ -2619,7 +2619,7 @@ function roleSheet(existing) {
       if (existing) await api(`/api/admin/roles/${existing.id}`, { method: "PUT", json: body });
       else {
         const name = val("role-name").trim().toLowerCase();
-        if (!/^[a-z0-9_-]{2,64}$/.test(name)) return show(L("نام فنی باید دست‌کم دو حرف انگلیسی، عدد، - یا _ باشد.", "The technical name needs at least two Latin letters, digits, - or _."));
+        if (!/^[a-z0-9_-]{2,64}$/.test(name)) return show(L("نام فنی باید دست‌کم دو نویسه داشته باشد و فقط از حروف انگلیسی، عدد، - یا _ ساخته شود.", "The technical name needs at least two Latin letters, digits, - or _."));
         await api("/api/admin/roles", { method: "POST", json: Object.assign(body, { name }) });
       }
       s.close();
@@ -2632,23 +2632,23 @@ function roleSheet(existing) {
 /* custom formats: customer-specific file types (signature or plain text) that roles can then allow */
 async function drawCustomFormats(box, tabsHtml) {
   const list = await api("/api/admin/custom-formats");
-  box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("برای فایل‌های اختصاصی یک مشتری (خروجی نرم‌افزار خاص، فرمت داخلی) پسوند و امضای ابتدای فایل را تعریف کنید. بعد آن را مثل هر فرمت دیگری در نقش‌ها تیک بزنید.", "For a customer's own file types (an application's export, an in-house format) define the extension and the file's leading signature. Then tick it in the roles like any other format."),
+  box.innerHTML = `${pageHead(L("نقش‌ها و فرمت‌ها", "Roles & formats"), L("برای فایل‌های خاص سازمان (مثلاً خروجی یک نرم‌افزار خاص یا فرمتی که فقط داخل سازمان به کار می‌رود)، پسوند و چند بایت ثابت اول فایل را تعریف کنید. بعد آن را مثل هر فرمت دیگری در نقش‌های لازم علامت بزنید.", "For a customer's own file types (an application's export, an in-house format) define the extension and the file's leading signature. Then tick it in the roles like any other format."),
     `<button type="button" class="btn btn-primary" id="add-cfmt">${ic("plus")}<span>${L("فرمت سفارشی تازه", "New custom format")}</span></button>`)}
     ${tabsHtml}
-    <div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("فرمت سفارشی فقط امضای ابتدای فایل و اسکن آنتی‌ویروس را دارد، نه بررسی کامل ساختار. فایل اجرایی، اسکریپت و نصب‌کننده هرگز قابل تعریف نیستند و امضای فایل‌های اجرایی همیشه رد می‌شود.", "A custom format gets the leading-signature check and the antivirus scan, not a full structure check. Executables, scripts and installers can never be defined, and executable signatures are always rejected.")}</div></div>
+    <div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("در فرمت سفارشی فقط چند بایت اول فایل بررسی می‌شود و فایل با آنتی‌ویروس‌ها اسکن می‌شود؛ ساختار کامل فایل بررسی نمی‌شود. فایل اجرایی، اسکریپت و فایل نصب هیچ‌وقت قابل تعریف نیستند، و چند بایت اولی که مخصوص فایل‌های اجرایی است همیشه رد می‌شود.", "A custom format gets the leading-signature check and the antivirus scan, not a full structure check. Executables, scripts and installers can never be defined, and executable signatures are always rejected.")}</div></div>
     ${list.length ? `<div class="group">${list.map((f) => `<div class="item">
       <span class="item-icon neutral">${ic("sliders", "ic-sm")}</span>
       <div class="grow" style="min-width:0"><div class="row wrap"><span class="item-title mono">.${esc(f.ext)}</span>${f.label ? `<span class="muted">${esc(f.label)}</span>` : ""}
         ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}</div>
-        <div class="item-sub mono ltr">${f.kind === "text" ? L("متن ساده بدون داده دودویی", "plain text, no binary data") : esc(f.signatures.map((x) => `@${x.offset}: ${x.hex.match(/../g).join(" ").toUpperCase()}`).join(" | "))}${f.max_size_mb ? " · ≤ " + esc(mbText(f.max_size_mb)) : ""}</div>
-        <div class="item-sub">${f.roles.length ? L("مجاز در: ", "Allowed in: ") + esc(f.roles.join(L("، ", ", "))) : L("هنوز در هیچ نقشی تیک نخورده", "Not ticked in any role yet")}</div></div>
+        <div class="item-sub mono ltr">${f.kind === "text" ? L("فقط متن ساده (بدون داده باینری)", "plain text, no binary data") : esc(f.signatures.map((x) => `@${x.offset}: ${x.hex.match(/../g).join(" ").toUpperCase()}`).join(" | "))}${f.max_size_mb ? " · ≤ " + esc(mbText(f.max_size_mb)) : ""}</div>
+        <div class="item-sub">${f.roles.length ? L("مجاز در: ", "Allowed in: ") + esc(f.roles.join(L("، ", ", "))) : L("هنوز برای هیچ نقشی انتخاب نشده", "Not ticked in any role yet")}</div></div>
       <span class="item-end"><button type="button" class="btn btn-plain btn-sm" data-cdel="${f.id}">${ic("trash", "ic-sm")}<span>${L("حذف", "Delete")}</span></button></span></div>`).join("")}</div>`
-      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، متن و داده) از قبل با بررسی کامل در فهرست نقش‌ها هستند.", "Common formats (media, Office, PDF, text and data) are already in the role list with full checks."))}`;
+      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، متن و داده) از قبل در فهرست نقش‌ها هستند و کامل بررسی می‌شوند.", "Common formats (media, Office, PDF, text and data) are already in the role list with full checks."))}`;
   bindTabs(box, "roles");
   $("#add-cfmt").addEventListener("click", customFormatSheet);
   $$("[data-cdel]", box).forEach((b) => b.addEventListener("click", async () => {
     const f = list.find((x) => x.id === Number(b.dataset.cdel));
-    if (!(await confirmSheet({ title: L(`فرمت «.${f.ext}» حذف شود؟`, `Delete the format “.${f.ext}”?`), text: L("از همه نقش‌هایی که آن را مجاز کرده‌اند هم برداشته می‌شود.", "It is also removed from every role that allows it."), confirm: L("حذف فرمت", "Delete format"), danger: true }))) return;
+    if (!(await confirmSheet({ title: L(`فرمت «.${f.ext}» حذف شود؟`, `Delete the format “.${f.ext}”?`), text: L("از همه نقش‌هایی هم که آن را مجاز کرده‌اند برداشته می‌شود.", "It is also removed from every role that allows it."), confirm: L("حذف فرمت", "Delete format"), danger: true }))) return;
     try { await api(`/api/admin/custom-formats/${f.id}`, { method: "DELETE" }); toast(L("فرمت حذف شد.", "Format deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 }
@@ -2656,12 +2656,12 @@ function customFormatSheet() {
   const s = sheet({
     title: L("فرمت سفارشی تازه", "New custom format"),
     body: `<div class="form-grid">
-        ${field(L("پسوند", "Extension"), `<input class="input ltr mono" id="cf-ext" placeholder="dwg" />`, L("بدون نقطه. فایل اجرایی و اسکریپت پذیرفته نمی‌شود.", "Without the dot. Executables and scripts are refused."))}
+        ${field(L("پسوند", "Extension"), `<input class="input ltr mono" id="cf-ext" placeholder="dwg" />`, L("بدون نقطه بنویسید. پسوند فایل اجرایی و اسکریپت پذیرفته نمی‌شود.", "Without the dot. Executables and scripts are refused."))}
         ${field(L("نام نمایشی", "Display name"), `<input class="input" id="cf-label" placeholder="${L("نقشه‌های اتوکد", "AutoCAD drawings")}" />`)}
       </div>
-      ${field(L("نوع بررسی", "Check"), `<div class="seg" role="radiogroup" id="cf-kind"><button type="button" role="radio" data-k="signature" aria-checked="true">${L("امضای ابتدای فایل", "Leading signature")}</button><button type="button" role="radio" data-k="text" aria-checked="false">${L("متن ساده", "Plain text")}</button></div>`)}
-      <div id="cf-sig-box">${field(L("امضا (بایت‌های هگز)", "Signature (hex bytes)"), `<div class="input-row"><input class="input ltr mono" id="cf-off" type="number" min="0" value="0" style="max-width:90px" aria-label="${L("فاصله از ابتدا", "Offset")}" /><input class="input ltr mono" id="cf-hex" placeholder="41 43 31 30" /></div>`, L("فاصله از ابتدای فایل (بایت) و بایت‌هایی که باید آنجا باشند. چند امضا را با «|» جدا کنید، مثلاً 0:41433130 | 0:41433135.", "Offset from the start (bytes) and the bytes that must be there. Separate several with “|”, e.g. 0:41433130 | 0:41433135."))}</div>
-      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="cf-max" value="0" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون سقف.", "0 means no limit."))}
+      ${field(L("نوع بررسی", "Check"), `<div class="seg" role="radiogroup" id="cf-kind"><button type="button" role="radio" data-k="signature" aria-checked="true">${L("بایت‌های شناسایی اول فایل", "Leading signature")}</button><button type="button" role="radio" data-k="text" aria-checked="false">${L("متن ساده", "Plain text")}</button></div>`)}
+      <div id="cf-sig-box">${field(L("بایت‌های شناسایی (هگز)", "Signature (hex bytes)"), `<div class="input-row"><input class="input ltr mono" id="cf-off" type="number" min="0" value="0" style="max-width:90px" aria-label="${L("فاصله از ابتدا", "Offset")}" /><input class="input ltr mono" id="cf-hex" placeholder="41 43 31 30" /></div>`, L("چند بایت ثابت که هر فایل از این نوع در جای مشخصی دارد: فاصله از ابتدای فایل (به بایت) و خود بایت‌ها به صورت هگز. اگر چند حالت دارد، آن‌ها را با «|» جدا کنید؛ مثلاً 0:41433130 | 0:41433135.", "Offset from the start (bytes) and the bytes that must be there. Separate several with “|”, e.g. 0:41433130 | 0:41433135."))}</div>
+      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="cf-max" value="0" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون محدودیت.", "0 means no limit."))}
       <div class="missing-line hidden" id="cf-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="cf-save">${L("ساختن فرمت", "Create format")}</button>`,
   });
@@ -2678,7 +2678,7 @@ function customFormatSheet() {
     }).filter((x) => x.hex);
     try {
       await api("/api/admin/custom-formats", { method: "POST", json: { ext: val("cf-ext").trim(), label: val("cf-label").trim(), kind, signatures: sigs, max_size_mb: intVal("cf-max") } });
-      s.close(); toast(L("فرمت ساخته شد. حالا آن را در نقش‌های لازم تیک بزنید.", "Format created. Now tick it in the roles that need it."), "ok"); drawPage();
+      s.close(); toast(L("فرمت ساخته شد. حالا آن را در نقش‌های لازم علامت بزنید.", "Format created. Now tick it in the roles that need it."), "ok"); drawPage();
     } catch (ex) { const el = $("#cf-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
   }));
 }
@@ -2690,7 +2690,7 @@ PAGES.users = async (box) => {
   const [users, roles] = await Promise.all([api("/api/auth/users"), api("/api/admin/roles")]);
   S.cache.roles = roles;
   const roleLabel = (n) => (roles.find((r) => r.name === n) || {}).display_name || n;
-  box.innerHTML = `${pageHead(L("کاربران", "Users"), L("حساب‌های محلی کیوسک. کاربران LDAP و SSO با اولین ورود ساخته می‌شوند.", "Local kiosk accounts. LDAP and SSO users appear on their first sign-in."),
+  box.innerHTML = `${pageHead(L("کاربران", "Users"), L("حساب‌هایی که روی خود کیوسک ساخته شده‌اند. کاربران LDAP و SSO بعد از اولین ورودشان در این فهرست می‌آیند.", "Local kiosk accounts. LDAP and SSO users appear on their first sign-in."),
     `<button type="button" class="btn btn-primary" id="add-user">${ic("plus")}<span>${L("کاربر تازه", "New user")}</span></button>`)}
     ${t.html}
     <div class="group">${users.map((u) => `<div class="item">
@@ -2713,14 +2713,14 @@ PAGES.users = async (box) => {
         try { const ov = await withPending(L("در حال بارگذاری…", "Loading…"), () => api("/api/admin/secure-storage")); assignSecureSheet(ov, u.username); } catch (err) { toast(err.message, "err"); }
       } },
       me ? null : { label: u.is_active ? L("غیرفعال کردن", "Deactivate") : L("فعال کردن", "Activate"), icon: "power", run: async () => {
-        try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/auth/users/${u.id}`, { method: "PUT", json: { is_active: !u.is_active } })); toast(u.is_active ? L("حساب غیرفعال شد و نشست‌هایش بسته شد.", "Account deactivated and signed out.") : L("حساب فعال شد.", "Account activated."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+        try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/auth/users/${u.id}`, { method: "PUT", json: { is_active: !u.is_active } })); toast(u.is_active ? L("حساب غیرفعال شد و کاربر از همه جا خارج شد.", "Account deactivated and signed out.") : L("حساب فعال شد.", "Account activated."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
-      me ? null : { label: L("بستن همه نشست‌ها", "Sign out everywhere"), icon: "logout", run: async () => {
-        try { const r = await api(`/api/admin/sessions/revoke-user/${encodeURIComponent(u.username)}`, { method: "POST" }); toast(L(`${num(r.revoked)} نشست بسته شد.`, `${r.revoked} session(s) closed.`), "ok"); } catch (err) { toast(err.message, "err"); }
+      me ? null : { label: L("خارج کردن کاربر از همه جا", "Sign out everywhere"), icon: "logout", run: async () => {
+        try { const r = await api(`/api/admin/sessions/revoke-user/${encodeURIComponent(u.username)}`, { method: "POST" }); toast(L(`کاربر از ${num(r.revoked)} جا خارج شد.`, `${r.revoked} session(s) closed.`), "ok"); } catch (err) { toast(err.message, "err"); }
       } },
       me ? null : "-",
       me ? null : { label: L("حذف", "Delete"), icon: "trash", danger: true, run: async () => {
-        if (!(await confirmSheet({ title: L(`حساب «${u.username}» حذف شود؟`, `Delete the account “${u.username}”?`), text: L("سوابق انتقال‌های این کاربر می‌ماند.", "This user's transfer records are kept."), confirm: L("حذف حساب", "Delete account"), danger: true }))) return;
+        if (!(await confirmSheet({ title: L(`حساب «${u.username}» حذف شود؟`, `Delete the account “${u.username}”?`), text: L("سوابق انتقال‌های این کاربر پاک نمی‌شود.", "This user's transfer records are kept."), confirm: L("حذف حساب", "Delete account"), danger: true }))) return;
         try { await api(`/api/auth/users/${u.id}`, { method: "DELETE" }); toast(L("حساب حذف شد.", "Account deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
     ]);
@@ -2750,23 +2750,23 @@ PAGES.support = async (box) => {
   let remoteCard;
   if (sess) {
     remoteCard = `<div class="banner warn" id="rs-active">${ic("monitor")}<div class="b-body"><div class="b-title">${L("جلسه از راه دور در حال اجراست", "A remote session is running")}</div>
-      <div class="b-text">${L(`${esc(sess.admin)} از ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند آن را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}</div>
+      <div class="b-text">${L(`${esc(sess.admin)} از نشانی ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی صفحه کیوسک نوار هشدار دیده می‌شود و کاربر هر وقت بخواهد می‌تواند جلسه را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}</div>
       <div class="row wrap" style="margin-top:10px">${sess.viewer === "web" && sess.mine ? `<button type="button" class="btn btn-primary btn-sm" id="rs-open">${ic("monitor", "ic-sm")}<span>${L("باز کردن نمایشگر در مرورگر", "Open the viewer in the browser")}</span></button>` : ""}<button type="button" class="btn btn-secondary btn-sm" id="rs-stop">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div></div>`;
   } else if (!r.enabled) {
     remoteCard = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور خاموش است", "Remote support is off")}</div>
       <div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl remote-support on</span></div></div></div>`;
   } else if (!ready) {
     remoteCard = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("ابزار جلسه از راه دور کامل نیست", "Remote session tools are missing")}</div>
-      <div class="b-text">${!r.servers ? L("wayvnc (برای نمایش cage) یا x11vnc (برای Xorg) نصب نیست.", "wayvnc (for cage) or x11vnc (for Xorg) is not installed.") : ""} ${!r.nft ? L("nftables نصب نیست؛ بدون آن جلسه به رایانه شما محدود نمی‌شود و شروع نمی‌شود.", "nftables is not installed; without it the session cannot be limited to your computer, so it does not start.") : ""}</div></div></div>`;
+      <div class="b-text">${!r.servers ? L("wayvnc (برای نمایش cage) یا x11vnc (برای Xorg) نصب نیست.", "wayvnc (for cage) or x11vnc (for Xorg) is not installed.") : ""} ${!r.nft ? L("nftables نصب نیست؛ بدون آن نمی‌شود جلسه را فقط به رایانه شما محدود کرد، پس جلسه شروع نمی‌شود.", "nftables is not installed; without it the session cannot be limited to your computer, so it does not start.") : ""}</div></div></div>`;
   } else {
     remoteCard = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور آماده است", "Remote support is ready")}</div>
-      <div class="b-text">${L("جلسه را همین‌جا در مرورگر می‌بینید (نیازی به نصب برنامه نیست) یا با برنامه VNC؛ فقط برای همین رایانه شما و با زمان محدود باز می‌شود.", "You watch the session right here in the browser (nothing to install) or with a VNC app; it opens for this computer of yours only, for a limited time.")}${r.fingerprint ? ` ${L("اثرانگشت گواهی", "Certificate fingerprint")}: <span class="mono ltr small">${esc(r.fingerprint)}</span>` : ""}</div>
+      <div class="b-text">${L("صفحه کیوسک را همین‌جا در مرورگر می‌بینید (لازم نیست برنامه‌ای نصب کنید) یا با یک برنامه VNC. جلسه فقط برای همین رایانه شما و برای مدت محدود باز می‌شود.", "You watch the session right here in the browser (nothing to install) or with a VNC app; it opens for this computer of yours only, for a limited time.")}${r.fingerprint ? ` ${L("اثر انگشت گواهی امنیتی", "Certificate fingerprint")}: <span class="mono ltr small">${esc(r.fingerprint)}</span>` : ""}</div>
       <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="rs-start">${ic("monitor", "ic-sm")}<span>${L("شروع جلسه از راه دور", "Start a remote session")}</span></button></div></div></div>`;
   }
   box.innerHTML = `${pageHead(L("پشتیبانی", "Support"), L(`درخواست‌های کمک از کیوسک <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) و دیدن صفحه کیوسک از راه دور.`, `Help requests from the kiosk <bdi>${esc(d.kiosk.name)}</bdi> (<bdi>${esc(d.kiosk.address || d.kiosk.host)}</bdi>) and viewing its screen remotely.`))}
     ${remoteCard}
     <h2 class="section-title">${L("درخواست‌های پشتیبانی", "Support requests")}${open.length ? ` · ${num(open.length)} ${L("منتظر", "waiting")}` : ""}</h2>
-    ${d.requests.length ? `<div class="group">${d.requests.map(reqRow).join("")}</div>` : `<div class="card">${emptyState("lifebuoy", L("درخواستی نیست", "No requests"), L("وقتی کسی روی کیوسک «درخواست پشتیبانی» را بزند، اینجا و در رویدادها می‌آید.", "When someone taps “Request support” on the kiosk, it appears here and in the events."))}</div>`}`;
+    ${d.requests.length ? `<div class="group">${d.requests.map(reqRow).join("")}</div>` : `<div class="card">${emptyState("lifebuoy", L("درخواستی نیست", "No requests"), L("وقتی کسی روی کیوسک «درخواست پشتیبانی» را بزند، درخواستش اینجا و در رویدادها نشان داده می‌شود.", "When someone taps “Request support” on the kiosk, it appears here and in the events."))}</div>`}`;
   $$("[data-handle]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try { await api(`/api/admin/support/${b.dataset.handle}/handle`, { method: "POST" }); drawPage(); } catch (err) { toast(err.message, "err"); }
   })));
@@ -2781,10 +2781,10 @@ function remoteStartSheet(r, requestId) {
   const mins = [5, 15, 30, 60, 120].filter((m) => m <= r.max_minutes);
   const s = sheet({
     title: L("شروع جلسه از راه دور", "Start a remote session"),
-    body: `${field(L("روش اتصال", "Connection"), `<div class="seg" role="radiogroup" id="rs-viewer"><button type="button" role="radio" data-rv="web" aria-checked="true">${L("در مرورگر", "In the browser")}</button><button type="button" role="radio" data-rv="app" aria-checked="false">${L("برنامه VNC", "VNC app")}</button></div>`, L("پیشنهاد: در مرورگر؛ بدون نصب برنامه و بدون رمز جدا.", "Suggested: in the browser; nothing to install and no separate password."))}
-      ${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="rs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`, L("پیشنهاد: فقط مشاهده. با کنترل، شما می‌توانید با موس و صفحه‌کلید کیوسک کار کنید.", "Suggested: view only. With control you can use the kiosk's mouse and keyboard."))}
+    body: `${field(L("روش اتصال", "Connection"), `<div class="seg" role="radiogroup" id="rs-viewer"><button type="button" role="radio" data-rv="web" aria-checked="true">${L("در مرورگر", "In the browser")}</button><button type="button" role="radio" data-rv="app" aria-checked="false">${L("برنامه VNC", "VNC app")}</button></div>`, L("پیشنهاد: در مرورگر؛ نه برنامه‌ای لازم است، نه رمز جداگانه.", "Suggested: in the browser; nothing to install and no separate password."))}
+      ${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="rs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`, L("پیشنهاد: فقط مشاهده. در حالت «با کنترل»، می‌توانید با موس و صفحه‌کلید خودتان روی کیوسک کار کنید.", "Suggested: view only. With control you can use the kiosk's mouse and keyboard."))}
       ${field(L("مدت", "Duration"), `<select class="select" id="rs-min">${mins.map((m) => `<option value="${m}" ${m === r.default_minutes ? "selected" : ""}>${L(`${num(m)} دقیقه`, `${m} minutes`)}</option>`).join("")}</select>`, L("بعد از این مدت جلسه خودش بسته می‌شود.", "The session closes by itself after this."))}
-      <div class="banner info" style="margin-top:4px">${ic("info")}<div class="b-body"><div class="b-text">${L("فقط رایانه‌ای که الان این صفحه را باز کرده می‌تواند وصل شود. روی کیوسک نوار هشدار نشان داده می‌شود و کاربر می‌تواند جلسه را تمام کند. همه چیز در رویدادها ثبت می‌شود.", "Only the computer that has this page open can connect. The kiosk shows a warning bar and the user can end the session. Everything is logged.")}</div></div></div>
+      <div class="banner info" style="margin-top:4px">${ic("info")}<div class="b-body"><div class="b-text">${L("فقط همین رایانه‌ای که این صفحه را باز کرده می‌تواند وصل شود. روی صفحه کیوسک نوار هشدار دیده می‌شود و کاربر هر وقت بخواهد می‌تواند جلسه را تمام کند. همه چیز در رویدادها ثبت می‌شود.", "Only the computer that has this page open can connect. The kiosk shows a warning bar and the user can end the session. Everything is logged.")}</div></div></div>
       <div class="missing-line hidden" id="rs-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="rs-go">${ic("monitor")}<span>${L("شروع", "Start")}</span></button>`,
   });
@@ -2844,21 +2844,21 @@ async function openRemoteViewer(info) {
     state(ev.detail && ev.detail.clean ? L("قطع شد", "Disconnected") : L("اتصال برقرار نشد یا جلسه تمام شد", "Could not connect, or the session ended"));
     rfb = null;
   });
-  rfb.addEventListener("securityfailure", () => state(L("خطای امنیتی در اتصال", "Security failure")));
+  rfb.addEventListener("securityfailure", () => state(L("اتصال به دلیل مشکل امنیتی برقرار نشد", "Security failure")));
 }
 function remoteDetailsSheet(res) {
   const s = sheet({
     title: L("جلسه از راه دور شروع شد", "Remote session started"),
-    body: `<p class="muted">${L("با یک برنامه VNC که TLS (VeNCrypt) را پشتیبانی می‌کند، مثل TigerVNC یا RealVNC، وصل شوید. رمز فقط همین یک بار نشان داده می‌شود.", "Connect with a VNC app that supports TLS (VeNCrypt), such as TigerVNC or RealVNC. The password is shown only this once.")}</p>
+    body: `<p class="muted">${L("با یک برنامه VNC که اتصال رمزگذاری‌شده (TLS یا VeNCrypt) دارد، مثل TigerVNC یا RealVNC، وصل شوید. رمز فقط همین یک بار نشان داده می‌شود؛ آن را یادداشت کنید.", "Connect with a VNC app that supports TLS (VeNCrypt), such as TigerVNC or RealVNC. The password is shown only this once.")}</p>
       <dl class="kv" style="margin-top:12px">
         <dt>${L("نشانی", "Address")}</dt><dd class="mono ltr">${esc(res.host)}:${num(res.port, { useGrouping: false })}</dd>
         <dt>${L("نام کاربری", "User name")}</dt><dd class="mono ltr">support</dd>
         <dt>${L("رمز یک‌بارمصرف", "One-time password")}</dt><dd><span class="mono ltr" id="rs-pw" style="font-size:20px;letter-spacing:2px">${esc(res.password)}</span> <button type="button" class="btn btn-quiet btn-sm" id="rs-copy">${ic("copy", "ic-sm")}<span>${L("کپی", "Copy")}</span></button></dd>
         <dt>${L("دسترسی", "Access")}</dt><dd>${res.view_only ? L("فقط مشاهده", "View only") : L("مشاهده و کنترل", "View and control")}</dd>
         <dt>${L("پایان", "Ends")}</dt><dd>${esc(when(res.expires_at))}</dd>
-        ${res.fingerprint ? `<dt>${L("اثرانگشت گواهی", "Certificate fingerprint")}</dt><dd class="mono ltr small" style="word-break:break-all">${esc(res.fingerprint)}</dd>` : ""}
+        ${res.fingerprint ? `<dt>${L("اثر انگشت گواهی امنیتی", "Certificate fingerprint")}</dt><dd class="mono ltr small" style="word-break:break-all">${esc(res.fingerprint)}</dd>` : ""}
       </dl>
-      <p class="muted small" style="margin-top:12px">${L("اگر برنامه VNC درباره گواهی پرسید، اثرانگشت آن را با همین مقایسه کنید.", "If the VNC app asks about the certificate, compare its fingerprint with this one.")}</p>`,
+      <p class="muted small" style="margin-top:12px">${L("اگر برنامه VNC درباره گواهی امنیتی سؤال کرد، اثر انگشتی را که نشان می‌دهد با همین مقایسه کنید؛ اگر یکی بود، بپذیرید.", "If the VNC app asks about the certificate, compare its fingerprint with this one.")}</p>`,
     foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
   });
   $("#rs-copy", s.el).addEventListener("click", () => { try { navigator.clipboard.writeText(res.password); toast(L("رمز کپی شد.", "Password copied."), "ok"); } catch { /* clipboard blocked */ } });
@@ -2875,7 +2875,7 @@ async function drawSecureStorage(box, tabsHtml) {
   ov.assignments.forEach((a) => { if (!people.some((p) => p.username === a.username)) people.push({ username: a.username, display: a.username, active: true, external: true }); });
   const storageText = (a) => !a ? L("ندارد", "None")
     : a.kind === "drive" ? L(`حافظه سازمانی «${a.label}»`, `Org drive “${a.label}”`) : L(`پوشه شخصی: ${a.label}`, `Personal folder: ${a.label}`);
-  box.innerHTML = `${pageHead(L("حافظه امن سازمانی", "Secure org storage"), L("به هر کاربر یک مقصد امن و شخصی بدهید: یک حافظه سازمانی ثبت‌شده یا پوشه شخصی روی سرور سازمان. فقط همان کاربر آن را در قدم «مقصد» می‌بیند.", "Give each user their own protected destination: a registered org drive or a personal folder on a company server. Only that user sees it in the Destination step."),
+  box.innerHTML = `${pageHead(L("حافظه امن سازمانی", "Secure org storage"), L("به هر کاربر یک جای امن و شخصی برای ذخیره فایل‌ها بدهید: یک فلش یا هارد سازمانی ثبت‌شده، یا پوشه شخصی روی سرور سازمان. فقط خود آن کاربر این گزینه را در قدم «مقصد» می‌بیند.", "Give each user their own protected destination: a registered org drive or a personal folder on a company server. Only that user sees it in the Destination step."),
     `<button type="button" class="btn btn-primary" id="reg-drive">${ic("plus")}<span>${L("ثبت حافظه سازمانی", "Register an org drive")}</span></button>`)}
     ${tabsHtml}
     <h2 class="section-title">${L("حافظه‌های سازمانی", "Org drives")}</h2>
@@ -2897,7 +2897,7 @@ async function drawSecureStorage(box, tabsHtml) {
         <div class="item-sub">${a ? ic(a.kind === "drive" ? "usb" : "folder", "ic-sm") + " " : ""}${esc(storageText(a))}</div>
       </div>
       <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-assign="${esc(p.username)}">${a ? L("تغییر", "Change") : L("تعیین", "Assign")}</button></span></div>`; }).join("")}</div>
-    <p class="muted small" style="margin-top:12px">${L("کاربر LDAP یا SSO که هنوز وارد نشده را هم می‌توانید با نام کاربری‌اش تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet, by user name.")}
+    <p class="muted small" style="margin-top:12px">${L("برای کاربر LDAP یا SSO که هنوز یک بار هم وارد نشده، می‌توانید با نام کاربری‌اش حافظه امن تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet, by user name.")}
       <button type="button" class="btn btn-quiet btn-sm" id="assign-other">${L("تعیین با نام کاربری…", "Assign by user name…")}</button></p>`;
   if (tabsHtml) bindTabs(box, "users");
   $("#reg-drive").addEventListener("click", () => registerDriveSheet(ov));
@@ -2908,11 +2908,11 @@ async function drawSecureStorage(box, tabsHtml) {
     menu(b, [
       { label: L("تغییر نام", "Rename"), icon: "sliders", run: () => renameDriveSheet(d) },
       "-",
-      { label: L("کنار گذاشتن حافظه", "Retire drive"), icon: "trash", danger: true, run: async () => {
-        if (!(await confirmSheet({ title: L(`حافظه «${d.label}» کنار گذاشته شود؟`, `Retire the drive “${d.label}”?`),
-          text: L("دیگر هیچ فایلی روی آن نوشته نمی‌شود و اگر به کاربری داده شده، از او گرفته می‌شود. فایل‌هایی که قبلاً روی آن هستند دست نمی‌خورند. اگر گم یا دزدیده شده، همین کار را بکنید.", "Nothing is written to it any more, and it is taken away from its user. Files already on it are not touched. Do this if it was lost or stolen."),
+      { label: L("بازنشسته کردن حافظه", "Retire drive"), icon: "trash", danger: true, run: async () => {
+        if (!(await confirmSheet({ title: L(`حافظه «${d.label}» بازنشسته شود؟`, `Retire the drive “${d.label}”?`),
+          text: L("از این به بعد هیچ فایلی روی آن نوشته نمی‌شود و اگر به کاربری داده شده بود، از او گرفته می‌شود. فایل‌هایی که از قبل روی آن هست دست نمی‌خورند. اگر حافظه گم یا دزدیده شده، همین کار را بکنید.", "Nothing is written to it any more, and it is taken away from its user. Files already on it are not touched. Do this if it was lost or stolen."),
           confirm: L("کنار گذاشتن", "Retire"), danger: true }))) return;
-        try { const r = await api(`/api/admin/org-drives/${d.id}/retire`, { method: "POST" }); toast(r.unassigned_users.length ? L(`حافظه کنار گذاشته شد و از ${r.unassigned_users.join("، ")} گرفته شد.`, `Drive retired and taken from ${r.unassigned_users.join(", ")}.`) : L("حافظه کنار گذاشته شد.", "Drive retired."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+        try { const r = await api(`/api/admin/org-drives/${d.id}/retire`, { method: "POST" }); toast(r.unassigned_users.length ? L(`حافظه بازنشسته شد و از ${r.unassigned_users.join("، ")} گرفته شد.`, `Drive retired and taken from ${r.unassigned_users.join(", ")}.`) : L("حافظه بازنشسته شد.", "Drive retired."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
     ]);
   }));
@@ -2921,16 +2921,16 @@ function registerDriveSheet(ov) {
   const c = ov.candidates;
   const s = sheet({
     title: L("ثبت حافظه سازمانی", "Register an org drive"),
-    body: c.length ? `<p class="muted">${L("حافظه‌ای را که سازمان برای این کار در نظر گرفته انتخاب کنید. کیوسک یک فایل نشانه امضاشده روی آن می‌نویسد و از این به بعد آن را با شماره سریال و همین نشانه می‌شناسد.", "Choose the drive the company set aside for this. The kiosk writes a signed marker file to it and from now on knows it by its serial number and that marker.")}</p>
+    body: c.length ? `<p class="muted">${L("حافظه‌ای را که سازمان برای این کار در نظر گرفته انتخاب کنید. کیوسک یک فایل شناسایی امضاشده روی آن می‌نویسد و از این به بعد آن را با شماره سریال و همین فایل می‌شناسد.", "Choose the drive the company set aside for this. The kiosk writes a signed marker file to it and from now on knows it by its serial number and that marker.")}</p>
       <div class="choices" role="radiogroup" id="rd-list">${c.map((d, i) => `
         <button type="button" class="choice" role="radio" data-cand="${esc(d.device_id)}" aria-checked="${i === 0 && d.writable}" ${d.writable ? "" : 'aria-disabled="true"'}>
           <span class="c-icon">${ic("usb")}</span><span><span class="c-title">${esc([d.vendor, d.model].filter(Boolean).join(" ") || d.name)}</span>
           <span class="c-text" style="display:block">${esc([bytes(d.size_bytes), d.filesystem].filter(Boolean).join(" · "))} · <span class="mono">${esc(d.serial)}</span></span>
-          ${d.writable ? "" : `<span class="c-text" style="display:block;color:var(--warn)">${L("این فرمت پشتیبانی نمی‌شود؛ آن را با exFAT، FAT32، NTFS یا ext4 فرمت کنید.", "This format is not supported. Format it as exFAT, FAT32, NTFS or ext4.")}</span>`}</span></button>`).join("")}</div>
-      <div style="margin-top:16px">${field(L("نام حافظه", "Drive name"), `<input class="input" id="rd-label" maxlength="64" placeholder="${L("مثلاً: حافظه مالی ۱", "e.g. Finance 01")}" />`, L("نامی که روی برچسب خود حافظه هم می‌نویسید تا کاربر آن را بشناسد.", "The name you also write on the drive's sticker so its user recognises it."))}</div>
-      <div class="banner info" style="margin-top:12px">${ic("info")}<div class="b-body"><div class="b-text">${L("روی حافظه فقط دو فایل کوچک نشانه نوشته می‌شود و فایل‌های قبلی دست نمی‌خورند. حافظه فقط هنگام انتقال و فقط برای نوشتن در پوشه Kiosk-MAV باز می‌شود.", "Only two small marker files are written and existing files are left alone. The drive is opened for writing only during a transfer, and only into the Kiosk-MAV folder.")}</div></div></div>
+          ${d.writable ? "" : `<span class="c-text" style="display:block;color:var(--warn)">${L("کیوسک روی این نوع حافظه نمی‌نویسد؛ آن را با exFAT، FAT32، NTFS یا ext4 قالب‌بندی کنید.", "This format is not supported. Format it as exFAT, FAT32, NTFS or ext4.")}</span>`}</span></button>`).join("")}</div>
+      <div style="margin-top:16px">${field(L("نام حافظه", "Drive name"), `<input class="input" id="rd-label" maxlength="64" placeholder="${L("مثلاً: حافظه مالی ۱", "e.g. Finance 01")}" />`, L("همین نام را روی برچسب خود حافظه هم بنویسید تا کاربرش آن را بشناسد.", "The name you also write on the drive's sticker so its user recognises it."))}</div>
+      <div class="banner info" style="margin-top:12px">${ic("info")}<div class="b-body"><div class="b-text">${L("روی حافظه فقط دو فایل کوچک شناسایی نوشته می‌شود و فایل‌های قبلی دست نمی‌خورند. کیوسک فقط هنگام انتقال و فقط در پوشه Kiosk-MAV روی آن می‌نویسد.", "Only two small marker files are written and existing files are left alone. The drive is opened for writing only during a transfer, and only into the Kiosk-MAV folder.")}</div></div></div>
       <div class="missing-line hidden" id="rd-err" role="alert"></div>`
-      : `<div class="empty-line">${ic("usb")}<span>${L("حافظه تازه‌ای وصل نیست. حافظه سازمانی را به کیوسک وصل کنید و دوباره امتحان کنید. اگر رمزگذاری شده، ابتدا قفلش را باز کنید.", "No new drive is connected. Plug the company drive into the kiosk and try again. If it is encrypted, unlock it first.")}</span></div>`,
+      : `<div class="empty-line">${ic("usb")}<span>${L("هیچ حافظه تازه‌ای وصل نیست. حافظه سازمانی را به کیوسک وصل کنید و دوباره امتحان کنید. اگر رمز دارد، اول قفلش را باز کنید.", "No new drive is connected. Plug the company drive into the kiosk and try again. If it is encrypted, unlock it first.")}</span></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>${c.length ? `<button type="button" class="btn btn-primary" id="rd-save">${ic("shield")}<span>${L("ثبت حافظه", "Register drive")}</span></button>` : `<button type="button" class="btn btn-secondary" id="rd-retry">${ic("refresh")}<span>${L("بررسی دوباره", "Check again")}</span></button>`}`,
   });
   const retry = $("#rd-retry", s.el);
@@ -2940,7 +2940,7 @@ function registerDriveSheet(ov) {
     if (b.getAttribute("aria-disabled") === "true") return;
     $$("[data-cand]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
   }));
-  $("#rd-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال نوشتن نشانه…", "Writing the marker…"), async () => {
+  $("#rd-save", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال نوشتن فایل شناسایی…", "Writing the marker…"), async () => {
     const pick = $$("[data-cand]", s.el).find((x) => x.getAttribute("aria-checked") === "true");
     const label = val("rd-label").trim();
     const err = (m) => { const el = $("#rd-err", s.el); el.textContent = m; el.classList.remove("hidden"); };
@@ -2969,8 +2969,8 @@ function assignSecureSheet(ov, username) {
   const servers = ov.servers;
   const KINDS = [
     ["none", "x", L("ندارد", "None"), L("این کاربر حافظه امن سازمانی ندارد.", "This user has no secure org storage.")],
-    ["drive", "usb", L("حافظه سازمانی ثبت‌شده", "Registered org drive"), L("یک فلش یا هارد سازمانی که فقط مال این کاربر است. فایل‌ها پس از بررسی کامل روی همان حافظه نوشته می‌شوند.", "A company stick or disk that belongs to this user only. Files are written to it after the full check.")],
-    ["folder", "folder", L("پوشه شخصی روی سرور", "Personal folder on a server"), L("هر چه این کاربر می‌فرستد در پوشه خودش روی یکی از سرورهای سازمان قرار می‌گیرد.", "Everything this user sends lands in their own folder on one of the company servers.")],
+    ["drive", "usb", L("حافظه سازمانی ثبت‌شده", "Registered org drive"), L("یک فلش یا هارد سازمانی که فقط مال این کاربر است. فایل‌ها بعد از بررسی کامل روی همان حافظه ذخیره می‌شوند.", "A company stick or disk that belongs to this user only. Files are written to it after the full check.")],
+    ["folder", "folder", L("پوشه شخصی روی سرور", "Personal folder on a server"), L("هر چه این کاربر می‌فرستد در پوشه خودش روی یکی از سرورهای سازمان ذخیره می‌شود.", "Everything this user sends lands in their own folder on one of the company servers.")],
   ];
   const kind0 = cur ? cur.kind : "none";
   const s = sheet({
@@ -2982,11 +2982,11 @@ function assignSecureSheet(ov, username) {
       <div id="as-drive" style="margin-top:16px">${drives.length ? field(L("کدام حافظه؟", "Which drive?"), `<select class="select" id="as-drive-id">${drives.map((d) => {
         const taken = d.assigned_to && d.assigned_to !== username.toLowerCase();
         return `<option value="${d.id}" ${cur?.org_drive_id === d.id ? "selected" : ""} ${taken ? "disabled" : ""}>${esc(d.label)} · ${esc(d.serial)}${taken ? ` (${L("مال", "belongs to")} ${esc(d.assigned_to)})` : ""}</option>`; }).join("")}</select>`,
-        L("هر حافظه فقط به یک کاربر داده می‌شود. کاربر هنگام انتقال آن را به کیوسک وصل می‌کند.", "Each drive goes to one user only. The user plugs it into the kiosk when transferring."))
+        L("هر حافظه فقط به یک کاربر داده می‌شود. کاربر هر بار که فایل منتقل می‌کند، آن را به کیوسک وصل می‌کند.", "Each drive goes to one user only. The user plugs it into the kiosk when transferring."))
         : `<div class="banner warn">${ic("info")}<div class="b-body"><div class="b-text">${L("هنوز حافظه سازمانی ثبت نشده. ابتدا آن را در همین صفحه با «ثبت حافظه سازمانی» ثبت کنید.", "No org drive registered yet. Register one first with “Register an org drive” on this page.")}</div></div></div>`}</div>
       <div id="as-folder" class="form-grid" style="margin-top:16px">
         ${field(L("سرور", "Server"), servers.length ? `<select class="select" id="as-dest">${servers.map((d) => `<option value="${d.id}" ${cur?.destination_id === d.id ? "selected" : ""}>${esc(d.name)}${d.enabled ? "" : ` (${L("خاموش", "off")})`}</option>`).join("")}</select>` : `<div class="muted small">${L("ابتدا در «مقصدها» یک سرور تعریف کنید.", "Add a server under Destinations first.")}</div>`)}
-        ${field(L("پوشه شخصی", "Personal folder"), `<input class="input ltr" id="as-folder-t" maxlength="200" value="${esc(cur?.kind === "folder" ? cur.folder : "{username}")}" />`, L("{username} با نام کاربری جایگزین می‌شود. مثلاً people/{username}.", "{username} is replaced with the user name. For example people/{username}."))}
+        ${field(L("پوشه شخصی", "Personal folder"), `<input class="input ltr" id="as-folder-t" maxlength="200" value="${esc(cur?.kind === "folder" ? cur.folder : "{username}")}" />`, L("به جای {username} نام کاربری هر کاربر گذاشته می‌شود؛ مثلاً people/{username}.", "{username} is replaced with the user name. For example people/{username}."))}
         <div class="span-2 muted small" id="as-preview"></div>
       </div>
       <div class="missing-line hidden" id="as-err" role="alert"></div>`,
@@ -3044,7 +3044,7 @@ function userSheet(roles) {
       ${field(L("ایمیل", "Email"), `<input class="input ltr" id="nu-email" type="email" />`)}
       ${field(L("نقش", "Role"), `<select class="select" id="nu-role">${roleOptions(roles, "user")}</select>`)}
       <div class="span-2">${field(L("رمز اولیه", "First password"), `<input class="input ltr" id="nu-pw" type="password" autocomplete="new-password" />`, PW_HINT())}</div></div>
-      <div class="group">${toggleRow("nu-must", L("در اولین ورود رمز را عوض کند", "Must change it on first sign-in"), "", true)}</div>
+      <div class="group">${toggleRow("nu-must", L("در اولین ورود، رمزش را عوض کند", "Must change it on first sign-in"), "", true)}</div>
       <div class="missing-line hidden" id="nu-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="nu-save">${L("ساختن حساب", "Create account")}</button>`,
   });
@@ -3059,7 +3059,7 @@ function userSheet(roles) {
 function userRoleSheet(u, roles) {
   const s = sheet({
     title: L(`نقش ${u.username}`, `Role of ${u.username}`),
-    body: `${field(L("نقش", "Role"), `<select class="select" id="ur-role">${roleOptions(roles, u.role)}</select>`, L("با تغییر نقش، نشست‌های باز این کاربر بسته می‌شود.", "Changing the role signs this user out."))}<div class="missing-line hidden" id="ur-err" role="alert"></div>`,
+    body: `${field(L("نقش", "Role"), `<select class="select" id="ur-role">${roleOptions(roles, u.role)}</select>`, L("با تغییر نقش، این کاربر از همه جا خارج می‌شود و باید دوباره وارد شود.", "Changing the role signs this user out."))}<div class="missing-line hidden" id="ur-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ur-save">${L("ذخیره", "Save")}</button>`,
   });
   $("#ur-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -3070,7 +3070,7 @@ function userRoleSheet(u, roles) {
 function userPasswordSheet(u) {
   const s = sheet({
     title: L(`رمز تازه برای ${u.username}`, `New password for ${u.username}`),
-    body: `${field(L("رمز تازه", "New password"), `<input class="input ltr" id="up-pw" type="password" autocomplete="new-password" />`, PW_HINT() + " " + L("کاربر در ورود بعدی باید آن را عوض کند و نشست‌هایش بسته می‌شود.", "The user must change it at the next sign-in and is signed out now."))}<div class="missing-line hidden" id="up-err" role="alert"></div>`,
+    body: `${field(L("رمز تازه", "New password"), `<input class="input ltr" id="up-pw" type="password" autocomplete="new-password" />`, PW_HINT() + " " + L("کاربر همین حالا از همه جا خارج می‌شود و در ورود بعدی باید رمز را عوض کند.", "The user must change it at the next sign-in and is signed out now."))}<div class="missing-line hidden" id="up-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="up-save">${L("ذخیره رمز", "Save password")}</button>`,
   });
   $("#up-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -3107,12 +3107,12 @@ PAGES.auth = async (box) => {
   const roleSel = (id, cur) => `<select class="select" id="${id}">${roleOptions(roles, cur)}</select>`;
   let body = "";
   if (t.cur === "general") {
-    body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("نام کاربری و رمزی که در «کاربران» ساخته می‌شود.", "User names and passwords made under “Users”."), cfg.local_enabled)}
-      ${toggleRow("au-breakglass", L("ورود اضطراری ادمین محلی روی صفحه کیوسک", "Emergency local admin sign-in at the kiosk screen"), L("اگر حساب محلی خاموش باشد (فقط LDAP یا SSO) و شبکه قطع شود، ادمین محلی باز هم می‌تواند روی صفحه خود کیوسک وارد شود؛ هرگز از شبکه. پیشنهاد: روشن.", "If local accounts are off (LDAP or SSO only) and the network is down, a local admin can still sign in at the kiosk's own screen; never from the network. Suggested: on."), cfg.local_admin_breakglass !== false)}
-      ${toggleRow("au-totp", L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), L("مدیری که کد دومرحله‌ای نداده باشد به پنل مدیریت دسترسی ندارد. مدیران Active Directory کد ندارند؛ برای آن‌ها SSO یا حساب محلی بگذارید.", "An administrator who has not given a two-step code cannot reach the admin panel. Active Directory administrators have no code; give them SSO or a local account."), cfg.require_totp_for_admins)}</div>
+    body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("حساب‌هایی که در «کاربران» روی همین دستگاه ساخته می‌شوند.", "User names and passwords made under “Users”."), cfg.local_enabled)}
+      ${toggleRow("au-breakglass", L("ورود اضطراری مدیر محلی از روی صفحه کیوسک", "Emergency local admin sign-in at the kiosk screen"), L("اگر ورود با حساب محلی بسته باشد (فقط LDAP یا SSO) و شبکه قطع شود، مدیر محلی باز هم می‌تواند از روی صفحه خود کیوسک وارد شود؛ ولی هیچ‌وقت از راه شبکه. پیشنهاد: روشن.", "If local accounts are off (LDAP or SSO only) and the network is down, a local admin can still sign in at the kiosk's own screen; never from the network. Suggested: on."), cfg.local_admin_breakglass !== false)}
+      ${toggleRow("au-totp", L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), L("مدیری که ورود دومرحله‌ای را روشن نکرده باشد نمی‌تواند وارد پنل مدیریت شود. مدیرانی که با Active Directory وارد می‌شوند کد دومرحله‌ای ندارند؛ برای آن‌ها SSO یا حساب محلی بسازید.", "An administrator who has not given a two-step code cannot reach the admin panel. Active Directory administrators have no code; give them SSO or a local account."), cfg.require_totp_for_admins)}</div>
       <div class="card"><div class="form-grid">
-        ${field(L("بیشترین طول نشست", "Longest session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="1440" id="au-ttl" value="${cfg.session_ttl_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
-        ${field(L("خروج خودکار پس از بی‌کاری", "Sign out after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="240" id="au-idle" value="${cfg.idle_timeout_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("روی کیوسک مشترک کوتاه نگه دارید. هنگام انتقال خروج خودکار رخ نمی‌دهد.", "Keep it short on a shared kiosk. It never happens during a transfer."))}
+        ${field(L("حداکثر مدت ماندن در حساب", "Longest session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="1440" id="au-ttl" value="${cfg.session_ttl_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+        ${field(L("خروج خودکار اگر کاری انجام نشود", "Sign out after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="240" id="au-idle" value="${cfg.idle_timeout_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("روی کیوسکی که چند نفر از آن استفاده می‌کنند کوتاه نگه دارید. وسط انتقال هیچ‌وقت کسی خودکار خارج نمی‌شود.", "Keep it short on a shared kiosk. It never happens during a transfer."))}
       </div></div>`;
   } else if (t.cur === "ldap") {
     body = `<div class="group">${toggleRow("ld-on", L("ورود با LDAP روشن باشد", "LDAP sign-in on"), "", ld.enabled)}</div>
@@ -3120,7 +3120,7 @@ PAGES.auth = async (box) => {
         <div class="span-2">${field(L("نشانی سرور", "Server URL"), `<input class="input ltr" id="ld-url" value="${esc(ld.server_url)}" placeholder="ldaps://dc.example.local:636" />`)}</div>
         ${field("Base DN", `<input class="input ltr" id="ld-base" value="${esc(ld.base_dn)}" />`)}
         ${field("Bind DN", `<input class="input ltr" id="ld-bind" value="${esc(ld.bind_dn)}" />`)}
-        ${field(L("رمز Bind", "Bind password"), `<input class="input ltr" id="ld-pw" type="password" autocomplete="new-password" placeholder="${cfg.ldap_has_bind_password ? L("ذخیره شده؛ خالی = بدون تغییر", "saved; empty = keep") : ""}" />`)}
+        ${field(L("رمز Bind", "Bind password"), `<input class="input ltr" id="ld-pw" type="password" autocomplete="new-password" placeholder="${cfg.ldap_has_bind_password ? L("ذخیره شده؛ خالی بگذارید تا عوض نشود", "saved; empty = keep") : ""}" />`)}
         ${field(L("نقش پیش‌فرض", "Default role"), roleSel("ld-role", ld.default_role))}
         ${field(L("گروه مدیران (DN)", "Admin group (DN)"), `<input class="input ltr" id="ld-admin" value="${esc(ld.admin_group_dn)}" />`)}
         ${field(L("مهلت اتصال", "Timeout"), `<div class="input-row"><input class="input ltr" type="number" min="1" id="ld-timeout" value="${ld.timeout_seconds}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`)}
@@ -3137,7 +3137,7 @@ PAGES.auth = async (box) => {
         ${field(L("نام روی دکمه ورود", "Name on the sign-in button"), `<input class="input" id="oi-name" value="${esc(oi.provider_name)}" />`)}
         ${field("Issuer URL", `<input class="input ltr" id="oi-issuer" value="${esc(oi.issuer_url)}" />`)}
         ${field("Client ID", `<input class="input ltr" id="oi-client" value="${esc(oi.client_id)}" />`)}
-        ${field("Client secret", `<input class="input ltr" id="oi-secret" type="password" autocomplete="new-password" placeholder="${cfg.oidc_has_client_secret ? L("ذخیره شده؛ خالی = بدون تغییر", "saved; empty = keep") : ""}" />`)}
+        ${field("Client secret", `<input class="input ltr" id="oi-secret" type="password" autocomplete="new-password" placeholder="${cfg.oidc_has_client_secret ? L("ذخیره شده؛ خالی بگذارید تا عوض نشود", "saved; empty = keep") : ""}" />`)}
         ${field("Redirect URI", `<input class="input ltr" id="oi-redirect" value="${esc(oi.redirect_uri)}" placeholder="${L("خالی = خودکار", "empty = automatic")}" />`)}
         ${field("Scopes", `<input class="input ltr" id="oi-scopes" value="${esc(oi.scopes)}" />`)}
         ${field(L("نقش پیش‌فرض", "Default role"), roleSel("oi-role", oi.default_role))}
@@ -3188,7 +3188,7 @@ PAGES.destinations = async (box) => {
   const [drivers, dests] = await Promise.all([api("/api/destinations/drivers"), api("/api/destinations")]);
   S.cache.drivers = drivers;
   const dLabel = (d) => { const x = drivers.find((y) => y.driver === d) || {}; return S.lang === "fa" ? x.label_fa || x.label || d : x.label || d; };
-  box.innerHTML = `${pageHead(L("مقصدها", "Destinations"), L("فایل‌های سالم به کجا کپی شوند. حساب سرویس فقط باید اجازه نوشتن داشته باشد.", "Where clean files are copied. The service account should only be able to write."),
+  box.innerHTML = `${pageHead(L("مقصدها", "Destinations"), L("فایل‌های سالم کجا ذخیره شوند. حسابی که کیوسک با آن به مقصد وصل می‌شود بهتر است فقط اجازه نوشتن داشته باشد، نه خواندن یا پاک کردن.", "Where clean files are copied. The service account should only be able to write."),
     `<button type="button" class="btn btn-primary" id="add-dest">${ic("plus")}<span>${L("مقصد تازه", "New destination")}</span></button>`)}
     ${dests.length ? `<div class="group">${dests.map((d) => `<div class="item">
       <span class="item-icon ${d.enabled ? (d.last_test_status === "error" ? "err" : d.last_test_status === "ok" ? "ok" : "neutral") : "neutral"}">${ic("server", "ic-sm")}</span>
@@ -3198,7 +3198,7 @@ PAGES.destinations = async (box) => {
         <div class="item-sub">${esc(dLabel(d.driver))} · <span class="mono">${esc(d.path_template)}</span></div>
         ${d.last_test_status === "error" && d.last_test_message ? `<div class="item-sub" style="color:var(--err)">${esc(d.last_test_message)}</div>` : ""}
       </div><span class="item-end">${manageBtn(`data-dest="${d.id}"`)}</span></div>`).join("")}</div>`
-    : `<div class="card">${emptyState("server", L("هنوز مقصدی نیست", "No destination yet"), L("بدون مقصد، اپراتورها نمی‌توانند انتقال را شروع کنند.", "Without a destination, operators cannot start a transfer."))}</div>`}`;
+    : `<div class="card">${emptyState("server", L("هنوز مقصدی نیست", "No destination yet"), L("تا مقصدی تعریف نشود، کاربران نمی‌توانند انتقال را شروع کنند.", "Without a destination, operators cannot start a transfer."))}</div>`}`;
   $("#add-dest").addEventListener("click", () => destSheet());
   $$("[data-dest]", box).forEach((b) => b.addEventListener("click", () => {
     const d = dests.find((x) => x.id === Number(b.dataset.dest));
@@ -3212,7 +3212,7 @@ PAGES.destinations = async (box) => {
       { label: d.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: () => put({ enabled: !d.enabled }, d.enabled ? L("مقصد خاموش شد.", "Destination turned off.") : L("مقصد روشن شد.", "Destination turned on.")) },
       "-",
       { label: L("حذف", "Delete"), icon: "trash", danger: true, run: async () => {
-        if (!(await confirmSheet({ title: L(`مقصد «${d.name}» حذف شود؟`, `Delete “${d.name}”?`), text: L("فایل‌هایی که قبلاً کپی شده‌اند سر جایشان می‌مانند.", "Files already copied stay where they are."), confirm: L("حذف مقصد", "Delete destination"), danger: true }))) return;
+        if (!(await confirmSheet({ title: L(`مقصد «${d.name}» حذف شود؟`, `Delete “${d.name}”?`), text: L("فایل‌هایی که قبلاً به این مقصد رفته‌اند همان‌جا می‌مانند.", "Files already copied stay where they are."), confirm: L("حذف مقصد", "Delete destination"), danger: true }))) return;
         try { await api(`/api/destinations/${d.id}`, { method: "DELETE" }); toast(L("مقصد حذف شد.", "Destination deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
     ]);
@@ -3262,10 +3262,10 @@ PAGES.transfers = async (box) => {
   const q = (S.cache.txSearch || "").toLowerCase();
   const shown = list.filter((t) => (!st || (st === "threat" ? ["aborted_malware", "aborted_spoof"].includes(t.status) || t.infected_files : t.status === st))
     && (!q || [t.project_name, t.username, t.destination_name, t.usb_serial].join(" ").toLowerCase().includes(q)));
-  box.innerHTML = `${pageHead(L("انتقال‌ها", "Transfers"), L("همه انتقال‌ها با رسید و نتیجه هر فایل.", "Every transfer with its receipt and the result for each file."))}
+  box.innerHTML = `${pageHead(L("انتقال‌ها", "Transfers"), L("همه انتقال‌ها، با رسید و نتیجه تک‌تک فایل‌ها.", "Every transfer with its receipt and the result for each file."))}
     <div class="toolbar"><input class="input search" id="tx-q" placeholder="${L("جستجوی پروژه، کاربر، مقصد…", "Search project, user, destination…")}" value="${esc(S.cache.txSearch || "")}" />
       <select class="select" id="tx-st"><option value="">${L("همه", "All")}</option><option value="completed" ${st === "completed" ? "selected" : ""}>${L("کامل شده", "Completed")}</option>
-        <option value="threat" ${st === "threat" ? "selected" : ""}>${L("با تهدید", "With a threat")}</option><option value="failed" ${st === "failed" ? "selected" : ""}>${L("ناموفق", "Failed")}</option>
+        <option value="threat" ${st === "threat" ? "selected" : ""}>${L("با فایل خطرناک", "With a threat")}</option><option value="failed" ${st === "failed" ? "selected" : ""}>${L("ناموفق", "Failed")}</option>
         <option value="aborted_user" ${st === "aborted_user" ? "selected" : ""}>${L("لغو شده", "Cancelled")}</option></select>
       <span class="count">${L(`${num(shown.length)} انتقال`, `${shown.length} transfers`)}</span></div>
     <div id="tx-list"></div>`;
@@ -3292,10 +3292,10 @@ function qs(params) { return Object.entries(params).filter(([, v]) => v !== "" &
 PAGES.scanlogs = async (box) => {
   const f = S.cache.scanF || { q: "", st: "" };
   const rows = await api(`/api/admin/scan-logs?${qs({ limit: 300, search: f.q, status: f.st })}`);
-  box.innerHTML = `${pageHead(L("بررسی فایل‌ها", "File checks"), L("نتیجه هر فایل با رأی تک‌تک آنتی‌ویروس‌ها.", "Every file with each engine's verdict."))}
+  box.innerHTML = `${pageHead(L("بررسی فایل‌ها", "File checks"), L("همه فایل‌های بررسی‌شده، با نظر تک‌تک آنتی‌ویروس‌ها درباره هر کدام.", "Every file with each engine's verdict."))}
     ${reportToolbar("scanF", [["", L("همه وضعیت‌ها", "All results")], ["clean", L("سالم", "Clean")], ["infected", L("آلوده", "Infected")], ["spoofed", L("جعلی", "Disguised")], ["blocked_policy", L("غیرمجاز", "Not allowed")], ["error", L("خطا", "Error")]], L("نام فایل، کاربر، پروژه یا SHA-256…", "File name, user, project or SHA-256…"))}
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
-      <thead><tr><th>${L("زمان", "Time")}</th><th>${L("فایل", "File")}</th><th>${L("کاربر", "User")}</th><th>${L("نتیجه", "Result")}</th><th>${L("موتورها", "Engines")}</th></tr></thead>
+      <thead><tr><th>${L("زمان", "Time")}</th><th>${L("فایل", "File")}</th><th>${L("کاربر", "User")}</th><th>${L("نتیجه", "Result")}</th><th>${L("آنتی‌ویروس‌ها", "Engines")}</th></tr></thead>
       <tbody>${rows.map((r, i) => { const [k, l] = fileStatus(r.status); return `<tr class="clickable" data-row="${i}"><td class="small nowrap">${esc(when(r.processed_at))}</td>
         <td class="mono small" style="max-width:340px;overflow-wrap:anywhere">${esc(r.relative_path)}</td><td class="small">${esc(r.username)}</td><td>${stateChip(k, l)}</td>
         <td class="small muted">${num((r.scan_results || []).length)}</td></tr>`; }).join("")}</tbody></table></div></div>`
@@ -3310,7 +3310,7 @@ PAGES.scanlogs = async (box) => {
         <dt>${L("نوع واقعی", "Real type")}</dt><dd class="mono">${esc(r.detected_mime || "—")}</dd><dt>SHA-256</dt><dd class="mono small">${esc(r.sha256 || "—")}</dd>
         <dt>${L("دلیل", "Reason")}</dt><dd>${esc(r.reason || "—")}</dd><dt>${L("انتقال", "Transfer")}</dt><dd>${esc(r.project_name)} · ${esc(r.username)} · ${esc(r.destination_name || "")}</dd></dl>
       <div class="group">${(r.scan_results || []).map((x) => `<div class="item"><span class="item-icon ${x.verdict === "clean" ? "ok" : x.verdict === "infected" ? "err" : "warn"}">${ic(x.verdict === "clean" ? "check" : "alert", "ic-sm")}</span>
-        <div class="grow"><div class="item-title">${esc(x.engine_name)}</div><div class="item-sub">${esc(x.verdict)}${x.threat_name ? " · " + esc(x.threat_name) : ""}${x.duration_ms != null ? ` · ${num(x.duration_ms)} ms` : ""}</div></div></div>`).join("") || `<div class="item no-icon"><div class="grow muted">${L("هیچ موتوری این فایل را بررسی نکرده.", "No engine checked this file.")}</div></div>`}</div>`,
+        <div class="grow"><div class="item-title">${esc(x.engine_name)}</div><div class="item-sub">${esc(x.verdict)}${x.threat_name ? " · " + esc(x.threat_name) : ""}${x.duration_ms != null ? ` · ${num(x.duration_ms)} ms` : ""}</div></div></div>`).join("") || `<div class="item no-icon"><div class="grow muted">${L("هیچ آنتی‌ویروسی این فایل را بررسی نکرده.", "No engine checked this file.")}</div></div>`}</div>`,
       foot: `<button type="button" class="btn btn-secondary" id="open-tx">${L("رسید انتقال", "Transfer receipt")}</button>` });
     $("#open-tx").addEventListener("click", () => showTransfer(r.session_id));
   }));
@@ -3320,9 +3320,9 @@ PAGES.audit = async (box) => {
   const f = S.cache.auditF || { q: "", st: "" };
   const rows = await api(`/api/admin/audit-logs?${qs({ limit: 300, search: f.q, severity: f.st })}`);
   const sevKind = (s) => ({ CRITICAL: "err", ERROR: "err", WARNING: "warn" })[s] || "";
-  box.innerHTML = `${pageHead(L("رویدادهای سیستم", "System events"), L("سابقه زنجیره‌ای و غیرقابل‌تغییر هر کار مهم: ورود، تغییر تنظیمات، انتقال، قرنطینه.", "A chained, tamper-evident record of every important action: sign-ins, setting changes, transfers, quarantine."),
-    `<button type="button" class="btn btn-secondary" id="au-verify">${ic("link")}<span>${L("بررسی زنجیره", "Verify chain")}</span></button>`)}
-    ${reportToolbar("auditF", [["", L("همه سطح‌ها", "All levels")], ["INFO", "INFO"], ["WARNING", "WARNING"], ["ERROR", "ERROR"], ["CRITICAL", "CRITICAL"]], L("کاربر، کار یا شناسه…", "User, action or ID…"))}
+  box.innerHTML = `${pageHead(L("رویدادهای سیستم", "System events"), L("گزارش همه کارهای مهم (ورود، تغییر تنظیمات، انتقال، قرنطینه)، طوری که کسی نتواند پنهانی آن را تغییر دهد یا پاک کند.", "A chained, tamper-evident record of every important action: sign-ins, setting changes, transfers, quarantine."),
+    `<button type="button" class="btn btn-secondary" id="au-verify">${ic("link")}<span>${L("بررسی دست‌نخوردگی سوابق", "Verify chain")}</span></button>`)}
+    ${reportToolbar("auditF", [["", L("همه سطح‌ها", "All levels")], ["INFO", "INFO"], ["WARNING", "WARNING"], ["ERROR", "ERROR"], ["CRITICAL", "CRITICAL"]], L("کاربر، کار یا شماره…", "User, action or ID…"))}
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
       <thead><tr><th>${L("زمان", "Time")}</th><th>${L("سطح", "Level")}</th><th>${L("کاربر", "User")}</th><th>${L("کار", "Action")}</th><th>${L("موضوع", "Subject")}</th></tr></thead>
       <tbody>${rows.map((r, i) => `<tr class="clickable" data-row="${i}"><td class="small nowrap">${esc(when(r.timestamp))}</td><td>${stateChip(sevKind(r.severity), r.severity)}</td>
@@ -3331,7 +3331,7 @@ PAGES.audit = async (box) => {
   $("#rp-count").textContent = L(`${num(rows.length)} رویداد`, `${rows.length} events`);
   bindReportToolbar("auditF");
   $("#au-verify").addEventListener("click", async () => {
-    try { const r = await withPending(L("در حال بررسی زنجیره…", "Verifying…"), () => api("/api/admin/audit-verify")); toast(r.ok ? L(`زنجیره سالم است (${num(r.checked)} رکورد).`, `The chain is intact (${r.checked} records).`) : L(`زنجیره در رکورد ${num(r.broken_at_id)} شکسته است.`, `The chain breaks at record ${r.broken_at_id}.`), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
+    try { const r = await withPending(L("در حال بررسی سوابق…", "Verifying…"), () => api("/api/admin/audit-verify")); toast(r.ok ? L(`سوابق دست‌نخورده‌اند (${num(r.checked)} مورد بررسی شد).`, `The chain is intact (${r.checked} records).`) : L(`سوابق از مورد شماره ${num(r.broken_at_id)} به بعد دست‌کاری شده‌اند.`, `The chain breaks at record ${r.broken_at_id}.`), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
   });
   $$("[data-row]", box).forEach((tr) => tr.addEventListener("click", () => {
     const r = rows[Number(tr.dataset.row)];
@@ -3345,7 +3345,7 @@ PAGES.audit = async (box) => {
 PAGES.quarantine = async (box) => {
   const rows = await api("/api/admin/quarantine?limit=300");
   const live = rows.filter((r) => r.status !== "purged");
-  box.innerHTML = `${pageHead(L("قرنطینه", "Quarantine"), L("فایل‌های آلوده یا جعلی رمزنگاری‌شده و جدا از همه‌چیز نگه داشته می‌شوند و پس از مدت تعیین‌شده خودکار پاک می‌شوند.", "Infected or disguised files are kept encrypted and isolated, and deleted automatically after the set time."))}
+  box.innerHTML = `${pageHead(L("قرنطینه", "Quarantine"), L("فایل‌های آلوده یا جعلی، رمزگذاری‌شده و جدا از همه‌چیز نگه داشته می‌شوند و بعد از مدتی که تعیین کرده‌اید خودکار پاک می‌شوند.", "Infected or disguised files are kept encrypted and isolated, and deleted automatically after the set time."))}
     ${rows.length ? `<div class="group">${rows.map((r) => `<div class="item">
       <span class="item-icon ${r.status === "purged" ? "neutral" : "err"}">${ic(r.threat_type === "spoof" ? "octagon" : "bug", "ic-sm")}</span>
       <div class="grow" style="min-width:0">
@@ -3355,11 +3355,11 @@ PAGES.quarantine = async (box) => {
         ${r.status !== "purged" && r.purge_after ? `<div class="item-sub">${L("پاک شدن خودکار", "Deleted automatically")} ${esc(when(r.purge_after))}</div>` : ""}
       </div>
       <span class="item-end">${r.status === "purged" ? "" : `<button type="button" class="btn btn-danger-text btn-sm" data-purge="${r.id}">${ic("trash", "ic-sm")}<span>${L("پاک کردن", "Delete")}</span></button>`}</span></div>`).join("")}</div>`
-    : `<div class="card">${emptyState("check-circle", L("قرنطینه خالی است", "Quarantine is empty"), L("هیچ فایل آلوده یا جعلی‌ای پیدا نشده.", "No infected or disguised file has been found."))}</div>`}
-    ${live.length ? `<p class="hint" style="margin-top:12px">${ic("lock", "ic-sm")} ${L("بیرون آوردن فایل از قرنطینه فقط با تأیید دوم و روی خود دستگاه ممکن است.", "Taking a file out of quarantine needs a second confirmation on the appliance itself.")}</p>` : ""}`;
+    : `<div class="card">${emptyState("check-circle", L("قرنطینه خالی است", "Quarantine is empty"), L("تا حالا هیچ فایل آلوده یا جعلی‌ای پیدا نشده است.", "No infected or disguised file has been found."))}</div>`}
+    ${live.length ? `<p class="hint" style="margin-top:12px">${ic("lock", "ic-sm")} ${L("بیرون آوردن فایل از قرنطینه فقط روی خود دستگاه و با تأیید یک نفر دوم ممکن است.", "Taking a file out of quarantine needs a second confirmation on the appliance itself.")}</p>` : ""}`;
   $$("[data-purge]", box).forEach((b) => b.addEventListener("click", async () => {
     const r = rows.find((x) => x.id === Number(b.dataset.purge));
-    if (!(await confirmSheet({ title: L("این فایل برای همیشه پاک شود؟", "Delete this file for good?"), text: L("کلید رمزنگاری هم از بین می‌رود، پس حتی نسخه پشتیبان آن هم دیگر باز نمی‌شود.", "Its encryption key is destroyed too, so even a backup copy can no longer be opened."), details: esc(r.original_path), confirm: L("پاک کردن", "Delete"), danger: true }))) return;
+    if (!(await confirmSheet({ title: L("این فایل برای همیشه پاک شود؟", "Delete this file for good?"), text: L("کلید رمز این فایل هم از بین می‌رود، پس حتی اگر نسخه پشتیبانی از آن باشد، دیگر باز نمی‌شود.", "Its encryption key is destroyed too, so even a backup copy can no longer be opened."), details: esc(r.original_path), confirm: L("پاک کردن", "Delete"), danger: true }))) return;
     try { await api(`/api/admin/quarantine/${r.id}`, { method: "DELETE" }); toast(L("فایل پاک شد.", "File deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 };
@@ -3372,7 +3372,7 @@ PAGES.quarantine = async (box) => {
 const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["tools", L("عیب‌یابی", "Troubleshoot")],
   ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("قواعد ایمنی", "Safety rules")]];
 const SERVICE_NAMES = () => ({
-  "kiosk-mav": L("سرویس اصلی Kiosk-MAV", "Kiosk-MAV service"), "kiosk-mav-helperd": L("سرویس کمکی سیستم", "System helper"),
+  "kiosk-mav": L("برنامه اصلی Kiosk-MAV", "Kiosk-MAV service"), "kiosk-mav-helperd": L("برنامه کمکی سیستم", "System helper"),
   "kiosk-mav-display": L("نمایشگر کیوسک", "Kiosk display"), nginx: L("وب‌سرور (HTTPS)", "Web server (HTTPS)"),
   "clamav-daemon": "ClamAV", "clamav-freshclam": L("به‌روزرسانی ClamAV", "ClamAV updates"), usbguard: "USBGuard", kesl: "Kaspersky (KESL)",
   NetworkManager: "NetworkManager", "systemd-networkd": "systemd-networkd", "systemd-resolved": L("DNS سیستم (resolved)", "System DNS (resolved)"),
@@ -3380,14 +3380,14 @@ const SERVICE_NAMES = () => ({
 });
 const REACH_GROUPS = () => ({ updates: L("منابع به‌روزرسانی آنتی‌ویروس", "Antivirus update sources"), engines: L("آنتی‌ویروس‌های شبکه‌ای", "Network antivirus engines"),
   central: L("کنسول مرکزی (مدیریت متمرکز)", "Central console (central management)"), destinations: L("مقصدها", "Destinations"),
-  signin: L("ورود سازمانی", "Company sign-in"), siem: "SIEM", extra: L("مقصدهای دیگر", "Other targets") });
+  signin: L("ورود سازمانی", "Company sign-in"), siem: "SIEM", extra: L("سرورهای دیگر", "Other targets") });
 let sysPending = null; // { deadline } while a network change waits for "Keep"
 function pct(v) { return v == null ? "—" : L(`${num(v, { maximumFractionDigits: 0 })}٪`, `${Math.round(v)}%`); }
 function pendingBanner(p) {
   if (!p || !p.deadline) return "";
   const left = Math.max(0, Math.round(p.deadline - Date.now() / 1000));
-  return `<div class="banner warn" id="net-pending">${ic("alert")}<div class="b-body"><div class="b-title">${L("تنظیمات تازه شبکه منتظر تأیید است", "The new network settings are waiting for you")}</div>
-    <div class="b-text">${L(`اگر شبکه درست کار می‌کند «نگه‌داشتن» را بزنید. در غیر این صورت تا <b id="net-left">${num(left)}</b> ثانیه دیگر تنظیمات قبلی خودکار برمی‌گردد.`, `If the network works, tap “Keep”. Otherwise the previous settings come back by themselves in <b id="net-left">${left}</b> seconds.`)}</div>
+  return `<div class="banner warn" id="net-pending">${ic("alert")}<div class="b-body"><div class="b-title">${L("تنظیمات تازه شبکه منتظر تأیید شماست", "The new network settings are waiting for you")}</div>
+    <div class="b-text">${L(`اگر شبکه درست کار می‌کند «نگه‌داشتن» را بزنید. اگر نزنید، تا <b id="net-left">${num(left)}</b> ثانیه دیگر تنظیمات قبلی خودکار برمی‌گردد.`, `If the network works, tap “Keep”. Otherwise the previous settings come back by themselves in <b id="net-left">${left}</b> seconds.`)}</div>
     <div class="row wrap" style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="net-keep">${ic("check", "ic-sm")}<span>${L("نگه‌داشتن تنظیمات تازه", "Keep the new settings")}</span></button>
       <button type="button" class="btn btn-secondary btn-sm" id="net-undo">${ic("undo", "ic-sm")}<span>${L("برگرداندن تنظیمات قبلی", "Undo now")}</span></button></div></div></div>`;
 }
@@ -3412,8 +3412,8 @@ function bindPending(box) {
 }
 PAGES.system = async (box) => {
   const t = tabs("system", SYS_TABS());
-  const head = pageHead(L("سیستم و شبکه", "System & network"), appRole() === "kiosk" ? L("وضعیت، شبکه و عیب‌یابی همین کیوسک؛ حتی وقتی شبکه قطع است، روی صفحه خود کیوسک با ادمین محلی کار می‌کند.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin.")
-    : L("وضعیت، شبکه و عیب‌یابی همین سرور؛ حتی وقتی شبکه قطع است، روی صفحه خود سرور با ادمین محلی کار می‌کند.", "Health, network and troubleshooting for this server; works even when the network is down, at the server's own screen with a local admin."));
+  const head = pageHead(L("سیستم و شبکه", "System & network"), appRole() === "kiosk" ? L("وضعیت، شبکه و عیب‌یابی همین کیوسک. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود کیوسک به این بخش دسترسی دارد.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin.")
+    : L("وضعیت، شبکه و عیب‌یابی همین سرور. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود سرور به این بخش دسترسی دارد.", "Health, network and troubleshooting for this server; works even when the network is down, at the server's own screen with a local admin."));
   const draw = { status: sysStatus, network: sysNetwork, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
   await draw(box, head + t.html);
   bindTabs(box, "system");
@@ -3440,7 +3440,7 @@ async function sysStatus(box, top) {
       <div class="row wrap" style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="sys-diagnose">${ic("activity", "ic-sm")}<span>${L("عیب‌یابی کامل شبکه", "Full network check")}</span></button>
         <button type="button" class="btn btn-secondary btn-sm" data-systab="network">${ic("globe", "ic-sm")}<span>${L("تنظیمات شبکه", "Network settings")}</span></button></div></div></div>
     <div class="kpis">
-      <div class="kpi ${h.cpu.percent > 90 ? "warn" : ""}"><div class="k-label">${L("پردازنده", "CPU")}</div><div class="k-value">${pct(h.cpu.percent)}</div><div class="k-hint">${L(`${num(h.cpu.count)} هسته · بار ${num(h.cpu.load[0] || 0, { maximumFractionDigits: 2 })}`, `${h.cpu.count} cores · load ${(h.cpu.load[0] || 0).toFixed(2)}`)}</div></div>
+      <div class="kpi ${h.cpu.percent > 90 ? "warn" : ""}"><div class="k-label">${L("پردازنده", "CPU")}</div><div class="k-value">${pct(h.cpu.percent)}</div><div class="k-hint">${L(`${num(h.cpu.count)} هسته · میزان مشغولی ${num(h.cpu.load[0] || 0, { maximumFractionDigits: 2 })}`, `${h.cpu.count} cores · load ${(h.cpu.load[0] || 0).toFixed(2)}`)}</div></div>
       <div class="kpi ${mem.used_percent > 90 ? "warn" : ""}"><div class="k-label">${L("حافظه (RAM)", "Memory (RAM)")}</div><div class="k-value">${pct(mem.used_percent)}</div><div class="k-hint">${L(`${bytes(mem.available)} آزاد از ${bytes(mem.total)}`, `${bytes(mem.available)} free of ${bytes(mem.total)}`)}</div></div>
       <div class="kpi ${disk.used_percent > 90 ? "err" : disk.used_percent > 80 ? "warn" : ""}"><div class="k-label">${L("دیسک داده", "Data disk")}</div><div class="k-value">${pct(disk.used_percent)}</div><div class="k-hint">${L(`${bytes(disk.free)} آزاد`, `${bytes(disk.free)} free`)}</div></div>
       <div class="kpi"><div class="k-label">${L("روشن از", "Up for")}</div><div class="k-value" style="font-size:20px">${h.uptime_seconds != null ? duration(h.uptime_seconds) : "—"}</div><div class="k-hint">${temp > -999 ? L(`دما ${num(temp)}°`, `${temp}°C`) : esc(h.kernel)}</div></div>
@@ -3459,7 +3459,7 @@ async function sysStatus(box, top) {
           <dt>Kiosk-MAV</dt><dd class="mono">${esc(h.version)}</dd>
           ${appRole() === "kiosk" ? `<dt>${L("انتقال در حال اجرا", "Transfers running")}</dt><dd>${num(h.active_transfers)}</dd>` : ""}
         </dl>
-        ${tm.ntp_synced === false ? `<p class="small muted" style="margin-top:10px">${L("ساعت نادرست باعث رد شدن کد دومرحله‌ای، گواهی‌های TLS و به‌روزرسانی آنتی‌ویروس می‌شود. سرور زمان سازمان را در دسترس قرار دهید.", "A wrong clock breaks two-step codes, TLS certificates and antivirus updates. Make the company time server reachable.")}</p>` : ""}</div>
+        ${tm.ntp_synced === false ? `<p class="small muted" style="margin-top:10px">${L("اگر ساعت دستگاه درست نباشد، کد ورود دومرحله‌ای، اتصال‌های امن (TLS) و به‌روزرسانی آنتی‌ویروس کار نمی‌کنند. کاری کنید که دستگاه به سرور زمان (NTP) سازمان دسترسی داشته باشد.", "A wrong clock breaks two-step codes, TLS certificates and antivirus updates. Make the company time server reachable.")}</p>` : ""}</div>
         <div class="section-title" style="margin-top:16px">${L("دیسک‌ها", "Disks")}</div>
         <div class="group">${h.disks.map((d) => `<div class="item"><span class="item-icon ${d.used_percent > 90 ? "err" : d.used_percent > 80 ? "warn" : "ok"}">${ic("drive", "ic-sm")}</span><div class="grow"><div class="item-title mono">${esc(d.path)}</div><div class="item-sub">${L(`${bytes(d.free)} آزاد از ${bytes(d.total)}`, `${bytes(d.free)} free of ${bytes(d.total)}`)}</div></div><span class="item-end">${pct(d.used_percent)}</span></div>`).join("")}</div>
       </div>
@@ -3477,7 +3477,7 @@ function ifaceRow(i, n) {
     <span class="item-icon ${kind}">${ic(i.kind === "wifi" ? "globe" : "server", "ic-sm")}</span>
     <div class="grow" style="min-width:0">
       <div class="row wrap"><span class="item-title mono">${esc(i.name)}</span>
-        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل، بدون IP", "Cable in, no address")) : stateChip("off", L("کابل وصل نیست", "No cable"))}
+        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل است، ولی نشانی IP ندارد", "Cable in, no address")) : stateChip("off", L("کابل وصل نیست", "No cable"))}
         ${mode ? stateChip("", mode) : ""}${i.speed_mbps ? `<span class="faint small">${num(i.speed_mbps)} Mb/s</span>` : ""}</div>
       <div class="item-sub">IP <bdi class="mono">${esc(i.ipv4.join(", ") || "—")}</bdi> · ${L("دروازه", "Gateway")} <bdi class="mono">${esc(i.gateway || c.gateway || "—")}</bdi> · DNS <bdi class="mono">${esc(((n.dns.per_link || {})[i.name] || c.dns || n.dns.servers || []).join(", ") || "—")}</bdi></div>
       <div class="item-sub faint">MAC <bdi class="mono">${esc(i.mac || "—")}</bdi>${i.ipv6.length ? ` · IPv6 <bdi class="mono">${esc(i.ipv6.join(", "))}</bdi>` : ""}${c.backend ? ` · ${esc(c.backend)}` : ""}</div>
@@ -3488,12 +3488,12 @@ function ifaceRow(i, n) {
 async function sysNetwork(box, top) {
   const n = await api("/api/admin/system/network");
   sysPending = n.pending;
-  const blocked = !n.can_change ? `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("تغییر شبکه فقط روی صفحه خود کیوسک", "Network changes only at the kiosk's own screen")}</div><div class="b-text">${L("شما از رایانه دیگری وصل هستید. برای امنیت، تغییر IP و DNS از راه دور خاموش است (در «تنظیمات» همین صفحه قابل تغییر است).", "You are connected from another computer. For safety, changing IP and DNS remotely is off (it can be changed under “Settings” on this page).")}</div></div></div>` : "";
-  const nohelper = !n.helper ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("سرویس کمکی سیستم در دسترس نیست", "The system helper is not available")}</div><div class="b-text">${L("وضعیت دیده می‌شود ولی تغییر شبکه، پینگ از طریق سرویس کمکی، خاموش کردن و گزارش سیستم کار نمی‌کند. روی کیوسک: sudo systemctl restart kiosk-mav-helperd", "You can see the status, but changing the network, power actions and the system journal need it. On the kiosk: sudo systemctl restart kiosk-mav-helperd")}</div></div></div>` : n.backend === "none" ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("مدیر شبکه پشتیبانی‌شده‌ای پیدا نشد", "No supported network manager found")}</div><div class="b-text">${L("تغییر شبکه به NetworkManager یا netplan نیاز دارد.", "Changing the network needs NetworkManager or netplan.")}</div></div></div>` : "";
+  const blocked = !n.can_change ? `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("تغییر شبکه فقط روی صفحه خود کیوسک", "Network changes only at the kiosk's own screen")}</div><div class="b-text">${L("شما از رایانه دیگری وصل هستید. برای امنیت، تغییر IP و DNS از راه دور بسته است (این را می‌شود در «قواعد ایمنی» همین صفحه عوض کرد).", "You are connected from another computer. For safety, changing IP and DNS remotely is off (it can be changed under “Settings” on this page).")}</div></div></div>` : "";
+  const nohelper = !n.helper ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("برنامه کمکی سیستم در دسترس نیست", "The system helper is not available")}</div><div class="b-text">${L("وضعیت را می‌بینید، ولی تغییر شبکه، پینگ، خاموش و روشن کردن و گزارش سیستم کار نمی‌کند. روی خود کیوسک این دستور را اجرا کنید: sudo systemctl restart kiosk-mav-helperd", "You can see the status, but changing the network, power actions and the system journal need it. On the kiosk: sudo systemctl restart kiosk-mav-helperd")}</div></div></div>` : n.backend === "none" ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("برنامه مدیریت شبکه‌ای که کیوسک بشناسد پیدا نشد", "No supported network manager found")}</div><div class="b-text">${L("برای تغییر شبکه، NetworkManager یا netplan باید روی دستگاه باشد.", "Changing the network needs NetworkManager or netplan.")}</div></div></div>` : "";
   const lr = n.last_rollback;
   box.innerHTML = `${top}<div class="stack">
     ${pendingBanner(n.pending)}${blocked}${nohelper}
-    ${lr && lr.at && Date.now() / 1000 - lr.at < 86400 ? `<div class="banner info">${ic("undo")}<div class="b-body"><div class="b-title">${L("آخرین تغییر شبکه برگردانده شد", "The last network change was undone")}</div><div class="b-text">${esc(when(new Date(lr.at * 1000).toISOString()))} · ${esc(lr.iface || "")} · ${lr.reason === "timeout" ? L("تأیید نشد و خودکار برگشت", "not kept, undone automatically") : lr.reason === "boot" ? L("پیش از تأیید، دستگاه خاموش یا راه‌اندازی مجدد شد", "the kiosk restarted before it was kept") : L("با دست برگردانده شد", "undone by hand")}</div></div></div>` : ""}
+    ${lr && lr.at && Date.now() / 1000 - lr.at < 86400 ? `<div class="banner info">${ic("undo")}<div class="b-body"><div class="b-title">${L("آخرین تغییر شبکه برگردانده شد", "The last network change was undone")}</div><div class="b-text">${esc(when(new Date(lr.at * 1000).toISOString()))} · ${esc(lr.iface || "")} · ${lr.reason === "timeout" ? L("تأیید نشد و خودکار برگردانده شد", "not kept, undone automatically") : lr.reason === "boot" ? L("پیش از تأیید، دستگاه خاموش شد یا دوباره راه‌اندازی شد", "the kiosk restarted before it was kept") : L("با دست برگردانده شد", "undone by hand")}</div></div></div>` : ""}
     <div class="section-title">${L("کارت‌های شبکه", "Network cards")}</div>
     ${n.interfaces.length ? `<div class="group">${n.interfaces.map((i) => ifaceRow(i, n)).join("")}</div>` : `<div class="card">${emptyState("globe", L("کارت شبکه‌ای پیدا نشد", "No network card found"))}</div>`}
     <div class="card"><dl class="kv">
@@ -3513,15 +3513,15 @@ function networkSheet(i, n) {
   const dns0 = (c.dns && c.dns.length ? c.dns : (n.dns.per_link || {})[i.name] || []).join(", ");
   const s = sheet({
     title: L(`تنظیمات شبکه ${i.name}`, `Network settings for ${i.name}`),
-    body: `${field(L("روش گرفتن نشانی", "How it gets an address"), `<div class="seg" role="radiogroup" id="nw-mode"><button type="button" role="radio" data-m="dhcp" aria-checked="${mode === "dhcp"}">${L("خودکار (DHCP)", "Automatic (DHCP)")}</button><button type="button" role="radio" data-m="static" aria-checked="${mode === "static"}">${L("دستی (IP ثابت)", "Manual (static IP)")}</button></div>`, L("بیشتر شبکه‌ها خودکار است. IP ثابت را فقط با نشانی‌ای که واحد شبکه داده بنویسید.", "Most networks are automatic. Enter a static IP only with the address your network team gave you."))}
+    body: `${field(L("روش گرفتن نشانی", "How it gets an address"), `<div class="seg" role="radiogroup" id="nw-mode"><button type="button" role="radio" data-m="dhcp" aria-checked="${mode === "dhcp"}">${L("خودکار (DHCP)", "Automatic (DHCP)")}</button><button type="button" role="radio" data-m="static" aria-checked="${mode === "static"}">${L("دستی (IP ثابت)", "Manual (static IP)")}</button></div>`, L("در بیشتر شبکه‌ها «خودکار» درست است. IP ثابت را فقط وقتی بنویسید که واحد شبکه نشانی مشخصی به شما داده باشد.", "Most networks are automatic. Enter a static IP only with the address your network team gave you."))}
       <div id="nw-static" class="form-grid" ${mode === "static" ? "" : "hidden"}>
         ${field(L("نشانی IP", "IP address"), `<input class="input ltr" id="nw-addr" value="${esc(addr0 || "")}" placeholder="192.168.10.25" inputmode="decimal" />`)}
         ${field(L("ماسک یا طول پیشوند", "Subnet mask or prefix"), `<input class="input ltr" id="nw-prefix" value="${esc(pre0 || "24")}" placeholder="24 / 255.255.255.0" />`)}
-        <div class="span-2">${field(L("دروازه (Gateway)", "Gateway"), `<input class="input ltr" id="nw-gw" value="${esc(i.gateway || c.gateway || "")}" placeholder="192.168.10.1" inputmode="decimal" />`, L("معمولاً نشانی مودم یا روتر همان شبکه؛ باید داخل همان زیرشبکه باشد.", "Usually the router of the same network; it must be inside the same subnet."))}</div>
+        <div class="span-2">${field(L("دروازه (Gateway)", "Gateway"), `<input class="input ltr" id="nw-gw" value="${esc(i.gateway || c.gateway || "")}" placeholder="192.168.10.1" inputmode="decimal" />`, L("معمولاً نشانی مودم یا روتر همان شبکه؛ باید با نشانی IP در یک شبکه باشد.", "Usually the router of the same network; it must be inside the same subnet."))}</div>
       </div>
-      <div id="nw-dhcp" class="banner info" ${mode === "dhcp" ? "" : "hidden"}>${ic("info")}<div class="b-body"><div class="b-text">${L("نشانی IP، ماسک و دروازه را سرور DHCP شبکه خودکار می‌دهد و اینجا نوشتنی نیست. برای نوشتن نشانی، «دستی (IP ثابت)» را انتخاب کنید.", "The IP address, mask and gateway come from the network's DHCP server and cannot be typed here. To type an address, choose “Manual (static IP)”.")}${i.ipv4[0] ? ` ${L("نشانی فعلی:", "Current address:")} <bdi class="mono">${esc(i.ipv4[0])}</bdi>` : ""}</div></div></div>
-      ${field(L("سرورهای DNS (اختیاری)", "DNS servers (optional)"), `<input class="input ltr" id="nw-dns" value="${esc(dns0)}" placeholder="192.168.10.1, 10.0.0.53" />`, L("حداکثر سه نشانی، با کاما. خالی در حالت خودکار یعنی همان DNS که شبکه می‌دهد.", "Up to three addresses, comma separated. Empty with automatic means the DNS the network hands out."))}
-      <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${L(`پس از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شد) تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک راه‌اندازی مجدد شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
+      <div id="nw-dhcp" class="banner info" ${mode === "dhcp" ? "" : "hidden"}>${ic("info")}<div class="b-body"><div class="b-text">${L("نشانی IP، ماسک و دروازه را شبکه خودکار (با DHCP) می‌دهد و اینجا نمی‌شود عوضشان کرد. برای نوشتن دستی نشانی، «دستی (IP ثابت)» را انتخاب کنید.", "The IP address, mask and gateway come from the network's DHCP server and cannot be typed here. To type an address, choose “Manual (static IP)”.")}${i.ipv4[0] ? ` ${L("نشانی فعلی:", "Current address:")} <bdi class="mono">${esc(i.ipv4[0])}</bdi>` : ""}</div></div></div>
+      ${field(L("سرورهای DNS (اختیاری)", "DNS servers (optional)"), `<input class="input ltr" id="nw-dns" value="${esc(dns0)}" placeholder="192.168.10.1, 10.0.0.53" />`, L("حداکثر سه نشانی، که با کاما جدا شده باشند. در حالت خودکار اگر خالی بماند، همان DNS که شبکه می‌دهد به کار می‌رود.", "Up to three addresses, comma separated. Empty with automatic means the DNS the network hands out."))}
+      <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${L(`بعد از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شده)، تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک در این فاصله دوباره راه‌اندازی شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
       <div class="missing-line hidden" id="nw-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="nw-apply">${L("اعمال", "Apply")}</button>`,
   });
@@ -3531,7 +3531,7 @@ function networkSheet(i, n) {
     const st = mode === "static";
     const body = { iface: i.name, mode, address: st ? val("nw-addr").trim() : "", prefix: st ? val("nw-prefix").trim() : "", gateway: st ? val("nw-gw").trim() : "", dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean) };
     if (mode === "static" && (!body.address || !body.prefix)) { err.textContent = L("برای IP ثابت، نشانی IP و ماسک لازم است.", "A static IP needs the address and the mask."); err.classList.remove("hidden"); return; }
-    if (!(await confirmSheet({ title: L("تنظیمات شبکه اعمال شود؟", "Apply the network settings?"), text: L("ارتباط شبکه چند ثانیه قطع می‌شود. اگر از رایانه دیگری وصل هستید، ممکن است با نشانی تازه دوباره وصل شوید.", "The network drops for a few seconds. If you are connected from another computer, you may need to reconnect at the new address."), confirm: L("اعمال", "Apply") }))) return;
+    if (!(await confirmSheet({ title: L("تنظیمات شبکه اعمال شود؟", "Apply the network settings?"), text: L("شبکه چند ثانیه قطع می‌شود. اگر از رایانه دیگری وصل هستید، شاید لازم باشد با نشانی تازه دوباره وصل شوید.", "The network drops for a few seconds. If you are connected from another computer, you may need to reconnect at the new address."), confirm: L("اعمال", "Apply") }))) return;
     await busy(e.currentTarget, L("در حال اعمال…", "Applying…"), async () => {
       try {
         const r = await api("/api/admin/system/network/apply", { method: "POST", json: body });
@@ -3544,26 +3544,26 @@ function networkSheet(i, n) {
 
 /* ---- troubleshoot: ping, traceroute, reachability */
 function reachReason(x) {
-  if (x.ok && x.error === "udp") return L("فقط نام بررسی شد؛ UDP قابل آزمایش نیست", "Only the name was checked; UDP cannot be tested");
+  if (x.ok && x.error === "udp") return L("فقط پیدا شدن نام بررسی شد؛ اتصال UDP را نمی‌شود از اینجا آزمایش کرد", "Only the name was checked; UDP cannot be tested");
   if (x.ok) return x.tls ? L(`اتصال امن برقرار شد (${x.tls.version || "TLS"})${x.ms != null ? `، ${num(x.ms)} میلی‌ثانیه` : ""}`, `Secure connection works (${x.tls.version || "TLS"})${x.ms != null ? `, ${x.ms} ms` : ""}`) : L(`پاسخ داد${x.ms != null ? ` در ${num(x.ms)} میلی‌ثانیه` : ""}`, `Answered${x.ms != null ? ` in ${x.ms} ms` : ""}`);
   if (x.step === "config") return x.note === "ksc" ? L("نشانی کنسول کسپرسکی (KSC) را در «تنظیمات › مقصدهای دیگر» بنویسید، مثلاً ksc.example.local:13000", "Add the Kaspersky Security Center address under “Settings › Other targets”, e.g. ksc.example.local:13000") : L("نشانی تنظیم نشده", "No address set");
   if (x.step === "dns") return L("نام پیدا نشد (DNS کار نمی‌کند یا نام غلط است)", "Name not found (DNS is not working or the name is wrong)");
-  if (x.step === "tcp") return L(`سرور جواب نداد یا پورت ${num(x.port, { useGrouping: false })} بسته است (دیوار آتش؟)`, `The server did not answer or port ${x.port} is closed (firewall?)`) + (x.error ? ` · ${x.error}` : "");
+  if (x.step === "tcp") return L(`سرور جواب نداد یا پورت ${num(x.port, { useGrouping: false })} بسته است (شاید فایروال جلویش را گرفته)`, `The server did not answer or port ${x.port} is closed (firewall?)`) + (x.error ? ` · ${x.error}` : "");
   if (x.step === "tls") return L("اتصال امن (TLS) برقرار نشد؛ گواهی یا ساعت کیوسک را بررسی کنید", "The secure connection (TLS) failed; check the certificate or the kiosk clock") + ` · ${x.error}`;
   if (x.step === "file") return L("فایل پیدا نشد", "File not found");
   return x.error || L("ناموفق", "Failed");
 }
 /* One sentence that says where the chain breaks, from the cable outwards. */
 function reachVerdict(r) {
-  if (!r.link_up) return ["err", L("کابل شبکه وصل نیست یا کارت شبکه نشانی ندارد", "No network cable, or the network card has no address"), L("کابل و چراغ پورت را بررسی کنید؛ در حالت خودکار، سرور DHCP شبکه باید جواب دهد.", "Check the cable and the port light; with automatic settings the network's DHCP server must answer.")];
+  if (!r.link_up) return ["err", L("کابل شبکه وصل نیست یا کارت شبکه نشانی ندارد", "No network cable, or the network card has no address"), L("کابل و چراغ پورت شبکه را ببینید. در حالت خودکار، شبکه باید به کیوسک نشانی بدهد (DHCP).", "Check the cable and the port light; with automatic settings the network's DHCP server must answer.")];
   if (!r.has_default_route) return ["err", L("دروازه شبکه (Gateway) تنظیم نشده", "No gateway is set"), L("در «شبکه» دروازه را وارد کنید یا روش خودکار را انتخاب کنید.", "Enter the gateway under “Network” or choose automatic.")];
-  if (r.gateway && !r.gateway.ok) return ["warn", L("دروازه به پینگ جواب نمی‌دهد", "The gateway does not answer ping"), L("ممکن است دروازه فقط پینگ را بسته باشد؛ اگر بقیه موارد هم ناموفق‌اند، مشکل از شبکه محلی است.", "It may only block ping; if everything else fails too, the local network is the problem.")];
+  if (r.gateway && !r.gateway.ok) return ["warn", L("دروازه به پینگ جواب نمی‌دهد", "The gateway does not answer ping"), L("شاید دروازه فقط به پینگ جواب نمی‌دهد و مشکلی ندارد؛ ولی اگر بقیه بررسی‌ها هم ناموفق‌اند، مشکل از شبکه داخلی است.", "It may only block ping; if everything else fails too, the local network is the problem.")];
   const res = r.results.filter((x) => x.step !== "config");
   if (!r.dns_servers.length) return ["err", L("هیچ سرور DNS تنظیم نشده", "No DNS server is set"), L("در «شبکه» یک DNS وارد کنید.", "Enter a DNS server under “Network”.")];
   const named = res.filter((x) => x.host && !/^[\d.:]+$/.test(x.host));
   if (named.length && named.every((x) => x.step === "dns")) return ["err", L("DNS کار نمی‌کند", "DNS is not working"), L("هیچ نامی پیدا نشد. سرور DNS را در «شبکه» بررسی کنید یا با پینگ به نشانی DNS آن را آزمایش کنید.", "No name could be found. Check the DNS server under “Network” or ping its address.")];
   const bad = res.filter((x) => !x.ok);
-  if (!res.length) return ["ok", L("شبکه محلی کار می‌کند", "The local network works"), L("هنوز سرویس بیرونی‌ای تنظیم نشده که بررسی شود.", "No outside service is set up yet to check.")];
+  if (!res.length) return ["ok", L("شبکه محلی کار می‌کند", "The local network works"), L("هنوز سرور دیگری (مثل منبع به‌روزرسانی یا مقصد) تنظیم نشده که بررسی شود.", "No outside service is set up yet to check.")];
   if (!bad.length) return ["ok", L("همه چیز در دسترس است", "Everything is reachable"), L(`${num(res.length)} مقصد بررسی شد.`, `${res.length} targets checked.`)];
   return ["warn", L(`${num(bad.length)} مقصد در دسترس نیست`, `${bad.length} target(s) are not reachable`), L("دلیل هر کدام زیرش نوشته شده است.", "The reason is written under each one.")];
 }
@@ -3575,7 +3575,7 @@ async function sysTools(box, top) {
   box.innerHTML = `${top}<div class="stack">
     ${pendingBanner(n.pending)}
     <div class="card"><div class="row wrap" style="justify-content:space-between"><div><div class="item-title">${L("بررسی دسترسی‌ها", "Reachability check")}</div>
-      <div class="item-sub">${L("از کابل تا سرویس‌ها: دروازه، DNS، منابع به‌روزرسانی آنتی‌ویروس، کنسول مرکزی، SIEM، ورود سازمانی و مقصدها؛ با دلیل هر خطا.", "From the cable to the services: gateway, DNS, antivirus update sources, central console, SIEM, company sign-in and destinations, with the reason for each failure.")}</div></div>
+      <div class="item-sub">${L("همه چیز از کابل تا سرورها بررسی می‌شود: دروازه، DNS، منابع به‌روزرسانی آنتی‌ویروس، کنسول مرکزی، SIEM، ورود سازمانی و مقصدها؛ و برای هر خطا دلیلش گفته می‌شود.", "From the cable to the services: gateway, DNS, antivirus update sources, central console, SIEM, company sign-in and destinations, with the reason for each failure.")}</div></div>
       <button type="button" class="btn btn-primary" id="rc-run">${ic("activity")}<span>${L("بررسی کن", "Check now")}</span></button></div>
       <div id="rc-out" style="margin-top:12px"></div></div>
     <div class="card"><div class="item-title" style="margin-bottom:10px">${L("پینگ و مسیریابی (traceroute)", "Ping and traceroute")}</div>
@@ -3616,7 +3616,7 @@ async function sysTools(box, top) {
             ${line(r.gateway ? r.gateway.ok : false, L("دروازه (Gateway)", "Gateway"), r.gateway ? `<bdi class="mono">${esc(r.gateway.address)}</bdi>${r.gateway.avg_ms != null ? ` · ${num(r.gateway.avg_ms)} ms` : ""}` : L("تنظیم نشده", "Not set"))}
             ${line(r.dns_servers.length ? null : false, "DNS", r.dns_servers.length ? `<bdi class="mono">${esc(r.dns_servers.join(", "))}</bdi>` : L("تنظیم نشده", "Not set"))}</div>
           ${Object.entries(groups).map(([g, list]) => `<div class="section-title" style="margin-top:12px">${esc(G[g] || g)}</div><div class="group">${list.map((x) => line(x.step === "config" ? null : x.ok, esc(x.name), `${x.host ? `<bdi class="mono">${esc(x.host)}${x.port ? ":" + esc(x.port) : ""}</bdi> · ` : ""}${esc(reachReason(x))}`)).join("")}</div>`).join("")}
-          ${!r.results.length ? `<p class="muted small" style="margin-top:12px">${L("هیچ سرویس بیرونی‌ای در تنظیمات کیوسک نیست. می‌توانید در «تنظیمات» مقصدهای دیگر (مثلاً کنسول KSC) اضافه کنید.", "No outside service is configured. You can add other targets (such as a KSC console) under “Settings”.")}</p>` : ""}`;
+          ${!r.results.length ? `<p class="muted small" style="margin-top:12px">${L("هنوز هیچ سرور دیگری برای بررسی تعریف نشده. می‌توانید در «قواعد ایمنی» سرورهای دیگری (مثلاً کنسول کسپرسکی KSC) اضافه کنید.", "No outside service is configured. You can add other targets (such as a KSC console) under “Settings”.")}</p>` : ""}`;
       } catch (err) { out.innerHTML = `<div class="missing-line" role="alert">${esc(err.message)}</div>`; }
     });
   };
@@ -3633,14 +3633,14 @@ async function sysMaint(box, top) {
   box.innerHTML = `${top}<div class="stack">
     <div class="card"><div class="row wrap" style="justify-content:space-between;align-items:flex-start">
       <div class="grow" style="min-width:240px"><div class="item-title">${L("خروجی گزارش عیب‌یابی", "Export a diagnostic report")}</div>
-        <div class="item-sub">${L("یک فایل tar.gz با سلامت سیستم، وضعیت و تنظیمات شبکه، نتیجه بررسی دسترسی‌ها، رویدادهای اخیر و لاگ سرویس‌ها؛ بدون هیچ رمز یا کلیدی. برای واحد پشتیبانی یا شبکه.", "One tar.gz with system health, network status and settings, the reachability check, recent events and the service logs; no passwords or keys. For the support or network team.")}</div>
+        <div class="item-sub">${L("یک فایل فشرده (tar.gz) که وضعیت سیستم، وضعیت و تنظیمات شبکه، نتیجه بررسی دسترسی‌ها، رویدادهای اخیر و گزارش کار برنامه‌ها را دارد؛ هیچ رمز یا کلیدی در آن نیست. آن را برای واحد پشتیبانی یا شبکه بفرستید.", "One tar.gz with system health, network status and settings, the reachability check, recent events and the service logs; no passwords or keys. For the support or network team.")}</div>
         <div class="item-sub" style="margin-top:6px">${ic(sec && sec.available ? "check" : "info", "ic-sm")} ${esc(secLine)}</div></div>
       <div class="stack-sm"><button type="button" class="btn btn-primary" id="dx-secure" ${sec && sec.available ? "" : "disabled"}>${ic("usb")}<span>${L("ذخیره روی حافظه امن من", "Save to my secure storage")}</span></button>
         <button type="button" class="btn btn-secondary" id="dx-download">${ic("download")}<span>${L("دانلود در همین مرورگر", "Download in this browser")}</span></button></div></div>
       <div class="group" style="margin-top:12px">${toggleRow("dx-reach", L("بررسی دسترسی‌ها هم انجام شود", "Include a reachability check"), L("چند ثانیه بیشتر طول می‌کشد.", "Takes a few more seconds."), true)}</div>
       <div id="dx-out" style="margin-top:8px"></div></div>
     <div class="card"><div class="item-title">${L("راه‌اندازی مجدد و خاموش کردن", "Restart and shut down")}</div>
-      <div class="item-sub">${h.active_transfers ? L(`${num(h.active_transfers)} انتقال در حال اجراست؛ پیش از ادامه پرسیده می‌شود.`, `${h.active_transfers} transfer(s) running; you will be asked before going on.`) : L("هیچ انتقالی در حال اجرا نیست.", "No transfer is running.")}</div>
+      <div class="item-sub">${h.active_transfers ? L(`${num(h.active_transfers)} انتقال در حال انجام است؛ پیش از ادامه از شما پرسیده می‌شود.`, `${h.active_transfers} transfer(s) running; you will be asked before going on.`) : L("هیچ انتقالی در حال انجام نیست.", "No transfer is running.")}</div>
       <div class="row wrap" style="margin-top:12px"><button type="button" class="btn btn-secondary" id="pw-reboot">${ic("refresh")}<span>${L("راه‌اندازی مجدد", "Restart")}</span></button>
         <button type="button" class="btn btn-danger" id="pw-off">${ic("power")}<span>${L("خاموش کردن", "Shut down")}</span></button></div>
       <p class="small muted" style="margin-top:10px">${L("پس از خاموش کردن، کیوسک فقط با دکمه پاور خود دستگاه روشن می‌شود.", "After shutting down, the kiosk only comes back with its own power button.")}</p></div>
@@ -3677,7 +3677,7 @@ async function sysMaint(box, top) {
         powerScreen(reboot);
       } catch (err) {
         if (err.payload?.code === "TRANSFERS_RUNNING" && !force) {
-          if (await confirmSheet({ title: L("انتقال در حال اجراست", "A transfer is running"), text: err.message, confirm: L("قطع انتقال و ادامه", "Stop it and go on"), danger: true })) await go2(true);
+          if (await confirmSheet({ title: L("انتقال در حال اجراست", "A transfer is running"), text: err.message, confirm: L("انتقال را قطع کن و ادامه بده", "Stop it and go on"), danger: true })) await go2(true);
         } else toast(err.message, "err");
       }
     };
@@ -3690,7 +3690,7 @@ function powerScreen(reboot) {
   stopTimers(); stopIdleWatch();
   const ov = document.createElement("div");
   ov.className = "rv-overlay power-overlay"; ov.setAttribute("role", "status");
-  ov.innerHTML = `<div class="wait-block" style="margin:auto;color:#fff">${orb(reboot ? "connecting" : "breathing", 96, "", true)}<div style="font-size:20px;font-weight:700">${reboot ? L("کیوسک در حال راه‌اندازی مجدد است…", "The kiosk is restarting…") : L("کیوسک در حال خاموش شدن است…", "The kiosk is shutting down…")}</div><div class="small" style="opacity:.8">${reboot ? L("این صفحه پس از بالا آمدن خودش دوباره باز می‌شود.", "This page opens again by itself when it is back.") : L("اکنون می‌توانید برق را قطع کنید که چراغ دستگاه خاموش شد.", "You can remove power once the device light is off.")}</div></div>`;
+  ov.innerHTML = `<div class="wait-block" style="margin:auto;color:#fff">${orb(reboot ? "connecting" : "breathing", 96, "", true)}<div style="font-size:20px;font-weight:700">${reboot ? L("کیوسک در حال راه‌اندازی مجدد است…", "The kiosk is restarting…") : L("کیوسک در حال خاموش شدن است…", "The kiosk is shutting down…")}</div><div class="small" style="opacity:.8">${reboot ? L("این صفحه پس از بالا آمدن خودش دوباره باز می‌شود.", "This page opens again by itself when it is back.") : L("وقتی چراغ دستگاه خاموش شد، می‌توانید برق را قطع کنید.", "You can remove power once the device light is off.")}</div></div>`;
   document.body.appendChild(ov); startOrbs(ov);
   if (reboot) setTimeout(function poll() { fetch("/api/health", { cache: "no-store" }).then((r) => { if (r.ok) location.reload(); else setTimeout(poll, 5000); }).catch(() => setTimeout(poll, 5000)); }, 30000);
 }
@@ -3700,23 +3700,23 @@ async function sysTerminal(box, top) {
   const st = await api("/api/admin/system/shell");
   let state;
   if (!st.enabled) state = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl admin-shell on</span></div></div></div>`;
-  else if (!st.local) state = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("فقط روی صفحه خود کیوسک", "Only at the kiosk's own screen")}</div><div class="b-text">${L("ترمینال هرگز از شبکه باز نمی‌شود. برای کار از راه دور، از SSH سازمان استفاده کنید.", "The terminal never opens over the network. For remote work use your company's SSH.")}</div></div></div>`;
-  else if (!st.can_reauth) state = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("با این حساب ممکن نیست", "Not possible with this account")}</div><div class="b-text">${L("ترمینال به تأیید دوباره رمز نیاز دارد؛ با حساب محلی یا Active Directory وارد شوید.", "The terminal needs your password again; sign in with a local or Active Directory account.")}</div></div></div>`;
-  else state = `<div class="banner ${st.active ? "warn" : "ok"}">${ic(st.active ? "alert" : "check")}<div class="b-body"><div class="b-title">${st.active ? L("یک ترمینال باز است", "A terminal is open") : L("ترمینال آماده است", "The terminal is ready")}</div><div class="b-text">${L(`پس از ${num(st.idle_minutes)} دقیقه بی‌کاری و حداکثر پس از ${num(st.max_minutes)} دقیقه بسته می‌شود.`, `It closes after ${st.idle_minutes} idle minutes and after ${st.max_minutes} minutes at most.`)}</div>
+  else if (!st.local) state = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("فقط روی صفحه خود کیوسک", "Only at the kiosk's own screen")}</div><div class="b-text">${L("ترمینال هیچ‌وقت از راه شبکه باز نمی‌شود. برای کار از راه دور، از SSH سازمان استفاده کنید.", "The terminal never opens over the network. For remote work use your company's SSH.")}</div></div></div>`;
+  else if (!st.can_reauth) state = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("با این حساب ممکن نیست", "Not possible with this account")}</div><div class="b-text">${L("برای باز کردن ترمینال باید رمزتان را دوباره وارد کنید، که با ورود سازمانی (SSO) ممکن نیست؛ با حساب محلی یا Active Directory وارد شوید.", "The terminal needs your password again; sign in with a local or Active Directory account.")}</div></div></div>`;
+  else state = `<div class="banner ${st.active ? "warn" : "ok"}">${ic(st.active ? "alert" : "check")}<div class="b-body"><div class="b-title">${st.active ? L("یک ترمینال باز است", "A terminal is open") : L("ترمینال آماده است", "The terminal is ready")}</div><div class="b-text">${L(`اگر ${num(st.idle_minutes)} دقیقه با آن کاری نشود بسته می‌شود، و در هر حال حداکثر پس از ${num(st.max_minutes)} دقیقه.`, `It closes after ${st.idle_minutes} idle minutes and after ${st.max_minutes} minutes at most.`)}</div>
       <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="sh-open" ${st.active ? "disabled" : ""}>${ic("terminal", "ic-sm")}<span>${L("باز کردن ترمینال", "Open the terminal")}</span></button></div></div></div>`;
   box.innerHTML = `${top}<div class="stack">${state}
     <div class="card"><div class="item-title">${L("چطور کار می‌کند", "How it works")}</div><ul class="small muted" style="margin:8px 0 0;padding-inline-start:20px;line-height:1.9">
-      <li>${L("ابتدا رمز حساب ادمین خود را دوباره وارد می‌کنید.", "First you enter your admin password again.")}</li>
-      <li>${L("سپس صفحه ورود خود لینوکس (login) باز می‌شود: با یک حساب کاربری لینوکس وارد شوید و برای کارهای مدیریتی از sudo استفاده کنید.", "Then Linux's own login prompt opens: sign in with a Linux user account and use sudo for administrative work.")}</li>
-      <li>${L("باز و بسته شدن ترمینال ثبت می‌شود؛ محتوای فرمان‌ها را برنامه ذخیره نمی‌کند (برای آن auditd سیستم‌عامل را روشن کنید).", "Opening and closing are logged; the app does not record the commands themselves (turn on the OS's auditd for that).")}</li>
-      <li>${L("به صفحه‌کلید فیزیکی نیاز دارد.", "It needs a physical keyboard.")}</li></ul></div></div>`;
+      <li>${L("اول رمز حساب مدیریتی خودتان را دوباره وارد می‌کنید.", "First you enter your admin password again.")}</li>
+      <li>${L("بعد صفحه ورود خود لینوکس (login) باز می‌شود: با یک حساب کاربری لینوکس وارد شوید و برای کارهای مدیریتی sudo را به کار ببرید.", "Then Linux's own login prompt opens: sign in with a Linux user account and use sudo for administrative work.")}</li>
+      <li>${L("زمان باز و بسته شدن ترمینال ثبت می‌شود، ولی دستورهایی که می‌زنید را این برنامه ثبت نمی‌کند (برای ثبت آن‌ها auditd سیستم‌عامل را روشن کنید).", "Opening and closing are logged; the app does not record the commands themselves (turn on the OS's auditd for that).")}</li>
+      <li>${L("یک صفحه‌کلید واقعی باید به کیوسک وصل باشد.", "It needs a physical keyboard.")}</li></ul></div></div>`;
   const o = $("#sh-open", box);
   if (o) o.addEventListener("click", () => shellReauthSheet());
 }
 function shellReauthSheet() {
   const s = sheet({
     title: L("تأیید دوباره هویت", "Confirm it's you"),
-    body: `<p class="muted">${L("برای باز کردن ترمینال، رمز حساب ادمین خود را دوباره وارد کنید.", "To open the terminal, enter your admin password again.")}</p>
+    body: `<p class="muted">${L("برای باز کردن ترمینال، رمز حساب مدیریتی خودتان را دوباره وارد کنید.", "To open the terminal, enter your admin password again.")}</p>
       ${field(L("رمز عبور", "Password"), `<input class="input ltr" type="password" id="sh-pw" autocomplete="current-password" />`)}
       ${field(L("کد دومرحله‌ای (اگر فعال است)", "Two-step code (if turned on)"), `<input class="input ltr" id="sh-otp" inputmode="numeric" maxlength="8" autocomplete="one-time-code" />`)}
       <div class="missing-line hidden" id="sh-err" role="alert"></div>`,
@@ -3774,7 +3774,7 @@ async function openTerminal(ticket) {
     }
     term.write(new Uint8Array(ev.data));
   };
-  ws.onclose = (ev) => { if (ev.code === 4401) state(L("اجازه داده نشد؛ دوباره تلاش کنید", "Not allowed; try again")); else if (ev.code === 4409) state(L("یک ترمینال دیگر باز است", "Another terminal is open")); else if (!/\(/.test($("#term-state", ov)?.textContent || "")) state(L("بسته شد", "Closed")); };
+  ws.onclose = (ev) => { if (ev.code === 4401) state(L("اجازه داده نشد؛ دوباره امتحان کنید", "Not allowed; try again")); else if (ev.code === 4409) state(L("یک ترمینال دیگر باز است", "Another terminal is open")); else if (!/\(/.test($("#term-state", ov)?.textContent || "")) state(L("بسته شد", "Closed")); };
   term.onData((d) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "i", d })); });
   term.onResize(({ cols, rows }) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "r", c: cols, r: rows })); });
 }
@@ -3784,16 +3784,16 @@ async function sysSettings(box, top) {
   const c = await api("/api/admin/system/settings");
   box.innerHTML = `${top}<div class="stack">
     <div class="card"><div class="form-grid">
-      ${field(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), `<div class="input-row"><input class="input ltr" type="number" min="30" max="600" id="sc-rb" value="${c.network_rollback_seconds}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`, L("اگر در این مدت «نگه‌داشتن» زده نشود، تنظیمات قبلی برمی‌گردد. ۳۰ تا ۶۰۰.", "If “Keep” is not tapped in this time, the previous settings come back. 30 to 600."))}
-      ${field(L("بستن ترمینال پس از بی‌کاری", "Close the terminal after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="sc-idle" value="${c.shell_idle_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
-      ${field(L("بیشترین مدت ترمینال", "Longest terminal session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="480" id="sc-max" value="${c.shell_max_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+      ${field(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), `<div class="input-row"><input class="input ltr" type="number" min="30" max="600" id="sc-rb" value="${c.network_rollback_seconds}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`, L("اگر در این مدت «نگه‌داشتن» زده نشود، تنظیمات قبلی برمی‌گردد. عددی بین ۳۰ تا ۶۰۰ ثانیه.", "If “Keep” is not tapped in this time, the previous settings come back. 30 to 600."))}
+      ${field(L("بستن ترمینال اگر کاری با آن نشود", "Close the terminal after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="sc-idle" value="${c.shell_idle_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+      ${field(L("حداکثر مدت باز ماندن ترمینال", "Longest terminal session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="480" id="sc-max" value="${c.shell_max_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
     </div></div>
     <div class="group">
-      ${toggleRow("sc-remote", L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), L("پیشنهاد: خاموش. روی صفحه خود کیوسک همیشه ممکن است. اگر روشن کنید، بازگشت خودکار همچنان از قطع شدن دائمی جلوگیری می‌کند.", "Suggested: off. Always possible at the kiosk's own screen. If on, the automatic undo still prevents a permanent lock-out."), c.allow_remote_network_changes)}
-      ${toggleRow("sc-power", L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), L("از صفحه خود کیوسک و از شبکه‌های مجاز مدیر.", "From the kiosk's own screen and from the admin networks."), c.allow_power_actions)}
+      ${toggleRow("sc-remote", L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), L("پیشنهاد: خاموش. روی صفحه خود کیوسک همیشه ممکن است. اگر روشنش کنید، برگشت خودکار تنظیمات باز هم نمی‌گذارد ارتباط برای همیشه قطع شود.", "Suggested: off. Always possible at the kiosk's own screen. If on, the automatic undo still prevents a permanent lock-out."), c.allow_remote_network_changes)}
+      ${toggleRow("sc-power", L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), L("از روی صفحه خود کیوسک و از رایانه‌هایی که در شبکه‌های مجاز مدیر هستند.", "From the kiosk's own screen and from the admin networks."), c.allow_power_actions)}
     </div>
-    <div class="card">${field(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), `<textarea class="textarea ltr" id="sc-targets" rows="4" placeholder="ksc.example.local:13000\nhttps://mirror.example.local/\n10.0.0.20:443">${esc((c.extra_targets || []).join("\n"))}</textarea>`, L("هر خط یک مقصد: host:port یا نشانی https://… مثل کنسول Kaspersky Security Center یا سرور زمان. حداکثر ۳۰.", "One per line: host:port or an https://… address, such as the Kaspersky Security Center console or a time server. At most 30."))}</div>
-    <div class="banner ${c.shell_enabled ? "warn" : "info"}">${ic(c.shell_enabled ? "alert" : "lock")}<div class="b-body"><div class="b-title">${c.shell_enabled ? L("ترمینال مدیر روشن است", "The admin terminal is on") : L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("این کلید عمداً اینجا نیست؛ فقط root روی خود کیوسک:", "This switch is deliberately not here; only root on the kiosk itself:")} <span class="mono ltr">sudo kiosk-mav-ctl admin-shell ${c.shell_enabled ? "off" : "on"}</span></div></div></div>
+    <div class="card">${field(L("سرورهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), `<textarea class="textarea ltr" id="sc-targets" rows="4" placeholder="ksc.example.local:13000\nhttps://mirror.example.local/\n10.0.0.20:443">${esc((c.extra_targets || []).join("\n"))}</textarea>`, L("هر خط یک سرور: به شکل host:port یا یک نشانی https://…؛ مثل کنسول کسپرسکی (Kaspersky Security Center) یا سرور زمان. حداکثر ۳۰ مورد.", "One per line: host:port or an https://… address, such as the Kaspersky Security Center console or a time server. At most 30."))}</div>
+    <div class="banner ${c.shell_enabled ? "warn" : "info"}">${ic(c.shell_enabled ? "alert" : "lock")}<div class="b-body"><div class="b-title">${c.shell_enabled ? L("ترمینال مدیر روشن است", "The admin terminal is on") : L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("این تنظیم عمداً اینجا نیست؛ فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند عوضش کند:", "This switch is deliberately not here; only root on the kiosk itself:")} <span class="mono ltr">sudo kiosk-mav-ctl admin-shell ${c.shell_enabled ? "off" : "on"}</span></div></div></div>
   </div>
   <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="sc-save">${L("ذخیره", "Save")}</button></div></div>`;
   $("#sc-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -3818,9 +3818,9 @@ PAGES.settings = async (box) => {
     const s = data.siem;
     box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
       <div class="stack">
-        <div class="group">${toggleRow("si-on", L("ارسال رویدادها به SIEM", "Send events to the SIEM"), L("هر رویداد ممیزی به‌صورت Syslog (RFC 5424) فرستاده می‌شود.", "Every audit event is sent as Syslog (RFC 5424)."), s.enabled)}</div>
+        <div class="group">${toggleRow("si-on", L("ارسال رویدادها به SIEM", "Send events to the SIEM"), L("هر رویدادی که ثبت می‌شود، با قالب Syslog (RFC 5424) به SIEM هم فرستاده می‌شود.", "Every audit event is sent as Syslog (RFC 5424)."), s.enabled)}</div>
         <div class="card"><div class="form-grid">
-          ${field(L("پروتکل", "Protocol"), `<div class="seg" role="radiogroup" id="si-proto">${["tls", "tcp", "udp"].map((p) => `<button type="button" data-proto="${p}" aria-checked="${s.protocol === p}" role="radio">${p.toUpperCase()}</button>`).join("")}</div>`, L("TLS پیشنهادی است؛ UDP و TCP رویدادها را رمز نمی‌کنند.", "TLS is recommended; UDP and TCP send events unencrypted."))}
+          ${field(L("پروتکل", "Protocol"), `<div class="seg" role="radiogroup" id="si-proto">${["tls", "tcp", "udp"].map((p) => `<button type="button" data-proto="${p}" aria-checked="${s.protocol === p}" role="radio">${p.toUpperCase()}</button>`).join("")}</div>`, L("TLS پیشنهاد می‌شود؛ با UDP و TCP رویدادها بدون رمزگذاری فرستاده می‌شوند.", "TLS is recommended; UDP and TCP send events unencrypted."))}
           ${field(L("سرور", "Server"), `<input class="input ltr" id="si-host" value="${esc(s.host)}" />`)}
           ${field(L("پورت", "Port"), `<input class="input ltr" type="number" id="si-port" value="${s.port}" />`)}
           ${field("Facility", `<input class="input ltr" id="si-fac" value="${esc(s.facility)}" />`)}
@@ -3850,10 +3850,10 @@ PAGES.settings = async (box) => {
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
     <div class="stack">
       <div class="card"><div class="form-grid">
-        ${field(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("نام این دستگاه در درخواست‌های پشتیبانی و گزارش‌ها. اگر در «ظاهر سازمان» نام نمایشی نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
+        ${field(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("این نام در درخواست‌های پشتیبانی و گزارش‌ها نشان داده می‌شود. اگر در «ظاهر سازمان» نام دیگری نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
       </div></div>
-      <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه از همان صفحه ورود. هر کسی می‌تواند با دکمه دست در نوار بالا آن را برای همان نشست خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
+      <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه، از همان صفحه ورود. هر کاربر می‌تواند با دکمه دست در نوار بالا آن را برای خودش خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
     </div>
     <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="ui-save">${L("ذخیره", "Save")}</button></div></div>`;
   bindTabs(box, "settings");
@@ -3874,9 +3874,9 @@ async function drawBranding(box, tabsHtml) {
   let d = await api("/api/admin/branding");
   const st = { name: d.public_name, tagline: d.tagline, accent: d.accent, pal: d.palette };
   const IMG = () => ({
-    logo: [L("لوگو", "Logo"), L("SVG (بهترین) یا PNG با زمینه شفاف؛ دست‌کم ۵۱۲ پیکسل در ضلع بزرگ‌تر؛ حداکثر ۱ مگابایت. لوگوی افقی یا مربعی ساده بدون متن ریز بهتر خوانده می‌شود.", "SVG (best) or a PNG with a transparent background; at least 512 px on the longer side; at most 1 MB. A simple horizontal or square logo without small text reads best.")],
-    logo_dark: [L("لوگو برای ظاهر تیره", "Logo for the dark look"), L("نسخه روشن همان لوگو برای زمینه تیره (همان قواعد). اگر نگذارید، همان لوگوی اصلی نشان داده می‌شود.", "A light version of the same logo for dark backgrounds (same rules). Without it the main logo is used.")],
-    background: [L("پس‌زمینه صفحه ورود", "Sign-in background"), L("JPEG، PNG یا WebP؛ دست‌کم ۱۲۸۰ پیکسل عرض (۱۹۲۰×۱۰۸۰ پیشنهادی)؛ حداکثر ۴ مگابایت. تصویر آرام و کم‌جزئیات انتخاب کنید تا فرم ورود خوانا بماند.", "JPEG, PNG or WebP; at least 1280 px wide (1920×1080 suggested); at most 4 MB. Choose a calm, low-detail image so the sign-in form stays readable.")],
+    logo: [L("لوگو", "Logo"), L("SVG (بهترین) یا PNG با زمینه شفاف؛ ضلع بزرگ‌تر دست‌کم ۵۱۲ پیکسل؛ حداکثر ۱ مگابایت. لوگوی ساده افقی یا مربعی که متن ریز ندارد بهتر خوانده می‌شود.", "SVG (best) or a PNG with a transparent background; at least 512 px on the longer side; at most 1 MB. A simple horizontal or square logo without small text reads best.")],
+    logo_dark: [L("لوگو برای ظاهر تیره", "Logo for the dark look"), L("نسخه روشن همان لوگو برای زمینه تیره (با همان شرایط). اگر نگذارید، همان لوگوی اصلی نشان داده می‌شود.", "A light version of the same logo for dark backgrounds (same rules). Without it the main logo is used.")],
+    background: [L("پس‌زمینه صفحه ورود", "Sign-in background"), L("JPEG، PNG یا WebP؛ عرض دست‌کم ۱۲۸۰ پیکسل (۱۹۲۰×۱۰۸۰ پیشنهاد می‌شود)؛ حداکثر ۴ مگابایت. تصویری آرام و ساده انتخاب کنید تا فرم ورود روی آن خوانا بماند.", "JPEG, PNG or WebP; at least 1280 px wide (1920×1080 suggested); at most 4 MB. Choose a calm, low-detail image so the sign-in form stays readable.")],
   });
   const vars = () => {
     const p = st.pal?.light;
@@ -3907,22 +3907,22 @@ async function drawBranding(box, tabsHtml) {
   const draw = () => {
     box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}
       <div class="stack">
-        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("نام و لوگوی سازمان فقط در لایه عمومی دیده می‌شوند: صفحه ورود، صفحه‌های انتقال و عنوان مرورگر. در آن‌ها نام و نسخه محصول نشان داده نمی‌شود. پنل مدیریت و همه گزارش‌ها نام واقعی Kiosk-MAV را نگه می‌دارند. رنگ سازمان همه‌جا به کار می‌رود.", "The organisation's name and logo show on the public layer only: sign-in, transfer screens and the browser title, without the product name or version. The admin panel and all logs keep the real name Kiosk-MAV. The organisation colour applies everywhere.")}</div></div></div>
+        <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("نام و لوگوی سازمان فقط در صفحه‌هایی دیده می‌شوند که کاربران عادی می‌بینند: صفحه ورود، صفحه‌های انتقال و عنوان مرورگر. در این صفحه‌ها نام و نسخه محصول نشان داده نمی‌شود. پنل مدیریت و همه گزارش‌ها همان نام Kiosk-MAV را نشان می‌دهند. رنگ سازمان همه‌جا به کار می‌رود.", "The organisation's name and logo show on the public layer only: sign-in, transfer screens and the browser title, without the product name or version. The admin panel and all logs keep the real name Kiosk-MAV. The organisation colour applies everywhere.")}</div></div></div>
         <div class="brand-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;align-items:start">
           <div class="stack">
             <div class="card"><div class="form-grid">
-              ${field(L("نام نمایشی", "Display name"), `<input class="input" id="br-name" maxlength="40" value="${esc(st.name)}" placeholder="${esc(d.site_name)}" />`, L("به جای نام محصول در صفحه ورود، نوار بالا و عنوان مرورگر. حداکثر ۴۰ حرف. خالی یعنی «نام کیوسک».", "Replaces the product name on sign-in, the top bar and the browser title. At most 40 characters. Empty means the kiosk name."))}
+              ${field(L("نام نمایشی", "Display name"), `<input class="input" id="br-name" maxlength="40" value="${esc(st.name)}" placeholder="${esc(d.site_name)}" />`, L("به جای نام محصول در صفحه ورود، نوار بالا و عنوان مرورگر نشان داده می‌شود. حداکثر ۴۰ حرف. اگر خالی بماند، «نام کیوسک» نشان داده می‌شود.", "Replaces the product name on sign-in, the top bar and the browser title. At most 40 characters. Empty means the kiosk name."))}
               ${field(L("زیرعنوان", "Tagline"), `<input class="input" id="br-tag" maxlength="80" value="${esc(st.tagline)}" placeholder="${L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives")}" />`, L("یک جمله کوتاه زیر نام. حداکثر ۸۰ حرف.", "One short line under the name. At most 80 characters."))}
               <div class="span-2">${field(L("رنگ سازمان", "Organisation colour"), `<div class="row wrap" style="gap:10px"><input type="color" id="br-color" value="${esc(st.accent || d.default_accent)}" style="width:48px;height:40px;border:0;background:none;padding:0" aria-label="${L("انتخاب رنگ", "Pick a colour")}" />
                   <input class="input ltr mono" id="br-hex" maxlength="7" value="${esc(st.accent)}" placeholder="${esc(d.default_accent)}" style="max-width:130px" />
                   <div class="swatches">${BRAND_SWATCHES.map((c) => `<button type="button" class="swatch" data-sw="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${(st.accent || d.default_accent) === c}"></button>`).join("")}</div></div>`,
-                L("رنگ دکمه اصلی، انتخاب‌ها و نشانه‌ها. قرمز مجاز نیست (یعنی خطر). نسخه ظاهر تیره و رنگ متن روی دکمه خودکار با کنتراست کافی ساخته می‌شود. خالی یعنی آبی پیش‌فرض.", "The colour of the main button, selections and icons. Red is not allowed (it means a threat). The dark-look version and the text colour on buttons are made automatically with enough contrast. Empty means the default blue."))}
+                L("رنگ دکمه اصلی، گزینه‌های انتخاب‌شده و نمادها. قرمز مجاز نیست (چون در کیوسک یعنی خطر). رنگ مناسب برای حالت تیره و رنگ متن روی دکمه، خودکار طوری ساخته می‌شوند که خوانا باشند. اگر خالی بماند، همان آبی پیش‌فرض به کار می‌رود.", "The colour of the main button, selections and icons. Red is not allowed (it means a threat). The dark-look version and the text colour on buttons are made automatically with enough contrast. Empty means the default blue."))}
                 <div id="br-msg" style="margin-top:8px"></div></div>
             </div></div>
             <div class="group">${["logo", "logo_dark", "background"].map(imgRow).join("")}</div>
           </div>
           <div class="stack" style="position:sticky;top:84px"><div class="section-title" style="margin:0 4px">${L("پیش‌نمایش زنده", "Live preview")}</div><div id="bp-box">${previewHtml()}</div>
-            <p class="muted small">${L("نام، زیرعنوان و رنگ پیش از ذخیره همین‌جا دیده می‌شوند؛ تصویرها پس از بارگذاری.", "Name, tagline and colour show here before you save; images after upload.")}</p></div>
+            <p class="muted small">${L("نام، زیرعنوان و رنگ را پیش از ذخیره همین‌جا می‌بینید؛ تصویرها بعد از بارگذاری دیده می‌شوند.", "Name, tagline and colour show here before you save; images after upload.")}</p></div>
         </div>
       </div>
       <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div>
@@ -3937,7 +3937,7 @@ async function drawBranding(box, tabsHtml) {
     if (st.error) { el.innerHTML = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${esc(st.error)}</div></div></div>`; return; }
     const w = st.pal?.warnings || [];
     el.innerHTML = w.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هشدار کنتراست", "Contrast warning")}</div><div class="b-text">${w.map(esc).join("<br>")}</div></div></div>`
-      : st.pal ? `<div class="muted small">${ic("check", "ic-sm")} ${L(`کنتراست متن روی دکمه ${num(st.pal.contrast_on_tint)}:۱ (دست‌کم ۴٫۵:۱ لازم است).`, `Text-on-button contrast ${st.pal.contrast_on_tint}:1 (4.5:1 needed).`)}</div>` : "";
+      : st.pal ? `<div class="muted small">${ic("check", "ic-sm")} ${L(`خوانایی متن روی دکمه (کنتراست) ${num(st.pal.contrast_on_tint)}:۱ است (دست‌کم ۴٫۵:۱ لازم است).`, `Text-on-button contrast ${st.pal.contrast_on_tint}:1 (4.5:1 needed).`)}</div>` : "";
   };
   let timer = null;
   const checkAccent = (hex) => {
@@ -4004,12 +4004,12 @@ function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
-  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و پروفایل‌ها", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")]] },
-  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("سیاست بررسی", "Scan policy")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 
@@ -4018,19 +4018,19 @@ function renderNoConsoleAccess(main) {
   main.innerHTML = `<div class="page"><div class="card stack-sm" style="max-width:560px;margin:40px auto;text-align:center">
     <div class="l-mark" style="margin:0 auto">${ic("lock")}</div>
     <h1>${L("این کنسول فقط برای مدیران است", "This console is for administrators only")}</h1>
-    <p class="muted">${L("کنسول مرکزی کیوسک‌ها را مدیریت می‌کند و انتقال فایل ندارد. برای انتقال فایل به کیوسک بروید؛ اگر باید مدیر باشید، با مدیر سیستم تماس بگیرید.", "The central console manages kiosks and has no file transfer. Use a kiosk to transfer files; if you should be an administrator, ask your system administrator.")}</p>
+    <p class="muted">${L("کنسول مرکزی فقط برای مدیریت کیوسک‌هاست و با آن نمی‌شود فایل منتقل کرد. برای انتقال فایل از خود کیوسک استفاده کنید. اگر فکر می‌کنید باید دسترسی مدیر داشته باشید، با مدیر سیستم تماس بگیرید.", "The central console manages kiosks and has no file transfer. Use a kiosk to transfer files; if you should be an administrator, ask your system administrator.")}</p>
     <div><button type="button" class="btn btn-primary" id="nca-out">${ic("logout")}<span>${L("خروج", "Sign out")}</span></button></div></div></div>`;
   $("#nca-out", main).addEventListener("click", signOut);
 }
 
 /* ---------------------------------------------------------------- shared labels */
 const LOCKDOWN = () => ({
-  off: [L("خاموش", "Off"), L("پنل محلی کامل کار می‌کند؛ تغییر محلی فقط «ناسازگار با پروفایل» گزارش می‌شود.", "The local panel works fully; a local change is only reported as “not compliant”.")],
-  normal: [L("عادی", "Normal"), L("تنظیمات مدیریت‌شده روی دستگاه قفل‌اند؛ پنل مدیریت فقط روی صفحه خود دستگاه (و برای کاربران استثنا) باز است.", "Managed settings are locked on the device; its admin panel opens only on the device's own screen (and for exception users).")],
-  strict: [L("سخت‌گیرانه", "Strict"), L("پنل مدیریت دستگاه بسته است، جز برای کاربران استثنا یا با کد اضطراری از همین کنسول.", "The device's admin panel is closed, except for exception users or with an emergency code from this console.")],
+  off: [L("خاموش", "Off"), L("پنل مدیریت خود دستگاه کامل کار می‌کند؛ اگر کسی آنجا تنظیمی را عوض کند، فقط گزارش می‌شود که «با تنظیمات گروه فرق دارد».", "The local panel works fully; a local change is only reported as “not compliant”.")],
+  normal: [L("عادی", "Normal"), L("تنظیماتی که کنسول کنترل می‌کند روی دستگاه قابل تغییر نیستند؛ پنل مدیریت دستگاه فقط از روی صفحه خود دستگاه (و برای کاربرانی که استثنا شده‌اند) باز می‌شود.", "Managed settings are locked on the device; its admin panel opens only on the device's own screen (and for exception users).")],
+  strict: [L("سخت‌گیرانه", "Strict"), L("پنل مدیریت دستگاه کاملاً بسته است؛ فقط کاربرانی که استثنا شده‌اند، یا کسی که از همین کنسول کد اضطراری گرفته، می‌توانند بازش کنند.", "The device's admin panel is closed, except for exception users or with an emergency code from this console.")],
 });
 function lockdownChip(mode) { const t = LOCKDOWN()[mode] || LOCKDOWN().off; return stateChip(mode === "off" ? "off" : mode === "strict" ? "warn" : "tint", L(`قفل: ${t[0]}`, `Lockdown: ${t[0]}`)); }
-const DEVICE_STATE = () => ({ online: ["ok", L("آنلاین", "Online")], offline: ["err", L("بی‌ارتباط", "Offline")], never: ["warn", L("هنوز تماس نگرفته", "Not yet seen")], removed: ["off", L("حذف‌شده", "Removed")] });
+const DEVICE_STATE = () => ({ online: ["ok", L("آنلاین", "Online")], offline: ["err", L("قطع", "Offline")], never: ["warn", L("هنوز وصل نشده", "Not yet seen")], removed: ["off", L("حذف‌شده", "Removed")] });
 function deviceStateChip(st) { const [k, l] = DEVICE_STATE()[st] || ["", st]; return stateChip(k, l); }
 const ROLE_NAMES = () => ({ kiosk: L("کیوسک", "Kiosk"), mav: L("سرور بررسی فایل", "File check server"), central: L("کنسول", "Console") });
 const SEV = () => ({ critical: ["err", L("بحرانی", "Critical")], warning: ["warn", L("هشدار", "Warning")], info: ["", L("اطلاع", "Info")] });
@@ -4038,35 +4038,35 @@ function alertText(a) {
   const d = a.detail || {};
   const list = (x) => (x || []).join(L("، ", ", "));
   return ({
-    offline: [L("دستگاه بی‌ارتباط است", "The device is offline"), d.last_seen ? L(`آخرین تماس: ${when(d.last_seen)}`, `Last seen: ${when(d.last_seen)}`) : ""],
+    offline: [L("ارتباط دستگاه با کنسول قطع است", "The device is offline"), d.last_seen ? L(`آخرین ارتباط: ${when(d.last_seen)}`, `Last seen: ${when(d.last_seen)}`) : ""],
     not_ready: [L("دستگاه آماده کار نیست", "The device is not ready"), list((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]))],
-    profile_rejected: [L("دستگاه پروفایل را نپذیرفت", "The device refused the profile"), d.reason || ""],
-    stale_db: [L("دیتابیس آنتی‌ویروس کهنه است", "Antivirus database is old"), list((d.engines || []).map((e) => L(`${e.name} (${num(e.hours)} ساعت)`, `${e.name} (${e.hours} h)`)))],
-    engine_problem: [L("آنتی‌ویروس سالم نیست", "An antivirus engine is not healthy"), list((d.engines || []).map((e) => e.name))],
-    not_compliant: [L("ناسازگار با پروفایل گروه", "Not compliant with the group profile"), list(d.settings)],
+    profile_rejected: [L("دستگاه تنظیمات گروه را نپذیرفت", "The device refused the profile"), d.reason || ""],
+    stale_db: [L("بانک ویروس قدیمی است", "Antivirus database is old"), list((d.engines || []).map((e) => L(`${e.name} (${num(e.hours)} ساعت)`, `${e.name} (${e.hours} h)`)))],
+    engine_problem: [L("یک آنتی‌ویروس آماده نیست", "An antivirus engine is not healthy"), list((d.engines || []).map((e) => e.name))],
+    not_compliant: [L("متفاوت با تنظیمات گروه", "Not compliant with the group profile"), list(d.settings)],
     emergency_open: [L("پنل دستگاه با کد اضطراری باز است", "The device panel was opened with an emergency code"), d.until ? L(`تا ${when(d.until)}`, `until ${when(d.until)}`) : ""],
-    cert_expiring: [L("گواهی دستگاه به‌زودی منقضی می‌شود", "The device certificate expires soon"), d.not_after ? when(d.not_after) : ""],
-    kernel_usb: [L("هسته لینوکس دستگاه وصله USB ندارد", "The device's Linux kernel lacks the USB patches"), ""],
-    hardening: [L("هاردنینگ دستگاه ایراد دارد", "The device's hardening has problems"), list((d.checks || []).map((c) => HARDENING_NAMES()[c] || c))],
-    vulnerable: [L("آسیب‌پذیری با وصله آماده روی دستگاه", "Vulnerabilities with a ready fix on the device"), [d.count ? L(`${num(d.count)} بسته`, `${d.count} package(s)`) : "", list(d.packages)].filter(Boolean).join(" · ")],
+    cert_expiring: [L("گواهی امنیتی دستگاه به‌زودی منقضی می‌شود", "The device certificate expires soon"), d.not_after ? when(d.not_after) : ""],
+    kernel_usb: [L("وصله امنیتی USB روی هسته لینوکس دستگاه نصب نیست", "The device's Linux kernel lacks the USB patches"), ""],
+    hardening: [L("ایمن‌سازی دستگاه ایراد دارد", "The device's hardening has problems"), list((d.checks || []).map((c) => HARDENING_NAMES()[c] || c))],
+    vulnerable: [L("ضعف امنیتی که وصله‌اش آماده است ولی روی دستگاه نصب نشده", "Vulnerabilities with a ready fix on the device"), [d.count ? L(`${num(d.count)} بسته`, `${d.count} package(s)`) : "", list(d.packages)].filter(Boolean).join(" · ")],
     release_needed: [L("نسخه جدید Kiosk-MAV لازم است", "A new Kiosk-MAV release is needed"), list(d.components)],
-    vuln_feed: [d.reason === "stale" ? L("بانک آسیب‌پذیری کهنه است", "The vulnerability database is old") : L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded"), d.age_days ? L(`${num(Math.round(d.age_days))} روز`, `${Math.round(d.age_days)} days`) : ""],
+    vuln_feed: [d.reason === "stale" ? L("بانک آسیب‌پذیری قدیمی است", "The vulnerability database is old") : L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded"), d.age_days ? L(`${num(Math.round(d.age_days))} روز`, `${Math.round(d.age_days)} days`) : ""],
     support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), d.count ? num(d.count) : ""],
-    drift_corrected: [L("تغییر محلی به پروفایل برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
-    threats_blocked: [L("تهدید پیدا و متوقف شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
+    drift_corrected: [L("تغییری که روی خود دستگاه داده شده بود به تنظیمات گروه برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
+    threats_blocked: [L("فایل خطرناک پیدا و جلویش گرفته شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
     device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : d.reason || ""],
   })[a.kind] || [a.kind, ""];
 }
 const HARDENING_NAMES = () => ({
-  sysctl_file: L("فایل sysctl امنیتی", "hardening sysctl file"), sysctl_live: L("تنظیمات امنیتی هسته", "kernel hardening settings"),
-  udev_media_rule: L("قانون udev حافظه‌ها", "udev drive rule"), helpers_root_owned: L("ابزارهای سیستمی", "system tools"),
+  sysctl_file: L("فایل تنظیمات امنیتی هسته (sysctl)", "hardening sysctl file"), sysctl_live: L("تنظیمات امنیتی هسته", "kernel hardening settings"),
+  udev_media_rule: L("قانون udev برای حافظه‌ها", "udev drive rule"), helpers_root_owned: L("ابزارهای سیستمی", "system tools"),
   app_code_readonly: L("کد برنامه", "program code"), no_v1_sudoers: L("sudo قدیمی", "old sudo grant"), private_files: L("فایل‌های خصوصی", "private files"),
   services: L("سرویس‌های امنیتی", "security services"), usbguard: "USBGuard", kernel_usb_cves: L("وصله USB هسته", "kernel USB patch"),
-  reboot_pending: L("راه‌اندازی مجدد معوق", "reboot pending"), usb_deny_before_bind: L("فقط حافظه‌های مجاز", "approved media"),
+  reboot_pending: L("دستگاه باید دوباره راه‌اندازی شود", "reboot pending"), usb_deny_before_bind: L("فقط حافظه‌های تأییدشده", "approved media"),
   secure_boot: "Secure Boot", apparmor: "AppArmor", ssh: "SSH",
 });
 function ageText(h) { return h == null ? "—" : h < 48 ? L(`${num(Math.round(h))} ساعت`, `${Math.round(h)} h`) : L(`${num(Math.round(h / 24))} روز`, `${Math.round(h / 24)} days`); }
-async function copyText(t) { try { await navigator.clipboard.writeText(t); toast(L("کپی شد.", "Copied."), "ok"); } catch { toast(L("کپی ممکن نشد؛ متن را انتخاب کنید.", "Copy failed; select the text."), "warn"); } }
+async function copyText(t) { try { await navigator.clipboard.writeText(t); toast(L("کپی شد.", "Copied."), "ok"); } catch { toast(L("کپی نشد؛ متن را خودتان انتخاب و کپی کنید.", "Copy failed; select the text."), "warn"); } }
 
 /* ---------------------------------------------------------------- central: overview */
 async function centralOverview(box) {
@@ -4075,29 +4075,29 @@ async function centralOverview(box) {
   box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("همه کیوسک‌ها و سرورهای وصل به این کنسول در یک نگاه", "Every kiosk and server connected to this console at a glance"),
     `<button type="button" class="btn btn-primary" id="co-add">${ic("plus")}<span>${L("افزودن دستگاه", "Add device")}</span></button>`)}
     <div class="stack">
-      ${o.ca_ready ? "" : `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("گواهی‌های کنسول ساخته نشده‌اند", "The console certificates are missing")}</div><div class="b-text">${L("بدون آن‌ها هیچ دستگاهی وصل نمی‌شود. روی همین سرور بزنید:", "No device can connect without them. On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></div></div></div>`}
+      ${o.ca_ready ? "" : `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("گواهی‌های امنیتی کنسول ساخته نشده‌اند", "The console certificates are missing")}</div><div class="b-text">${L("بدون آن‌ها هیچ دستگاهی نمی‌تواند وصل شود. روی همین سرور این دستور را اجرا کنید:", "No device can connect without them. On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></div></div></div>`}
       <div class="kpis">
-        <div class="kpi ${o.offline ? "err" : ""}"><div class="k-label">${L("دستگاه آنلاین", "Devices online")}</div><div class="k-value">${num(o.online)} / ${num(o.devices)}</div><div class="k-hint">${o.offline ? L(`${num(o.offline)} بی‌ارتباط`, `${o.offline} offline`) : o.devices ? L("همه در ارتباط‌اند", "All in contact") : L("هنوز دستگاهی نیست", "No device yet")}</div></div>
+        <div class="kpi ${o.offline ? "err" : ""}"><div class="k-label">${L("دستگاه آنلاین", "Devices online")}</div><div class="k-value">${num(o.online)} / ${num(o.devices)}</div><div class="k-hint">${o.offline ? L(`${num(o.offline)} قطع`, `${o.offline} offline`) : o.devices ? L("همه وصل‌اند", "All in contact") : L("هنوز دستگاهی نیست", "No device yet")}</div></div>
         <div class="kpi ${crit ? "err" : warn ? "warn" : ""}"><div class="k-label">${L("هشدار باز", "Open alerts")}</div><div class="k-value">${num(crit + warn)}</div><div class="k-hint">${crit ? L(`${num(crit)} بحرانی`, `${crit} critical`) : warn ? L(`${num(warn)} هشدار`, `${warn} warning(s)`) : L("چیزی نیست", "None")}</div></div>
-        <div class="kpi ${o.stale_db ? "warn" : ""}"><div class="k-label">${L("دیتابیس کهنه", "Old databases")}</div><div class="k-value">${num(o.stale_db)}</div><div class="k-hint">${L("دستگاه با آنتی‌ویروس به‌روز نشده", "devices with an outdated engine")}</div></div>
-        <div class="kpi ${o.threats_24h ? "err" : ""}"><div class="k-label">${L("تهدید در ۲۴ ساعت", "Threats in 24 h")}</div><div class="k-value">${num(o.threats_24h)}</div><div class="k-hint">${L(`${num(o.transfers_24h)} انتقال`, `${o.transfers_24h} transfers`)}</div></div>
+        <div class="kpi ${o.stale_db ? "warn" : ""}"><div class="k-label">${L("بانک ویروس قدیمی", "Old databases")}</div><div class="k-value">${num(o.stale_db)}</div><div class="k-hint">${L("دستگاه با آنتی‌ویروسِ به‌روزنشده", "devices with an outdated engine")}</div></div>
+        <div class="kpi ${o.threats_24h ? "err" : ""}"><div class="k-label">${L("فایل خطرناک در ۲۴ ساعت گذشته", "Threats in 24 h")}</div><div class="k-value">${num(o.threats_24h)}</div><div class="k-hint">${L(`${num(o.transfers_24h)} انتقال`, `${o.transfers_24h} transfers`)}</div></div>
       </div>
-      ${!o.devices ? `<div class="card">${emptyState("monitor", L("هنوز دستگاهی وصل نشده", "No device is connected yet"), L("«افزودن دستگاه» یک کد اتصال یک‌بارمصرف می‌سازد؛ آن را در پنل مدیریت کیوسک › تنظیمات › کنسول مرکزی بچسبانید.", "“Add device” makes a one-time connect code; paste it in the kiosk's admin panel › Settings › Central console."))}</div>` : `
+      ${!o.devices ? `<div class="card">${emptyState("monitor", L("هنوز دستگاهی وصل نشده", "No device is connected yet"), L("با «افزودن دستگاه» یک کد اتصال یک‌بارمصرف ساخته می‌شود؛ آن را در پنل مدیریت کیوسک، در تنظیمات › کنسول مرکزی وارد کنید.", "“Add device” makes a one-time connect code; paste it in the kiosk's admin panel › Settings › Central console."))}</div>` : `
       <div class="cols">
         <div><div class="section-title">${L("نیاز به توجه", "Needs attention")}</div>
           <div class="group">${o.needs_attention.length ? o.needs_attention.map((d) => `<button type="button" class="item" data-dev="${d.id}"><span class="item-icon ${d.attention === "critical" ? "err" : "warn"}">${ic(d.attention === "critical" ? "octagon" : "alert", "ic-sm")}</span>
             <div class="grow"><div class="item-title">${esc(d.name)}</div><div class="item-sub">${esc([d.group, d.last_ip].filter(Boolean).join(" · "))}</div></div>
             <span class="item-end">${deviceStateChip(d.state)}${ic("chev-left", "flip faint")}</span></button>`).join("")
-            : `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow"><div class="item-title">${L("همه دستگاه‌ها سالم‌اند", "Every device is fine")}</div></div></div>`}</div></div>
+            : `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow"><div class="item-title">${L("همه دستگاه‌ها مشکلی ندارند", "Every device is fine")}</div></div></div>`}</div></div>
         <div><div class="section-title">${L("آخرین هشدارها", "Latest alerts")}</div>
           <div class="group">${o.recent_alerts.length ? o.recent_alerts.map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<button type="button" class="item" data-dev="${a.device_id || ""}"><span class="item-icon ${k || "neutral"}">${ic("bell", "ic-sm")}</span>
             <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([a.device, sub].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(k, l)}</span></button>`; }).join("")
-            : `<div class="item no-icon"><div class="grow muted">${L("هشدار بازی نیست.", "No open alerts.")}</div></div>`}</div>
+            : `<div class="item no-icon"><div class="grow muted">${L("هیچ هشدار رسیدگی‌نشده‌ای نیست.", "No open alerts.")}</div></div>`}</div>
           <div style="margin-top:8px"><button type="button" class="btn btn-quiet btn-sm" data-open-page="alerts">${L("همه هشدارها", "All alerts")}</button></div></div>
-        <div><div class="section-title">${L("نسخه‌ها و همگامی", "Versions and sync")}</div>
+        <div><div class="section-title">${L("نسخه‌ها و هماهنگی با کنسول", "Versions and sync")}</div>
           <div class="group">
             <div class="item no-icon"><div class="grow"><div class="item-title">${L("نسخه‌های Kiosk-MAV", "Kiosk-MAV versions")}</div><div class="item-sub">${Object.entries(o.versions).map(([v, n]) => `${esc(v)} × ${num(n)}`).join(" · ")}</div></div></div>
-            <div class="item no-icon"><div class="grow"><div class="item-title">${L("ناهمگام یا ناسازگار با پروفایل", "Out of sync or not compliant")}</div><div class="item-sub">${L("دستگاه‌هایی که آخرین پروفایل را نگرفته‌اند یا تنظیم محلی‌شان فرق دارد", "Devices that have not taken the latest profile or whose local settings differ")}</div></div><span class="item-end">${stateChip(o.out_of_sync ? "warn" : "ok", num(o.out_of_sync))}</span></div>
+            <div class="item no-icon"><div class="grow"><div class="item-title">${L("هنوز به‌روز نشده یا با تنظیمات گروه فرق دارد", "Out of sync or not compliant")}</div><div class="item-sub">${L("دستگاه‌هایی که آخرین تنظیمات گروه را هنوز نگرفته‌اند، یا روی خودشان تنظیمی عوض شده است", "Devices that have not taken the latest profile or whose local settings differ")}</div></div><span class="item-end">${stateChip(o.out_of_sync ? "warn" : "ok", num(o.out_of_sync))}</span></div>
             <div class="item no-icon"><div class="grow"><div class="item-title">${L("آماده نیستند", "Not ready")}</div></div><span class="item-end">${stateChip(o.not_ready ? "err" : "ok", num(o.not_ready))}</span></div>
             <div class="item no-icon"><div class="grow"><div class="item-title">${L("گروه‌ها", "Groups")}</div></div><span class="item-end">${stateChip("", num(o.groups))}</span></div>
           </div></div>
@@ -4111,7 +4111,7 @@ async function centralOverview(box) {
 /* ---------------------------------------------------------------- central: devices */
 PAGES.devices = async (box) => {
   const t = tabs("devices", [["list", L("دستگاه‌ها", "Devices")], ["codes", L("کدهای اتصال", "Connect codes")], ["removed", L("حذف‌شده‌ها", "Removed")]]);
-  const head = pageHead(L("دستگاه‌ها", "Devices"), L("کیوسک‌ها و سرورهای بررسی فایلی که به این کنسول وصل‌اند. هر دستگاه با کد اتصال یک‌بارمصرف و گواهی امنیتی خودش وصل می‌شود.", "Kiosks and file check servers connected to this console. Each one connects with a one-time code and gets its own certificate."),
+  const head = pageHead(L("دستگاه‌ها", "Devices"), L("کیوسک‌ها و سرورهای بررسی فایلی که به این کنسول وصل‌اند. هر دستگاه یک بار با کد اتصال یک‌بارمصرف وصل می‌شود و از آن به بعد با گواهی امنیتی خودش شناخته می‌شود.", "Kiosks and file check servers connected to this console. Each one connects with a one-time code and gets its own certificate."),
     `<button type="button" class="btn btn-primary" id="dv-add">${ic("plus")}<span>${L("افزودن دستگاه", "Add device")}</span></button>`);
   if (t.cur === "codes") {
     const rows = await api("/api/central/connect-codes");
@@ -4122,7 +4122,7 @@ PAGES.devices = async (box) => {
           <td class="small nowrap">${esc(when(r.created_at))} · ${esc(r.created_by)}</td><td class="small nowrap">${esc(when(r.expires_at))}</td>
           <td>${r.status === "open" ? `<button type="button" class="btn btn-quiet btn-sm" data-cancel="${r.id}">${L("لغو", "Cancel")}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div></div>`
         : `<div class="card">${emptyState("key", L("هنوز کد اتصالی ساخته نشده", "No connect code yet"))}</div>`}
-      <p class="muted small">${L("خود کد فقط یک بار، هنگام ساختن، نشان داده می‌شود و در کنسول فقط اثر آن (هش) می‌ماند.", "The code itself is shown only once, when it is made; the console keeps only its hash.")}</p>`;
+      <p class="muted small">${L("خود کد فقط یک بار، همان موقع ساختن، نشان داده می‌شود؛ کنسول خود کد را نگه نمی‌دارد و فقط می‌تواند درستی آن را بررسی کند.", "The code itself is shown only once, when it is made; the console keeps only its hash.")}</p>`;
     bindTabs(box, "devices");
     $("#dv-add", box).addEventListener("click", () => addDeviceSheet());
     $$("[data-cancel]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
@@ -4138,17 +4138,17 @@ PAGES.devices = async (box) => {
     && (!q || fold([d.name, d.hostname, d.last_ip, d.device_id, d.group].join(" ")).includes(q)));
   const stale = S.cache.staleHours || 48;
   box.innerHTML = `${head}${t.html}
-    <div class="toolbar"><input class="input search" id="dv-q" placeholder="${L("نام، نشانی یا شناسه…", "Name, address or ID…")}" value="${esc(f.q)}" />
+    <div class="toolbar"><input class="input search" id="dv-q" placeholder="${L("نام، نشانی یا شماره دستگاه…", "Name, address or ID…")}" value="${esc(f.q)}" />
       ${removed ? "" : `<select class="select" id="dv-g"><option value="">${L("همه گروه‌ها", "All groups")}</option><option value="none" ${f.g === "none" ? "selected" : ""}>${L("بدون گروه", "No group")}</option>${groups.map((g) => `<option value="${g.id}" ${f.g === String(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`}
       <span class="count">${L(`${num(rows.length)} دستگاه`, `${rows.length} devices`)}</span></div>
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
-      <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("گروه", "Group")}</th><th>${L("آنتی‌ویروس", "Antivirus")}</th><th>${L("پروفایل", "Profile")}</th><th>${L("نسخه", "Version")}</th><th>${L("آخرین تماس", "Last seen")}</th></tr></thead>
+      <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("گروه", "Group")}</th><th>${L("آنتی‌ویروس", "Antivirus")}</th><th>${L("تنظیمات گروه", "Profile")}</th><th>${L("نسخه", "Version")}</th><th>${L("آخرین ارتباط", "Last seen")}</th></tr></thead>
       <tbody>${rows.map((d) => `<tr class="clickable" data-dev="${d.id}">
         <td><div class="item-title">${d.attention !== "ok" && !removed ? ic(d.attention === "critical" ? "octagon" : "alert", "ic-sm") + " " : ""}${esc(d.name)}</div><div class="small muted">${esc([ROLE_NAMES()[d.role] || d.role, d.hostname, d.last_ip].filter(Boolean).join(" · "))}</div></td>
         <td>${deviceStateChip(d.state)}${d.ready === false ? " " + stateChip("err", L("آماده نیست", "Not ready")) : ""}</td>
         <td class="small">${esc(d.group || "—")}${d.group ? `<div>${lockdownChip(d.lockdown)}</div>` : ""}</td>
-        <td class="small">${d.engines_enabled ? L(`${num(d.engines_healthy)} از ${num(d.engines_enabled)} سالم`, `${d.engines_healthy} of ${d.engines_enabled} healthy`) : "—"}${d.oldest_db_hours != null ? `<div class="${d.oldest_db_hours > stale ? "" : "muted"}">${L("دیتابیس", "DB")}: ${ageText(d.oldest_db_hours)}</div>` : ""}</td>
-        <td>${d.compliance.length ? stateChip("warn", L(`${num(d.compliance.length)} ناسازگار`, `${d.compliance.length} not compliant`)) : d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار", "Pending"))}</td>
+        <td class="small">${d.engines_enabled ? L(`${num(d.engines_healthy)} از ${num(d.engines_enabled)} آماده`, `${d.engines_healthy} of ${d.engines_enabled} healthy`) : "—"}${d.oldest_db_hours != null ? `<div class="${d.oldest_db_hours > stale ? "" : "muted"}">${L("بانک ویروس", "DB")}: ${ageText(d.oldest_db_hours)}</div>` : ""}</td>
+        <td>${d.compliance.length ? stateChip("warn", L(`${num(d.compliance.length)} مورد متفاوت با گروه`, `${d.compliance.length} not compliant`)) : d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار", "Pending"))}</td>
         <td class="mono small">${esc(d.version || "—")}</td><td class="small nowrap">${esc(when(d.last_seen) || "—")}</td></tr>`).join("")}</tbody></table></div></div>`
       : `<div class="card">${emptyState("monitor", removed ? L("دستگاه حذف‌شده‌ای نیست", "No removed devices") : L("دستگاهی پیدا نشد", "No device found"), removed ? "" : L("«افزودن دستگاه» را بزنید.", "Press “Add device”."))}</div>`}`;
   bindTabs(box, "devices");
@@ -4164,10 +4164,10 @@ async function addDeviceSheet() {
   try { groups = await api("/api/central/groups"); } catch (err) { toast(err.message, "err"); return; }
   const s = sheet({
     title: L("افزودن دستگاه", "Add device"),
-    sub: L("یک کد اتصال یک‌بارمصرف می‌سازد. کد فقط همین یک بار نشان داده می‌شود.", "Makes a one-time connect code. The code is shown only this once."),
+    sub: L("یک کد اتصال یک‌بارمصرف ساخته می‌شود. کد فقط همین یک بار نشان داده می‌شود.", "Makes a one-time connect code. The code is shown only this once."),
     body: `<div class="form-grid">
-      ${field(L("نام دستگاه (اختیاری)", "Device name (optional)"), `<input class="input" id="ad-name" maxlength="128" placeholder="${L("مثلاً کیوسک لابی ساختمان ۲", "e.g. Building 2 lobby kiosk")}" />`, L("خالی بماند، نام خود دستگاه گذاشته می‌شود.", "Left empty, the device's own name is used."))}
-      ${field(L("گروه", "Group"), `<select class="select" id="ad-group"><option value="">${L("بدون گروه (فقط پایش)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`, L("پروفایل تنظیمات و قفل گروه بلافاصله پس از اتصال اعمال می‌شود.", "The group's settings profile and lockdown apply right after connecting."))}
+      ${field(L("نام دستگاه (اختیاری)", "Device name (optional)"), `<input class="input" id="ad-name" maxlength="128" placeholder="${L("مثلاً کیوسک لابی ساختمان ۲", "e.g. Building 2 lobby kiosk")}" />`, L("اگر خالی بماند، نامی که خود دستگاه دارد به کار می‌رود.", "Left empty, the device's own name is used."))}
+      ${field(L("گروه", "Group"), `<select class="select" id="ad-group"><option value="">${L("بدون گروه (فقط زیر نظر)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`, L("تنظیمات و قفل این گروه بلافاصله بعد از اتصال روی دستگاه اعمال می‌شود.", "The group's settings profile and lockdown apply right after connecting."))}
       ${field(L("اعتبار کد", "Code valid for"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="ad-hours" value="24" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
     </div><div class="missing-line hidden" id="ad-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ad-make">${ic("key")}<span>${L("ساختن کد اتصال", "Make connect code")}</span></button>`,
@@ -4188,11 +4188,11 @@ function connectCodeSheet(r) {
     sub: L(`تا ${when(r.expires_at)} و فقط یک بار کار می‌کند.`, `Works once, until ${when(r.expires_at)}.`),
     body: `<div class="path-box mono ltr" style="user-select:all;overflow-wrap:anywhere;font-size:14px" id="cc-text">${esc(r.connect_code)}</div>
       <ol class="totp-steps" style="margin-top:14px">
-        <li>${L("در پنل مدیریت کیوسک (روی صفحه خودش یا از شبکه مدیریت) به «تنظیمات › کنسول مرکزی» بروید.", "On the kiosk's admin panel (its own screen or the management network) open “Settings › Central console”.")}</li>
-        <li>${L("این کد را در خانه «کد اتصال» بچسبانید و «وصل شدن» را بزنید. یا روی خود دستگاه بزنید:", "Paste this code in “Connect code” and press “Connect”. Or on the device itself run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-connect '…'</span></li>
+        <li>${L("در پنل مدیریت کیوسک (از روی صفحه خود کیوسک یا از رایانه‌ای در شبکه مدیریت) به «تنظیمات › کنسول مرکزی» بروید.", "On the kiosk's admin panel (its own screen or the management network) open “Settings › Central console”.")}</li>
+        <li>${L("این کد را در کادر «کد اتصال» وارد کنید و «وصل شدن» را بزنید. یا روی خود دستگاه این دستور را اجرا کنید:", "Paste this code in “Connect code” and press “Connect”. Or on the device itself run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-connect '…'</span></li>
         <li>${L("دستگاه چند ثانیه بعد در فهرست «دستگاه‌ها» دیده می‌شود.", "The device shows in “Devices” a few seconds later.")}</li>
       </ol>
-      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L(`دستگاه باید به ${r.address}:${r.port} دسترسی داشته باشد. انتهای کد اثر انگشت گواهی همین کنسول است؛ دستگاه فقط به کنسولی با همین گواهی وصل می‌شود.`, `The device must reach ${r.address}:${r.port}. The end of the code is this console's certificate fingerprint; the device connects only to a console with that certificate.`)}</div></div></div>`,
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L(`دستگاه باید به ${r.address}:${r.port} دسترسی داشته باشد. بخش آخر کد، اثر انگشت گواهی همین کنسول است؛ پس دستگاه فقط به همین کنسول وصل می‌شود، نه به سرور دیگری که خودش را جای آن جا بزند.`, `The device must reach ${r.address}:${r.port}. The end of the code is this console's certificate fingerprint; the device connects only to a console with that certificate.`)}</div></div></div>`,
     foot: `<button type="button" class="btn btn-secondary" id="cc-copy">${ic("copy")}<span>${L("کپی", "Copy")}</span></button><button type="button" class="btn btn-primary" data-close>${L("تمام", "Done")}</button>`,
   });
   $("#cc-copy", s.el).addEventListener("click", () => copyText(r.connect_code));
@@ -4211,35 +4211,35 @@ async function deviceSheet(id) {
     body: `<div class="stack">
       ${d.ready === false ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("دستگاه آماده کار نیست", "The device is not ready")}</div><div class="b-text">${esc((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
       ${d.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L("پنل دستگاه با کد اضطراری باز است", "The device panel is open with an emergency code")}</div><div class="b-text">${L(`تا ${when(d.override_until)}`, `until ${when(d.override_until)}`)}</div></div></div>` : ""}
-      ${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("ناسازگار با پروفایل گروه", "Not compliant with the group profile")}</div>
+      ${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("متفاوت با تنظیمات گروه", "Not compliant with the group profile")}</div>
         <div class="b-text">${L("روی خود دستگاه عوض شده‌اند:", "Changed on the device itself:")}</div>
-        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("پروفایل", "profile")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
-        ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="ds-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به پروفایل", "Put back to the profile")}</span></button>` : ""}</div></div>` : ""}
+        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("تنظیمات گروه", "profile")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
+        ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="ds-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به تنظیمات گروه", "Put back to the profile")}</span></button>` : ""}</div></div>` : ""}
       <div class="form-grid">
         ${field(L("نام", "Name"), `<input class="input" id="ds-name" maxlength="128" value="${esc(d.name)}" ${active ? "" : "disabled"} />`)}
-        ${field(L("گروه", "Group"), `<select class="select" id="ds-group" ${active ? "" : "disabled"}><option value="">${L("بدون گروه (فقط پایش)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}" ${g.id === d.group_id ? "selected" : ""}>${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`)}
+        ${field(L("گروه", "Group"), `<select class="select" id="ds-group" ${active ? "" : "disabled"}><option value="">${L("بدون گروه (فقط زیر نظر)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}" ${g.id === d.group_id ? "selected" : ""}>${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`)}
         <div class="span-2">${field(L("یادداشت", "Notes"), `<input class="input" id="ds-notes" maxlength="512" value="${esc(d.notes || "")}" ${active ? "" : "disabled"} />`)}</div>
       </div>
       <dl class="kv">
-        <dt>${L("نام میزبان", "Host name")}</dt><dd class="mono">${esc(d.hostname || "—")}</dd>
+        <dt>${L("نام دستگاه در شبکه", "Host name")}</dt><dd class="mono">${esc(d.hostname || "—")}</dd>
         <dt>${L("نشانی", "Address")}</dt><dd class="mono">${esc(d.last_ip || "—")}</dd>
         <dt>${L("نسخه", "Version")}</dt><dd class="mono">${esc(d.version || "—")}</dd>
-        <dt>${L("آخرین تماس", "Last seen")}</dt><dd>${esc(when(d.last_seen) || "—")}</dd>
+        <dt>${L("آخرین ارتباط", "Last seen")}</dt><dd>${esc(when(d.last_seen) || "—")}</dd>
         <dt>${L("وصل شده", "Connected")}</dt><dd>${esc(when(d.enrolled_at))}</dd>
-        <dt>${L("پروفایل", "Profile")}</dt><dd>${d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار تماس بعدی", "Waiting for the next check-in"))} <span class="muted small mono">#${num(d.applied_serial)} / #${num(d.desired_serial)}</span></dd>
+        <dt>${L("تنظیمات گروه", "Profile")}</dt><dd>${d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار ارتباط بعدی", "Waiting for the next check-in"))} <span class="muted small mono">#${num(d.applied_serial)} / #${num(d.desired_serial)}</span></dd>
         <dt>${L("گواهی تا", "Certificate until")}</dt><dd>${esc(when(d.cert_not_after) || "—")}</dd>
-        <dt>${L("۲۴ ساعت گذشته", "Last 24 hours")}</dt><dd>${L(`${num(d.transfers_24h)} انتقال · ${num(d.threats_24h)} تهدید`, `${d.transfers_24h} transfers · ${d.threats_24h} threats`)}</dd>
+        <dt>${L("۲۴ ساعت گذشته", "Last 24 hours")}</dt><dd>${L(`${num(d.transfers_24h)} انتقال · ${num(d.threats_24h)} فایل خطرناک`, `${d.transfers_24h} transfers · ${d.threats_24h} threats`)}</dd>
         <dt>${L("شناسه", "ID")}</dt><dd class="mono small">${esc(d.device_id)}</dd>
       </dl>
       <div><div class="section-title">${L("آنتی‌ویروس‌ها", "Antivirus engines")}</div>
         ${engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
           <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div>
-          <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`دیتابیس ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div>
+          <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`بانک ویروس مال ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div>
           ${e.runtime ? `<div class="item-sub">${esc([RUNTIME_LABEL()[e.runtime] || e.runtime, e.engine_version].filter(Boolean).join(" · "))}${e.digest ? ` · <span class="mono" title="${esc(e.digest)}">${esc(shortDigest(e.digest))}</span>` : ""}</div>` : ""}</div>
           <span class="item-end">${e.enabled ? stateChip(healthKind(e.health), healthLabel(e.health)) : stateChip("off", L("خاموش", "Off"))}</span></div>`).join("")}</div>`
           : `<p class="muted small">${L("دستگاه آنتی‌ویروسی گزارش نکرده است.", "The device reported no antivirus engine.")}</p>`}</div>
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div class="section-title" style="margin:0">${L("امنیت", "Security")}</div>
-        <button type="button" class="btn btn-secondary btn-sm" id="ds-sec">${ic("shield-alert", "ic-sm")}<span>${L("هاردنینگ و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="ds-sec">${ic("shield-alert", "ic-sm")}<span>${L("ایمن‌سازی و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button></div>
       <div><div class="section-title">${L("هشدارها", "Alerts")}</div>
         ${d.alert_list.length ? `<div class="group">${d.alert_list.slice(0, 15).map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<div class="item"><span class="item-icon ${a.status === "resolved" ? "neutral" : k || "neutral"}">${ic("bell", "ic-sm")}</span>
           <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([sub, when(a.opened_at), a.status === "resolved" ? L("برطرف شد", "resolved") : a.status === "acknowledged" ? L("دیده شد", "acknowledged") : ""].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(a.status === "resolved" ? "off" : k, l)}</span></div>`; }).join("")}</div>`
@@ -4247,10 +4247,10 @@ async function deviceSheet(id) {
     </div>`,
     foot: active ? `<button type="button" class="btn btn-quiet" id="ds-more">${L("کارهای بیشتر", "More")}${ic("chev-down", "ic-sm")}</button><span class="grow"></span>
         <button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button><button type="button" class="btn btn-primary" id="ds-save">${L("ذخیره", "Save")}</button>`
-      : `<button type="button" class="btn btn-danger" id="ds-delete">${ic("trash")}<span>${L("پاک کردن سابقه", "Delete the record")}</span></button><span class="grow"></span><button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
+      : `<button type="button" class="btn btn-danger" id="ds-delete">${ic("trash")}<span>${L("پاک کردن سوابق", "Delete the record")}</span></button><span class="grow"></span><button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
   });
   const reapply = (btn) => busy(btn, L("در حال ارسال…", "Sending…"), async () => {
-    try { await api(`/api/central/devices/${id}/reapply`, { method: "POST" }); toast(L("پروفایل در تماس بعدی دستگاه دوباره اعمال می‌شود.", "The profile is applied again at the device's next check-in."), "ok"); } catch (err) { toast(err.message, "err"); }
+    try { await api(`/api/central/devices/${id}/reapply`, { method: "POST" }); toast(L("دفعه بعد که دستگاه به کنسول وصل شود، تنظیمات گروه دوباره روی آن اعمال می‌شود.", "The profile is applied again at the device's next check-in."), "ok"); } catch (err) { toast(err.message, "err"); }
   });
   if ($("#ds-reapply2", s.el)) $("#ds-reapply2", s.el).addEventListener("click", (e) => reapply(e.currentTarget));
   $("#ds-sec", s.el).addEventListener("click", () => securitySheet(id));
@@ -4258,22 +4258,22 @@ async function deviceSheet(id) {
     const g = val("ds-group");
     try {
       await api(`/api/central/devices/${id}`, { method: "PUT", json: { name: val("ds-name").trim() || d.name, notes: val("ds-notes").trim(), group_id: g ? Number(g) : null, clear_group: !g } });
-      s.close(); toast(L("ذخیره شد. دستگاه در تماس بعدی پروفایل گروه را می‌گیرد.", "Saved. The device takes its group profile at its next check-in."), "ok"); if (S.view === "admin") drawPage();
+      s.close(); toast(L("ذخیره شد. دفعه بعد که دستگاه به کنسول وصل شود، تنظیمات گروه را می‌گیرد.", "Saved. The device takes its group profile at its next check-in."), "ok"); if (S.view === "admin") drawPage();
     } catch (err) { toast(err.message, "err"); }
   }));
   if ($("#ds-more", s.el)) $("#ds-more", s.el).addEventListener("click", (e) => menu(e.currentTarget, [
-    { label: L("اعمال دوباره پروفایل", "Apply the profile again"), icon: "refresh", run: () => reapply(null) },
+    { label: L("اعمال دوباره تنظیمات گروه", "Apply the profile again"), icon: "refresh", run: () => reapply(null) },
     { label: L("کد اضطراری برای این دستگاه", "Emergency code for this device"), icon: "unlock", run: () => emergencySheet(d) },
-    { label: L("امنیت: هاردنینگ و آسیب‌پذیری‌ها", "Security: hardening and vulnerabilities"), icon: "shield-alert", run: () => securitySheet(id) },
+    { label: L("امنیت: ایمن‌سازی و آسیب‌پذیری‌ها", "Security: hardening and vulnerabilities"), icon: "shield-alert", run: () => securitySheet(id) },
     "-",
     { label: L("حذف از کنسول", "Remove from the console"), icon: "trash", danger: true, run: async () => {
       if (!(await confirmSheet({ title: L(`«${d.name}» از کنسول حذف شود؟`, `Remove “${d.name}” from the console?`), danger: true, confirm: L("حذف", "Remove"),
-        text: L("مثل جدا کردن هاست از vCenter: دستگاه در تماس بعدی کاملاً محلی می‌شود، قفلش باز می‌شود و تنظیماتش همان که هست می‌ماند. گواهی‌اش دیگر پذیرفته نمی‌شود. برای وصل کردن دوباره، کد اتصال تازه لازم است.", "Like removing a host from vCenter: at its next check-in the device becomes fully local, its lockdown ends and its settings stay as they are. Its certificate is no longer accepted. Connecting again needs a new connect code.") }))) return;
+        text: L("دستگاه از کنسول جدا می‌شود و دوباره مستقل کار می‌کند: دفعه بعد که به کنسول وصل شود، قفلش باز می‌شود و تنظیماتش همان‌طور که هست می‌ماند. از آن به بعد کنسول آن را نمی‌پذیرد؛ برای وصل کردن دوباره، کد اتصال تازه لازم است.", "Like removing a host from vCenter: at its next check-in the device becomes fully local, its lockdown ends and its settings stay as they are. Its certificate is no longer accepted. Connecting again needs a new connect code.") }))) return;
       try { await api(`/api/central/devices/${id}/remove`, { method: "POST" }); s.close(); toast(L("دستگاه حذف شد.", "Device removed."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
     } },
   ]));
   if ($("#ds-delete", s.el)) $("#ds-delete", s.el).addEventListener("click", async () => {
-    if (!(await confirmSheet({ title: L("سابقه این دستگاه پاک شود؟", "Delete this device's record?"), danger: true, confirm: L("پاک کردن", "Delete"), text: L("هشدارها و سابقه تماس‌هایش هم پاک می‌شوند. رویدادهای سیستم دست نمی‌خورند.", "Its alerts and check-in history are deleted too. System events stay.") }))) return;
+    if (!(await confirmSheet({ title: L("سابقه این دستگاه پاک شود؟", "Delete this device's record?"), danger: true, confirm: L("پاک کردن", "Delete"), text: L("هشدارها و سابقه ارتباط‌هایش هم پاک می‌شوند. رویدادهای سیستم دست نمی‌خورند.", "Its alerts and check-in history are deleted too. System events stay.") }))) return;
     try { await api(`/api/central/devices/${id}`, { method: "DELETE" }); s.close(); toast(L("پاک شد.", "Deleted."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
   });
 }
@@ -4285,12 +4285,12 @@ function emergencySheet(d) {
   const s = sheet({
     title: L("کد اضطراری", "Emergency code"),
     sub: esc(d.name),
-    body: `<p class="muted">${L("روی دستگاه، در صفحه قفل یا «تنظیمات › کنسول مرکزی»، «گرفتن کد درخواست» را بزنید. کد ۸ حرفی‌ای را که نشان می‌دهد اینجا بنویسید. پاسخ فقط برای همین دستگاه و همین کد درخواست کار می‌کند و دستگاه برای آن به شبکه نیاز ندارد.", "On the device, on its lock screen or under “Settings › Central console”, press “Get a request code”. Type the 8-character code it shows here. The answer works only for this device and this request, and the device needs no network for it.")}</p>
+    body: `<p class="muted">${L("روی دستگاه، در صفحه قفل یا در «تنظیمات › کنسول مرکزی»، «گرفتن کد درخواست» را بزنید و کد ۸ حرفی‌ای را که نشان می‌دهد اینجا بنویسید. کد پاسخی که می‌گیرید فقط برای همین دستگاه و همین درخواست کار می‌کند، و دستگاه برای آن لازم نیست به شبکه وصل باشد (مثلاً می‌شود کد را تلفنی خواند).", "On the device, on its lock screen or under “Settings › Central console”, press “Get a request code”. Type the 8-character code it shows here. The answer works only for this device and this request, and the device needs no network for it.")}</p>
       <div class="form-grid">
         ${field(L("کد درخواست دستگاه", "The device's request code"), `<input class="input input-lg ltr mono" id="em-req" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" />`)}
         ${field(L("کار", "Action"), `<div class="seg" role="radiogroup" id="em-act"><button type="button" role="radio" data-act="unlock" aria-checked="true">${L("باز کردن پنل", "Open the panel")}</button><button type="button" role="radio" data-act="disconnect" aria-checked="false">${L("جدا کردن از کنسول", "Disconnect")}</button></div>`)}
-        <div id="em-hours-f">${field(L("مدت باز ماندن", "Open for"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="24" id="em-hours" value="2" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`, L("۱ تا ۲۴ ساعت. روی دستگاه هم می‌شود زودتر بست.", "1 to 24 hours. It can be closed earlier on the device."))}</div>
-        <div class="span-2">${field(L("دلیل (در رویدادها ثبت می‌شود)", "Reason (recorded in the events)"), `<input class="input" id="em-reason" maxlength="300" placeholder="${L("مثلاً: قطع شبکه ساختمان ۲، تیکت ۱۲۳۴", "e.g. building 2 network outage, ticket 1234")}" />`)}</div>
+        <div id="em-hours-f">${field(L("مدت باز ماندن", "Open for"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="24" id="em-hours" value="2" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`, L("۱ تا ۲۴ ساعت. روی خود دستگاه هم می‌شود زودتر بستش.", "1 to 24 hours. It can be closed earlier on the device."))}</div>
+        <div class="span-2">${field(L("دلیل (در رویدادها ثبت می‌شود)", "Reason (recorded in the events)"), `<input class="input" id="em-reason" maxlength="300" placeholder="${L("مثلاً: قطع شبکه ساختمان ۲، درخواست شماره ۱۲۳۴", "e.g. building 2 network outage, ticket 1234")}" />`)}</div>
       </div>
       <div class="missing-line hidden" id="em-err" role="alert"></div>
       <div id="em-out"></div>`,
@@ -4307,25 +4307,25 @@ function emergencySheet(d) {
       err.classList.add("hidden");
       $("#em-out", s.el).innerHTML = `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${r.action === "unlock" ? L(`کد پاسخ (باز کردن پنل برای ${num(r.hours)} ساعت)`, `Answer code (open the panel for ${r.hours} h)`) : L("کد پاسخ (جدا کردن از کنسول)", "Answer code (disconnect)")}</div>
         <div class="path-box mono ltr" style="font-size:20px;letter-spacing:2px;user-select:all;margin-top:8px">${esc(r.answer)}</div>
-        <div class="b-text">${L("این کد را روی دستگاه بنویسید. تا ۳۰ دقیقه پس از گرفتن کد درخواست کار می‌کند.", "Type this code on the device. It works until 30 minutes after the request code was made.")}</div></div></div>`;
+        <div class="b-text">${L("این کد را روی دستگاه بنویسید. تا ۳۰ دقیقه بعد از ساخته شدن کد درخواست کار می‌کند.", "Type this code on the device. It works until 30 minutes after the request code was made.")}</div></div></div>`;
     } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
   }));
 }
 
 /* ---------------------------------------------------------------- central: groups and settings profiles */
 const PROFILE_SECTIONS = () => ({
-  policy: L("سیاست بررسی", "Scan policy"), auth: L("ورود و نشست", "Sign-in and sessions"), siem: L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"),
+  policy: L("تنظیمات بررسی", "Scan policy"), auth: L("ورود و نشست", "Sign-in and sessions"), siem: L("ارسال رویدادها (SIEM)", "Event forwarding (SIEM)"),
   ui: L("ظاهر", "Look"), branding: L("ظاهر سازمان", "Branding"), remote_support: L("پشتیبانی", "Support"), system_console: L("سیستم و شبکه", "System & network"),
 });
 PAGES.groups = async (box) => {
   const groups = await api("/api/central/groups");
-  box.innerHTML = `${pageHead(L("گروه‌ها و پروفایل‌ها", "Groups & profiles"), L("هر گروه یک پروفایل تنظیمات دارد که روی همه دستگاه‌هایش اعمال می‌شود، و یک سطح قفل اختیاری (مثل lockdown در ESXi).", "Each group has a settings profile applied to all its devices, and an optional lockdown level (like ESXi lockdown)."),
+  box.innerHTML = `${pageHead(L("گروه‌ها و تنظیماتشان", "Groups & profiles"), L("هر گروه مجموعه‌ای از تنظیمات دارد که روی همه دستگاه‌هایش اعمال می‌شود، و می‌تواند قفل هم داشته باشد تا کسی روی خود دستگاه‌ها آن تنظیمات را عوض نکند.", "Each group has a settings profile applied to all its devices, and an optional lockdown level (like ESXi lockdown)."),
     `<button type="button" class="btn btn-primary" id="gr-add">${ic("plus")}<span>${L("گروه تازه", "New group")}</span></button>`)}
     ${groups.length ? `<div class="group">${groups.map((g) => `<button type="button" class="item" data-g="${g.id}"><span class="item-icon">${ic(g.lockdown === "off" ? "sliders" : "lock", "ic-sm")}</span>
-      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم مدیریت‌شده`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", g.description].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", g.description].filter(Boolean).join(" · "))}</div></div>
       <span class="item-end">${lockdownChip(g.lockdown)}${ic("chev-left", "flip faint")}</span></button>`).join("")}</div>`
-      : `<div class="card">${emptyState("sliders", L("هنوز گروهی نیست", "No group yet"), L("دستگاه بدون گروه فقط پایش می‌شود و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."))}</div>`}
-    <div class="banner info" style="margin-top:16px">${ic("info")}<div class="b-body"><div class="b-text">${L("آنچه پروفایل نمی‌تواند عوض کند، عمداً محلی می‌ماند: اتصال Active Directory و SSO، ورود اضطراری مدیر محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "What a profile can never change stays local on purpose: Active Directory and SSO wiring, the local admin's break-glass sign-in, remote network changes, the antivirus engines' details, roles and destinations.")}</div></div></div>`;
+      : `<div class="card">${emptyState("sliders", L("هنوز گروهی نیست", "No group yet"), L("دستگاهی که گروه ندارد فقط زیر نظر است و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."))}</div>`}
+    <div class="banner info" style="margin-top:16px">${ic("info")}<div class="b-body"><div class="b-text">${L("این تنظیم‌ها عمداً روی خود هر دستگاه می‌مانند و کنسول نمی‌تواند عوضشان کند: اتصال Active Directory و SSO، ورود اضطراری مدیر محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "What a profile can never change stays local on purpose: Active Directory and SSO wiring, the local admin's break-glass sign-in, remote network changes, the antivirus engines' details, roles and destinations.")}</div></div></div>`;
   $("#gr-add", box).addEventListener("click", () => groupSheet(null));
   $$("[data-g]", box).forEach((b) => b.addEventListener("click", () => groupSheet(groups.find((g) => g.id === Number(b.dataset.g)))));
 };
@@ -4367,14 +4367,14 @@ async function groupSheet(g) {
           <span class="item-icon ${st.lockdown === m ? "" : "neutral"}">${ic(m === "off" ? "unlock" : "lock", "ic-sm")}</span><div class="grow"><div class="item-title">${esc(LOCKDOWN()[m][0])}${m === "off" ? ` <span class="chip off">${L("پیش‌فرض", "Default")}</span>` : ""}</div><div class="item-sub">${esc(LOCKDOWN()[m][1])}</div></div>
           <span class="item-end">${st.lockdown === m ? ic("check") : ""}</span></button>`).join("")}</div>
         <div class="form-grid" style="margin-top:12px">
-          <div class="span-2">${field(L("کاربران استثنا", "Exception users"), `<input class="input ltr" id="gp-exc" value="${esc((g?.exception_users || []).join(", "))}" placeholder="admin, it.support" />`, L("مدیرانی که حتی با قفل روشن، پنل دستگاه را از هر جای مجاز باز می‌کنند. نام کاربری‌ها را با ویرگول جدا کنید.", "Administrators who can still open the device panel from any allowed place under lockdown. Separate user names with commas."))}</div>
+          <div class="span-2">${field(L("کاربران استثنا", "Exception users"), `<input class="input ltr" id="gp-exc" value="${esc((g?.exception_users || []).join(", "))}" placeholder="admin, it.support" />`, L("مدیرانی که حتی وقتی قفل روشن است، می‌توانند پنل دستگاه را از هر جای مجاز باز کنند. نام‌های کاربری را با ویرگول جدا کنید.", "Administrators who can still open the device panel from any allowed place under lockdown. Separate user names with commas."))}</div>
         </div></div>
       <div class="group">
-        ${toggleRow("gp-auto", L("برگرداندن خودکار تغییرات محلی", "Put local changes back automatically"), L("برای قفل «خاموش»: تنظیم مدیریت‌شده‌ای که روی دستگاه عوض شود، در تماس بعدی به پروفایل برمی‌گردد. در قفل «عادی» و «سخت‌گیرانه» همیشه همین‌طور است.", "For lockdown “Off”: a managed setting changed on the device goes back to the profile at the next check-in. Under “Normal” and “Strict” this always happens."), g?.auto_remediate)}
-        ${toggleRow("gp-av", L("به‌روزرسانی آنتی‌ویروس از این کنسول", "Antivirus updates from this console"), L("دستگاه‌های گروه بسته‌های ClamAV و Kaspersky را از «به‌روزرسانی آنتی‌ویروس» همین کنسول می‌گیرند (مناسب شبکه بدون اینترنت).", "The group's devices take ClamAV and Kaspersky packages from this console's “Antivirus updates” (good for networks without internet)."), g?.av_central_updates)}
+        ${toggleRow("gp-auto", L("برگرداندن خودکار تغییرات محلی", "Put local changes back automatically"), L("برای حالت قفل «خاموش»: اگر کسی روی دستگاه تنظیمی را که از کنسول می‌آید عوض کند، دفعه بعد که دستگاه به کنسول وصل شود به تنظیم گروه برمی‌گردد. در قفل «عادی» و «سخت‌گیرانه» همیشه همین‌طور است.", "For lockdown “Off”: a managed setting changed on the device goes back to the profile at the next check-in. Under “Normal” and “Strict” this always happens."), g?.auto_remediate)}
+        ${toggleRow("gp-av", L("به‌روزرسانی آنتی‌ویروس از این کنسول", "Antivirus updates from this console"), L("دستگاه‌های این گروه به‌روزرسانی ClamAV و کسپرسکی را از بخش «به‌روزرسانی آنتی‌ویروس» همین کنسول می‌گیرند (مناسب شبکه‌ای که اینترنت ندارد).", "The group's devices take ClamAV and Kaspersky packages from this console's “Antivirus updates” (good for networks without internet)."), g?.av_central_updates)}
       </div>
-      <div><div class="section-title">${L("پروفایل تنظیمات", "Settings profile")}</div>
-        <p class="muted small">${L("فقط تنظیم‌هایی که تیک «مدیریت» دارند روی دستگاه‌ها اعمال می‌شوند؛ بقیه دست‌نخورده و محلی می‌مانند.", "Only settings ticked “Manage” are applied to the devices; the rest stay untouched and local.")}</p>
+      <div><div class="section-title">${L("تنظیمات گروه", "Settings profile")}</div>
+        <p class="muted small">${L("فقط تنظیم‌هایی که کنارشان «مدیریت» علامت خورده روی دستگاه‌ها اعمال می‌شوند؛ بقیه روی هر دستگاه همان‌طور که هست می‌ماند.", "Only settings ticked “Manage” are applied to the devices; the rest stay untouched and local.")}</p>
         ${Object.entries(bySection).map(([sec, fields]) => `<details class="pf-sec" ${fields.some((f) => settings[f.section]?.[f.key] !== undefined) ? "open" : ""}><summary><strong>${esc(SEC[sec] || sec)}</strong> <span class="muted small" data-count="${sec}"></span></summary>
           <div class="group">${fields.map((f) => { const on = settings[f.section]?.[f.key] !== undefined; const v = on ? settings[f.section][f.key] : f.default; return `<div class="item no-icon pf-row">
             <label class="tick-label"><input type="checkbox" data-pf="${f.section}.${f.key}" ${on ? "checked" : ""} /> <span class="small">${L("مدیریت", "Manage")}</span></label>
@@ -4386,7 +4386,7 @@ async function groupSheet(g) {
     foot: `${g ? `<button type="button" class="btn btn-quiet" id="gp-del">${ic("trash")}<span>${L("حذف گروه", "Delete group")}</span></button>` : ""}<span class="grow"></span>
       <button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="gp-save">${L("ذخیره و اعمال", "Save and apply")}</button>`,
   });
-  const counts = () => Object.keys(bySection).forEach((sec) => { const n = $$(`[data-pf^="${sec}."]:checked`, s.el).length; const el = $(`[data-count="${sec}"]`, s.el); if (el) el.textContent = n ? L(`(${num(n)} مدیریت‌شده)`, `(${n} managed)`) : ""; });
+  const counts = () => Object.keys(bySection).forEach((sec) => { const n = $$(`[data-pf^="${sec}."]:checked`, s.el).length; const el = $(`[data-count="${sec}"]`, s.el); if (el) el.textContent = n ? L(`(${num(n)} تنظیم از کنسول)`, `(${n} managed)`) : ""; });
   counts();
   $$("[data-lock]", s.el).forEach((b) => b.addEventListener("click", () => {
     st.lockdown = b.dataset.lock;
@@ -4406,17 +4406,17 @@ async function groupSheet(g) {
       exception_users: val("gp-exc").split(/[\s,،;]+/).map((x) => x.trim()).filter(Boolean), auto_remediate: checked("gp-auto"), av_central_updates: checked("gp-av") };
     if (!body.name) { err.textContent = L("نام گروه را بنویسید.", "Write the group name."); err.classList.remove("hidden"); return; }
     if (st.lockdown === "strict" && !(g?.lockdown === "strict") && !(await confirmSheet({ title: L("قفل سخت‌گیرانه روشن شود؟", "Turn on strict lockdown?"), confirm: L("روشن کن", "Turn on"),
-      text: L("پنل مدیریت این دستگاه‌ها روی خودشان هم بسته می‌شود؛ فقط کاربران استثنا یا با کد اضطراری از همین کنسول باز می‌شود. اگر کنسول در دسترس نباشد، کد اضطراری باز هم کار می‌کند.", "These devices' admin panel closes even on their own screens; only exception users, or an emergency code from this console, open it. The emergency code works even when the console cannot be reached.") }))) return;
+      text: L("پنل مدیریت این دستگاه‌ها حتی از روی صفحه خودشان هم بسته می‌شود؛ فقط کاربرانی که استثنا شده‌اند یا کسی که از همین کنسول کد اضطراری گرفته می‌تواند بازش کند. حتی اگر ارتباط دستگاه با کنسول قطع باشد، کد اضطراری کار می‌کند.", "These devices' admin panel closes even on their own screens; only exception users, or an emergency code from this console, open it. The emergency code works even when the console cannot be reached.") }))) return;
     try {
       await api(g ? `/api/central/groups/${g.id}` : "/api/central/groups", { method: g ? "PUT" : "POST", json: body });
       s.close();
-      toast(g && g.devices ? L(`ذخیره شد؛ ${num(g.devices)} دستگاه در تماس بعدی پروفایل تازه را می‌گیرند.`, `Saved; ${g.devices} device(s) take the new profile at their next check-in.`) : L("گروه ذخیره شد.", "Group saved."), "ok");
+      toast(g && g.devices ? L(`ذخیره شد؛ ${num(g.devices)} دستگاه دفعه بعد که به کنسول وصل شوند، تنظیمات تازه را می‌گیرند.`, `Saved; ${g.devices} device(s) take the new profile at their next check-in.`) : L("گروه ذخیره شد.", "Group saved."), "ok");
       if (S.view === "admin") drawPage();
     } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
   }));
   if ($("#gp-del", s.el)) $("#gp-del", s.el).addEventListener("click", async () => {
     if (!(await confirmSheet({ title: L(`گروه «${g.name}» حذف شود؟`, `Delete group “${g.name}”?`), danger: true, confirm: L("حذف", "Delete"),
-      text: L("دستگاه‌های این گروه بدون گروه می‌شوند: قفلشان باز می‌شود و تنظیماتشان همان که هست می‌ماند.", "Its devices are left without a group: their lockdown ends and their settings stay as they are.") }))) return;
+      text: L("دستگاه‌های این گروه بدون گروه می‌شوند: قفلشان باز می‌شود و تنظیماتشان همان‌طور که هست می‌ماند.", "Its devices are left without a group: their lockdown ends and their settings stay as they are.") }))) return;
     try { await api(`/api/central/groups/${g.id}`, { method: "DELETE" }); s.close(); toast(L("گروه حذف شد.", "Group deleted."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
   });
 }
@@ -4425,7 +4425,7 @@ async function groupSheet(g) {
 PAGES.alerts = async (box) => {
   const f = S.cache.alertF || "active";
   const rows = await api(`/api/central/alerts?status=${f}`);
-  box.innerHTML = `${pageHead(L("هشدارها", "Alerts"), L("هر هشدار به سامانه رویدادها (SIEM) هم فرستاده می‌شود. هشدار وضعیت وقتی مشکل برطرف شود خودش بسته می‌شود؛ رویدادها با «دیدم» بسته می‌شوند.", "Every alert is also sent to the event system (SIEM). A state alert closes itself when the problem is gone; events close with “Seen”."))}
+  box.innerHTML = `${pageHead(L("هشدارها", "Alerts"), L("هر هشدار به سامانه رویدادها (SIEM) هم فرستاده می‌شود. هشدارهایی که درباره وضعیت دستگاه‌اند، وقتی مشکل برطرف شود خودشان بسته می‌شوند؛ هشدارهای مربوط به یک اتفاق را با «دیدم» ببندید.", "Every alert is also sent to the event system (SIEM). A state alert closes itself when the problem is gone; events close with “Seen”."))}
     <div class="toolbar"><select class="select" id="al-f"><option value="active" ${f === "active" ? "selected" : ""}>${L("باز", "Open")}</option><option value="resolved" ${f === "resolved" ? "selected" : ""}>${L("برطرف‌شده", "Resolved")}</option><option value="all" ${f === "all" ? "selected" : ""}>${L("همه", "All")}</option></select>
       <span class="count">${L(`${num(rows.length)} هشدار`, `${rows.length} alerts`)}</span></div>
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Time")}</th><th>${L("سطح", "Level")}</th><th>${L("دستگاه", "Device")}</th><th>${L("هشدار", "Alert")}</th><th></th></tr></thead>
@@ -4433,7 +4433,7 @@ PAGES.alerts = async (box) => {
         <td class="small">${a.device_id ? `<button type="button" class="btn btn-plain btn-sm" data-dev="${a.device_id}">${esc(a.device)}</button>` : "—"}</td>
         <td><div class="item-title">${esc(t)}</div><div class="small muted">${esc(sub)}${a.acknowledged_by ? ` · ${L("دید", "seen by")} ${esc(a.acknowledged_by)}` : ""}</div></td>
         <td>${a.status === "open" ? `<button type="button" class="btn btn-secondary btn-sm" data-ack="${a.id}">${L("دیدم", "Seen")}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div></div>`
-      : `<div class="card">${emptyState("bell", f === "active" ? L("هشدار بازی نیست", "No open alerts") : L("چیزی نیست", "Nothing here"))}</div>`}`;
+      : `<div class="card">${emptyState("bell", f === "active" ? L("هیچ هشدار رسیدگی‌نشده‌ای نیست", "No open alerts") : L("چیزی نیست", "Nothing here"))}</div>`}`;
   $("#al-f", box).addEventListener("change", (e) => { S.cache.alertF = e.target.value; drawPage(); });
   $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
   $$("[data-ack]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
@@ -4450,12 +4450,12 @@ const FIX_PATH = () => ({
   os_update: [L("به‌روزرسانی سیستم‌عامل", "Operating system update"), "ok"],
   kiosk_mav_release: [L("نیاز به نسخه جدید Kiosk-MAV", "Needs a new Kiosk-MAV release"), "err"],
   kiosk_mav_upgrade: [L("ارتقای Kiosk-MAV", "Upgrade Kiosk-MAV"), "warn"],
-  no_fix_yet: [L("هنوز وصله‌ای منتشر نشده", "No fix published yet"), "off"],
+  no_fix_yet: [L("هنوز وصله امنیتی برایش منتشر نشده", "No fix published yet"), "off"],
 });
-const USE_TEXT = () => ({ running_kernel: L("هسته در حال اجرا", "running kernel"), old_kernel: L("هسته قدیمی نصب‌شده (اجرا نمی‌شود)", "old kernel, installed but not running"), media: L("با حافظه و فایل‌های ناشناس کار می‌کند", "handles untrusted drives and files"), network: L("با شبکه کار می‌کند", "talks to the network"), kiosk_mav: L("داخل بسته Kiosk-MAV", "inside the Kiosk-MAV package") });
+const USE_TEXT = () => ({ running_kernel: L("هسته در حال اجرا", "running kernel"), old_kernel: L("هسته قدیمی نصب‌شده (اجرا نمی‌شود)", "old kernel, installed but not running"), media: L("با حافظه‌ها و فایل‌های ناشناس سروکار دارد", "handles untrusted drives and files"), network: L("با شبکه سروکار دارد", "talks to the network"), kiosk_mav: L("داخل بسته Kiosk-MAV", "inside the Kiosk-MAV package") });
 const HSTATE = () => ({ pass: ["ok", L("درست", "OK")], fail: ["warn", L("ایراد", "Problem")], unknown: ["off", L("نامشخص", "Unknown")], na: ["off", L("نامربوط", "N/A")] });
 function hardeningList(items) {
-  if (!items) return `<p class="muted small">${L("این دستگاه هنوز نتیجه هاردنینگ نفرستاده است (نسخه ۲.۵.۳ به بعد می‌فرستد). دستگاه را ارتقا دهید.", "This device has not sent hardening results yet (version 2.5.3 and later do). Upgrade the device.")}</p>`;
+  if (!items) return `<p class="muted small">${L("این دستگاه هنوز نتیجه بررسی ایمن‌سازی را نفرستاده است (فقط نسخه ۲.۵.۳ و بعد از آن می‌فرستند). دستگاه را به نسخه تازه‌تر ارتقا دهید.", "This device has not sent hardening results yet (version 2.5.3 and later do). Upgrade the device.")}</p>`;
   const order = { fail: 0, unknown: 1, pass: 2, na: 3 };
   const sevOrder = { critical: 0, warning: 1, info: 2 };
   const rows = [...items].sort((a, b) => (order[a.state] - order[b.state]) || (sevOrder[a.severity] - sevOrder[b.severity]));
@@ -4476,7 +4476,7 @@ function findingRow(f) {
           <div class="small muted">${esc([f.ecosystem, USE_TEXT()[f.use] || ""].filter(Boolean).join(" · "))}</div></div>
         <div class="row" style="gap:6px;flex-wrap:wrap">${vsevChip(f.severity)}${stateChip(pk, pl)}${f.cve_count ? stateChip("", `${num(f.cve_count)} CVE`) : ""}</div></div></summary>
     <div class="stack-sm" style="margin-top:10px">
-      ${f.fixed ? `<div class="small">${L("نسخه‌ای که همه موارد قابل‌رفع را می‌بندد:", "Version that closes every fixable item:")} <span class="mono ltr">${esc(f.fixed)}</span>${f.unfixed ? L(` · ${num(f.unfixed)} مورد هنوز وصله ندارد`, ` · ${f.unfixed} item(s) have no fix yet`) : ""}</div>` : `<div class="small muted">${L("برای این بسته هنوز نسخه وصله‌شده‌ای منتشر نشده؛ در ارزیابی بعدی دوباره بررسی می‌شود.", "No fixed version of this package is published yet; it is checked again at the next assessment.")}</div>`}
+      ${f.fixed ? `<div class="small">${L("نسخه‌ای که همه ضعف‌های قابل‌رفع را برطرف می‌کند:", "Version that closes every fixable item:")} <span class="mono ltr">${esc(f.fixed)}</span>${f.unfixed ? L(` · ${num(f.unfixed)} مورد هنوز وصله امنیتی ندارد`, ` · ${f.unfixed} item(s) have no fix yet`) : ""}</div>` : `<div class="small muted">${L("برای این بسته هنوز نسخه اصلاح‌شده‌ای منتشر نشده است؛ در بررسی بعدی دوباره نگاه می‌شود.", "No fixed version of this package is published yet; it is checked again at the next assessment.")}</div>`}
       ${f.binaries && f.binaries.length ? `<div class="small muted">${L("بسته‌های نصب‌شده:", "Installed packages:")} <span class="mono ltr">${esc(f.binaries.join(", "))}</span></div>` : ""}
       <div class="small mono ltr" style="overflow-wrap:anywhere">${esc(f.cves.join(" "))}${f.cve_count > f.cves.length ? " …" : ""}</div>
       <div class="table-scroll"><table class="table"><thead><tr><th>${L("شناسه", "ID")}</th><th>${L("شدت", "Severity")}</th><th>${L("رفع در", "Fixed in")}</th><th>${L("شرح", "Summary")}</th></tr></thead>
@@ -4495,17 +4495,17 @@ async function securitySheet(id) {
     title: L(`امنیت «${d.name}»`, `Security of “${d.name}”`), wide: true,
     sub: inv ? esc([inv.os.pretty, inv.kernel, d.version && `Kiosk-MAV ${d.version}`].filter(Boolean).join(" · ")) : "",
     body: `<div class="stack">
-      ${d.kernel_usb_cves_ok === false ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هسته این دستگاه در برابر حمله USB هنگام وصل کردن حافظه وصله نشده است", "This device's kernel is not patched against plug-time USB attacks")}</div><div class="b-text">${L("هسته را به‌روز و دستگاه را راه‌اندازی مجدد کنید؛ تا آن زمان حالت «فقط حافظه‌های مجاز» را روشن کنید.", "Update the kernel and reboot; until then turn on approved-media mode.")}</div></div></div>` : ""}
-      <div><div class="section-title">${L("هاردنینگ", "Hardening")}</div>${hardeningList(d.hardening)}</div>
+      ${d.kernel_usb_cves_ok === false ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هسته لینوکس این دستگاه وصله امنیتی حمله‌های USB (هنگام وصل کردن حافظه) را ندارد", "This device's kernel is not patched against plug-time USB attacks")}</div><div class="b-text">${L("هسته را به‌روز کنید و دستگاه را دوباره راه‌اندازی کنید؛ تا آن موقع حالت «فقط حافظه‌های تأییدشده» را روشن کنید.", "Update the kernel and reboot; until then turn on approved-media mode.")}</div></div></div>` : ""}
+      <div><div class="section-title">${L("ایمن‌سازی", "Hardening")}</div>${hardeningList(d.hardening)}</div>
       <div><div class="section-title">${L("آسیب‌پذیری‌ها", "Vulnerabilities")}</div>
-        ${!inv ? `<p class="muted small">${L("این دستگاه هنوز فهرست نرم‌افزارهایش را نفرستاده است (نسخه ۲.۵.۳ به بعد پس از اولین تماس می‌فرستد).", "This device has not sent its software list yet (version 2.5.3 and later send it after the first check-in).")}</p>`
-          : !d.index_ready ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("بانک آسیب‌پذیری هنوز بارگذاری نشده است. در «امنیت دستگاه‌ها › بانک آسیب‌پذیری» فایل OSV را بفرستید.", "No vulnerability database is loaded yet. Send an OSV file under “Device security › Vulnerability database”.")}</div></div></div>`
-          : s.supported === false ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${L(`سیستم‌عامل «${esc(inv.os.pretty || inv.os.id)}» در بانک‌های Ubuntu/Debian نیست؛ فقط کتابخانه‌های داخل Kiosk-MAV بررسی شدند.`, `The operating system “${esc(inv.os.pretty || inv.os.id)}” is not in the Ubuntu/Debian databases; only the libraries inside Kiosk-MAV were checked.`)}</div></div></div>` : ""}
-        ${inv ? `<div class="small muted" style="margin-bottom:8px">${L(`${num(inv.packages)} بسته سیستم‌عامل و ${num(inv.bundled)} کتابخانه داخل Kiosk-MAV · فهرست ${when(inv.received_at)} · ارزیابی ${d.evaluated_at ? when(d.evaluated_at) : "در انتظار"}`, `${inv.packages} OS packages and ${inv.bundled} libraries inside Kiosk-MAV · list ${when(inv.received_at)} · checked ${d.evaluated_at ? when(d.evaluated_at) : "pending"}`)}</div>` : ""}
+        ${!inv ? `<p class="muted small">${L("این دستگاه هنوز فهرست نرم‌افزارهایش را نفرستاده است (نسخه ۲.۵.۳ و بعد از آن، در اولین ارتباط با کنسول می‌فرستند).", "This device has not sent its software list yet (version 2.5.3 and later send it after the first check-in).")}</p>`
+          : !d.index_ready ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("بانک آسیب‌پذیری هنوز بارگذاری نشده است. در «امنیت دستگاه‌ها › بانک آسیب‌پذیری» فایل OSV را بارگذاری کنید.", "No vulnerability database is loaded yet. Send an OSV file under “Device security › Vulnerability database”.")}</div></div></div>`
+          : s.supported === false ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${L(`سیستم‌عامل «${esc(inv.os.pretty || inv.os.id)}» در بانک‌های Ubuntu/Debian نیست؛ برای همین فقط کتابخانه‌های داخل Kiosk-MAV بررسی شدند.`, `The operating system “${esc(inv.os.pretty || inv.os.id)}” is not in the Ubuntu/Debian databases; only the libraries inside Kiosk-MAV were checked.`)}</div></div></div>` : ""}
+        ${inv ? `<div class="small muted" style="margin-bottom:8px">${L(`${num(inv.packages)} بسته سیستم‌عامل و ${num(inv.bundled)} کتابخانه داخل Kiosk-MAV · فهرست رسیده در ${when(inv.received_at)} · بررسی‌شده در ${d.evaluated_at ? when(d.evaluated_at) : "(هنوز بررسی نشده)"}`, `${inv.packages} OS packages and ${inv.bundled} libraries inside Kiosk-MAV · list ${when(inv.received_at)} · checked ${d.evaluated_at ? when(d.evaluated_at) : "pending"}`)}</div>` : ""}
         ${d.findings.length ? `<div class="stack-sm">
             ${fixable.length ? `<div class="section-title small">${L(`قابل رفع (${num(fixable.length)} بسته)`, `Fixable (${fixable.length} packages)`)}</div>${fixable.map(findingRow).join("")}` : ""}
-            ${nofix.length ? `<div class="section-title small">${L(`بدون وصله منتشرشده (${num(nofix.length)} بسته)`, `No fix published (${nofix.length} packages)`)}</div>${nofix.map(findingRow).join("")}` : ""}
-          </div>` : inv && d.index_ready && d.evaluated_at ? `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow"><div class="item-title">${L("آسیب‌پذیری شناخته‌شده‌ای پیدا نشد", "No known vulnerability found")}</div></div></div>` : ""}
+            ${nofix.length ? `<div class="section-title small">${L(`هنوز وصله‌ای منتشر نشده (${num(nofix.length)} بسته)`, `No fix published (${nofix.length} packages)`)}</div>${nofix.map(findingRow).join("")}` : ""}
+          </div>` : inv && d.index_ready && d.evaluated_at ? `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow"><div class="item-title">${L("هیچ ضعف امنیتی شناخته‌شده‌ای پیدا نشد", "No known vulnerability found")}</div></div></div>` : ""}
       </div>
     </div>`,
     foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
@@ -4514,41 +4514,41 @@ async function securitySheet(id) {
 PAGES.security = async (box) => {
   const t = tabs("security", [["devices", L("دستگاه‌ها", "Devices")], ["db", L("بانک آسیب‌پذیری", "Vulnerability database")]]);
   const v = await api("/api/central/security");
-  const head = pageHead(L("امنیت دستگاه‌ها", "Device security"), L("هاردنینگ هر دستگاه و آسیب‌پذیری‌های سیستم‌عامل، هسته و کتابخانه‌های آن، با بانک آفلاین OSV. بررسی خودکار و دوره‌ای است.", "Each device's hardening and the vulnerabilities of its operating system, kernel and libraries, against an offline OSV database. Checks run automatically and periodically."),
+  const head = pageHead(L("امنیت دستگاه‌ها", "Device security"), L("وضعیت ایمن‌سازی هر دستگاه، و آسیب‌پذیری‌های شناخته‌شده سیستم‌عامل، هسته و کتابخانه‌هایش (با بانک آفلاین OSV). بررسی خودکار و به‌طور منظم انجام می‌شود.", "Each device's hardening and the vulnerabilities of its operating system, kernel and libraries, against an offline OSV database. Checks run automatically and periodically."),
     `<button type="button" class="btn btn-secondary" id="sec-recheck">${ic("refresh")}<span>${L("بررسی دوباره همه", "Check all again")}</span></button>`);
   const fam = { ubuntu: "Ubuntu", debian: "Debian", pypi: "PyPI", npm: "npm", "kiosk-mav": "Kiosk-MAV" };
   const age = v.feed_age_days;
   const feedBanner = !v.feeds.length
-    ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded")}</div><div class="b-text">${L("بدون آن فقط هاردنینگ بررسی می‌شود. فایل‌های all.zip بانک OSV را در تب «بانک آسیب‌پذیری» بفرستید.", "Without it only hardening is checked. Send the OSV all.zip files on the “Vulnerability database” tab.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("رفتن به بانک آسیب‌پذیری", "Go to the database")}</button></div></div></div>`
-    : age != null && age > v.settings.vuln_feed_max_age_days ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک آسیب‌پذیری ${num(Math.round(age))} روزه است`, `The vulnerability database is ${Math.round(age)} days old`)}</div><div class="b-text">${L("آسیب‌پذیری‌های تازه دیده نمی‌شوند. فایل‌های تازه را بفرستید.", "New vulnerabilities are not seen. Send fresh files.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("به‌روز کردن بانک", "Update the database")}</button></div></div></div>` : "";
+    ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded")}</div><div class="b-text">${L("تا آن را بارگذاری نکنید، فقط ایمن‌سازی بررسی می‌شود. فایل‌های all.zip بانک OSV را در زبانه «بانک آسیب‌پذیری» بارگذاری کنید.", "Without it only hardening is checked. Send the OSV all.zip files on the “Vulnerability database” tab.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("رفتن به بانک آسیب‌پذیری", "Go to the database")}</button></div></div></div>`
+    : age != null && age > v.settings.vuln_feed_max_age_days ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک آسیب‌پذیری ${num(Math.round(age))} روزه است`, `The vulnerability database is ${Math.round(age)} days old`)}</div><div class="b-text">${L("آسیب‌پذیری‌های تازه در آن نیستند. فایل‌های تازه را بارگذاری کنید.", "New vulnerabilities are not seen. Send fresh files.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("به‌روز کردن بانک آسیب‌پذیری", "Update the database")}</button></div></div></div>` : "";
   if (t.cur === "db") {
     const st = v.settings;
     box.innerHTML = `${head}${t.html}<div class="stack">${feedBanner}
       <div class="card stack-sm">
-        <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div class="item-title">${L("فایل‌های بانک (OSV)", "Database files (OSV)")}</div><div class="small muted">${L("هر فایل تازه برای همان منبع جای فایل قبلی را می‌گیرد.", "A new file for the same source replaces the old one.")}</div></div>
-          <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="sec-up">${ic("arrow-up", "ic-sm")}<span>${L("فرستادن فایل OSV", "Send an OSV file")}</span></button>
+        <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div class="item-title">${L("فایل‌های بانک (OSV)", "Database files (OSV)")}</div><div class="small muted">${L("اگر فایل تازه‌ای از همان منبع بارگذاری کنید، جای فایل قبلی را می‌گیرد.", "A new file for the same source replaces the old one.")}</div></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="sec-up">${ic("arrow-up", "ic-sm")}<span>${L("بارگذاری فایل OSV", "Send an OSV file")}</span></button>
             <button type="button" class="btn btn-secondary btn-sm" id="sec-fetch">${ic("download", "ic-sm")}<span>${L("دریافت از اینترنت", "Fetch from the internet")}</span></button></div></div>
         ${v.feeds.length ? `<div class="table-scroll"><table class="table"><thead><tr><th>${L("فایل", "File")}</th><th>${L("منبع", "Source")}</th><th>${L("موارد", "Records")}</th><th>${L("تازه‌ترین تغییر", "Newest change")}</th><th>${L("بارگذاری", "Loaded")}</th><th></th></tr></thead>
           <tbody>${v.feeds.map((f) => `<tr><td class="small">${esc(f.name)}<div class="muted">${bytes(f.size)}</div></td><td class="small">${esc(Object.keys(f.families).map((k) => fam[k] || k).join("، "))}</td><td class="small">${num(f.records)}</td>
             <td class="small nowrap">${esc(f.newest ? when(f.newest) : "—")}</td><td class="small nowrap">${esc(when(f.imported_at))} · ${esc(f.by)}</td>
             <td><button type="button" class="btn btn-quiet btn-sm" data-del-feed="${f.id}">${L("حذف", "Delete")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div>${emptyState("package", L("هنوز فایلی نیست", "No file yet"))}</div>`}
       </div>
-      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("گرفتن فایل‌ها بدون اینترنت روی کنسول", "Getting the files without internet on the console")}</div><div class="b-text">${L("روی رایانه‌ای که به اینترنت دسترسی دارد این فایل‌ها را بگیرید و اینجا بفرستید (هر کدام که دستگاه‌هایتان دارند):", "On a computer with internet access download these files and send them here (whichever your devices run):")}
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("گرفتن فایل‌ها بدون اینترنت روی کنسول", "Getting the files without internet on the console")}</div><div class="b-text">${L("این فایل‌ها را روی رایانه‌ای که اینترنت دارد دانلود کنید و اینجا بارگذاری کنید (فقط آن‌هایی که به سیستم‌عامل دستگاه‌هایتان مربوط است):", "On a computer with internet access download these files and send them here (whichever your devices run):")}
         <div class="path-box mono ltr small" style="margin-top:6px;user-select:all">https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip<br>https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip<br>https://storage.googleapis.com/osv-vulnerabilities/PyPI/all.zip</div>
-        ${L("Ubuntu یا Debian برای سیستم‌عامل و هسته، و PyPI برای کتابخانه‌های داخل Kiosk-MAV. اطلاعیه‌های خود Kiosk-MAV (فایل JSON با اکوسیستم Kiosk-MAV) هم همین‌جا فرستاده می‌شوند.", "Ubuntu or Debian for the operating system and kernel, and PyPI for the libraries inside Kiosk-MAV. Kiosk-MAV's own advisories (a JSON file with the ecosystem Kiosk-MAV) are sent here too.")}</div></div></div>
+        ${L("فایل Ubuntu یا Debian برای سیستم‌عامل و هسته، و فایل PyPI برای کتابخانه‌های داخل Kiosk-MAV. اطلاعیه‌های امنیتی خود Kiosk-MAV (فایل JSON) هم همین‌جا بارگذاری می‌شوند.", "Ubuntu or Debian for the operating system and kernel, and PyPI for the libraries inside Kiosk-MAV. Kiosk-MAV's own advisories (a JSON file with the ecosystem Kiosk-MAV) are sent here too.")}</div></div></div>
       <div class="card"><div class="form-grid">
-        ${field(L("بررسی دوره‌ای هر", "Check periodically every"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="sec-hours" value="${st.vuln_check_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`, L("دستگاه‌ها همچنین هر بار که نرم‌افزارشان یا بانک عوض شود بررسی می‌شوند.", "Devices are also checked whenever their software or the database changes."))}
-        ${field(L("هشدار کهنه بودن بانک پس از", "Warn that the database is old after"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="sec-age" value="${st.vuln_feed_max_age_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
-        ${field(L("هشدار دستگاه برای شدت", "Device alert from severity"), `<select class="select" id="sec-min">${["medium", "high", "critical"].map((x) => `<option value="${x}" ${st.vuln_alert_min_severity === x ? "selected" : ""}>${esc(VSEV()[x][1])} ${L("و بالاتر", "and above")}</option>`).join("")}</select>`, L("فقط برای مواردی که وصله دارند. هسته قدیمی‌ای که اجرا نمی‌شود هشدار نمی‌دهد.", "Only for items that have a fix. An old kernel that is not running raises no alert."))}
+        ${field(L("بررسی دوره‌ای هر", "Check periodically every"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="sec-hours" value="${st.vuln_check_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`, L("علاوه بر این، هر بار که نرم‌افزار یک دستگاه یا خود بانک عوض شود، دستگاه‌ها دوباره بررسی می‌شوند.", "Devices are also checked whenever their software or the database changes."))}
+        ${field(L("هشدار قدیمی بودن بانک پس از", "Warn that the database is old after"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="sec-age" value="${st.vuln_feed_max_age_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+        ${field(L("هشدار برای آسیب‌پذیری‌هایی با شدت", "Device alert from severity"), `<select class="select" id="sec-min">${["medium", "high", "critical"].map((x) => `<option value="${x}" ${st.vuln_alert_min_severity === x ? "selected" : ""}>${esc(VSEV()[x][1])} ${L("و بالاتر", "and above")}</option>`).join("")}</select>`, L("فقط برای مواردی که وصله‌شان منتشر شده. برای هسته قدیمی‌ای که نصب است ولی در حال اجرا نیست هشدار داده نمی‌شود.", "Only for items that have a fix. An old kernel that is not running raises no alert."))}
         <div class="span-2"><div class="group">
-          ${toggleRow("sec-online", L("دریافت خودکار از اینترنت", "Fetch automatically from the internet"), L("فقط اگر کنسول به نشانی‌های زیر دسترسی دارد. پیش‌فرض خاموش است چون در بسیاری از شبکه‌ها این نشانی‌ها بسته‌اند.", "Only if the console can reach the addresses below. Off by default because these addresses are blocked on many networks."), st.vuln_online_refresh)}
-          ${toggleRow("sec-pro", L("وصله‌های Ubuntu Pro (ESM) هم حساب شوند", "Count Ubuntu Pro (ESM) fixes too"), L("فقط اگر سازمان اشتراک Ubuntu Pro دارد.", "Only if your organisation has an Ubuntu Pro subscription."), st.vuln_include_ubuntu_pro)}
+          ${toggleRow("sec-online", L("دریافت خودکار از اینترنت", "Fetch automatically from the internet"), L("فقط اگر کنسول به نشانی‌های زیر دسترسی دارد. به طور پیش‌فرض خاموش است، چون در بسیاری از شبکه‌ها این نشانی‌ها بسته‌اند.", "Only if the console can reach the addresses below. Off by default because these addresses are blocked on many networks."), st.vuln_online_refresh)}
+          ${toggleRow("sec-pro", L("وصله‌های Ubuntu Pro (ESM) هم در نظر گرفته شوند", "Count Ubuntu Pro (ESM) fixes too"), L("فقط اگر سازمان اشتراک Ubuntu Pro دارد.", "Only if your organisation has an Ubuntu Pro subscription."), st.vuln_include_ubuntu_pro)}
         </div></div>
-        <div class="span-2">${field(L("نشانی‌های دریافت از اینترنت", "Addresses to fetch from"), `<textarea class="textarea ltr mono" id="sec-urls" rows="3">${esc(st.vuln_feed_urls.join("\n"))}</textarea>`, L("هر خط یک نشانی https؛ می‌تواند آینه داخلی سازمان باشد.", "One https address per line; it can be your organisation's internal mirror."))}</div>
+        <div class="span-2">${field(L("نشانی‌های دریافت از اینترنت", "Addresses to fetch from"), `<textarea class="textarea ltr mono" id="sec-urls" rows="3">${esc(st.vuln_feed_urls.join("\n"))}</textarea>`, L("هر خط یک نشانی https؛ می‌تواند نشانی سرور داخلی سازمان (آینه) باشد.", "One https address per line; it can be your organisation's internal mirror."))}</div>
       </div><div style="margin-top:12px"><button type="button" class="btn btn-primary" id="sec-save">${L("ذخیره", "Save")}</button></div></div>
     </div>`;
     bindTabs(box, "security");
-    $("#sec-up", box).addEventListener("click", (e) => { const btn = e.currentTarget; const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,.json"; inp.addEventListener("change", () => { if (!inp.files.length) return; busy(btn, L("در حال فرستادن و خواندن…", "Uploading and reading…"), async () => {
+    $("#sec-up", box).addEventListener("click", (e) => { const btn = e.currentTarget; const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,.json"; inp.addEventListener("change", () => { if (!inp.files.length) return; busy(btn, L("در حال بارگذاری و خواندن…", "Uploading and reading…"), async () => {
       const fd = new FormData(); fd.append("file", inp.files[0]);
       try {
         const res = await fetch("/api/central/security/feeds", { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
@@ -4563,7 +4563,7 @@ PAGES.security = async (box) => {
       } catch (err) { toast(err.message, "err"); }
     }));
     $$("[data-del-feed]", box).forEach((b) => b.addEventListener("click", async () => {
-      if (!(await confirmSheet({ title: L("این فایل حذف شود؟", "Delete this file?"), confirm: L("حذف", "Delete"), danger: true, text: L("آسیب‌پذیری‌هایی که فقط از این فایل می‌آمدند در بررسی بعدی دیگر دیده نمی‌شوند.", "Vulnerabilities that came only from this file are no longer seen at the next check.") }))) return;
+      if (!(await confirmSheet({ title: L("این فایل حذف شود؟", "Delete this file?"), confirm: L("حذف", "Delete"), danger: true, text: L("آسیب‌پذیری‌هایی که فقط در این فایل بودند، از بررسی بعدی به بعد دیگر نشان داده نمی‌شوند.", "Vulnerabilities that came only from this file are no longer seen at the next check.") }))) return;
       try { await api(`/api/central/security/feeds/${b.dataset.delFeed}`, { method: "DELETE" }); drawPage(); } catch (err) { toast(err.message, "err"); }
     }));
     $("#sec-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -4577,27 +4577,27 @@ PAGES.security = async (box) => {
     const tt = v.totals;
     box.innerHTML = `${head}${t.html}<div class="stack">${feedBanner}
       <div class="kpis">
-        <div class="kpi ${tt.hardening_failed ? "warn" : ""}"><div class="k-label">${L("ایراد هاردنینگ", "Hardening problems")}</div><div class="k-value">${num(tt.hardening_failed)} / ${num(tt.devices)}</div><div class="k-hint">${L("دستگاه با بررسی پایه ردشده", "devices with a failed baseline check")}</div></div>
-        <div class="kpi ${tt.vulnerable ? "err" : ""}"><div class="k-label">${L("نیازمند وصله", "Need patching")}</div><div class="k-value">${num(tt.vulnerable)}</div><div class="k-hint">${L(`دستگاه با آسیب‌پذیری ${VSEV()[v.settings.vuln_alert_min_severity][1]} یا بالاتر که وصله دارد`, `devices with a ${v.settings.vuln_alert_min_severity}+ vulnerability that has a fix`)}</div></div>
-        <div class="kpi ${v.release.length ? "err" : ""}"><div class="k-label">${L("نسخه جدید Kiosk-MAV", "New Kiosk-MAV release")}</div><div class="k-value">${v.release.length ? L("لازم است", "Needed") : L("لازم نیست", "Not needed")}</div><div class="k-hint">${v.feeds.length ? L(`${num(v.release.length)} جزء داخل بسته`, `${v.release.length} component(s) inside the package`) : L("بدون بانک قابل بررسی نیست", "cannot be judged without a database")}</div></div>
-        <div class="kpi ${tt.no_inventory ? "warn" : ""}"><div class="k-label">${L("بدون گزارش", "Not reporting")}</div><div class="k-value">${num(tt.no_inventory)}</div><div class="k-hint">${L("دستگاه بدون فهرست نرم‌افزار (نسخه قدیمی)", "devices without a software list (older version)")}</div></div>
+        <div class="kpi ${tt.hardening_failed ? "warn" : ""}"><div class="k-label">${L("ایراد ایمن‌سازی", "Hardening problems")}</div><div class="k-value">${num(tt.hardening_failed)} / ${num(tt.devices)}</div><div class="k-hint">${L("دستگاهی که در بررسی ایمن‌سازی ایراد دارد", "devices with a failed baseline check")}</div></div>
+        <div class="kpi ${tt.vulnerable ? "err" : ""}"><div class="k-label">${L("نیاز به وصله امنیتی", "Need patching")}</div><div class="k-value">${num(tt.vulnerable)}</div><div class="k-hint">${L(`دستگاه با آسیب‌پذیری «${VSEV()[v.settings.vuln_alert_min_severity][1]}» یا شدیدتر که وصله‌اش منتشر شده`, `devices with a ${v.settings.vuln_alert_min_severity}+ vulnerability that has a fix`)}</div></div>
+        <div class="kpi ${v.release.length ? "err" : ""}"><div class="k-label">${L("نسخه جدید Kiosk-MAV", "New Kiosk-MAV release")}</div><div class="k-value">${v.release.length ? L("لازم است", "Needed") : L("لازم نیست", "Not needed")}</div><div class="k-hint">${v.feeds.length ? L(`${num(v.release.length)} جزء داخل بسته Kiosk-MAV`, `${v.release.length} component(s) inside the package`) : L("بدون بانک آسیب‌پذیری نمی‌شود بررسی کرد", "cannot be judged without a database")}</div></div>
+        <div class="kpi ${tt.no_inventory ? "warn" : ""}"><div class="k-label">${L("بدون گزارش", "Not reporting")}</div><div class="k-value">${num(tt.no_inventory)}</div><div class="k-hint">${L("دستگاه که فهرست نرم‌افزارش را نفرستاده (نسخه قدیمی)", "devices without a software list (older version)")}</div></div>
       </div>
       ${v.release.length ? `<div class="card stack-sm"><div class="row" style="gap:10px;align-items:flex-start"><span class="item-icon err">${ic("package", "ic-sm")}</span><div class="grow">
           <div class="item-title">${L("یک نسخه جدید Kiosk-MAV لازم است", "A new Kiosk-MAV release is needed")}</div>
-          <div class="small muted">${L("این اجزا داخل بسته Kiosk-MAV می‌آیند؛ به‌روزرسانی سیستم‌عامل آن‌ها را درست نمی‌کند. نسخه‌ای با این اجزای به‌روزشده بسازید (یا از تأمین‌کننده بخواهید) و دستگاه‌ها را ارتقا دهید.", "These components ship inside the Kiosk-MAV package; an operating system update does not fix them. Build (or ask your supplier for) a release with these components updated and upgrade the devices.")}</div></div></div>
+          <div class="small muted">${L("این اجزا داخل خود بسته Kiosk-MAV هستند، پس به‌روزرسانی سیستم‌عامل مشکلشان را حل نمی‌کند. باید نسخه تازه‌ای از Kiosk-MAV با این اجزای به‌روزشده ساخته شود (یا از تأمین‌کننده بخواهید) و دستگاه‌ها به آن ارتقا داده شوند.", "These components ship inside the Kiosk-MAV package; an operating system update does not fix them. Build (or ask your supplier for) a release with these components updated and upgrade the devices.")}</div></div></div>
         <div class="table-scroll"><table class="table"><thead><tr><th>${L("جزء", "Component")}</th><th>${L("نسخه فعلی", "Current")}</th><th>${L("رفع در", "Fixed in")}</th><th>${L("شدت", "Severity")}</th><th>${L("دستگاه‌ها", "Devices")}</th><th>CVE</th></tr></thead>
           <tbody>${v.release.map((c) => `<tr><td class="mono small">${esc(c.package)} <span class="muted">(${esc(c.ecosystem)})</span></td><td class="mono small ltr">${esc(c.version)}</td><td class="mono small ltr">${esc(c.fixed || L("هنوز نیست", "none yet"))}</td><td>${vsevChip(c.severity)}</td><td class="small">${num(c.devices)}</td><td class="mono small ltr">${esc((c.cves || []).slice(0, 4).join(" "))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       ${v.devices.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
-        <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("هاردنینگ", "Hardening")}</th><th>${L("آسیب‌پذیری قابل رفع", "Fixable vulnerabilities")}</th><th>${L("بدون وصله", "No fix yet")}</th><th>${L("هسته", "Kernel")}</th><th>${L("آخرین ارزیابی", "Last checked")}</th></tr></thead>
+        <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("ایمن‌سازی", "Hardening")}</th><th>${L("آسیب‌پذیری قابل رفع", "Fixable vulnerabilities")}</th><th>${L("بدون وصله", "No fix yet")}</th><th>${L("هسته", "Kernel")}</th><th>${L("آخرین ارزیابی", "Last checked")}</th></tr></thead>
         <tbody>${v.devices.map((d) => { const h = d.hardening; const s = d.summary || {}; const bs = s.by_severity || {};
           return `<tr class="clickable" data-sec-dev="${d.id}"><td><div class="item-title">${esc(d.name)}</div><div class="small muted">${esc([ROLE_NAMES()[d.role] || d.role, d.version].filter(Boolean).join(" · "))}</div></td>
           <td>${!d.hardening_reported ? stateChip("off", L("گزارش نشده", "Not reported")) : h.critical ? stateChip("err", L(`${num(h.critical)} بحرانی`, `${h.critical} critical`)) : h.warning ? stateChip("warn", L(`${num(h.warning)} ایراد`, `${h.warning} problem(s)`)) : stateChip("ok", L(`${num(h.passed)} درست`, `${h.passed} OK`))}${h.info ? ` <span class="small muted">${L(`${num(h.info)} توصیه`, `${h.info} advice`)}</span>` : ""}</td>
-          <td>${!d.inventory ? "—" : !v.feeds.length ? `<span class="small muted">${L("بانک نیست", "no database")}</span>` : s.action_needed ? `${stateChip(s.action_critical ? "err" : "warn", L(`${num(s.action_needed)} بسته`, `${s.action_needed} package(s)`))}<div class="small muted mono ltr">${esc((s.action_top || []).slice(0, 3).join(", "))}</div>` : s.fixable ? stateChip("", L(`${num(s.fixable)} کم‌اهمیت‌تر`, `${s.fixable} lower`)) : stateChip("ok", L("ندارد", "None"))}</td>
+          <td>${!d.inventory ? "—" : !v.feeds.length ? `<span class="small muted">${L("بانک نیست", "no database")}</span>` : s.action_needed ? `${stateChip(s.action_critical ? "err" : "warn", L(`${num(s.action_needed)} بسته`, `${s.action_needed} package(s)`))}<div class="small muted mono ltr">${esc((s.action_top || []).slice(0, 3).join(", "))}</div>` : s.fixable ? stateChip("", L(`${num(s.fixable)} مورد کم‌اهمیت‌تر`, `${s.fixable} lower`)) : stateChip("ok", L("ندارد", "None"))}</td>
           <td class="small">${s.no_fix != null ? num(s.no_fix) : "—"}</td>
           <td class="small mono ltr">${esc(s.kernel || "—")}${s.kernel_findings && s.kernel_findings.cves ? `<div>${vsevChip(s.kernel_findings.severity)} <span class="muted">${num(s.kernel_findings.cves)} CVE</span></div>` : ""}</td>
           <td class="small nowrap">${esc(d.evaluated_at ? when(d.evaluated_at) : "—")}</td></tr>`; }).join("")}</tbody></table></div></div>`
         : `<div class="card">${emptyState("shield", L("هنوز دستگاهی وصل نیست", "No device is connected yet"))}</div>`}
-      <p class="muted small">${L("هاردنینگ در هر تماس دستگاه (پیش‌فرض هر ۵ دقیقه) بررسی می‌شود. روی هر دستگاه بزنید تا ایرادها و راه رفع هر کدام را ببینید. روی خود دستگاه: kiosk-mav-ctl host-check و برای برگرداندن هاردنینگ نصب: sudo kiosk-mav-ctl harden", "Hardening is checked at every device check-in (every 5 minutes by default). Tap a device to see each problem and how to fix it. On the device itself: kiosk-mav-ctl host-check, and to put the installed hardening back: sudo kiosk-mav-ctl harden")}</p>
+      <p class="muted small">${L("ایمن‌سازی هر بار که دستگاه به کنسول وصل می‌شود (به طور پیش‌فرض هر ۵ دقیقه) بررسی می‌شود. روی هر دستگاه بزنید تا ایرادها و راه حل هر کدام را ببینید. روی خود دستگاه، دستور kiosk-mav-ctl host-check وضعیت را نشان می‌دهد و sudo kiosk-mav-ctl harden تنظیمات امنیتی نصب را برمی‌گرداند.", "Hardening is checked at every device check-in (every 5 minutes by default). Tap a device to see each problem and how to fix it. On the device itself: kiosk-mav-ctl host-check, and to put the installed hardening back: sudo kiosk-mav-ctl harden")}</p>
     </div>`;
     bindTabs(box, "security");
     $$("[data-sec-dev]", box).forEach((tr) => tr.addEventListener("click", () => securitySheet(Number(tr.dataset.secDev))));
@@ -4612,17 +4612,17 @@ PAGES.security = async (box) => {
 PAGES.avupdates = async (box) => {
   const u = await api("/api/central/updates");
   const NAMES = { clamav: "ClamAV", kesl: "Kaspersky (KESL)" };
-  box.innerHTML = `${pageHead(L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates"), L("کنسول بسته به‌روزرسانی را یک بار می‌گیرد، با کلید خودش امضا می‌کند و به دستگاه‌های گروه‌هایی که «به‌روزرسانی از این کنسول» دارند می‌دهد.", "The console takes an update package once, signs it with its own key and hands it to the devices of groups set to “updates from this console”."))}
+  box.innerHTML = `${pageHead(L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates"), L("کنسول بسته به‌روزرسانی را یک بار می‌گیرد، با کلید خودش امضا می‌کند و به دستگاه‌های گروه‌هایی می‌دهد که «به‌روزرسانی آنتی‌ویروس از این کنسول» برایشان روشن است.", "The console takes an update package once, signs it with its own key and hands it to the devices of groups set to “updates from this console”."))}
     <div class="stack">
       ${u.engines.map((e) => { const p = e.pack; return `<div class="card stack-sm"><div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div><div class="item-title">${esc(NAMES[e.engine] || e.engine)}</div><div class="small muted">${p ? esc(`${p.label} · ${when(p.created_at)} · ${bytes(p.size)} · ${p.by}`) : L("هنوز بسته‌ای در کنسول نیست", "No package on the console yet")}</div>
           <div class="small muted">${L(`${num(e.devices_using)} دستگاه از کنسول به‌روز می‌شوند`, `${e.devices_using} device(s) update from the console`)}</div></div>
         <div class="row" style="gap:8px;flex-wrap:wrap">${e.engine === "clamav" ? `<button type="button" class="btn btn-primary btn-sm" data-cvd>${ic("arrow-up", "ic-sm")}<span>${L("فایل‌های رسمی .cvd", "Official .cvd files")}</span></button>` : ""}
           <button type="button" class="btn btn-secondary btn-sm" data-pack="${e.engine}">${ic("package", "ic-sm")}<span>${L("بسته امضاشده .kmavpack", "Signed .kmavpack")}</span></button></div></div></div>`; }).join("")}
-      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ClamAV: فایل‌های main.cvd، daily.cvd و bytecode.cvd را از یک رایانه با دسترسی (مثلاً با cvdupdate) بگیرید و اینجا بفرستید؛ امضای Talos آن‌ها بررسی می‌شود و نسخه قدیمی‌تر پذیرفته نمی‌شود. Kaspersky: بسته .kmavpack امضاشده با کلید سازمان.", "ClamAV: get main.cvd, daily.cvd and bytecode.cvd on a computer with access (for example with cvdupdate) and send them here; their Talos signature is checked and an older version is refused. Kaspersky: a .kmavpack signed with your organisation key.")}</div></div></div>
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ClamAV: فایل‌های main.cvd، daily.cvd و bytecode.cvd را روی رایانه‌ای که به سرورهای ClamAV دسترسی دارد بگیرید (مثلاً با cvdupdate) و اینجا بارگذاری کنید؛ امضای سازنده (Talos) بررسی می‌شود و نسخه قدیمی‌تر پذیرفته نمی‌شود. کسپرسکی: بسته .kmavpack که با کلید سازمان امضا شده باشد.", "ClamAV: get main.cvd, daily.cvd and bytecode.cvd on a computer with access (for example with cvdupdate) and send them here; their Talos signature is checked and an older version is refused. Kaspersky: a .kmavpack signed with your organisation key.")}</div></div></div>
       <div class="card stack-sm">
-        ${field(L("کلیدهای عمومی سازمان برای بسته‌های .kmavpack", "Organisation public keys for .kmavpack packages"), `<textarea class="textarea ltr mono" id="up-keys" rows="3" placeholder="base64 Ed25519 / PEM">${esc((u.trusted_keys || []).join("\n"))}</textarea>`, L("هر خط یک کلید Ed25519 (base64 یا PEM). کنسول فقط بسته‌ای را می‌پذیرد که با یکی از این‌ها امضا شده باشد.", "One Ed25519 key per line (base64 or PEM). The console accepts only packages signed with one of these."))}
-        <div class="small muted">${L("کلید امضای خود کنسول (دستگاه‌ها هنگام اتصال آن را می‌گیرند):", "The console's own signing key (devices pin it when they connect):")} <span class="mono">${esc(u.console_key_id)}</span></div>
+        ${field(L("کلیدهای عمومی سازمان برای بسته‌های .kmavpack", "Organisation public keys for .kmavpack packages"), `<textarea class="textarea ltr mono" id="up-keys" rows="3" placeholder="base64 Ed25519 / PEM">${esc((u.trusted_keys || []).join("\n"))}</textarea>`, L("هر خط یک کلید Ed25519 (به صورت base64 یا PEM). کنسول فقط بسته‌ای را می‌پذیرد که با یکی از این کلیدها امضا شده باشد.", "One Ed25519 key per line (base64 or PEM). The console accepts only packages signed with one of these."))}
+        <div class="small muted">${L("کلید امضای خود کنسول (دستگاه‌ها هنگام اتصال آن را می‌گیرند و فقط به بسته‌هایی که با آن امضا شده اعتماد می‌کنند):", "The console's own signing key (devices pin it when they connect):")} <span class="mono">${esc(u.console_key_id)}</span></div>
         <div><button type="button" class="btn btn-secondary" id="up-keys-save">${L("ذخیره کلیدها", "Save keys")}</button></div>
       </div>
     </div>`;
@@ -4635,10 +4635,10 @@ PAGES.avupdates = async (box) => {
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${res.status}`);
     return data;
   };
-  $$("[data-cvd]", box).forEach((b) => b.addEventListener("click", () => pick(".cvd", true, (files) => busy(b, L("در حال فرستادن و بررسی…", "Uploading and checking…"), async () => {
+  $$("[data-cvd]", box).forEach((b) => b.addEventListener("click", () => pick(".cvd", true, (files) => busy(b, L("در حال بارگذاری و بررسی…", "Uploading and checking…"), async () => {
     try { const r = await send("/api/central/updates/clamav/cvd", files, "files"); toast(L(`بسته ساخته شد: ${r.label}`, `Package ready: ${r.label}`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }))));
-  $$("[data-pack]", box).forEach((b) => b.addEventListener("click", () => pick(".kmavpack", false, (files) => busy(b, L("در حال فرستادن و بررسی…", "Uploading and checking…"), async () => {
+  $$("[data-pack]", box).forEach((b) => b.addEventListener("click", () => pick(".kmavpack", false, (files) => busy(b, L("در حال بارگذاری و بررسی…", "Uploading and checking…"), async () => {
     try { const r = await send(`/api/central/updates/${b.dataset.pack}/pack`, files, "file"); toast(L(`بسته ساخته شد: ${r.label}`, `Package ready: ${r.label}`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }))));
   $("#up-keys-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -4650,17 +4650,17 @@ PAGES.avupdates = async (box) => {
 function consoleSettingsForm(c) {
   return `<div class="card"><div class="form-grid">
       <div class="span-2">${field(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), `<input class="input ltr" id="cs-addr" value="${esc(c.public_address)}" placeholder="${esc(c.address_in_use)}" />`,
-        L(`نام یا IP ثابتی که کیوسک‌ها این سرور را با آن می‌بینند؛ در کد اتصال می‌آید. خالی بماند، نشانی اصلی سرور (${c.address_in_use}) گذاشته می‌شود. عوض کردنش دستگاه‌های وصل را جدا نمی‌کند.`, `A fixed name or IP the kiosks reach this server at; it goes into the connect code. Left empty, the server's main address (${c.address_in_use}) is used. Changing it does not disconnect connected devices.`))}</div>
-      ${field(L("فاصله تماس دستگاه‌ها", "Device check-in interval"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="cs-checkin" value="${c.checkin_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
-      ${field(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), `<div class="input-row"><input class="input ltr" type="number" min="3" max="1440" id="cs-off" value="${c.offline_after_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("دست‌کم دو برابر فاصله تماس.", "At least twice the check-in interval."))}
-      ${field(L("کهنه بودن دیتابیس آنتی‌ویروس پس از", "Antivirus database old after"), `<div class="input-row"><input class="input ltr" type="number" min="6" max="720" id="cs-stale" value="${c.stale_db_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
-      ${field(L("اعتبار پیش‌فرض کد اتصال", "Default connect code validity"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="cs-code" value="${c.connect_code_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
-      ${field(L("نگه‌داری سابقه تماس‌ها", "Keep check-in history"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="cs-hist" value="${c.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+        L(`نام یا IP ثابتی که کیوسک‌ها با آن به این سرور می‌رسند؛ این نشانی داخل کد اتصال قرار می‌گیرد. اگر خالی بماند، نشانی اصلی سرور (${c.address_in_use}) به کار می‌رود. عوض کردن آن، دستگاه‌هایی را که وصل‌اند جدا نمی‌کند.`, `A fixed name or IP the kiosks reach this server at; it goes into the connect code. Left empty, the server's main address (${c.address_in_use}) is used. Changing it does not disconnect connected devices.`))}</div>
+      ${field(L("هر چند دقیقه دستگاه‌ها به کنسول وصل شوند", "Device check-in interval"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="60" id="cs-checkin" value="${c.checkin_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
+      ${field(L("قطع حساب شدن دستگاه پس از", "Count as offline after"), `<div class="input-row"><input class="input ltr" type="number" min="3" max="1440" id="cs-off" value="${c.offline_after_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("دست‌کم دو برابر فاصله ارتباط دستگاه‌ها.", "At least twice the check-in interval."))}
+      ${field(L("قدیمی حساب شدن بانک ویروس پس از", "Antivirus database old after"), `<div class="input-row"><input class="input ltr" type="number" min="6" max="720" id="cs-stale" value="${c.stale_db_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
+      ${field(L("مدت اعتبار کد اتصال", "Default connect code validity"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="cs-code" value="${c.connect_code_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
+      ${field(L("نگه‌داری سابقه ارتباط دستگاه‌ها", "Keep check-in history"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="cs-hist" value="${c.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
     </div></div>
     <div class="card"><dl class="kv"><dt>${L("درگاه دستگاه‌ها", "Device port")}</dt><dd class="mono">${num(c.agent_port)} (mTLS)</dd>
-      <dt>${L("مرجع گواهی کنسول", "Console certificate authority")}</dt><dd>${c.ca_ready ? stateChip("ok", L("آماده", "Ready")) : stateChip("err", L("ساخته نشده", "Missing"))}</dd>
+      <dt>${L("صادرکننده گواهی‌های کنسول (CA)", "Console certificate authority")}</dt><dd>${c.ca_ready ? stateChip("ok", L("آماده", "Ready")) : stateChip("err", L("ساخته نشده", "Missing"))}</dd>
       ${c.ca_fingerprint ? `<dt>${L("اثر انگشت", "Fingerprint")}</dt><dd class="mono small" style="overflow-wrap:anywhere">${esc(c.ca_fingerprint)}</dd>` : ""}</dl>
-      ${c.ca_ready ? "" : `<p class="small" style="margin-top:8px">${L("روی همین سرور بزنید:", "On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></p>`}</div>`;
+      ${c.ca_ready ? "" : `<p class="small" style="margin-top:8px">${L("روی همین سرور این دستور را اجرا کنید:", "On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></p>`}</div>`;
 }
 async function saveConsoleSettings() {
   return api("/api/central/settings", { method: "PUT", json: { public_address: val("cs-addr").trim(), checkin_minutes: intVal("cs-checkin"), offline_after_minutes: intVal("cs-off"),
@@ -4693,14 +4693,14 @@ async function agentStatus() { try { return await api("/api/admin/agent"); } cat
 async function drawAgent(box, tabsHtml) {
   const [a, fl] = await Promise.all([api("/api/admin/agent"), api("/api/admin/fleet").catch(() => null)]);
   const head = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}`;
-  const legacy = fl && fl.enabled ? `<details class="card"><summary class="muted">${L("سیاست امضاشده قدیمی (config.yaml، نسخه ۲٫۰)", "Older signed policy (config.yaml, version 2.0)")}</summary>
-    <dl class="kv" style="margin-top:8px"><dt>${L("نشانی سیاست", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd><dt>${L("سیاست فعلی", "Applied policy")}</dt><dd class="mono">${esc(fl.state?.serial != null ? "#" + fl.state.serial : "—")}</dd>
+  const legacy = fl && fl.enabled ? `<details class="card"><summary class="muted">${L("تنظیمات امضاشده روش قدیمی (config.yaml، نسخه ۲٫۰)", "Older signed policy (config.yaml, version 2.0)")}</summary>
+    <dl class="kv" style="margin-top:8px"><dt>${L("نشانی تنظیمات امضاشده", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd><dt>${L("تنظیمات امضاشده فعلی", "Applied policy")}</dt><dd class="mono">${esc(fl.state?.serial != null ? "#" + fl.state.serial : "—")}</dd>
     <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></details>` : "";
   if (!a.enrolled) {
     box.innerHTML = `${head}<div class="stack">
-      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه به کنسول مرکزی وصل نیست", "This device is not connected to a central console")}</div><div class="b-text">${L("همه تنظیمات محلی است. اتصال اختیاری است و مثل افزودن هاست به vCenter، پنل محلی را هم نگه می‌دارد مگر گروهش قفل داشته باشد.", "Every setting is local. Connecting is optional and, like adding a host to vCenter, keeps the local panel unless its group has lockdown.")}</div></div></div>
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه به کنسول مرکزی وصل نیست", "This device is not connected to a central console")}</div><div class="b-text">${L("همه تنظیمات روی خود دستگاه است. وصل کردن به کنسول اختیاری است، و بعد از آن هم پنل مدیریت خود دستگاه کار می‌کند، مگر گروهی که دستگاه در آن است قفل داشته باشد.", "Every setting is local. Connecting is optional and, like adding a host to vCenter, keeps the local panel unless its group has lockdown.")}</div></div></div>
       <div class="card stack-sm">
-        ${field(L("کد اتصال", "Connect code"), `<textarea class="textarea ltr mono" id="ag-code" rows="2" placeholder="kmav://console.example.local:8443/XXXX-XXXX-XXXX-XXXX#…" spellcheck="false"></textarea>`, L("در کنسول مرکزی: «دستگاه‌ها › افزودن دستگاه». کد یک‌بارمصرف است و اثر انگشت گواهی کنسول را دارد، پس دستگاه فقط به همان کنسول وصل می‌شود.", "In the central console: “Devices › Add device”. The code works once and carries the console's certificate fingerprint, so the device connects only to that console."))}
+        ${field(L("کد اتصال", "Connect code"), `<textarea class="textarea ltr mono" id="ag-code" rows="2" placeholder="kmav://console.example.local:8443/XXXX-XXXX-XXXX-XXXX#…" spellcheck="false"></textarea>`, L("کد را در کنسول مرکزی از «دستگاه‌ها › افزودن دستگاه» بگیرید. کد یک‌بارمصرف است و اثر انگشت گواهی کنسول را دارد، پس دستگاه فقط به همان کنسول وصل می‌شود.", "In the central console: “Devices › Add device”. The code works once and carries the console's certificate fingerprint, so the device connects only to that console."))}
         <div class="missing-line hidden" id="ag-err" role="alert"></div>
         <div><button type="button" class="btn btn-primary" id="ag-connect">${ic("link")}<span>${L("وصل شدن", "Connect")}</span></button></div>
       </div>${legacy}</div>`;
@@ -4718,31 +4718,31 @@ async function drawAgent(box, tabsHtml) {
   const labels = Object.fromEntries((a.managed_labels || []).map((x) => [x.key, L(x.fa, x.en)]));
   box.innerHTML = `${head}<div class="stack">
     <div class="banner ${a.last_error ? "warn" : "ok"}">${ic(a.last_error ? "alert" : "check-circle")}<div class="b-body"><div class="b-title">${L(`وصل به کنسول مرکزی ${a.console}`, `Connected to the central console ${a.console}`)}</div>
-      <div class="b-text">${a.last_error ? esc(a.last_error) : L(`آخرین تماس: ${when(a.last_checkin) || "—"}. هر ${num(a.checkin_minutes)} دقیقه تماس می‌گیرد.`, `Last check-in: ${when(a.last_checkin) || "—"}. Checks in every ${a.checkin_minutes} minutes.`)}</div></div></div>
+      <div class="b-text">${a.last_error ? esc(a.last_error) : L(`آخرین ارتباط: ${when(a.last_checkin) || "—"}. هر ${num(a.checkin_minutes)} دقیقه یک بار به کنسول وصل می‌شود.`, `Last check-in: ${when(a.last_checkin) || "—"}. Checks in every ${a.checkin_minutes} minutes.`)}</div></div></div>
     ${a.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L(`پنل با کد اضطراری باز است تا ${when(a.override_until)}`, `The panel is open with an emergency code until ${when(a.override_until)}`)}</div>
       <div class="b-text">${L("پس از این زمان قفل گروه دوباره برقرار می‌شود.", "After this the group's lockdown applies again.")} <button type="button" class="btn btn-secondary btn-sm" id="ag-close">${L("بستن همین حالا", "Close it now")}</button></div></div></div>` : ""}
     <div class="card"><dl class="kv">
-      <dt>${L("گروه", "Group")}</dt><dd>${esc(a.group || L("بدون گروه (فقط پایش)", "No group (monitoring only)"))}</dd>
+      <dt>${L("گروه", "Group")}</dt><dd>${esc(a.group || L("بدون گروه (فقط زیر نظر)", "No group (monitoring only)"))}</dd>
       <dt>${L("قفل", "Lockdown")}</dt><dd>${lockdownChip(a.lockdown)}${a.lockdown !== lk ? ` <span class="small muted">(${L("الان", "now")}: ${esc(LOCKDOWN()[lk][0])})</span>` : ""}<div class="small muted">${esc(LOCKDOWN()[a.lockdown]?.[1] || "")}</div></dd>
       ${a.exception_users.length ? `<dt>${L("کاربران استثنا", "Exception users")}</dt><dd class="mono">${esc(a.exception_users.join(", "))}</dd>` : ""}
-      <dt>${L("تغییر محلی", "Local changes")}</dt><dd>${a.lockdown !== "off" ? L("تنظیم مدیریت‌شده را نمی‌شود اینجا عوض کرد.", "Managed settings cannot be changed here.") : a.auto_remediate ? L("مجاز است ولی در تماس بعدی به پروفایل برمی‌گردد.", "Allowed, but put back to the profile at the next check-in.") : L("مجاز است؛ در کنسول «ناسازگار با پروفایل» دیده می‌شود.", "Allowed; the console shows it as “not compliant”.")}</dd>
+      <dt>${L("تغییر محلی", "Local changes")}</dt><dd>${a.lockdown !== "off" ? L("تنظیم‌هایی که از کنسول می‌آیند اینجا قابل تغییر نیستند.", "Managed settings cannot be changed here.") : a.auto_remediate ? L("می‌شود عوضشان کرد، ولی دفعه بعد که دستگاه به کنسول وصل شود، به تنظیمات گروه برمی‌گردند.", "Allowed, but put back to the profile at the next check-in.") : L("می‌شود عوضشان کرد؛ ولی در کنسول نوشته می‌شود «متفاوت با تنظیمات گروه».", "Allowed; the console shows it as “not compliant”.")}</dd>
       <dt>${L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")}</dt><dd>${a.av_central_updates ? L("از کنسول مرکزی", "from the central console") : L("منبع خود دستگاه", "the device's own source")}</dd>
-      <dt>${L("پروفایل اعمال‌شده", "Applied profile")}</dt><dd><span class="mono">#${num(a.applied_serial)}</span> · <span class="muted small">${esc(when(a.applied_at))}</span></dd>
+      <dt>${L("تنظیمات گروه که اعمال شده", "Applied profile")}</dt><dd><span class="mono">#${num(a.applied_serial)}</span> · <span class="muted small">${esc(when(a.applied_at))}</span></dd>
       <dt>${L("گواهی دستگاه تا", "Device certificate until")}</dt><dd>${esc(when(a.cert_not_after) || "—")} <span class="muted small">${L("(خودکار تمدید می‌شود)", "(renewed automatically)")}</span></dd>
       <dt>${L("شناسه دستگاه", "Device ID")}</dt><dd class="mono small">${esc(a.device_id)}</dd>
     </dl></div>
     ${a.managed.length ? `<div><div class="section-title">${L("تنظیم‌هایی که کنسول مدیریت می‌کند", "Settings the console manages")}</div>
       <div class="group">${a.managed.map((k) => { const c = a.compliance.find((x) => x.key === k); return `<div class="item"><span class="item-icon ${c ? "warn" : "ok"}">${ic(c ? "alert" : "check", "ic-sm")}</span>
-        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? L(`اینجا عوض شده: ${JSON.stringify(c.device)} · پروفایل: ${JSON.stringify(c.profile)}`, `Changed here: ${JSON.stringify(c.device)} · profile: ${JSON.stringify(c.profile)}`) : L("مطابق پروفایل", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
+        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? L(`اینجا: ${JSON.stringify(c.device)} · در تنظیمات گروه: ${JSON.stringify(c.profile)}`, `Changed here: ${JSON.stringify(c.device)} · profile: ${JSON.stringify(c.profile)}`) : L("مطابق تنظیمات گروه", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
     <div class="row" style="gap:8px;flex-wrap:wrap">
-      <button type="button" class="btn btn-secondary" id="ag-checkin">${ic("refresh")}<span>${L("الان تماس بگیر", "Check in now")}</span></button>
+      <button type="button" class="btn btn-secondary" id="ag-checkin">${ic("refresh")}<span>${L("همین حالا به کنسول وصل شو", "Check in now")}</span></button>
       <button type="button" class="btn btn-secondary" id="ag-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>
       <button type="button" class="btn btn-quiet" id="ag-leave">${ic("logout")}<span>${L("جدا شدن از کنسول", "Leave the console")}</span></button>
     </div>
     ${legacy}</div>`;
   bindTabs(box, "settings");
-  $("#ag-checkin", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال تماس…", "Checking in…"), async () => {
-    try { const r = await api("/api/admin/agent/checkin", { method: "POST" }); toast(r.status.last_error ? r.status.last_error : L("تماس با کنسول انجام شد.", "Checked in with the console."), r.status.last_error ? "warn" : "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  $("#ag-checkin", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ارتباط با کنسول…", "Checking in…"), async () => {
+    try { const r = await api("/api/admin/agent/checkin", { method: "POST" }); toast(r.status.last_error ? r.status.last_error : L("ارتباط با کنسول برقرار شد.", "Checked in with the console."), r.status.last_error ? "warn" : "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
   $("#ag-emerg", box).addEventListener("click", () => emergencyDeviceSheet(a));
   if ($("#ag-close", box)) $("#ag-close", box).addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
@@ -4750,7 +4750,7 @@ async function drawAgent(box, tabsHtml) {
   }));
   $("#ag-leave", box).addEventListener("click", async () => {
     if (!(await confirmSheet({ title: L("از کنسول مرکزی جدا شود؟", "Leave the central console?"), confirm: L("جدا شدن", "Leave"), danger: true,
-      text: L("دستگاه کاملاً محلی می‌شود: قفل برداشته می‌شود، تنظیمات همان که هست می‌ماند و کنسول از جدا شدن باخبر می‌شود. برای وصل شدن دوباره کد اتصال تازه لازم است.", "The device becomes fully local: lockdown ends, settings stay as they are and the console is told. Connecting again needs a new connect code.") }))) return;
+      text: L("دستگاه دوباره مستقل کار می‌کند: قفل برداشته می‌شود، تنظیمات همان‌طور که هست می‌ماند و کنسول از جدا شدن باخبر می‌شود. برای وصل شدن دوباره، کد اتصال تازه لازم است.", "The device becomes fully local: lockdown ends, settings stay as they are and the console is told. Connecting again needs a new connect code.") }))) return;
     try { await api("/api/admin/agent/leave", { method: "POST" }); toast(L("از کنسول جدا شد.", "Left the console."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   });
 }
@@ -4763,7 +4763,7 @@ function emergencyDeviceSheet(a, onDone) {
     sub: L("برای وقتی که کنسول در دسترس نیست یا قفل سخت‌گیرانه پنل را بسته است.", "For when the console cannot be reached or strict lockdown has closed the panel."),
     body: `<ol class="totp-steps">
         <li>${L("«گرفتن کد درخواست» را بزنید.", "Press “Get a request code”.")}</li>
-        <li>${L("کد درخواست و نام این دستگاه را به مدیر کنسول مرکزی بدهید (تلفن هم کافی است). او در کنسول، «دستگاه‌ها › این دستگاه › کد اضطراری» را می‌زند.", "Give the request code and this device's name to the central console's administrator (a phone call is fine). They open “Devices › this device › Emergency code” in the console.")}</li>
+        <li>${L("کد درخواست و نام این دستگاه را به مدیر کنسول مرکزی بگویید (تلفنی هم کافی است). او در کنسول، در «دستگاه‌ها»، این دستگاه را باز می‌کند و «کد اضطراری» را می‌زند.", "Give the request code and this device's name to the central console's administrator (a phone call is fine). They open “Devices › this device › Emergency code” in the console.")}</li>
         <li>${L("کد پاسخی را که می‌گوید اینجا بنویسید.", "Type the answer code they give you here.")}</li></ol>
       <div id="ed-req">${a.emergency_request ? "" : `<button type="button" class="btn btn-secondary" id="ed-get">${ic("key")}<span>${L("گرفتن کد درخواست", "Get a request code")}</span></button>`}</div>
       ${field(L("کد پاسخ", "Answer code"), `<input class="input input-lg ltr mono" id="ed-ans" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="U02-XXXX-XXXX-XXXX" />`)}
@@ -4781,7 +4781,7 @@ function emergencyDeviceSheet(a, onDone) {
     try {
       const r = await api("/api/admin/agent/emergency/answer", { method: "POST", json: { answer: val("ed-ans").trim() } });
       s.close();
-      toast(r.action === "disconnect" ? L("دستگاه از کنسول جدا شد و کاملاً محلی است.", "The device left the console and is fully local.") : L(`پنل مدیریت تا ${when(r.until)} باز است.`, `The admin panel is open until ${when(r.until)}.`), "warn");
+      toast(r.action === "disconnect" ? L("دستگاه از کنسول جدا شد و حالا مستقل کار می‌کند.", "The device left the console and is fully local.") : L(`پنل مدیریت تا ${when(r.until)} باز است.`, `The admin panel is open until ${when(r.until)}.`), "warn");
       if (onDone) onDone(); else drawPage();
     } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); }
   }));
@@ -4795,8 +4795,8 @@ async function lockdownScreen(box, code) {
   box.innerHTML = `<div class="card stack-sm" style="max-width:640px;margin:24px auto;text-align:center">
     <div class="l-mark" style="margin:0 auto">${ic("lock")}</div>
     <h1>${L("این دستگاه از کنسول مرکزی مدیریت می‌شود", "This device is managed by a central console")}</h1>
-    <p class="muted">${strict ? L("گروه این دستگاه قفل «سخت‌گیرانه» دارد: پنل مدیریت اینجا بسته است. تنظیمات را در کنسول مرکزی عوض کنید.", "Its group has “Strict” lockdown: the admin panel is closed here. Change settings in the central console.")
-      : L("گروه این دستگاه قفل «عادی» دارد: پنل مدیریت فقط روی صفحه خود دستگاه باز می‌شود. تنظیمات را در کنسول مرکزی عوض کنید یا پشت خود دستگاه وارد شوید.", "Its group has “Normal” lockdown: the admin panel opens only on the device's own screen. Change settings in the central console or sign in at the device itself.")}</p>
+    <p class="muted">${strict ? L("گروه این دستگاه قفل «سخت‌گیرانه» دارد، پس پنل مدیریت اینجا بسته است. تنظیمات را در کنسول مرکزی عوض کنید.", "Its group has “Strict” lockdown: the admin panel is closed here. Change settings in the central console.")
+      : L("گروه این دستگاه قفل «عادی» دارد، پس پنل مدیریت فقط از روی صفحه خود دستگاه باز می‌شود. تنظیمات را در کنسول مرکزی عوض کنید یا از روی صفحه خود دستگاه وارد شوید.", "Its group has “Normal” lockdown: the admin panel opens only on the device's own screen. Change settings in the central console or sign in at the device itself.")}</p>
     ${a ? `<dl class="kv" style="text-align:start"><dt>${L("کنسول", "Console")}</dt><dd class="mono">${esc(a.console || "—")}</dd><dt>${L("گروه", "Group")}</dt><dd>${esc(a.group || "—")}</dd><dt>${L("شناسه دستگاه", "Device ID")}</dt><dd class="mono small">${esc(a.device_id || "")}</dd></dl>` : ""}
     <div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap">
       ${a ? `<button type="button" class="btn btn-secondary" id="lk-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>` : ""}
@@ -4820,8 +4820,8 @@ async function managedBanner(box) {
   el.className = `banner ${locked ? "info" : "info"}`;
   el.id = "managed-banner";
   el.style.marginBottom = "16px";
-  el.innerHTML = `${ic(locked ? "lock" : "link")}<div class="b-body"><div class="b-title">${locked ? L("این تنظیم‌ها را کنسول مرکزی مدیریت می‌کند و اینجا قفل‌اند", "The central console manages these settings; they are locked here") : L("این تنظیم‌ها از کنسول مرکزی می‌آیند", "These settings come from the central console")}</div>
-    <div class="b-text">${esc(items.map((x) => L(x.fa, x.en)).join(L("، ", ", ")))}. ${locked ? L("برای تغییر، پروفایل گروه را در کنسول عوض کنید.", "To change them, edit the group profile in the console.") : a.auto_remediate ? L("تغییر اینجا در تماس بعدی به پروفایل برمی‌گردد.", "A change here goes back to the profile at the next check-in.") : L("تغییر اینجا ممکن است ولی در کنسول «ناسازگار با پروفایل» دیده می‌شود.", "You can change them here, but the console will show the device as “not compliant”.")}</div></div>`;
+  el.innerHTML = `${ic(locked ? "lock" : "link")}<div class="b-body"><div class="b-title">${locked ? L("این تنظیم‌ها از کنسول مرکزی کنترل می‌شوند و اینجا قابل تغییر نیستند", "The central console manages these settings; they are locked here") : L("این تنظیم‌ها از کنسول مرکزی می‌آیند", "These settings come from the central console")}</div>
+    <div class="b-text">${esc(items.map((x) => L(x.fa, x.en)).join(L("، ", ", ")))}. ${locked ? L("برای تغییر، تنظیمات گروه را در کنسول عوض کنید.", "To change them, edit the group profile in the console.") : a.auto_remediate ? L("اگر اینجا عوضشان کنید، دفعه بعد که دستگاه به کنسول وصل شود به تنظیمات گروه برمی‌گردند.", "A change here goes back to the profile at the next check-in.") : L("می‌توانید اینجا عوضشان کنید، ولی در کنسول نوشته می‌شود «متفاوت با تنظیمات گروه».", "You can change them here, but the console will show the device as “not compliant”.")}</div></div>`;
   const head = $(".page-head", box);
   if ($("#managed-banner", box)) return;
   if (head && head.nextSibling) head.parentNode.insertBefore(el, head.nextSibling); else box.prepend(el);
@@ -4832,10 +4832,10 @@ async function managedBanner(box) {
  * shows each engine's verdict and the overall decision (fail-closed, same rules as the kiosk). The file is
  * deleted on the server right after the check; only its name, size, SHA-256 and the verdicts are kept. */
 const MAV_VERDICT = () => ({
-  clean: ["ok", "check-circle", L("پاک", "Clean"), L("هیچ آنتی‌ویروسی تهدیدی پیدا نکرد و تعداد بررسی‌ها کافی بود.", "No engine found a threat and enough engines checked it.")],
-  infected: ["err", "octagon", L("آلوده", "Infected"), L("دست‌کم یک آنتی‌ویروس تهدید پیدا کرد. این فایل را باز نکنید و به واحد امنیت خبر دهید.", "At least one engine found a threat. Do not open this file; tell your security team.")],
-  error: ["warn", "alert", L("نامشخص", "Undecided"), L("بررسی کامل نشد، پس فایل پاک اعلام نمی‌شود. دوباره بفرستید یا با مدیر تماس بگیرید.", "The check did not complete, so the file is not declared clean. Send it again or contact the administrator.")],
-  insufficient: ["warn", "alert", L("بررسی ناکافی", "Not enough checks"), L("تعداد آنتی‌ویروس‌هایی که فایل را پاک دانستند کمتر از حد لازم بود.", "Fewer engines than required called the file clean.")],
+  clean: ["ok", "check-circle", L("پاک", "Clean"), L("هیچ آنتی‌ویروسی خطری در فایل پیدا نکرد و به تعداد کافی آنتی‌ویروس آن را بررسی کردند.", "No engine found a threat and enough engines checked it.")],
+  infected: ["err", "octagon", L("آلوده", "Infected"), L("دست‌کم یک آنتی‌ویروس در فایل خطر پیدا کرد. این فایل را باز نکنید و به واحد امنیت خبر دهید.", "At least one engine found a threat. Do not open this file; tell your security team.")],
+  error: ["warn", "alert", L("نامشخص", "Undecided"), L("بررسی کامل نشد، پس نمی‌شود گفت فایل پاک است. دوباره بفرستید یا با مدیر تماس بگیرید.", "The check did not complete, so the file is not declared clean. Send it again or contact the administrator.")],
+  insufficient: ["warn", "alert", L("بررسی ناکافی", "Not enough checks"), L("تعداد آنتی‌ویروس‌هایی که فایل را پاک دانستند کمتر از حدی بود که سازمان لازم دانسته است.", "Fewer engines than required called the file clean.")],
 });
 function mavVerdict(r) {
   if (r.status === "scanning") return ["tint", "scan", L("در حال بررسی…", "Checking…"), ""];
@@ -4844,7 +4844,7 @@ function mavVerdict(r) {
 function renderMav(main) {
   const max = S.cache.mavMax || S.providers?.mav_max_upload_mb;
   main.innerHTML = `<div class="page">
-    <div class="page-head"><div><h1>${L("بررسی فایل", "Check a file")}</h1><p>${L("فایل را بفرستید تا همه آنتی‌ویروس‌ها هم‌زمان بررسی‌اش کنند. فایل پس از بررسی روی سرور پاک می‌شود.", "Send a file and every antivirus engine checks it at once. The file is deleted from the server after the check.")}</p></div></div>
+    <div class="page-head"><div><h1>${L("بررسی فایل", "Check a file")}</h1><p>${L("فایل را بفرستید تا همه آنتی‌ویروس‌ها هم‌زمان بررسی‌اش کنند. فایل بلافاصله بعد از بررسی از روی سرور پاک می‌شود.", "Send a file and every antivirus engine checks it at once. The file is deleted from the server after the check.")}</p></div></div>
     <label class="mav-drop" id="mav-drop" for="mav-file">
       <span class="item-icon" style="width:56px;height:56px;border-radius:16px;margin:0 auto">${ic("arrow-up", "ic-lg")}</span>
       <div class="item-title" style="margin-top:10px">${L("فایل را اینجا رها کنید یا برای انتخاب بزنید", "Drop a file here or tap to choose")}</div>
@@ -4894,7 +4894,7 @@ function mavUpload(files) {
     xhr.addEventListener("error", () => { row.className = "banner warn"; row.innerHTML = `${ic("alert")}<div class="b-body"><div class="b-title">${esc(file.name)}</div><div class="b-text">${L("ارتباط قطع شد؛ دوباره بفرستید.", "The connection dropped; send it again.")}</div></div>`; });
     xhr.send((() => { const fd = new FormData(); fd.append("file", file); return fd; })());
   });
-  if (files.length > 3) toast(L("هر بار حداکثر سه فایل.", "At most three files at a time."), "warn");
+  if (files.length > 3) toast(L("هم‌زمان حداکثر سه فایل می‌توانید بفرستید.", "At most three files at a time."), "warn");
 }
 async function mavRefresh() {
   const box = $("#mav-list");
@@ -4935,9 +4935,9 @@ async function mavOverview(box) {
   const engOk = o.scanners_enabled > 0 && o.scanners_healthy === o.scanners_enabled;
   box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("سرور بررسی فایل در یک نگاه", "The file check server at a glance"))}
     <div class="stack">
-      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("بررسی فایل فعلاً ممکن نیست", "File checks are blocked")}</div><div class="b-text">${esc((h.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
+      ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("بررسی فایل فعلاً متوقف است", "File checks are blocked")}</div><div class="b-text">${esc((h.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
       <div class="kpis">
-        <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس سالم", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div></div>
+        <div class="kpi ${engOk ? "" : "err"}"><div class="k-label">${L("آنتی‌ویروس آماده", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div></div>
         <div class="kpi"><div class="k-label">${L("فایل در ۲۴ ساعت", "Files in 24 h")}</div><div class="k-value">${num(m.scans_24h)}</div></div>
         <div class="kpi ${by.infected ? "err" : ""}"><div class="k-label">${L("آلوده", "Infected")}</div><div class="k-value">${num(by.infected || 0)}</div></div>
         <div class="kpi ${(by.error || 0) + (by.insufficient || 0) ? "warn" : ""}"><div class="k-label">${L("نامشخص یا ناکافی", "Undecided or not enough")}</div><div class="k-value">${num((by.error || 0) + (by.insufficient || 0))}</div></div>
@@ -4950,7 +4950,7 @@ PAGES.mavscans = async (box) => {
   const f = S.cache.mavF || { q: "", st: "" };
   let rows = await api(`/api/mav/scans?${qs({ all_users: true, q: f.q, limit: 500 })}`);
   if (f.st) rows = rows.filter((r) => (r.status === "scanning" ? "scanning" : r.verdict) === f.st);
-  box.innerHTML = `${pageHead(L("فایل‌های بررسی‌شده", "Checked files"), L("همه فایل‌هایی که کاربران فرستاده‌اند با رأی هر آنتی‌ویروس. خود فایل‌ها نگه داشته نمی‌شوند.", "Every file users sent, with each engine's verdict. The files themselves are not kept."))}
+  box.innerHTML = `${pageHead(L("فایل‌های بررسی‌شده", "Checked files"), L("همه فایل‌هایی که کاربران فرستاده‌اند، با نظر هر آنتی‌ویروس درباره آن‌ها. خود فایل‌ها نگه داشته نمی‌شوند.", "Every file users sent, with each engine's verdict. The files themselves are not kept."))}
     ${reportToolbar("mavF", [["", L("همه نتیجه‌ها", "All results")], ["clean", L("پاک", "Clean")], ["infected", L("آلوده", "Infected")], ["error", L("نامشخص", "Undecided")], ["insufficient", L("ناکافی", "Not enough")], ["scanning", L("در حال بررسی", "Checking")]], L("نام فایل یا SHA-256…", "File name or SHA-256…"))}
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Time")}</th><th>${L("فایل", "File")}</th><th>${L("کاربر", "User")}</th><th>${L("نتیجه", "Result")}</th><th>${L("اندازه", "Size")}</th></tr></thead>
       <tbody>${rows.map((r) => { const [k, , l] = mavVerdict(r); return `<tr class="clickable" data-scan="${esc(r.id)}"><td class="small nowrap">${esc(when(r.created_at))}</td><td class="small" style="max-width:340px;overflow-wrap:anywhere">${esc(r.filename)}</td><td class="small">${esc(r.username)}</td><td>${stateChip(k, l)}</td><td class="small nowrap">${esc(bytes(r.size_bytes))}</td></tr>`; }).join("")}</tbody></table></div></div>`
@@ -4962,9 +4962,9 @@ PAGES.mavscans = async (box) => {
 async function drawMavSettings(box, tabsHtml) {
   const m = await api("/api/mav/settings");
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}<div class="stack"><div class="card"><div class="form-grid">
-      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="3072" id="mv-max" value="${m.max_upload_mb}" /><span class="input-suffix">MB</span></div>`, L("۱ تا ۳۰۷۲ مگابایت. فایل بزرگ‌تر پیش از فرستادن کامل رد می‌شود.", "1 to 3072 MB. A larger file is refused before it is fully sent."))}
-      ${field(L("نگه‌داری سابقه بررسی‌ها", "Keep check records"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="3650" id="mv-days" value="${m.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`, L("فقط نام، اندازه، SHA-256 و رأی‌ها؛ خود فایل هرگز نگه داشته نمی‌شود.", "Only the name, size, SHA-256 and verdicts; the file itself is never kept."))}
-    </div></div><div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("چند آنتی‌ویروس باید فایل را پاک بدانند و چه کنند وقتی یکی خطا داد، در «سیاست بررسی» است.", "How many engines must call a file clean, and what happens when one fails, is under “Scan policy”.")}</div></div></div></div>
+      ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="3072" id="mv-max" value="${m.max_upload_mb}" /><span class="input-suffix">MB</span></div>`, L("۱ تا ۳۰۷۲ مگابایت. فایل بزرگ‌تر از این، پیش از آنکه کامل فرستاده شود رد می‌شود.", "1 to 3072 MB. A larger file is refused before it is fully sent."))}
+      ${field(L("نگه‌داری سابقه بررسی‌ها", "Keep check records"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="3650" id="mv-days" value="${m.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`, L("فقط نام، اندازه، اثر انگشت (SHA-256) و نتیجه‌ها نگه داشته می‌شود؛ خود فایل هیچ‌وقت نگه داشته نمی‌شود.", "Only the name, size, SHA-256 and verdicts; the file itself is never kept."))}
+    </div></div><div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("اینکه چند آنتی‌ویروس باید فایل را پاک بدانند و اگر یکی خطا داد چه شود، در «تنظیمات بررسی» تعیین می‌شود.", "How many engines must call a file clean, and what happens when one fails, is under “Scan policy”.")}</div></div></div></div>
     <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="mv-save">${L("ذخیره", "Save")}</button></div></div>`;
   bindTabs(box, "settings");
   $("#mv-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -5263,7 +5263,7 @@ const SEARCH_INDEX = () => {
   const TAB_OK = { "settings:branding": r !== "central", "settings:console": r === "central", "settings:central": r !== "central", "settings:mav": r === "mav", "overview:": r === "kiosk" };
   const fits = (page, tab) => P[page] && TAB_OK[`${page}:${tab || ""}`] !== false;
   const set = (title, page, tab, tabLabel, spot, kw = "") => (fits(page, tab) ? { kind: "setting", title, sub: at(page, tabLabel), icon: P[page].icon, kw, go: { page, tab, spot } } : null);
-  const POL = (sec) => L("سیاست بررسی", "Scan policy") + " › " + sec;
+  const POL = (sec) => L("تنظیمات بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
@@ -5281,30 +5281,30 @@ const SEARCH_INDEX = () => {
     ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
     ["system", "terminal", L("ترمینال مدیر", "Admin terminal"), "shell terminal bash console ssh linux شل ترمینال لینوکس"],
   ].filter((x) => x && fits(x[0], x[1])).map(([page, tab, label, kw]) => ({ kind: "page", title: label, sub: P[page].label, icon: P[page].icon, kw, go: { page, tab } }));
-  const A = L("پیشرفته", "Advanced"); const E = L("موتورها", "Engines"); const PR = L("محافظت‌ها", "Protections");
+  const A = L("پیشرفته", "Advanced"); const E = L("آنتی‌ویروس‌ها", "Engines"); const PR = L("محافظت‌ها", "Protections");
   const G = L("عمومی", "General");
   const settings = [
     { ...set(L("وقتی بدافزار پیدا شد", "When malware is found"), "policy", null, null, '[data-choice="malware_action"]', "malware virus infected stop quarantine بدافزار ویروس"), sub: POL(L("تهدیدها", "Threats")) },
     { ...set(L("وقتی فایل جعلی پیدا شد", "When a disguised file is found"), "policy", null, null, '[data-choice="spoof_action"]', "disguised spoof fake جعلی"), sub: POL(L("تهدیدها", "Threats")) },
     { ...set(L("فایل‌هایی که نقش کاربر اجازه نمی‌دهد", "Files the user's role does not allow"), "policy", null, null, '[data-choice="unsupported_action"]', "not allowed format غیرمجاز فرمت"), sub: POL(L("تهدیدها", "Threats")) },
-    { ...set(L("کمترین تعداد موتور سالم", "Fewest healthy engines"), "policy", null, null, "#pol-min", "engines minimum healthy موتور"), sub: POL(E) },
-    { ...set(L("کمترین رأی «سالم» برای هر فایل", "Fewest “clean” verdicts per file"), "policy", null, null, "#pol-votes", "votes verdicts clean رای"), sub: POL(E) },
-    { ...set(L("خطای آنتی‌ویروس یعنی رد فایل", "An engine error rejects the file"), "policy", null, null, "#pol-fc-err", "fail closed error"), sub: POL(PR) },
-    { ...set(L("دیتابیس قدیمی یعنی توقف", "An old database stops transfers"), "policy", null, null, "#pol-fc-db", "database old stale signatures"), sub: POL(PR) },
+    { ...set(L("کمترین تعداد آنتی‌ویروس آماده", "Fewest healthy engines"), "policy", null, null, "#pol-min", "engines minimum healthy موتور"), sub: POL(E) },
+    { ...set(L("چند آنتی‌ویروس باید فایل را سالم بدانند", "Fewest “clean” verdicts per file"), "policy", null, null, "#pol-votes", "votes verdicts clean رای"), sub: POL(E) },
+    { ...set(L("اگر آنتی‌ویروس خطا داد، فایل رد شود", "An engine error rejects the file"), "policy", null, null, "#pol-fc-err", "fail closed error"), sub: POL(PR) },
+    { ...set(L("اگر بانک ویروس قدیمی است، انتقال متوقف شود", "An old database stops transfers"), "policy", null, null, "#pol-fc-db", "database old stale signatures"), sub: POL(PR) },
     { ...set(L("بررسی ساختار ویدیو (ffprobe)", "Check video structure (ffprobe)"), "policy", null, null, "#pol-ffprobe", "ffprobe video deep"), sub: POL(PR) },
-    { ...set(L("بدون بررسی عمیق، فایل رد شود", "Reject when the deep check cannot run"), "policy", null, null, "#pol-deep", "deep check"), sub: POL(PR) },
-    { ...set(L("رد فایل با داده اضافه در انتها", "Reject data appended after the file"), "policy", null, null, "#pol-trailing", "polyglot trailing appended"), sub: POL(PR) },
-    { ...set(L("کنترل SHA-256 از ابتدا تا مقصد", "End-to-end SHA-256 check"), "policy", null, null, "#pol-sha", "sha256 hash verify"), sub: POL(PR) },
+    { ...set(L("اگر بررسی دقیق ساختار ممکن نشد، فایل رد شود", "Reject when the deep check cannot run"), "policy", null, null, "#pol-deep", "deep check"), sub: POL(PR) },
+    { ...set(L("فایلی که در انتهایش داده اضافه چسبانده شده رد شود", "Reject data appended after the file"), "policy", null, null, "#pol-trailing", "polyglot trailing appended"), sub: POL(PR) },
+    { ...set(L("اطمینان از یکی بودن فایل مقصد با فایل اصلی (SHA-256)", "End-to-end SHA-256 check"), "policy", null, null, "#pol-sha", "sha256 hash verify"), sub: POL(PR) },
     { ...set(L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), "policy", null, null, "#pol-cdr", "cdr rebuild metadata"), sub: POL(PR) },
-    { ...set(L("فایل‌های سیستمی که نادیده گرفته می‌شوند", "System files that are ignored"), "policy", null, null, "#pol-junk", "junk ds_store thumbs.db"), sub: POL(A) },
+    { ...set(L("فایل‌های سیستمی که کنار گذاشته می‌شوند", "System files that are ignored"), "policy", null, null, "#pol-junk", "junk ds_store thumbs.db"), sub: POL(A) },
     { ...set(L("انتقال هم‌زمان", "Transfers at the same time"), "policy", null, null, "#pol-workers", "workers concurrent parallel"), sub: POL(A) },
-    { ...set(L("سقف پر شدن فضای موقت", "Scratch space limit"), "policy", null, null, "#pol-scratch", "scratch disk space"), sub: POL(A) },
+    { ...set(L("حداکثر پر شدن فضای موقت", "Scratch space limit"), "policy", null, null, "#pol-scratch", "scratch disk space"), sub: POL(A) },
     { ...set(L("نگه‌داری قرنطینه", "Keep quarantine for"), "policy", null, null, "#pol-qdays", "quarantine retention days قرنطینه"), sub: POL(A) },
     { ...set(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), "policy", null, null, "#pol-tdays", "retention records history days"), sub: POL(A) },
     set(L("ورود با حساب محلی", "Local accounts"), "auth", "general", G, "#au-local", "local accounts"),
     set(L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), "auth", "general", G, "#au-totp", "totp 2fa mfa two-step admin authenticator qr دومرحله ای مدیر اجباری"),
-    set(L("بیشترین طول نشست", "Longest session"), "auth", "general", G, "#au-ttl", "session ttl length"),
-    set(L("خروج خودکار پس از بی‌کاری", "Sign out after idle"), "auth", "general", G, "#au-idle", "idle timeout بیکاری"),
+    set(L("حداکثر مدت ماندن در حساب", "Longest session"), "auth", "general", G, "#au-ttl", "session ttl length"),
+    set(L("خروج خودکار اگر کاری انجام نشود", "Sign out after idle"), "auth", "general", G, "#au-idle", "idle timeout بیکاری"),
     set(L("ورود با LDAP روشن باشد", "LDAP sign-in on"), "auth", "ldap", "LDAP", "#ld-on", "ldap active directory"),
     set(L("نشانی سرور LDAP", "LDAP server URL"), "auth", "ldap", "LDAP", "#ld-url", "ldaps url server"),
     set("Base DN / Bind DN", "auth", "ldap", "LDAP", "#ld-base", "base bind dn"),
@@ -5323,15 +5323,15 @@ const SEARCH_INDEX = () => {
     isCentral() ? null : set(L("وصل شدن به کنسول مرکزی", "Connect to a central console"), "settings", "central", L("کنسول مرکزی", "Central console"), "#ag-code, #ag-checkin", "connect central console code vcenter enroll وصل اتصال کنسول مرکزی"),
     isCentral() ? null : set(L("کد اضطراری قفل", "Lockdown emergency code"), "settings", "central", L("کنسول مرکزی", "Central console"), "#ag-emerg", "emergency unlock lockdown break glass کد اضطراری قفل باز کردن"),
     set(L("افزودن دستگاه (کد اتصال)", "Add device (connect code)"), "devices", null, null, "#dv-add", "add device kiosk connect code enroll افزودن دستگاه کیوسک کد اتصال"),
-    set(L("گروه تازه و پروفایل تنظیمات", "New group and settings profile"), "groups", null, null, "#gr-add", "group profile lockdown strict normal exception users گروه پروفایل قفل"),
+    set(L("گروه تازه و تنظیمات آن", "New group and settings profile"), "groups", null, null, "#gr-add", "group profile lockdown strict normal exception users گروه پروفایل قفل"),
     set(L("فایل‌های رسمی ClamAV برای دستگاه‌ها", "Official ClamAV files for the devices"), "avupdates", null, null, "[data-cvd]", "cvd main.cvd daily.cvd clamav update offline آپدیت"),
     set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
-    set(L("فرستادن فایل بانک آسیب‌پذیری (OSV)", "Send a vulnerability database file (OSV)"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-up", "osv all.zip upload cve offline بانک آسیب پذیری آفلاین"),
+    set(L("بارگذاری فایل بانک آسیب‌پذیری (OSV)", "Send a vulnerability database file (OSV)"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-up", "osv all.zip upload cve offline بانک آسیب پذیری آفلاین"),
     set(L("بررسی دوره‌ای آسیب‌پذیری", "Periodic vulnerability check"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-hours", "periodic interval hours vulnerability scan دوره ای"),
     set(L("دریافت خودکار بانک از اینترنت", "Fetch the database from the internet"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-online", "online refresh download internet mirror دریافت اینترنت آینه"),
-    set(L("هاردنینگ و نسخه جدید لازم", "Hardening and release needed"), "security", "devices", L("دستگاه‌ها", "Devices"), "#sec-recheck", "hardening baseline cis kernel patch release هاردنینگ امن سازی هسته وصله نسخه جدید"),
+    set(L("ایمن‌سازی و نسخه جدید لازم", "Hardening and release needed"), "security", "devices", L("دستگاه‌ها", "Devices"), "#sec-recheck", "hardening baseline cis kernel patch release هاردنینگ امن سازی هسته وصله نسخه جدید"),
     set(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), "settings", "console", L("کنسول", "Console"), "#cs-addr", "address hostname ip public نشانی"),
-    set(L("بی‌ارتباط حساب شدن پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
+    set(L("قطع حساب شدن دستگاه پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
     set(L("بزرگ‌ترین فایل", "Largest file"), "settings", "mav", L("بررسی فایل", "File checks"), "#mv-max", "max upload size mb حجم"),
     set(L("حافظه امن سازمانی", "Secure org storage"), "securestore", null, null, "#reg-drive", "secure storage org drive personal folder حافظه امن سازمانی فلش سازمانی پوشه شخصی"),
     set(L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read"), "overview", null, null, "#ov-media", "apfs hfs bitlocker filevault luks ntfs exfat nvme thunderbolt drive format مک ویندوز بیت لاکر قالب حافظه"),
@@ -5346,11 +5346,11 @@ const SEARCH_INDEX = () => {
     set(L("فرصت تأیید تغییر شبکه", "Time to keep a network change"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-rb", "rollback undo confirm timeout بازگشت خودکار"),
     set(L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-remote", "remote network change از راه دور"),
     set(L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-power", "power reboot allow"),
-    set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
-    set(L("ورود اضطراری ادمین محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
+    set(L("سرورهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
+    set(L("ورود اضطراری مدیر محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
-    set(L("برگشت به دیتابیس قبلی ClamAV", "Use the previous ClamAV database"), "engines", null, null, "[data-eng]", "rollback previous database slot a b undo clamav برگشت دیتابیس قبلی جای"),
-    set(L("محل اجرا، نسخه و digest موتورها", "Engine runtime, version and digest"), "engines", null, null, "#add-engine", "runtime container podman host engine pack digest sha256 version memory ram کانتینر بسته موتور رم حافظه نسخه"),
+    set(L("برگشت به بانک ویروس قبلی ClamAV", "Use the previous ClamAV database"), "engines", null, null, "[data-eng]", "rollback previous database slot a b undo clamav برگشت دیتابیس قبلی جای"),
+    set(L("محل اجرا، نسخه و اثر انگشت (digest) آنتی‌ویروس‌ها", "Engine runtime, version and digest"), "engines", null, null, "#add-engine", "runtime container podman host engine pack digest sha256 version memory ram کانتینر بسته موتور رم حافظه نسخه"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack cvd main.cvd daily.cvd cvdupdate 403 429 cdn blocked آپدیت به روزرسانی آینه بسته آفلاین کنسول فایل رسمی مسدود دیتابیس کهنه"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
@@ -5358,8 +5358,8 @@ const SEARCH_INDEX = () => {
     set(L("ثبت حافظه سازمانی", "Register an org drive"), "securestore", null, null, "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
     set(L("مقصد امن هر کاربر", "Each user's secure destination"), "securestore", null, null, "[data-assign]", "assign secure storage personal folder user تعیین پوشه شخصی کاربر"),
     set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
-    set(L("بررسی زنجیره رویدادها", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
-    set(L("کلید عمومی امضای مانیفست", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
+    set(L("بررسی دست‌نخوردگی سوابق", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
+    set(L("کلید بررسی امضای فهرست فایل‌ها (مانیفست)", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
   ];
   // 2.4: while first-run setup is open its steps are searchable too
   const setupSteps = setupOpen() ? SETUP_STEPS().filter((x) => !x.pub).map((x) => ({ kind: "page", title: x.title, sub: L("راه‌اندازی اولیه", "First-run setup"), icon: x.icon,
@@ -5378,11 +5378,22 @@ async function searchRecords() {
   S.cache.search = { at: Date.now(), users, roles, formats: formats.formats || [], dests, engines, transfers };
   return S.cache.search;
 }
+/* Persian wording was rewritten in 2.6.0 (docs/FA-STYLE.md). Words people may still type from older screens or
+ * habit (e.g. «سیاست», «موتور», «دیتابیس») keep finding the renamed pages and settings in the admin search. */
+const OLD_WORDS = [["تنظیمات بررسی", "سیاست"], ["آنتی‌ویروس", "موتور"], ["بانک ویروس", "دیتابیس پایگاه داده"],
+  ["تنظیمات گروه", "پروفایل"], ["تنظیماتشان", "پروفایل"], ["ایمن‌سازی", "هاردنینگ"], ["ارتباط", "تماس"],
+  ["دست‌نخوردگی سوابق", "زنجیره ممیزی"], ["مدیر محلی", "ادمین"], ["بازنشسته", "کنار گذاشتن"],
+  ["قدیمی", "کهنه"], ["قطع", "بی‌ارتباط"], ["(آینه)", "آینه داخلی"], ["اگر کاری انجام نشود", "بی‌کاری"],
+  ["حداکثر مدت ماندن در حساب", "طول نشست"], ["بایت‌های شناسایی", "امضای ابتدای فایل"], ["نصب بسته", "اعمال بسته"]];
+function withOldWords(text) {
+  const extra = OLD_WORDS.filter(([now]) => text.includes(now)).map(([, old]) => old);
+  return extra.length ? `${text} ${extra.join(" ")}` : text;
+}
 function searchAll(q, rec) {
   const fq = fold(q);
   const words = fq.split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const hit = (...texts) => { const h = fold(texts.filter(Boolean).join(" ")); return words.every((w) => h.includes(w)); };
+  const hit = (...texts) => { const h = fold(withOldWords(texts.filter(Boolean).join(" "))); return words.every((w) => h.includes(w)); };
   const out = [];
   const add = (group, items) => { if (items.length) out.push({ group, items }); };
   add(L("صفحه‌ها و تنظیمات", "Pages and settings"), SEARCH_INDEX().filter((x) => hit(x.title, x.sub, x.kw)).slice(0, 10));

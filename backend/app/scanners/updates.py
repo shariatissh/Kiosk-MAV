@@ -96,13 +96,13 @@ def validate_settings(engine_type: str, data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"این آنتی‌ویروس منبع «{source}» را پشتیبانی نمی‌کند.")
     mirror = str(data.get("mirror_url") or "").strip()
     if source == "mirror" and not _URL_RE.match(mirror):
-        raise ValueError("نشانی آینه داخلی باید با http:// یا https:// شروع شود، مثلاً http://av-mirror.corp.local/clamav")
+        raise ValueError("نشانی سرور داخلی (آینه) باید با http:// یا https:// شروع شود، مثلاً http://av-mirror.corp.local/clamav")
     try:
         interval = int(data.get("interval_hours", DEFAULT_INTERVAL_HOURS))
     except (TypeError, ValueError):
         interval = DEFAULT_INTERVAL_HOURS
     if interval < 0 or interval > 168:
-        raise ValueError("فاصله به‌روزرسانی خودکار باید بین ۰ (دستی) و ۱۶۸ ساعت باشد.")
+        raise ValueError("فاصله به‌روزرسانی خودکار باید بین ۰ (فقط دستی) و ۱۶۸ ساعت باشد.")
     return {"source": source, "mirror_url": mirror if source == "mirror" else "", "interval_hours": interval}
 
 
@@ -123,7 +123,7 @@ def _safe_rel(name: str, engine_type: str) -> list[str]:
         raise PackRejected(f"فایل غیرمنتظره در بسته: {name[:80]}")
     parts = name[len("files/"):].split("/")
     if not parts or len(parts) > 8 or any(not _SAFE_PART.match(p) or p in (".", "..") for p in parts):
-        raise PackRejected(f"نام ناامن در بسته: {name[:80]}")
+        raise PackRejected(f"نام فایل خطرناک در بسته:  {name[:80]}")
     if engine_type == "clamav" and (len(parts) != 1 or not _CLAMAV_FILE.match(parts[0])):
         raise PackRejected(f"بسته ClamAV فقط فایل‌های cvd/cld/cud دارد: {name[:80]}")
     return parts
@@ -153,7 +153,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
             raise PackRejected("فایل بسته خراب است.") from exc
         by_name = {m.name: m for m in members}
         if len(by_name) != len(members) or len(members) > MAX_PACK_FILES + 2:
-            raise PackRejected("بسته نام تکراری یا فایل‌های بیش از حد دارد.")
+            raise PackRejected("بسته نام تکراری یا تعداد بیش از حد فایل دارد.")
 
         def read_small(name: str, limit: int = 4 * 1024 * 1024) -> bytes:
             m = by_name.get(name)
@@ -168,14 +168,14 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
         try:
             sig = json.loads(read_small("pack.sig", 64 * 1024))
         except ValueError as exc:
-            raise PackRejected("امضای بسته خوانا نیست.") from exc
+            raise PackRejected("امضای بسته خوانده نشد.") from exc
         ok, msg = verify_bytes(meta_bytes, sig, trusted, purpose=PACK_PURPOSE)
         if not ok:
             raise PackRejected(f"امضای بسته معتبر نیست ({msg}).")
         try:
             meta = json.loads(meta_bytes)
         except ValueError as exc:
-            raise PackRejected("pack.json خوانا نیست.") from exc
+            raise PackRejected("pack.json خوانده نشد.") from exc
         if meta.get("schema") != PACK_SCHEMA:
             raise PackRejected("نسخه بسته شناخته نشد.")
         if meta.get("engine") != engine_type:
@@ -184,7 +184,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
         try:
             created_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
         except ValueError as exc:
-            raise PackRejected("تاریخ ساخت بسته نامعتبر است.") from exc
+            raise PackRejected("تاریخ ساخت بسته درست نیست.") from exc
         if (created_dt - datetime.now(timezone.utc)).total_seconds() > 600:
             raise PackRejected("تاریخ ساخت بسته در آینده است (ساعت کیوسک را بررسی کنید).")
         last_dt = None
@@ -194,7 +194,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
             except ValueError:
                 last_dt = None
         if last_dt is not None and created_dt <= last_dt:
-            raise PackNotNewer("این بسته از بسته‌ای که قبلاً اعمال شده جدیدتر نیست.")
+            raise PackNotNewer("این بسته از بسته‌ای که قبلاً نصب شده جدیدتر نیست.")
         files = meta.get("files")
         if not isinstance(files, list) or not files or len(files) > MAX_PACK_FILES:
             raise PackRejected("فهرست فایل‌های بسته نامعتبر است.")
@@ -206,7 +206,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
                 raise PackRejected("فهرست فایل‌های بسته نامعتبر است.") from exc
         payload = {n: m for n, m in by_name.items() if n not in ("pack.json", "pack.sig") and not m.isdir()}
         if set(payload) != set(expected):
-            raise PackRejected("فایل‌های بسته با فهرست امضاشده نمی‌خوانند.")
+            raise PackRejected("فایل‌های بسته با فهرست امضاشده جور نیستند.")
         root = pack_root() / engine_type
         root.mkdir(parents=True, exist_ok=True)
         pack_id = hashlib.sha256(meta_bytes).hexdigest()[:16]
@@ -219,7 +219,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
                 parts = _safe_rel(name, engine_type)
                 want_sha, want_size = expected[name]
                 if m.size != want_size:
-                    raise PackRejected(f"اندازه {name[:80]} با فهرست نمی‌خواند.")
+                    raise PackRejected(f"اندازه {name[:80]} با فهرست جور نیست.")
                 dest = stage.joinpath(*parts)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 src = tf.extractfile(m)
@@ -231,7 +231,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
                         h.update(chunk)
                         out.write(chunk)
                 if h.hexdigest() != want_sha:
-                    raise PackRejected(f"اثرانگشت {name[:80]} با فهرست امضاشده نمی‌خواند.")
+                    raise PackRejected(f"اثر انگشت {name[:80]} با فهرست امضاشده جور نیست (فایل تغییر کرده است).")
             final = root / pack_id
             if final.exists():
                 shutil.rmtree(final, ignore_errors=True)
@@ -270,7 +270,7 @@ def fetch_central_pack(engine_type: str, dest: Path) -> None:
         return
     url = central_pack_url(engine_type)
     if not url:
-        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی سرور سیاست قدیمی هم تنظیم نشده است.")
+        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی سرور تنظیمات امضاشده (روش قدیمی) هم تنظیم نشده است.")
     if url.startswith("file://"):
         src = Path(url[len("file://"):])
         if src.stat().st_size > MAX_PACK_BYTES:
@@ -378,10 +378,10 @@ def rollback_clamav_db(row: Any, actor: str) -> dict[str, Any]:
     from backend.app.audit import record_audit
 
     if row.engine_type != "clamav":
-        raise PackRejected("برگشت به دیتابیس قبلی فقط برای ClamAV است.")
+        raise PackRejected("برگشت به بانک ویروس قبلی فقط برای ClamAV است.")
     before = clamav_slots_view(row)
     if not before.get("can_rollback"):
-        raise PackRejected("دیتابیس قبلی برای برگشت وجود ندارد (هنوز به‌روزرسانی‌ای با روش جدید انجام نشده است).")
+        raise PackRejected("بانک ویروس قبلی برای برگشت وجود ندارد (هنوز به‌روزرسانی‌ای با روش جدید انجام نشده است).")
     ok, out = run_helper("clamav", ["clamav", "--rollback"])
     known = classify_output("clamav", ok, out)
     record_audit(action="scanner.db_rollback" if ok else "scanner.db_rollback_failed", actor=actor,
@@ -389,7 +389,7 @@ def rollback_clamav_db(row: Any, actor: str) -> dict[str, Any]:
                  details={"engine": row.name, "from": before.get("active"), "to": before.get("previous"),
                           "output": out[-300:] if not ok else ""})
     return {"ok": ok, "output": out, "code": known.get("code", "") if known else "",
-            "message": (known or {}).get("message") or ("دیتابیس قبلی فعال شد و آزمایش زنده را گذراند." if ok else out[-300:]),
+            "message": (known or {}).get("message") or ("بانک ویروس قبلی فعال شد و امتحانش موفق بود." if ok else out[-300:]),
             "slots": clamav_slots_view(row)}
 
 
@@ -415,10 +415,10 @@ def stage_cvd_files(files: list[tuple[str, Path]], db_dir: Path) -> tuple[Path, 
     for name, path in files:
         base_name = Path(name or "").name.lower()
         if base_name.endswith((".cld", ".cud")):
-            raise PackRejected(f"«{base_name}» امضای دیجیتال ClamAV را ندارد و مستقیم پذیرفته نمی‌شود. فایل .cvd "
+            raise PackRejected(f"«{base_name}» امضای دیجیتال ClamAV را ندارد و مستقیم قبول نمی‌شود. فایل .cvd "
                                "را از آینه (cvdupdate) بگیرید، یا با kiosk-mav-avpack بسته امضاشده بسازید.")
         if not _CVD_FILE.match(base_name):
-            raise PackRejected(f"«{base_name[:80]}» فایل دیتابیس ClamAV نیست (فقط main.cvd، daily.cvd، bytecode.cvd و …).")
+            raise PackRejected(f"«{base_name[:80]}» فایل بانک ویروس ClamAV نیست (فقط main.cvd، daily.cvd، bytecode.cvd و …).")
         if base_name in seen:
             raise PackRejected(f"«{base_name}» دو بار انتخاب شده است.")
         seen.add(base_name)
@@ -426,12 +426,12 @@ def stage_cvd_files(files: list[tuple[str, Path]], db_dir: Path) -> tuple[Path, 
             raise PackRejected(f"«{base_name}» بزرگ‌تر از حد مجاز است.")
         head = read_cvd_header(path)
         if head is None:
-            raise PackRejected(f"«{base_name}» فایل دیتابیس ClamAV نیست یا خراب است.")
+            raise PackRejected(f"«{base_name}» فایل بانک ویروس ClamAV نیست یا خراب است.")
         if head["built"] and (head["built"] - datetime.now(timezone.utc)).total_seconds() > 86400:
             raise PackRejected(f"تاریخ ساخت «{base_name}» در آینده است (ساعت کیوسک را بررسی کنید).")
         current = installed_cvd_version(db_dir, base_name[:-4])
         if current is not None and head["version"] < current:
-            raise PackRejected(f"«{base_name}» (نسخه {head['version']}) از دیتابیس نصب‌شده (نسخه {current}) قدیمی‌تر است.")
+            raise PackRejected(f"«{base_name}» (نسخه {head['version']}) از بانک ویروس نصب‌شده (نسخه {current}) قدیمی‌تر است.")
         report.append({"file": base_name, "version": head["version"], "sigs": head["sigs"],
                        "built": head["built"].isoformat() if head["built"] else None, "installed": current})
     root = pack_root() / "clamav"
@@ -490,7 +490,7 @@ def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
     rb = re.search(r"KMAV-ROLLED-BACK (.*)", text)
     if rb:
         return {"code": "rolled_back", "until": "",
-                "message": "دیتابیس جدید آزمایش را نگذراند و ClamAV خودکار به دیتابیس قبلی برگشت؛ اسکن‌ها با دیتابیس قبلی "
+                "message": "بانک ویروس جدید در امتحان رد شد و ClamAV خودکار به بانک ویروس قبلی برگشت؛ بررسی فایل‌ها با بانک ویروس قبلی "
                            f"ادامه دارد. علت: {rb.group(1).strip()[:200]}"}
     blocked = "KMAV-CDN-BLOCKED" in text or re.search(
         r"error code (429|403)|on cool-down until|forbidden from downloading|rate limited or blocked", text, re.I)
@@ -500,12 +500,12 @@ def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
     until = m.group(1) if m else ""
     if "KMAV-CDN-BLOCKED mirror" in text:
         return {"code": "mirror_refused", "until": until,
-                "message": "آینه داخلی درخواست را رد کرد (HTTP 403 یا 429). نشانی آینه و اجازه دسترسی این کیوسک به آن را "
+                "message": "سرور داخلی (آینه) درخواست را رد کرد (HTTP 403 یا 429). نشانی آینه و اجازه دسترسی این کیوسک به آن را "
                            "بررسی کنید."}
     return {"code": "cdn_blocked", "until": until,
-            "message": "سرورهای ClamAV (CDN) به این کیوسک دیتابیس نمی‌دهند (HTTP 403 یا 429). این سرورها نشانی‌های "
-                       "برخی کشورها، از جمله ایران، را مسدود می‌کنند؛ تکرار به‌روزرسانی کمکی نمی‌کند. منبع به‌روزرسانی را "
-                       "«آینه داخلی سازمان» یا «بسته آفلاین» (فایل‌های رسمی .cvd) کنید."
+            "message": "سرورهای ClamAV (CDN) بانک ویروس را به این کیوسک نمی‌دهند (HTTP 403 یا 429). این سرورها دسترسی "
+                       "برخی کشورها، از جمله ایران، را بسته‌اند و تلاش دوباره فایده‌ای ندارد. منبع به‌روزرسانی را روی "
+                       "«سرور به‌روزرسانی داخلی سازمان (آینه)» یا «بسته آفلاین» (فایل‌های رسمی .cvd) بگذارید."
                        + (f" freshclam تا {until} (به وقت کیوسک) دوباره تلاش نمی‌کند." if until else "")}
 
 
@@ -564,20 +564,20 @@ def run_source_update(row: Any, actor: str = "system") -> tuple[bool, str]:
     settings = load_settings(row.update_json)
     source = settings.get("source", "vendor")
     if source == "offline":
-        return False, "منبع این آنتی‌ویروس «بسته آفلاین» است؛ بسته امضاشده را با «بارگذاری بسته» بفرستید."
+        return False, "منبع این آنتی‌ویروس «بسته آفلاین» است؛ بسته امضاشده را با «بارگذاری و نصب بسته» بدهید."
     if source == "central":
         tmp = pack_root() / f".download-{row.engine_type}-{secrets.token_hex(4)}{PACK_SUFFIX}"
         tmp.parent.mkdir(parents=True, exist_ok=True)
         try:
             fetch_central_pack(row.engine_type, tmp)
             res = apply_pack_file(row, tmp, actor)
-            return bool(res["ok"]), res["output"] or "بسته مرکزی اعمال شد."
+            return bool(res["ok"]), res["output"] or "بسته مرکزی نصب شد."
         except PackNotNewer:
-            return True, "دیتابیس با آخرین بسته سرور مرکزی هم‌سان است."
+            return True, "بانک ویروس همان آخرین بسته سرور مرکزی است."
         except PackRejected as exc:
             return False, str(exc)
         except Exception as exc:
-            return False, f"دریافت بسته از سرور مرکزی ناموفق بود: {exc.__class__.__name__}"
+            return False, f"بسته از سرور مرکزی گرفته نشد:  {exc.__class__.__name__}"
         finally:
             tmp.unlink(missing_ok=True)
     return run_helper(row.engine_type, helper_args(row.engine_type, settings))

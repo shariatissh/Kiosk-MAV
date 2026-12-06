@@ -56,7 +56,7 @@ def test_cooldown_output_is_recognised():
     assert k == {} or k["code"] == "cdn_blocked"
     k = updates.classify_output("clamav", False, COOLDOWN_LOG + "KMAV-CDN-BLOCKED vendor\nKMAV-COOLDOWN-UNTIL 2026-12-06 08:03:11\n")
     assert k["code"] == "cdn_blocked" and k["until"] == "2026-12-06 08:03:11"
-    assert "آینه داخلی" in k["message"] and "ایران" in k["message"]
+    assert "(آینه)" in k["message"] and "ایران" in k["message"]
     k = updates.classify_output("clamav", False, "Downloading...\nKMAV-CDN-BLOCKED mirror\n")
     assert k["code"] == "mirror_refused"
     assert updates.classify_output("clamav", True, "Cool-down expired, ok to try again.\ndaily.cld updated") == {}
@@ -90,7 +90,7 @@ def test_update_that_ran_but_left_the_engine_unhealthy_says_so(env_ctx, monkeypa
     monkeypatch.setattr(privileged, "run_privileged", lambda op, args, timeout=60, stdin=None: HelperResult(0, "daily.cld is up to date", ""))
     r = client.post(f"/api/scanners/{eid}/update-db", headers=hdr).json()
     assert r["ran"] is True and r["ok"] is False and r["code"] == ""
-    assert r["message"].startswith("به‌روزرسانی اجرا شد ولی موتور هنوز سالم نیست")
+    assert r["message"].startswith("به‌روزرسانی انجام شد ولی آنتی‌ویروس هنوز آماده نیست")
 
 
 class _FakeSock:

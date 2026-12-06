@@ -118,18 +118,18 @@ def _check_pack(db: Session, engine_type: str, config: dict[str, Any], enabled: 
 
     inst = load_installed(str(config.get("pack_id") or ""))
     if not inst.verified or not inst.manifest:
-        raise HTTPException(status_code=400, detail=f"بسته موتور «{str(config.get('pack_id') or '')[:40]}» قابل استفاده نیست: {inst.message}")
+        raise HTTPException(status_code=400, detail=f"بسته آنتی‌ویروس «{str(config.get('pack_id') or '')[:40]}» قابل استفاده نیست: {inst.message}")
     runtime = str(config.get("runtime") or inst.manifest.runtimes[0])
     if runtime not in inst.manifest.runtimes:
-        raise HTTPException(status_code=400, detail=f"این بسته اجرای «{runtime}» را مجاز نمی‌داند (مجاز: {', '.join(inst.manifest.runtimes)}).")
+        raise HTTPException(status_code=400, detail=f"این بسته اجازه اجرا در «{runtime}» را نمی‌دهد (مجاز: {', '.join(inst.manifest.runtimes)}).")
     if not enabled:
         return
     rows = db.query(ScannerEngine).filter(ScannerEngine.enabled.is_(True)).all()
     ok, b = fits(rows, "pack", config, exclude_id=exclude_id, pack_memory_mb=inst.manifest.memory_mb)
     if not ok:
         raise HTTPException(status_code=409, detail=(
-            f"رم این کیوسک کافی نیست: موتورهای روشن {b['engines_mb']} مگابایت دارند و این بسته {b['need_mb']} مگابایت می‌خواهد، "
-            f"ولی از {b['total_mb']} مگابایت رم فقط {b['available_mb']} مگابایت برای موتورها می‌ماند. یک موتور دیگر را خاموش کنید."))
+            f"رم این کیوسک کافی نیست: آنتی‌ویروس‌های روشن {b['engines_mb']} مگابایت لازم دارند و این بسته {b['need_mb']} مگابایت می‌خواهد، "
+            f"ولی از {b['total_mb']} مگابایت رم فقط {b['available_mb']} مگابایت برای آنتی‌ویروس‌ها می‌ماند. یک آنتی‌ویروس دیگر را خاموش کنید."))
 
 
 def _update_view(row: ScannerEngine) -> dict[str, Any]:
@@ -390,7 +390,7 @@ def api_upload_update_pack(
         tmp.unlink(missing_ok=True)
     health = refresh_engine_health(engine_id, db=db)
     if not res["ok"]:
-        raise HTTPException(status_code=502, detail=f"بسته معتبر بود ولی اعمال نشد: {res['output'][-300:]}")
+        raise HTTPException(status_code=502, detail=f"بسته معتبر بود ولی نصب نشد: {res['output'][-300:]}")
     return {"ok": health.healthy, "pack": res["pack"], "health": health.to_dict(), "update": _update_view(row)}
 
 

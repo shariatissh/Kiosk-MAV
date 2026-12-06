@@ -109,11 +109,11 @@ def palette(accent: str) -> dict[str, Any]:
     warnings: list[str] = []
     on_light = "#ffffff" if contrast(accent, "#ffffff") >= contrast(accent, "#0b1020") else "#0b1020"
     if contrast(accent, on_light) < 4.5:
-        warnings.append("متن روی دکمه‌ها با این رنگ کم‌کنتراست است و برای همه خوانا نیست.")
+        warnings.append("متن روی دکمه‌ها با این رنگ به‌اندازه کافی از زمینه جدا نیست و برای همه خوانا نیست.")
     if contrast(accent, "#ffffff") < 2.0:
         warnings.append("این رنگ خیلی روشن است؛ دکمه‌ها و انتخاب‌ها روی زمینه سفید کم‌رنگ دیده می‌شوند.")
     if contrast(accent, "#000000") < 2.0:
-        warnings.append("این رنگ خیلی تیره است؛ در ظاهر تیره کم‌رنگ دیده می‌شود (نسخه روشن‌تری خودکار ساخته می‌شود).")
+        warnings.append("این رنگ خیلی تیره است؛ در ظاهر تیره کم‌رنگ دیده می‌شود (یک نسخه روشن‌تر خودکار ساخته می‌شود).")
     h, _l, s = colorsys.rgb_to_hls(*_rgb(accent))
     deg = h * 360
     if s >= 0.35 and (80 <= deg <= 165 or 30 <= deg <= 55):
@@ -192,12 +192,12 @@ def sanitize_svg(data: bytes) -> bytes:
     try:
         root = SafeET.fromstring(data.decode("utf-8-sig"), forbid_dtd=True, forbid_entities=True, forbid_external=True)
     except Exception as exc:  # malformed XML, DTD, entities, non-UTF-8
-        raise BrandingError("فایل SVG معتبر نیست (یا DTD/entity دارد که برای امنیت پذیرفته نمی‌شود).") from exc
+        raise BrandingError("فایل SVG درست نیست (یا بخش‌های DTD/entity دارد که برای امنیت قبول نمی‌شوند).") from exc
     ns, name = _local(root.tag)
     if name != "svg" or ns not in ("", SVG_NS):
         raise BrandingError("این فایل SVG نیست.")
     if not (root.get("viewBox") or (root.get("width") and root.get("height"))):
-        raise BrandingError("SVG باید viewBox (یا width و height) داشته باشد تا اندازه‌اش معلوم باشد.")
+        raise BrandingError("فایل SVG باید viewBox (یا width و height) داشته باشد تا اندازه‌اش معلوم باشد.")
     removed = 0
 
     def rebuild(el: Any) -> ET.Element | None:
@@ -247,7 +247,7 @@ def reencode_raster(data: bytes, slot: str) -> tuple[bytes, str, list[str]]:
     except Exception as exc:  # not an image, truncated, decompression bomb
         raise BrandingError("تصویر قابل خواندن نیست یا خراب است.") from exc
     if fmt not in ("PNG", "JPEG", "WEBP"):
-        raise BrandingError("فقط SVG، PNG، JPEG یا WebP پذیرفته می‌شود.")
+        raise BrandingError("فقط SVG، PNG، JPEG یا WebP قبول می‌شود.")
     w, h = img.size
     warnings: list[str] = []
     out = io.BytesIO()
@@ -265,7 +265,7 @@ def reencode_raster(data: bytes, slot: str) -> tuple[bytes, str, list[str]]:
     pic = pic.convert("RGBA")
     alpha = pic.getchannel("A").getextrema()
     if isinstance(alpha, tuple) and alpha[0] == 255:
-        warnings.append("این لوگو زمینه شفاف ندارد؛ روی زمینه‌های رنگی یک مستطیل دورش دیده می‌شود. PNG شفاف یا SVG بهتر است.")
+        warnings.append("این لوگو زمینه شفاف ندارد؛ روی زمینه‌های رنگی یک کادر دورش دیده می‌شود. PNG شفاف یا SVG بهتر است.")
     if max(w, h) > 1024:
         scale = 1024 / max(w, h)
         pic = pic.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)

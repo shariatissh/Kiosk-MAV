@@ -89,7 +89,7 @@ def parse_sysctl_conf(text: str) -> dict[str, str]:
 # ------------------------------------------------------------------------------------------------ checks
 def check_sysctl_file(c: Ctx) -> dict[str, Any]:
     title = T("فایل تنظیمات امنیتی هسته (sysctl) نصب است", "The kernel hardening file (sysctl) is installed")
-    fix = T("فایل ‎/etc/sysctl.d/80-kiosk-mav-hardening.conf حذف یا تغییر کرده است. با دستور زیر دوباره نصب و اعمال می‌شود.",
+    fix = T("فایل ‎/etc/sysctl.d/80-kiosk-mav-hardening.conf حذف شده یا تغییر کرده است. دستور زیر دوباره نصب و اجرایش می‌کند.",
             "/etc/sysctl.d/80-kiosk-mav-hardening.conf is missing or changed. The command below installs and applies it again.")
     try:
         want = parse_sysctl_conf((c.release_dir / "system/sysctl/80-kiosk-mav-hardening.conf").read_text())
@@ -107,8 +107,8 @@ def check_sysctl_file(c: Ctx) -> dict[str, Any]:
 
 
 def check_sysctl_live(c: Ctx) -> dict[str, Any]:
-    title = T("تنظیمات امنیتی هسته در حال اجرا اعمال شده‌اند", "The kernel hardening settings are in effect")
-    fix = T("مقدار فعلی این تنظیمات هسته با مقدار امن فرق دارد (کسی با sysctl عوضش کرده یا فایل بارگذاری نشده). دستور زیر دوباره اعمالشان می‌کند.",
+    title = T("تنظیمات امنیتی هسته الان فعال‌اند", "The kernel hardening settings are in effect")
+    fix = T("مقدار فعلی این تنظیمات هسته با مقدار امن فرق دارد (کسی با sysctl عوضش کرده یا فایل تنظیمات خوانده نشده). دستور زیر دوباره درستشان می‌کند.",
             "These running kernel settings differ from the safe values (changed with sysctl, or the file was not loaded). The command below applies them again.")
     try:
         want = parse_sysctl_conf((c.release_dir / "system/sysctl/80-kiosk-mav-hardening.conf").read_text())
@@ -130,8 +130,8 @@ def check_sysctl_live(c: Ctx) -> dict[str, Any]:
 
 
 def check_udev_rule(c: Ctx) -> dict[str, Any]:
-    title = T("قانون جلوگیری از سوار شدن خودکار حافظه‌ها (udev) نصب است", "The rule that stops drives mounting on their own (udev) is installed")
-    fix = T("بدون این قانون، میز کار یا udisks ممکن است حافظه USB را خودکار و نوشتنی سوار کند. دستور زیر دوباره نصبش می‌کند.",
+    title = T("قانونی که نمی‌گذارد حافظه‌ها خودکار باز شوند (udev) نصب است", "The rule that stops drives mounting on their own (udev) is installed")
+    fix = T("بدون این قانون، محیط گرافیکی یا udisks ممکن است حافظه USB را خودکار و با اجازه نوشتن باز کند. دستور زیر دوباره نصبش می‌کند.",
             "Without this rule the desktop or udisks may mount a USB drive automatically and writable. The command below installs it again.")
     if c.role != "kiosk":
         return _result("udev_media_rule", "baseline", "warning", "na", "not a kiosk", title, fix)
@@ -148,7 +148,7 @@ def check_udev_rule(c: Ctx) -> dict[str, Any]:
 
 def check_helpers(c: Ctx) -> dict[str, Any]:
     title = T("ابزارهای سیستمی Kiosk-MAV فقط در اختیار root هستند", "Kiosk-MAV's system tools belong to root only")
-    fix = T("ابزاری که با دسترسی root اجرا می‌شود ولی دیگران می‌توانند تغییرش دهند، راه گرفتن کنترل کامل دستگاه است. دستور زیر مالکیت و دسترسی‌ها را درست می‌کند؛ اگر خودتان تغییری نداده‌اید، دستگاه را از نظر نفوذ بررسی کنید.",
+    fix = T("ابزاری که با دسترسی root اجرا می‌شود ولی دیگران می‌توانند تغییرش دهند، راهی برای گرفتن کنترل کل دستگاه است. دستور زیر مالکیت و دسترسی‌ها را درست می‌کند؛ اگر خودتان تغییری نداده‌اید، احتمال نفوذ را بررسی کنید.",
             "A tool that runs as root but that others can change is a way to take over the device. The command below puts owner and permissions right; if nobody here changed them, check the device for intrusion.")
     bad, missing, seen = [], [], 0
     for h in HELPERS:
@@ -174,7 +174,7 @@ def check_helpers(c: Ctx) -> dict[str, Any]:
 
 def check_app_code(c: Ctx) -> dict[str, Any]:
     title = T("سرویس نمی‌تواند کد برنامه خودش را تغییر دهد", "The service cannot change its own program code")
-    fix = T("پوشه برنامه باید مال root باشد تا اگر سرویس وب آلوده شد نتواند کد خودش را عوض کند و ماندگار شود. دستور زیر مالکیت پوشه نسخه را درست می‌کند.",
+    fix = T("پوشه برنامه باید مال root باشد تا اگر برنامه وب آلوده شد، نتواند کد خودش را عوض کند و آلودگی را ماندگار کند. دستور زیر مالکیت پوشه نسخه را درست می‌کند.",
             "The program folder must belong to root, so a compromised web service cannot change its own code to stay. The command below puts the release folder's owner right.")
     if c.dev_mode or c.root != Path("/"):
         return _result("app_code_readonly", "baseline", "warning", "na", "development mode", title, fix)
@@ -185,7 +185,7 @@ def check_app_code(c: Ctx) -> dict[str, Any]:
 
 def check_no_v1_sudoers(c: Ctx) -> dict[str, Any]:
     title = T("دسترسی sudo قدیمی نسخه ۱ پاک شده است", "The old version 1 sudo grant is gone")
-    fix = T("فایل ‎/etc/sudoers.d/kiosk-mav به حساب سرویس اجازه اجرای فرمان با root می‌دهد و از نسخه ۲ لازم نیست. دستور زیر پاکش می‌کند.",
+    fix = T("فایل ‎/etc/sudoers.d/kiosk-mav به حساب سیستمی برنامه اجازه اجرای فرمان با root می‌دهد و از نسخه ۲ لازم نیست. دستور زیر پاکش می‌کند.",
             "/etc/sudoers.d/kiosk-mav lets the service account run commands as root and is not needed since version 2. The command below removes it.")
     p = c.p("/etc/sudoers.d/kiosk-mav")
     try:
@@ -224,7 +224,7 @@ def check_private_files(c: Ctx) -> dict[str, Any]:
 
 def check_services(c: Ctx) -> dict[str, Any]:
     title = T("سرویس‌های امنیتی Kiosk-MAV روشن‌اند", "Kiosk-MAV's security services are running")
-    fix = T("سرویس کمکی (سوار کردن فقط‌خواندنی و امن حافظه‌ها) و نگهبان شبکه (برگرداندن خودکار تغییر شبکه) باید روشن باشند. دستور زیر آن‌ها را روشن می‌کند.",
+    fix = T("برنامه کمکی سیستم (باز کردن امن و فقط‌خواندنی حافظه‌ها) و نگهبان شبکه (برگرداندن خودکار تغییر شبکه) باید روشن باشند. دستور زیر آن‌ها را روشن می‌کند.",
             "The helper (safe, read-only mounting) and the network guard (automatic network rollback) must run. The command below starts them.")
     units = ["kiosk-mav-helperd", "kiosk-mav-net-guard"]
     states = {u: c.service(u) for u in units}
@@ -239,8 +239,8 @@ def check_services(c: Ctx) -> dict[str, Any]:
 
 
 def check_usbguard(c: Ctx, usb: dict[str, Any]) -> dict[str, Any]:
-    title = T("USBGuard روشن است (فقط حافظه، نه کیبورد یا کارت شبکه جعلی)", "USBGuard is on (drives only, no fake keyboards or network cards)")
-    fix = T("بدون USBGuard یک «حافظه» جعلی می‌تواند خودش را کیبورد معرفی کند و فرمان تایپ کند. بسته usbguard را نصب و دستور زیر را اجرا کنید.",
+    title = T("USBGuard روشن است (فقط حافظه قبول می‌شود، نه صفحه‌کلید یا کارت شبکه جعلی)", "USBGuard is on (drives only, no fake keyboards or network cards)")
+    fix = T("بدون USBGuard یک «حافظه» جعلی می‌تواند خودش را صفحه‌کلید معرفی کند و فرمان تایپ کند. بسته usbguard را نصب و دستور زیر را اجرا کنید.",
             "Without USBGuard a fake “drive” can present itself as a keyboard and type commands. Install the usbguard package and run the command below.")
     if c.role != "kiosk":
         return _result("usbguard", "baseline", "warning", "na", "not a kiosk", title, fix)
@@ -252,8 +252,8 @@ def check_usbguard(c: Ctx, usb: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_usb_before_driver(c: Ctx, usb: dict[str, Any]) -> dict[str, Any]:
-    title = T("حافظه ناشناس پیش از بارگذاری درایور مسدود می‌شود", "An unknown drive is blocked before a driver loads")
-    fix = T("در حالت «فقط حافظه‌های مجاز» فقط حافظه‌های ثبت‌شده درایور می‌گیرند و حمله‌های لحظه وصل کردن (مثل USB2Shell) به هسته نمی‌رسند. فهرست حافظه‌های مجاز را بسازید و دستور زیر را بزنید. برای کیوسک عمومی که هر حافظه‌ای را می‌پذیرد اختیاری است.",
+    title = T("حافظه ناشناس پیش از آنکه سیستم با آن کار کند مسدود می‌شود", "An unknown drive is blocked before a driver loads")
+    fix = T("در حالت «فقط حافظه‌های مجاز» سیستم فقط با حافظه‌های ثبت‌شده کار می‌کند و حمله‌هایی که لحظه وصل کردن انجام می‌شوند (مثل USB2Shell) به هسته نمی‌رسند. فهرست حافظه‌های مجاز را بسازید و دستور زیر را اجرا کنید. برای کیوسک عمومی که هر حافظه‌ای را قبول می‌کند اختیاری است.",
             "In approved-media mode only enrolled drives get a driver, so plug-time attacks (like USB2Shell) never reach the kernel. Make the approved list and run the command below. Optional for a public kiosk that takes any drive.")
     if c.role != "kiosk":
         return _result("usb_deny_before_bind", "recommended", "info", "na", "not a kiosk", title, fix)
@@ -264,7 +264,7 @@ def check_usb_before_driver(c: Ctx, usb: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_kernel_cves(c: Ctx, k: dict[str, Any]) -> dict[str, Any]:
-    title = T("هسته در برابر حمله‌های لحظه وصل کردن USB وصله شده است", "The kernel is patched against plug-time USB attacks")
+    title = T("وصله امنیتی هسته برای حمله‌های لحظه وصل کردن USB نصب است", "The kernel is patched against plug-time USB attacks")
     if c.role != "kiosk":
         return _result("kernel_usb_cves", "baseline", "critical", "na", "not a kiosk", title, T("", ""))
     bad = [f for f in k.get("findings", []) if f["state"] == "vulnerable"]
@@ -272,13 +272,13 @@ def check_kernel_cves(c: Ctx, k: dict[str, Any]) -> dict[str, Any]:
     if bad:
         return _result("kernel_usb_cves", "baseline", "critical", "fail",
                        f"{k.get('kernel')}: " + ", ".join(f"{f['cve']} ({f['name']})" for f in bad), title,
-                       T("به‌روزرسانی هسته سازنده را نصب و دستگاه را راه‌اندازی مجدد کنید؛ تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.",
+                       T("به‌روزرسانی هسته را نصب کنید و دستگاه را دوباره راه بیندازید؛ تا آن زمان حالت «فقط حافظه‌های مجاز» USBGuard را روشن کنید.",
                          "Install the vendor kernel update and reboot; until then turn on USBGuard approved-media mode."),
                        "sudo apt update && sudo apt install --only-upgrade 'linux-image-*' 'linux-modules-*' && sudo reboot")
     if unk:
         return _result("kernel_usb_cves", "baseline", "critical", "unknown",
                        f"{k.get('kernel')}: changelog not readable", title,
-                       T("فهرست تغییرات هسته روی دستگاه نیست، پس وصله بودن قابل بررسی نیست (این به معنی وصله‌نبودن نیست). در کنسول مرکزی بانک آسیب‌پذیری را بارگذاری کنید تا بسته هسته از آنجا بررسی شود، یا با اطلاعیه سازنده مطابقت دهید.",
+                       T("فهرست تغییرات هسته روی دستگاه نیست، پس نمی‌شود فهمید وصله نصب است یا نه (این به آن معنا نیست که نصب نیست). در کنسول مرکزی بانک آسیب‌پذیری را بارگذاری کنید تا هسته از آنجا بررسی شود، یا نسخه هسته را با اطلاعیه امنیتی سازنده مقایسه کنید.",
                          "The kernel changelog is not on the device, so the patch cannot be checked (this does not mean unpatched). Load the vulnerability database on the central console so the kernel package is checked there, or compare with the vendor advisory."),
                        "kiosk-mav-ctl host-check")
     return _result("kernel_usb_cves", "baseline", "critical", "pass", f"{k.get('kernel')}: patched or not affected", title, T("", ""))
@@ -286,7 +286,7 @@ def check_kernel_cves(c: Ctx, k: dict[str, Any]) -> dict[str, Any]:
 
 def check_reboot(c: Ctx, k: dict[str, Any]) -> dict[str, Any]:
     title = T("به‌روزرسانی‌های نصب‌شده فعال‌اند (راه‌اندازی مجدد لازم نیست)", "Installed updates are active (no reboot needed)")
-    fix = T("هسته یا کتابخانه تازه نصب شده ولی تا راه‌اندازی مجدد، نسخه قدیمی و آسیب‌پذیر در حال اجراست. در زمان خلوت دستگاه را راه‌اندازی مجدد کنید.",
+    fix = T("هسته یا کتابخانه تازه نصب شده، ولی تا دستگاه دوباره راه نیفتد نسخه قدیمی و آسیب‌پذیر در حال اجراست. در زمانی که کسی کار نمی‌کند دستگاه را دوباره راه بیندازید.",
             "A new kernel or library is installed but the old, vulnerable one runs until a reboot. Reboot the device at a quiet time.")
     pending = c.p("/var/run/reboot-required").exists() if c.root != Path("/") else bool(k.get("reboot_pending"))
     return _result("reboot_pending", "baseline", "warning", "fail" if pending else "pass",
@@ -295,7 +295,7 @@ def check_reboot(c: Ctx, k: dict[str, Any]) -> dict[str, Any]:
 
 def check_secure_boot(c: Ctx) -> dict[str, Any]:
     title = T("Secure Boot روشن است", "Secure Boot is on")
-    fix = T("بدون Secure Boot کسی که به دستگاه دسترسی فیزیکی دارد می‌تواند سیستم‌عامل دیگری بالا بیاورد یا هسته را عوض کند. در تنظیمات UEFI/BIOS روشنش کنید و برای تنظیمات BIOS رمز بگذارید.",
+    fix = T("بدون Secure Boot کسی که به خود دستگاه دسترسی دارد می‌تواند سیستم‌عامل دیگری را راه بیندازد یا هسته را عوض کند. در تنظیمات UEFI/BIOS روشنش کنید و برای تنظیمات BIOS رمز بگذارید.",
             "Without Secure Boot someone with physical access can boot another system or replace the kernel. Turn it on in the UEFI/BIOS settings and set a BIOS password.")
     if not c.p("/sys/firmware/efi").is_dir():
         return _result("secure_boot", "recommended", "info", "unknown", "legacy BIOS boot (no UEFI)", title, fix)

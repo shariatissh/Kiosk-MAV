@@ -142,9 +142,9 @@ def run_engine_db_update(engine_id: int, db: Session | None = None, actor: str =
             elif not ok:
                 message = out[:300] or "به‌روزرسانی انجام نشد."
             elif not h.healthy:
-                message = f"به‌روزرسانی اجرا شد ولی موتور هنوز سالم نیست: {h.message}"
+                message = f"به‌روزرسانی انجام شد ولی آنتی‌ویروس هنوز آماده نیست: {h.message}"
             else:
-                message = f"دیتابیس {row.name} به‌روز شد."
+                message = f"بانک ویروس {row.name} به‌روز شد."
             result = {"ok": ok and h.healthy, "ran": ok, "supported": True, "source": src,
                       "code": known.get("code", "") if known else "", "cooldown_until": known.get("until", "") if known else "",
                       "duration_ms": int((_time.monotonic() - t0) * 1000),
