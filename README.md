@@ -42,6 +42,7 @@
 13. **بررسی فایل تحت وب (۲.۵):** کاربر از رایانه خودش فایل را در مرورگر می‌فرستد (تا ۳ گیگابایت)، همه موتورها هم‌زمان با همان قواعد Fail-Closed کیوسک بررسی می‌کنند و رأی هر موتور نشان داده می‌شود؛ فایل بلافاصله پس از بررسی پاک می‌شود.
 14. **بسته موتور و جابه‌جایی امن دیتابیس (۲.۶):** قرارداد «بسته موتور» (Engine Pack) با امضای Ed25519 و پروتکل `kmav-shim/1` روی سوکت محلی برای جدا کردن موتورها از برنامه (آماده اجرای ایزوله در ۲.۶.۱)، صفحه آنتی‌ویروس‌ها با منبع اجرا، نسخه موتور و اثرانگشت، سقف موتورهای هم‌زمان بر اساس حافظه (کیوسک ۴ یا ۸ گیگابایت)، و دیتابیس ClamAV با دو جای A/B: امضای جدید پیش از جایگزینی با EICAR و فایل سالم آزموده می‌شود و اگر درست کار نکند خودکار به دیتابیس قبلی برمی‌گردد. جزئیات: [docs/ENGINE-PACKS.md](docs/ENGINE-PACKS.md).
 15. **راهنمای داخل برنامه و منوهای ساده (۲.۳.۱ تا ۲.۵.۱):** راهنمای کامل فارسی و انگلیسی با دکمه **?** در هر صفحه و «برو به این صفحه»؛ بخش مدیران فقط پس از ورود مدیر از سرور فرستاده می‌شود تا کاربر راه دور زدن قواعد را از راهنما یاد نگیرد. منوی مدیریت بر اساس کار گروه‌بندی شده (روزانه، حفاظت فایل، انتقال، گزارش‌ها، مدیریت)، کلید «انتقال / مدیریت» در وسط نوار بالا ثابت است و هر مشکل در نمای کلی دکمه **رفع** دارد.
+16. **امنیت دستگاه‌ها در کنسول مرکزی (۲.۵.۳):** هر دستگاه در هر تماس **هاردنینگ** خود را گزارش می‌کند (sysctlهای امنیتی، قانون udev، مالکیت root ابزارها و کد، فایل‌های خصوصی، سرویس‌ها، USBGuard، وصله USB هسته، راه‌اندازی مجدد معوق و توصیه‌های Secure Boot/AppArmor/SSH) با راه رفع فارسی و انگلیسی هر مورد (`sudo kiosk-mav-ctl harden`). کنسول فهرست سیستم‌عامل، هسته و بسته‌های هر دستگاه را **به‌صورت دوره‌ای** با بانک آسیب‌پذیری **OSV** (Ubuntu، Debian، PyPI) مقایسه می‌کند که **آفلاین** بارگذاری می‌شود، هشدار می‌دهد و می‌گوید کدام مورد با به‌روزرسانی سیستم‌عامل رفع می‌شود و کدام **نسخه جدید Kiosk-MAV** لازم دارد.
 
 ---
 
@@ -118,7 +119,9 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 24.04/26.04) with three install rol
 - **Central management console** (2.5): vCenter-style management of kiosks and MAV servers: one-time connect codes,
   mutual TLS on port 8443 (devices pull, the console never connects to them), signed group profiles, optional
   lockdown per group (off / normal / strict) with offline emergency codes, alerts to the SIEM and antivirus package
-  distribution.
+  distribution. Since 2.5.3 also **device security**: each device's hardening baseline with a fix for every problem,
+  and periodic vulnerability assessment of its OS, kernel and packages against an offline OSV database, including
+  whether a new Kiosk-MAV release is needed.
 - **Web MAV server** (2.5): users upload a file in the browser and see every engine's verdict; the file is deleted
   after the check.
 - **Engine Packs** (2.6): a signed engine contract and a local `kmav-shim/1` socket protocol that separate engines

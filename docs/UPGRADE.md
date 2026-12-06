@@ -33,6 +33,19 @@ runs there); 2.6.1 (engine containers with Podman) will need 24.04 or newer, so 
 **Rollback**: `sudo kiosk-mav-ctl rollback` to a version before 2.6 first moves the active ClamAV database back to
 `/var/lib/clamav` and restores the old `DatabaseDirectory` (`--undo-slots`), then restores the old version.
 
+# Upgrading to 2.5.3
+
+- Database migration `0006_v253` (two new tables on the console; nothing changes on a kiosk's data). It runs with the
+  upgrade; rollback downgrades it.
+- The kernel check now reads the right changelog: many Ubuntu kiosks that showed "Kernel … is not patched" show no
+  banner (patched) or a blue "cannot be checked" banner after the upgrade.
+- `80-kiosk-mav-hardening.conf` gains `kernel.sysrq = 0` (applied by the upgrade): the magic SysRq keys no longer work on
+  the kiosk keyboard.
+- New console settings (`central.vuln_*`) have defaults; the vulnerability check stays idle until a database file is
+  uploaded (**Device security › Vulnerability database**). Upgrade the console first, then the devices: a device on
+  2.5.3 sends hardening results and its inventory; older devices show "Not reporting".
+- The agent port gets a 4 MB location for `/api/agent/v1/inventory`; the upgrade reinstalls the nginx file on a console.
+
 # Upgrading to 2.5.2
 
 Nothing to do. No migration, no new settings. On a **web MAV server** standard users can now sign in from their own

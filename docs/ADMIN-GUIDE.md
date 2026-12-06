@@ -125,7 +125,8 @@ installed. Details: [ENGINE-PACKS.md](ENGINE-PACKS.md).
 | `logs [N]` · `restart` | follow the service log · restart helper, service and nginx |
 | `backup-config` | configuration + credentials + database to `/var/backups/kiosk-mav` (store it like a key) |
 | `diagnostics [DIR]` | diagnostic bundle without secrets |
-| `host-check` | kernel exposure to plug-time USB CVEs (USB2Shell) and USB authorization |
+| `host-check [--json]` | hardening baseline (each check with its fix) and kernel exposure to plug-time USB CVEs (USB2Shell) |
+| `harden` | put back the hardening the installer applies: sysctls, udev drive rule, root-owned tools and program, private files, services, USBGuard (2.5.3) |
 | `upgrade <dir\|tar.gz>` · `rollback [backup-dir]` · `cleanup` | upgrade with backup and automatic rollback · go back · remove old backups (keeps 5) |
 | `migrate` | apply database migrations |
 | `audit-verify` | verify the audit hash chain |

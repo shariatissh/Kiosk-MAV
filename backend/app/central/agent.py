@@ -339,11 +339,47 @@ def collect_facts() -> dict[str, Any]:
         "engines": engines, "scratch_used_percent": scratch.get("used_percent"),
         "transfers_24h": transfers, "threats_24h": threats, "quarantine": quarantine, "support_open": support,
         "kernel_usb_cves_ok": bool(h["checks"].get("kernel_usb_cves", {}).get("ok", True)),
+        # 2.5.3: hardening baseline (all checks, texts only for those that need a fix) and the inventory hash
+        "hardening": _hardening_facts(), "inventory_hash": _inventory().get("hash", ""),
         "applied_serial": int(s.get("applied_serial", 0)), "compliance": compliance(),
         "lockdown": s.get("lockdown", "off"), "override_until": s.get("override_until", ""),
         "cert_not_after": s.get("cert_not_after", ""), "last_error": s.get("last_error", ""),
         "last_drift": s.get("last_drift") or {}, "time": _iso(_now()),
     }
+
+
+_INV_CACHE: dict[str, Any] = {}
+
+
+def _inventory() -> dict[str, Any]:
+    """The software inventory (inventory.py), rebuilt only when dpkg's database, the kernel or the version changed."""
+    import platform
+
+    from backend.app import __version__
+    from backend.app import inventory
+
+    try:
+        mt = Path("/var/lib/dpkg/status").stat().st_mtime_ns
+    except OSError:
+        mt = 0
+    key = f"{mt}|{platform.release()}|{__version__}"
+    if _INV_CACHE.get("key") != key:
+        try:
+            _INV_CACHE.update(key=key, inv=inventory.collect())
+        except Exception:
+            log.exception("inventory failed")
+            return {}
+    return _INV_CACHE["inv"]
+
+
+def _hardening_facts() -> list[dict[str, Any]]:
+    from backend.app import hardening
+
+    try:
+        return hardening.compact(hardening.cached_checks())
+    except Exception:
+        log.exception("hardening checks failed")
+        return []
 
 
 # ------------------------------------------------------------------------------------------------ connect
@@ -606,6 +642,12 @@ def run_once() -> dict[str, Any]:
             _set_error(f"console answered {code}")
             return {"status": "error", "http": code}
         result: dict[str, Any] = {"status": "ok", "applied_serial": int(s.get("applied_serial", 0))}
+        if body.get("inventory_wanted"):  # 2.5.3: the console has not seen this software inventory yet
+            try:
+                icode, _ = _call("POST", "/api/agent/v1/inventory", {"inventory": _inventory()})
+                result["inventory_sent"] = icode == 200
+            except Exception as exc:
+                log.warning("inventory not sent: %s", exc.__class__.__name__)
         if int(body.get("desired_serial") or 0) > int(s.get("applied_serial", 0)):
             code, doc = _call("GET", "/api/agent/v1/state")
             try:

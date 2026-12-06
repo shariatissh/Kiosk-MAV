@@ -216,6 +216,18 @@ def collect_health() -> dict[str, Any]:
         checks["kernel_usb_cves"] = {**checks["kernel_usb_cves"], "ok": True, "not_applicable": True}
     if not checks["kernel_usb_cves"]["ok"]:
         problems.append("kernel_usb_cves")
+    # 2.5.3: host hardening baseline (hardening.py); a failed critical baseline check is a problem (not a blocker)
+    try:
+        from backend.app import hardening
+
+        hres = hardening.cached_checks()
+        hsum = hardening.summary(hres)
+        checks["hardening"] = {"ok": hsum["critical"] == 0, **hsum,
+                               "failed_ids": [r["id"] for r in hres if r["state"] == "fail"]}
+        if not checks["hardening"]["ok"]:
+            problems.append("hardening")
+    except Exception:
+        logging.getLogger("kiosk_mav").exception("hardening checks failed")
     for name in ("sandbox", "privileged_helper"):
         if not checks[name]["ok"]:
             problems.append(name)
@@ -299,6 +311,14 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/health")
     def admin_health(_admin: CurrentUser = Depends(require_admin)):
         return collect_health()
+
+    @app.get("/api/admin/hardening")
+    def admin_hardening(_admin: CurrentUser = Depends(require_admin)):
+        """2.5.3: this device's hardening baseline (the same checks the central console shows), fresh."""
+        from backend.app import hardening
+
+        res = hardening.run_checks()
+        return {"checks": res, "summary": hardening.summary(res)}
 
     @app.get("/api/guide/admin.js")
     def admin_guide(_admin: CurrentUser = Depends(require_admin)):

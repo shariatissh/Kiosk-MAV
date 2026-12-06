@@ -36,6 +36,48 @@ and PackScanner; Podman in 2.6.1, build pipeline in 2.6.2, Kaspersky pack in 2.6
   `INSTALL.md`, `UPGRADE.md`, `ADMIN-GUIDE.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATUS.md` and tests updated.
 - Not yet tested on real hardware.
 
+## 2.5.3
+
+**The kernel USB check was wrong on Ubuntu; fixed** (Saeed: "kernel 7.0.0-44-generic is not patched" was the only
+finding and the check did not really check)
+- `hostsec.kernel_usb_cve_status` read the first changelog it found. On Ubuntu that is `linux-image-<release>`, built
+  from `linux-signed`, whose changelog only says "Main version: …" and never lists a CVE, so every Ubuntu kernel was
+  reported unpatched while the real list in `linux-modules-<release>` was never read. Every kernel changelog of the
+  running release is now read (cached by modification time). States: `patched`, `vulnerable` (a real changelog without
+  the fix), `unknown` (no changelog readable: shown as a blue "cannot be checked" banner, not as unpatched),
+  `not_affected`. The check only knew one CVE; the vulnerability assessment below covers all of them.
+
+**Hardening baseline on every device** (`backend/app/hardening.py`)
+- Read-only checks of what the installer applies (sysctls live and on disk, udev drive rule, root-owned tools and
+  program code, no v1 sudo grant, private keys/settings, helper services, USBGuard, kernel USB patch, pending reboot)
+  and recommendations (approved-media mode, Secure Boot, AppArmor, SSH root login), each with a Persian and English
+  explanation, fix and command. Shown in health (`hardening`), the kiosk overview (banner + "See the problems and
+  fixes"), `GET /api/admin/hardening`, `kiosk-mav-ctl host-check [--json]`, and sent in every check-in.
+- `sudo kiosk-mav-ctl harden` puts back everything the installer owns (an approved-media list is kept).
+- `80-kiosk-mav-hardening.conf` gains `kernel.sysrq = 0`, which `SECURITY.md` already claimed was installed.
+
+**Central console: device security** (menu Devices › Device security)
+- Devices send their software inventory (`backend/app/inventory.py`: OS, kernel, dpkg packages with a use mark, the
+  Python and vendored web libraries inside Kiosk-MAV) when it changes; the check-in carries only its hash.
+- Offline vulnerability database: OSV `all.zip` files (Ubuntu, Debian, PyPI) or Kiosk-MAV advisories are uploaded by an
+  administrator; optional online refresh (off by default). The console indexes only what its devices run and matches
+  with Debian, PEP 440 and semver version rules and CVSS 3.x (`central/vulndb.py`).
+- Findings per package with severity, CVEs, the version that fixes them and the fix path: OS update, no fix yet,
+  a new Kiosk-MAV release (library inside the package) or a Kiosk-MAV upgrade. A red card says when **a new Kiosk-MAV
+  release is needed** and for which components (`central/vulnscan.py`).
+- Re-checked on every inventory or database change, every `central.vuln_check_hours` (24) and on demand. New alerts:
+  `hardening`, `vulnerable`, `release_needed`, `vuln_feed` (critical where a critical item is involved).
+- Device sheet: **Hardening and vulnerabilities**. Settings on the **Vulnerability database** tab (`central.vuln_*`).
+- API: `GET /api/central/security`, `GET /api/central/devices/{id}/security`, `POST|DELETE /api/central/security/feeds`,
+  `POST /api/central/security/refresh|recheck`, `PUT /api/central/security/settings`, agent `POST /api/agent/v1/inventory`
+  (nginx agent port: 4 MB for it). Migration `0006_v253` (`central_inventory`, `central_vuln_feeds`).
+- Guide (FA/EN): new "Device security: hardening and vulnerabilities", problems "system hardening item(s) have a problem"
+  and "No vulnerability database is loaded / is old", rewritten "Kernel is not patched / cannot be checked", alerts list,
+  device sheet, glossary (hardening, CVE/USN/DSA/GHSA, OSV, new release needed), quick links and admin search.
+- Docs: `CENTRAL.md`, `SECURITY.md`, `CONFIG.md`, `ADMIN-GUIDE.md`, `ARCHITECTURE.md`, `UPGRADE.md`, `STATUS.md`, `README.md`.
+- Tests: `tests/test_v253_security.py` (kernel changelog cases, hardening on a fake host tree, dpkg inventory, version
+  ordering, OSV matching and fix paths, alerts, end to end with a real console process).
+
 ## 2.5.2
 
 **Complete, up-to-date documentation** (Saeed: complete the documentation and Markdown files on GitHub)
