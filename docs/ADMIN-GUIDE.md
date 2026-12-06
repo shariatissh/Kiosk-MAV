@@ -1,4 +1,4 @@
-# Administrator guide (2.5.2)
+# Administrator guide (2.6.0)
 
 This file is the map. Step-by-step help for every screen is in the app: the **?** button on a page opens its
 section of the administrators' guide (Persian and English; it is only sent to signed-in administrators), and
@@ -108,6 +108,14 @@ Bitdefender; ICAP servers (RFC 3507), REST services and a safe custom command li
 package or official ClamAV `.cvd` files, central). Signatures older than 72 hours stop transfers when
 *fail-closed on stale database* is on. Full detail: [AV-UPDATES.md](AV-UPDATES.md).
 
+2.6: under each engine a line says **where it runs** (on this machine, in an isolated container, on a network
+server), its **source** (OS package, Engine Pack with serial, program, network service), the engine **version** and
+a **digest** (SHA-256 of the program or the pack's image). ClamAV also shows its **active database** slot (A/B) and
+the previous one; **Use the previous database** in its **Manage** menu goes back with a live test. A **Memory** line
+above the list (a yellow banner when it does not fit) shows what the engines need against the kiosk's RAM and how
+many check a file at once (2 on 4 GB, 3 on 8 GB). The **Engine Pack** type appears only when a signed pack is
+installed. Details: [ENGINE-PACKS.md](ENGINE-PACKS.md).
+
 ## Command line reference (`sudo kiosk-mav-ctl …`)
 
 | Command | Purpose |
@@ -135,6 +143,10 @@ package or official ClamAV `.cvd` files, central). Signatures older than 72 hour
 | `usb-open-media` · `usb-approved-media [FILE]` · `usb-list-present` · `usb-diagnose` | USBGuard: any pure mass-storage drive · only listed drives · list plugged drives · why a drive is not offered |
 | `enable-monitor [opts]` · `disable-monitor` | full-screen kiosk on the monitor · back to the text console |
 | `reconfigure` | classic text wizard (root jobs such as installing KESL) |
+
+ClamAV database slots (root, normally run for you): `sudo kiosk-mav-av-update clamav --init-slots` (set up the
+A/B slots; the installer and upgrade do it), `--rollback` (previous database, same as the panel), `--undo-slots`
+(back to the flat layout; an upgrade rollback to < 2.6 does it).
 
 Other tools: `kiosk-mav-verify` (check a delivered folder against its signed manifest), `kiosk-mav-avpack`
 (build/verify signed antivirus packages), `kiosk-mav-policy` (offline keys and signed fleet policy bundles).

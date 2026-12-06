@@ -1,4 +1,4 @@
-# Architecture (2.5.2)
+# Architecture (2.6.0)
 
 ## Processes on one appliance
 
@@ -26,6 +26,11 @@
 - **kiosk-mav-helperd.service**: the root side. Accepts only the operations listed in `OPS` in
   `system/bin/kiosk-mav-helperd`; every helper re-validates its arguments. Secrets (drive passwords, VNC one-time
   passwords) go over stdin only.
+- **Engine Packs** (2.6, optional): an antivirus engine with its database behind a shim on a Unix socket under
+  `/run/kiosk-mav-engines`, as a host process or (from 2.6.1) a Podman container with no network, read-only root
+  and a memory limit. The web service only streams files to the socket ([ENGINE-PACKS.md](ENGINE-PACKS.md)).
+- **ClamAV database slots** (2.6): `/var/lib/clamav/slot-a|slot-b` with `current` as the symlink clamd reads; the
+  root helper switches it atomically and rolls back on a failed live test ([AV-UPDATES.md](AV-UPDATES.md)).
 - **kiosk-mav-net-guard.service**: at boot, rolls back an unconfirmed network change.
 - **kiosk-mav-display.service** (kiosk screen, optional): Chromium in kiosk mode with locked policies
   (`system/kiosk/`).
@@ -45,7 +50,8 @@
 | `backend/app/auth/` | local (Argon2), LDAP, OIDC, sessions, throttling, TOTP, in-house QR encoder |
 | `backend/app/usb/` | drive detection, browsing, archives as virtual folders |
 | `backend/app/pipeline/` | pre-flight, the transfer engine, worker pool |
-| `backend/app/scanners/` | engine drivers (ClamAV, YARA, KESL, ICAP, REST, CLI presets), deep validator, verdict rules, update sources |
+| `backend/app/scanners/` | engine drivers (ClamAV, YARA, KESL, ICAP, REST, CLI presets, `pack_scanner.py` for Engine Packs), deep validator, verdict rules, update sources (with the ClamAV slot view and rollback) |
+| `backend/app/enginepack/` | 2.6 Engine Packs: `contract.py` (signed manifest), `protocol.py` + `shim.py` + `client.py` (`kmav-shim/1`), `runtime.py` (host/container/network, describe, Quadlet), `resources.py` (RAM budget, parallel engines) |
 | `backend/app/storage/` | destination drivers (SMB, SFTP, NFS, local) and secure org storage |
 | `backend/app/central/` | 2.5 console (`console.py`, `ca.py`, `profile.py`, `state.py`, `monitor.py`, `packs.py`) and device agent (`agent.py`) |
 | `backend/app/mav.py` | web MAV upload and scan (role mav) |

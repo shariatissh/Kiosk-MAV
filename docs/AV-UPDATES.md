@@ -1,4 +1,4 @@
-# Antivirus signature updates (2.5.2)
+# Antivirus signature updates (2.6.0)
 
 Transfers stop when an engine's signatures are older than **72 hours** and *fail-closed on stale database* is on
 (the default). On an isolated network, or in a country the vendor blocks, choose an update source that works there.
@@ -73,6 +73,37 @@ with its own key; devices in groups with *antivirus updates from this console* s
 **central** source and fetch it over mutual TLS, trusting the console key they pinned at enrolment. See
 [CENTRAL.md](CENTRAL.md#antivirus-packages-from-the-console).
 
+## Atomic switch and rollback (2.6)
+
+ClamAV's databases live in two slots, `/var/lib/clamav/slot-a` and `slot-b`; `/var/lib/clamav/current` is a symlink
+to the active one and is the `DatabaseDirectory` of clamd and freshclam. Every update, from every source (vendor,
+mirror, `.kmavpack`, `.cvd` upload, central), runs the same way in `kiosk-mav-av-update`:
+
+1. the active database is copied into the other slot (`cp --reflink=auto`; at least the database size + 100 MB must
+   be free, otherwise the update stops before anything changes);
+2. freshclam writes into that copy (a temporary config with `DatabaseDirectory <other slot>` and no `NotifyClamd`),
+   or the package files are installed into it; freshclam's "already up to date" switches nothing;
+3. every `.cvd`/`.cld` in the new slot is checked with `sigtool --info`; a damaged file stops here and the active
+   database is not touched;
+4. the symlink is switched in one step (`ln -sfn` + `mv -T`), clamd reloads;
+5. **live test** through clamd: clamd must report the new daily version within 180 s, catch the EICAR test file and
+   pass a clean file;
+6. if 4 or 5 fails, the symlink goes straight back, clamd reloads the previous database, the helper prints
+   `KMAV-ROLLED-BACK <reason>` and exits 40. The panel says **“The new database was refused; the previous one stays”**.
+
+The previous database stays in the other slot: **Use the previous database** in the engine's **Manage** menu
+(`POST /api/scanners/{id}/rollback-db`, helper `--rollback`, audited as `scanner.db_rollback`) switches back with
+the same live test. The engines page shows the active and previous slot with their daily versions.
+
+* `kiosk-mav-av-update clamav --init-slots` (installer and every `install-system.sh` run, idempotent) moves an
+  existing database into `slot-a`, points `clamd.conf` and `freshclam.conf` at `current`, and on machines below
+  6 GB of RAM sets `ConcurrentDatabaseReload no` (one database in memory during a reload). Nothing is downloaded.
+* `--undo-slots` restores the flat layout; an upgrade rollback to a version before 2.6 runs it automatically.
+* The web service may only ask for `--rollback`; `--init-slots` and `--undo-slots` are root-only.
+* The `clamav-freshclam` service (vendor source only) keeps updating the active slot directly; freshclam tests what
+  it downloads itself (`TestDatabases`).
+* Disk: about twice the database (roughly 700 MB for ClamAV).
+
 ## Database version and age
 
 clamd may answer `COMMAND UNAVAILABLE` to `VERSION` (`EnableVersionCommand no`); the kiosk then reads the version from
@@ -91,5 +122,8 @@ fresh. The Overview shows a yellow banner for every engine held back only by an 
 | … has no ClamAV digital signature | a `.cld`/`.cud` was chosen; use `.cvd` or a signed package |
 | … is older than the installed database | bring a newer file |
 | HTTP 413 when uploading from another computer | the kiosk's nginx configuration is older than 2.3.3; upgrade |
+| The new database was refused; the previous one stays (`KMAV-ROLLED-BACK`) | read the reason: damaged file (refresh the source), clamd did not load it (RAM/disk, ClamAV version), EICAR not caught (bad database); scanning continues on the previous database |
+| not enough disk space for a second copy of the ClamAV database | free disk space on the kiosk (quarantine, old reports) and update again |
+| there is no previous database to go back to | the other slot is empty (no update since 2.6 yet) |
 
 Reachability of the update sources can be tested under **System & network › Troubleshoot**.

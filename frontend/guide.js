@@ -396,6 +396,8 @@
           tips: [
             T("با لغو، فایل‌هایی که تا آن لحظه کپی شده‌اند هم از مقصد پاک می‌شوند.", "Cancelling also removes the files already copied to the destination."),
             T("**جزئیات فنی** شناسه انتقال و رویدادهای لحظه‌ای را برای مدیر سیستم نشان می‌دهد.", "**Technical details** shows the transfer ID and the live events for your administrator."),
+            T("گاهی اسکن چند ثانیه مکث می‌کند، مثلاً وقتی یک آنتی‌ویروس امضاهای تازه را بار می‌کند. عادی است؛ حافظه را برندارید.", "Sometimes the scan pauses for a few seconds, for example while an antivirus loads new signatures. That is normal; leave the drive in."),
+            T("هر آنتی‌ویروس جدا از برنامه کیوسک کار می‌کند. اگر یکی از آن‌ها وسط بررسی یک فایل از کار بیفتد، آن فایل هرگز «سالم» حساب نمی‌شود و منتقل نمی‌شود؛ دوباره امتحان کنید یا به مدیر خبر دهید.", "Each antivirus works separately from the kiosk application. If one of them fails while checking a file, that file is never counted as clean and is not transferred; try again or tell your administrator."),
           ],
           example: T("انتقال ۲۳۹ فایل (۱۸ گیگابایت) با سرعت ۴۵ مگابایت بر ثانیه حدود هفت دقیقه طول می‌کشد. سارا در این مدت حافظه را برنمی‌دارد.", "The transfer of 239 files (18 GB) at 45 MB/s takes about seven minutes. Sara leaves the drive in."),
           trouble: [

@@ -5120,6 +5120,8 @@ const SEARCH_INDEX = () => {
     set(L("مقصدهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), "system", "sysset", L("قواعد ایمنی", "Safety rules"), "#sc-targets", "ksc kaspersky security center ntp extra target کنسول کسپرسکی"),
     set(L("ورود اضطراری ادمین محلی", "Emergency local admin sign-in"), "auth", "general", G, "#au-breakglass", "break glass local admin offline emergency ورود اضطراری ادمین محلی"),
     set(L("افزودن آنتی‌ویروس", "Add engine"), "engines", null, null, "#add-engine", "new engine antivirus kesl clamav yara"),
+    set(L("برگشت به دیتابیس قبلی ClamAV", "Use the previous ClamAV database"), "engines", null, null, "[data-eng]", "rollback previous database slot a b undo clamav برگشت دیتابیس قبلی جای"),
+    set(L("محل اجرا، نسخه و digest موتورها", "Engine runtime, version and digest"), "engines", null, null, "#add-engine", "runtime container podman host engine pack digest sha256 version memory ram کانتینر بسته موتور رم حافظه نسخه"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack cvd main.cvd daily.cvd cvdupdate 403 429 cdn blocked آپدیت به روزرسانی آینه بسته آفلاین کنسول فایل رسمی مسدود دیتابیس کهنه"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),

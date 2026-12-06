@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.6.0
+
+**Engine separation foundation** (Saeed approved the 2.6 plan on 2026-12-06: 2.6.0 engine separation, Pack contract
+and PackScanner; Podman in 2.6.1, build pipeline in 2.6.2, Kaspersky pack in 2.6.3)
+- **Engine Pack contract** (`backend/app/enginepack/`): a signed manifest `kiosk-mav-enginepack/1` (Ed25519, purpose
+  `kiosk-mav-enginepack-v1`, same trusted keys as updates; a downgrade is refused) and the shim protocol
+  `kmav-shim/1` over a local Unix socket (one JSON line, the file in length-prefixed chunks, one JSON reply). Every
+  problem is reported as an error, never as clean. A reference shim wraps clamd or a command-line engine.
+- **PackScanner** (engine type `pack`): talks to a shim socket under `/run/kiosk-mav-engines/`; it only appears in
+  the "add engine" list when a verified pack is installed. No pack ships with 2.6.0.
+- **Runtime abstraction**: each engine reports where it runs (host package, Engine Pack on the host, or container),
+  its engine version (dpkg) and the digest of its binary or image. A Quadlet unit template (no network, read-only,
+  all capabilities dropped, image pinned by digest, memory limit) is ready for 2.6.1.
+- **RAM budget** for 4 GB and 8 GB kiosks: 1.5 GB reserved for the system, at most 2 engines in parallel per file
+  on 4 GB and 3 on 8 GB; a pack whose memory does not fit is refused. `GET /api/scanners/resources`.
+- **Atomic ClamAV database switch with rollback**: signatures live in `/var/lib/clamav/slot-a` and `slot-b` behind a
+  `current` link. An update is written to the inactive slot, checked with `sigtool`, switched atomically, reloaded
+  and tested live (new version loaded, EICAR detected, a clean file passes); on failure the previous slot is
+  restored automatically (`rolled_back`). Administrators can also return to the previous database from the Engines
+  page ("Use the previous database"). Machines under 6 GB RAM reload without a second copy in memory.
+- **Engines page**: source, engine version, short digest, the A/B slot in use and a memory note; the central
+  console's device page shows the same facts.
+- **Supported OS**: Ubuntu 24.04 and 26.04. `install.sh` refuses older releases (override with
+  `--allow-unsupported-os`); `upgrade.sh` only warns on 22.04.
+- **Upgrade without reinstall**: `upgrade.sh` moves the existing ClamAV database into slot A; a rollback to an older
+  version undoes the slots first. No database schema migration.
+- Guide (users and administrators, Persian and English), `docs/ENGINE-PACKS.md` (new), `AV-UPDATES.md`,
+  `INSTALL.md`, `UPGRADE.md`, `ADMIN-GUIDE.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATUS.md` and tests updated.
+- Not yet tested on real hardware.
+
 ## 2.5.2
 
 **Complete, up-to-date documentation** (Saeed: complete the documentation and Markdown files on GitHub)

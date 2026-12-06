@@ -1,4 +1,4 @@
-# راهنمای کاربر / User guide (2.5.2)
+# راهنمای کاربر / User guide (2.6.0)
 
 این خلاصه برای آموزش کارکنان است. راهنمای کامل، با مثال و راه‌حل هر مشکل، روی خود کیوسک است: دکمه **?** بالای
 هر صفحه بخش همان صفحه را باز می‌کند. This is a summary for staff training; the full guide, with examples and fixes,
