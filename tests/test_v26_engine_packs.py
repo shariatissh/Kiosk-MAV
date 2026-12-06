@@ -503,3 +503,35 @@ def test_api_pack_engine_needs_a_signed_pack_and_enough_ram(env_ctx, pack_env, m
     uhdr = _login(client, "operator", "OperPass123!")
     assert all(e["runtime"] is None for e in client.get("/api/scanners", headers=uhdr).json())
     assert client.get("/api/scanners/resources", headers=uhdr).status_code == 403
+
+
+# ------------------------------------------------------------------------- engines page, upgrade, OS
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_engines_page_shows_runtime_slots_memory_and_rollback():
+    js = (ROOT / "frontend/app.js").read_text()
+    for needle in ("engineRuntimeLine(e)", "/api/scanners/resources", "/rollback-db", "db_slots", "memoryBanner(res)",
+                   'r.code === "rolled_back"', "shortDigest(", "RUNTIME_LABEL()[e.runtime]"):
+        assert needle in js, needle
+    assert "max-width:920px" not in js  # settings pages stay full width
+
+
+def test_central_console_gets_runtime_facts(env_ctx, monkeypatch):
+    from backend.app.central import agent
+
+    client = env_ctx["client"]
+    hdr = _login(client, "admin", "AdminPass123!")
+    r = client.post("/api/scanners", headers=hdr, json={"name": "YARA", "engine_type": "yara", "required": False, "config": {}})
+    assert r.status_code == 200, r.text
+    monkeypatch.setattr(runtime, "describe_json", lambda t, c: {"runtime": "host", "version": "9.9", "digest": DIGEST})
+    eng = agent.collect_facts()["engines"]
+    assert eng and eng[0]["runtime"] == "host" and eng[0]["engine_version"] == "9.9" and eng[0]["digest"] == DIGEST
+
+
+def test_install_needs_ubuntu_24_04_and_upgrade_warns():
+    inst = (ROOT / "install.sh").read_text()
+    assert "24.04" in inst and "--allow-unsupported-os" in inst and "22.04 / 24.04" not in inst
+    up = (ROOT / "system/deploy/upgrade.sh").read_text()
+    assert "no longer supported" in up
+    assert "/run/kiosk-mav-engines" in (ROOT / "system/tmpfiles/kiosk-mav.conf").read_text()

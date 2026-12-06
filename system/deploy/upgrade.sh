@@ -171,6 +171,14 @@ fi
 PREV_VERSION="$(version_of "$CUR_DIR")"; PREV_VERSION="${PREV_VERSION:-1.0.0}"
 
 step "Pre-flight: Kiosk-MAV $PREV_VERSION ($PREV_LAYOUT) -> $NEW_VERSION"
+# 2.6: Ubuntu 24.04 / 26.04 are the supported systems. 2.6.0 itself still runs on 22.04, so an upgrade there
+# goes ahead with a warning; the separated engine containers (2.6.1) will need 24.04 or newer.
+if [ -f /etc/os-release ]; then
+  OS_ID="$(. /etc/os-release && echo "${ID:-}")"; OS_VER="$(. /etc/os-release && echo "${VERSION_ID:-0}")"
+  if [ "$OS_ID" = ubuntu ] && [ "$(printf '%s\n' "$OS_VER" 24.04 | sort -V | head -1)" != 24.04 ]; then
+    info "WARNING: Ubuntu $OS_VER is no longer supported. This version works, but the next ones (separated antivirus engines in containers) need Ubuntu 24.04 or 26.04. Plan the move to 24.04."
+  fi
+fi
 if ver_le "$NEW_VERSION" "$PREV_VERSION" && [ "$FORCE" = 0 ]; then
   fail "installed version $PREV_VERSION is not older than $NEW_VERSION (use --force to reinstall)"
 fi

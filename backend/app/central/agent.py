@@ -302,7 +302,15 @@ def collect_facts() -> dict[str, Any]:
             if upd is not None and upd.tzinfo is None:
                 upd = upd.replace(tzinfo=timezone.utc)
             source = json.loads(e.update_json or "{}").get("source", "vendor") if e.update_json else "vendor"
+            # 2.6: where it runs and which build scans, so the console sees the same as the kiosk's engines page
+            try:
+                from backend.app.enginepack.runtime import describe_json
+
+                rt = describe_json(e.engine_type, e.config_json)
+            except Exception:
+                rt = {}
             engines.append({
+                "runtime": rt.get("runtime", ""), "engine_version": rt.get("version", ""), "digest": rt.get("digest", ""),
                 "name": e.name, "type": e.engine_type, "enabled": e.enabled, "required": e.required,
                 "health": e.last_health_status, "db_version": e.last_db_version,
                 "db_age_hours": round((_now() - upd).total_seconds() / 3600, 1) if upd else None,
