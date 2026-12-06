@@ -8,7 +8,7 @@ def test_old_kernel_not_affected():
 
 def test_affected_kernel_without_fix_is_flagged():
     st = kernel_usb_cve_status("6.8.0-50-generic", changelog="  * CVE-2025-0001 something else\n")
-    assert not st["ok"] and st["findings"][0]["state"] == "vulnerable_or_unknown"
+    assert not st["ok"] and st["findings"][0]["state"] == "vulnerable"
     assert "CVE-2026-98232" in st["advice"]
 
 
