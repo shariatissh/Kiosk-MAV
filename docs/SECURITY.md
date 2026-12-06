@@ -3,13 +3,31 @@
 ## USB2Shell (CVE-2026-98232)
 The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-MAV runs. Mitigations:
 1. Install the vendor kernel that fixes it and reboot. `kiosk-mav-ctl host-check` shows the state
-   (`patched` / `vulnerable_or_unknown` – the check searches the distribution kernel changelog).
+   (`patched` / `vulnerable` / `unknown` / `not_affected` – the check searches every distribution kernel changelog of
+   the running release: on Ubuntu `linux-modules-<release>`, because `linux-image-<release>` is built from
+   `linux-signed` and its changelog only says "Main version"; up to 2.5.2 that stub was read instead and every Ubuntu
+   kernel was reported unpatched). `unknown` (no changelog readable) is shown as "cannot be checked", not as
+   unpatched; a device connected to a central console has its kernel package checked against the console's
+   vulnerability database instead.
 2. Until then: `sudo kiosk-mav-usbguard-policy --approved-media FILE` (only enrolled sticks get a driver)
    and optionally `--boot-deny` (`usbcore.authorized_default=0`).
 
 ## Host checklist
 - BIOS/UEFI: admin password, boot only from internal disk, Secure Boot on, disable unused ports.
-- GRUB: password-protect editing, `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf`).
+- GRUB: password-protect editing, `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf` since 2.5.3; the
+  file and this note disagreed before).
+- `kiosk-mav-ctl host-check` lists the hardening baseline (2.5.3); `sudo kiosk-mav-ctl harden` puts it back.
+
+## Hardening baseline and vulnerability assessment (2.5.3)
+- The baseline checks are read-only and run as the service account: they cannot change the host. A check the account
+  cannot see (systemd absent, a root-only directory) is `unknown`, never `pass`, except `/etc/sudoers.d` being
+  unreadable, which is itself the expected state.
+- The inventory a device sends holds no personal data: OS, kernel, package names and versions, bundled library
+  versions. It goes only to the console the device enrolled with, over the existing mutual-TLS agent port.
+- The vulnerability database is offline by default: uploaded by an authenticated administrator (audited
+  `central.vuln_feed_imported` with its SHA-256) and parsed as data only (JSON in a zip, 20 MB per entry, 2 GB per
+  file). OSV files are not signed by their publishers; download them over HTTPS from the official bucket or your
+  mirror. Online refresh is off by default and accepts only `https://` addresses.
 - Kiosk display: `kiosk-mav-kiosk enable` (no VT switch, no Ctrl+Alt+Del, locked Chromium policies).
 
 ## Drives (2.2)
@@ -52,6 +70,28 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - 2.3.3, CDN cool-down: a freshclam run that hit the ClamAV CDN's 403/429 or its cool-down exits 30 from the helper
   instead of 0. A company-mirror run that meets the cool-down deletes `freshclam.dat` once (it holds only the
   cool-down and a random UUID) and retries; vendor runs never clear it, so the CDN's rate limit is respected.
+
+## Engine Packs and engine isolation (2.6)
+
+- A pack is used only if its manifest is signed (Ed25519, purpose `kiosk-mav-enginepack-v1`, domain-separated from
+  update packages and fleet policies) by a key in `fleet.trusted_public_keys` or the pinned central-console key, its
+  serial is newer than the installed one (anti-rollback), and it allows the chosen runtime.
+- A container pack is pinned to the signed image digest (`Image=<ref>@<digest>` in the Quadlet unit) and the shim
+  must report the same digest, otherwise the engine is an error.
+- The file is streamed to the shim over a `0660` Unix socket under `/run/kiosk-mav-engines` (group `kiosk-mav`); it
+  is never mounted into the container. The container gets `Network=none`, a read-only root, `DropCapability=all`,
+  `NoNewPrivileges`, a `noexec` tmpfs, memory = memory+swap limit, a CPU and a PID limit.
+- Fail-closed end to end: a crashed or stopped shim, a cut-off stream, a malformed or unknown answer, a timeout or
+  an over-size file is `ERROR`, never `CLEAN`. An `infected` answer without a threat name still counts as infected.
+- PackScanner refuses any socket outside the engine socket folder.
+
+## ClamAV database switch (2.6)
+
+- Updates are written into the inactive slot, checked with `sigtool --info`, switched with an atomic symlink rename
+  and tested live through clamd (new daily version loaded, EICAR caught, clean file passes); any failure switches
+  back at once (exit 40). A damaged download can never become the active database.
+- The web service may only request `--rollback` (`MODE_RULES` in `kiosk-mav-helperd`); slot set-up and undo are
+  root-only. One database change at a time (`flock`).
 
 ## Secure org storage (2.2)
 - An org drive is the only device the kiosk ever mounts writable. The root helper's `mount-rw` accepts only

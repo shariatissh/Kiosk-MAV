@@ -123,7 +123,7 @@ def test_marker_must_match_and_unplugged_drive_is_explained(env_ctx):
         "device_id": "mock_usb0", "destination_id": dest["id"], "project_name": "x"})
     assert r.status_code == 200, r.text
     st = _wait(client, oper, r.json()["id"])
-    assert st["status"] == "failed" and "نشانه" in st["status_message"]
+    assert st["status"] == "failed" and "فایل شناسایی" in st["status_message"]
     assert not (org / "Kiosk-MAV").exists() or not list((org / "Kiosk-MAV").rglob("photo.jpg"))
     assert not client.post("/api/admin/secure-storage/operator/test", headers=admin).json()["ok"]
 

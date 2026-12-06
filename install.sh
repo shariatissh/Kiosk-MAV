@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kiosk-MAV 2.x – fresh installation for Ubuntu 22.04 / 24.04 LTS (Debian 12+ works too).
+# Kiosk-MAV 2.x – fresh installation for Ubuntu 24.04 / 26.04 LTS (since 2.6; 22.04 is no longer supported).
 #
 #   sudo ./install.sh                 base install; asks ONE question (2.5: the role of this installation:
 #                                     kiosk / central management console / web MAV), then finish in the browser
@@ -9,6 +9,7 @@
 #   sudo ./install.sh --no-usbguard   do not switch USBGuard on (remote install over a USB network adapter)
 #   sudo ./install.sh --classic       the old all-in-the-terminal wizard instead of the setup console
 #   sudo ./install.sh --upgrade ...   same as ./upgrade.sh (existing v1.x / v2.x installations)
+#   sudo ./install.sh --allow-unsupported-os   install on an older Ubuntu anyway (testing only)
 #
 # Layout: /opt/kiosk-mav/releases/<version> (root-owned code + venv) and /opt/kiosk-mav/current -> release.
 # Offline: put wheels in ./wheels (scripts/build-release.sh --with-wheels) and no internet is needed for Python.
@@ -34,6 +35,20 @@ echo "================================================================"
 if [ -f /etc/os-release ]; then
   # read it in a subshell: os-release defines VERSION too, which must never overwrite the Kiosk-MAV version
   echo "[INFO] OS: $(. /etc/os-release && echo "${PRETTY_NAME:-unknown}")"
+  # 2.6: Ubuntu 24.04 LTS or newer (26.04). The antivirus engine containers need Podman 4.9+ with Quadlet,
+  # which 22.04 does not have. --allow-unsupported-os installs anyway (testing only, no support).
+  OS_ID="$(. /etc/os-release && echo "${ID:-}")"; OS_VER="$(. /etc/os-release && echo "${VERSION_ID:-0}")"
+  if [ "$OS_ID" = ubuntu ] && [ "$(printf '%s\n' "$OS_VER" 24.04 | sort -V | head -1)" != 24.04 ]; then
+    if [[ " $* " == *" --allow-unsupported-os "* ]]; then
+      echo "[WARN] Ubuntu $OS_VER is not supported (24.04 or 26.04 LTS is required); installing anyway (--allow-unsupported-os)."
+    else
+      echo "[ERROR] Kiosk-MAV $VERSION needs Ubuntu 24.04 LTS or 26.04 LTS; this machine has Ubuntu $OS_VER." >&2
+      echo "        Ubuntu 22.04 lacks the Podman version the separated antivirus engines need. Install Ubuntu 24.04 or 26.04 first." >&2
+      exit 1
+    fi
+  elif [ "$OS_ID" != ubuntu ]; then
+    echo "[WARN] Supported systems are Ubuntu 24.04 LTS and 26.04 LTS; $OS_ID $OS_VER is not tested."
+  fi
 fi
 
 echo "[1/4] Bootstrap packages..."
@@ -72,4 +87,6 @@ ln -sfn "releases/$VERSION" "$BASE/current"
 [ -x "$BASE/current/.venv/bin/python" ] || { echo "[ERROR] $BASE/current does not point to a working release (releases/$VERSION)" >&2; exit 1; }
 
 echo "[4/4] Base system setup (only the role question; the rest is done in the browser setup console)..."
-exec "$REL/.venv/bin/python" "$REL/wizard/installer.py" "$@"
+args=()
+for a in "$@"; do [ "$a" = --allow-unsupported-os ] || args+=("$a"); done
+exec "$REL/.venv/bin/python" "$REL/wizard/installer.py" "${args[@]}"

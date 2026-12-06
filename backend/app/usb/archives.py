@@ -152,14 +152,14 @@ def cached_dir(path: Path) -> Path | None:
 def _member_problem(m: _Member) -> str | None:
     name = m.name.replace("\\", "/")
     if "\x00" in name:
-        return "نام نامعتبر داخل فایل فشرده"
+        return "نام نادرست داخل فایل فشرده"
     parts = [p for p in name.split("/") if p not in ("", ".")]
     if name.startswith("/") or re.match(r"^[A-Za-z]:", name) or ".." in parts:
-        return f"مسیر ناامن داخل فایل فشرده: {m.name[:120]}"
+        return f"مسیر ناامن داخل فایل فشرده (ممکن است بخواهد بیرون از پوشه خودش بنویسد): {m.name[:120]}"
     if len(parts) > MAX_NAME_DEPTH:
         return "پوشه‌های تودرتوی بیش از حد داخل فایل فشرده"
     if m.is_file and m.size > RATIO_MIN_BYTES and m.packed > 0 and m.size / m.packed > MAX_RATIO:
-        return f"نسبت فشرده‌سازی مشکوک (بمب فشرده): {m.name[:120]}"
+        return f"این فایل فشرده بعد از باز شدن به‌طور مشکوکی بزرگ می‌شود (بمب فشرده): {m.name[:120]}"
     return None
 
 
@@ -178,7 +178,7 @@ def _check_listing(members: list[_Member], budget: int) -> None:
         if problem:
             raise ArchiveError(problem)
         if not m.is_dir and not m.is_file:
-            raise ArchiveError(f"لینک یا فایل ویژه داخل فایل فشرده پذیرفته نمی‌شود: {m.name[:120]}")
+            raise ArchiveError(f"میان‌بُر (لینک) یا فایل ویژه سیستم داخل فایل فشرده قبول نمی‌شود:  {m.name[:120]}")
         total += m.size
     if total > budget:
         raise ArchiveError("حجم باز شده فایل فشرده از فضای مجاز کیوسک بیشتر است.")
@@ -284,7 +284,7 @@ def _extract_tar(path: Path, out: Path, budget: int) -> tuple[int, int, bool]:
         try:
             packed = path.stat().st_size
             if packed and sum(m.size for m in members) > RATIO_MIN_BYTES and sum(m.size for m in members) / packed > MAX_RATIO:
-                raise ArchiveError("نسبت فشرده‌سازی مشکوک (بمب فشرده).")
+                raise ArchiveError("این فایل فشرده بعد از باز شدن به‌طور مشکوکی بزرگ می‌شود (بمب فشرده).")
         except OSError:
             pass
         c = _Counter(budget)

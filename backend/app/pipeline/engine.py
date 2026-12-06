@@ -123,7 +123,7 @@ def request_cancel_transfer(session_id: str) -> bool:
         row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
         if row and row.status in ACTIVE_STATUSES:
             row.status = "aborted_user"
-            row.status_message = "انتقال توسط کاربر لغو شد"
+            row.status_message = "انتقال را کاربر لغو کرد"
             row.finished_at = datetime.now(timezone.utc)
             db.commit()
             progress_hub.publish(session_id, {
@@ -310,7 +310,7 @@ def run_transfer_pipeline(
                 db.add(TransferFile(session_id=session_id, relative_path=it.rel, size_bytes=it.size,
                                     detected_mime=it.mime, status="spoofed", reason=it.reason))
                 reasons.append(f"{it.rel}: {it.reason}")
-            msg = "مسدودسازی فوری پیش از اسکن (تغییر نام جعلی/Spoof): " + " | ".join(reasons[:5])
+            msg = "فایل جعلی پیش از اسکن پیدا و مسدود شد (پسوندش با محتوایش جور نیست): " + " | ".join(reasons[:5])
             c.processed = c.infected = len(pre.spoofed)
             session_row.status = "aborted_spoof"
             session_row.status_message = msg
@@ -328,7 +328,7 @@ def run_transfer_pipeline(
                 db.add(TransferFile(session_id=session_id, relative_path=it.rel, size_bytes=it.size,
                                     detected_mime=it.mime, status="blocked_policy", reason=it.reason))
                 names.append(it.rel)
-            msg = f"انتقال متوقف شد (پیش از اسکن): {len(pre.blocked)} فایل غیرمجاز وجود دارد: " + ", ".join(names[:10])
+            msg = f"انتقال پیش از اسکن متوقف شد: {len(pre.blocked)} فایل غیرمجاز هست: " + ", ".join(names[:10])
             c.processed = c.blocked = len(pre.blocked)
             session_row.status = "aborted_policy"
             session_row.status_message = msg
@@ -359,7 +359,7 @@ def run_transfer_pipeline(
                 manifest_files.append({"path": it.rel, "size_bytes": it.size, "status": status, "reason": it.reason})
 
         if not pre.valid:
-            raise ValueError("هیچ فایل مجازی در مسیر انتخاب‌شده وجود ندارد")
+            raise ValueError("در پوشه انتخاب‌شده هیچ فایل مجازی نیست")
 
         # 3. Atomic staging session
         final_rel_path = render_destination_subpath(
@@ -544,7 +544,7 @@ def run_transfer_pipeline(
                       recent_event={"path": rel_path, "status": "clean", "size_bytes": size_bytes})
             except TransferCancelledError:
                 abort_status = "aborted_user"
-                abort_reason = "انتقال توسط کاربر لغو شد و فایل‌های موقت پاکسازی (Rollback) شدند."
+                abort_reason = "انتقال را کاربر لغو کرد و فایل‌های موقت پاک شدند."
                 break
             finally:
                 scratch_file.unlink(missing_ok=True)

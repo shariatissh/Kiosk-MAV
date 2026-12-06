@@ -15,6 +15,37 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.6.0
+
+No reinstall and no database migration. During the upgrade `install-system.sh` runs
+`kiosk-mav-av-update clamav --init-slots`: the existing ClamAV database is moved into `/var/lib/clamav/slot-a`,
+`/var/lib/clamav/current` points at it, `clamd.conf` and `freshclam.conf` get `DatabaseDirectory /var/lib/clamav/current`
+(and `ConcurrentDatabaseReload no` below 6 GB of RAM), and clamd restarts once. Nothing is downloaded. From then on
+every ClamAV update switches atomically and rolls back by itself if the new database fails its live test
+([AV-UPDATES.md](AV-UPDATES.md#atomic-switch-and-rollback-26)). Keep about 700 MB free for the second copy.
+
+All existing engines keep working unchanged; the engines page now shows where each runs, its source, version and
+digest. Engine Packs are new and optional ([ENGINE-PACKS.md](ENGINE-PACKS.md)).
+
+**Ubuntu**: 24.04 and 26.04 are the supported systems. On 22.04 the upgrade prints a warning and goes ahead (2.6.0
+runs there); 2.6.1 (engine containers with Podman) will need 24.04 or newer, so plan the move.
+
+**Rollback**: `sudo kiosk-mav-ctl rollback` to a version before 2.6 first moves the active ClamAV database back to
+`/var/lib/clamav` and restores the old `DatabaseDirectory` (`--undo-slots`), then restores the old version.
+
+# Upgrading to 2.5.3
+
+- Database migration `0006_v253` (two new tables on the console; nothing changes on a kiosk's data). It runs with the
+  upgrade; rollback downgrades it.
+- The kernel check now reads the right changelog: many Ubuntu kiosks that showed "Kernel … is not patched" show no
+  banner (patched) or a blue "cannot be checked" banner after the upgrade.
+- `80-kiosk-mav-hardening.conf` gains `kernel.sysrq = 0` (applied by the upgrade): the magic SysRq keys no longer work on
+  the kiosk keyboard.
+- New console settings (`central.vuln_*`) have defaults; the vulnerability check stays idle until a database file is
+  uploaded (**Device security › Vulnerability database**). Upgrade the console first, then the devices: a device on
+  2.5.3 sends hardening results and its inventory; older devices show "Not reporting".
+- The agent port gets a 4 MB location for `/api/agent/v1/inventory`; the upgrade reinstalls the nginx file on a console.
+
 # Upgrading to 2.5.2
 
 Nothing to do. No migration, no new settings. On a **web MAV server** standard users can now sign in from their own

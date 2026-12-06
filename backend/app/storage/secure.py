@@ -94,11 +94,11 @@ def verify_marker(root: Path, drive: OrgDrive) -> None:
         data = (root / MARKER).read_bytes()
         sig = json.loads((root / MARKER_SIG).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise SecureStorageError("این حافظه نشانه ثبت کیوسک را ندارد؛ احتمالاً حافظه سازمانی ثبت‌شده نیست.") from exc
+        raise SecureStorageError("این حافظه فایل شناسایی کیوسک را ندارد؛ احتمالاً حافظه سازمانی ثبت‌شده نیست.") from exc
     own = public_key_raw(load_private_key().public_key())
     ok, _msg = verify_bytes(data, sig, [own], purpose=MARKER_PURPOSE)
     if not ok or data != _marker_bytes(drive):
-        raise SecureStorageError("نشانه ثبت روی این حافظه معتبر نیست یا به حافظه دیگری تعلق دارد.")
+        raise SecureStorageError("فایل شناسایی روی این حافظه معتبر نیست یا مال حافظه دیگری است.")
 
 
 # ------------------------------------------------------------------------------------ mounting
@@ -239,7 +239,7 @@ def build_secure_driver(username: str) -> BaseStorageDriver:
                                         f"{SECURE_NAME}: {base_row.name}/{prefix}")
         drive = db.get(OrgDrive, a.org_drive_id or 0)
         if drive is None or drive.retired:
-            raise SecureStorageError("حافظه سازمانی شما دیگر فعال نیست؛ با مدیر سیستم تماس بگیرید.")
+            raise SecureStorageError("حافظه سازمانی شما دیگر فعال نیست؛ به مدیر سیستم خبر دهید.")
         dev = connected_device(drive.serial)
         if dev is None:
             raise SecureStorageError(f"حافظه سازمانی «{drive.label}» وصل نیست؛ آن را به کیوسک وصل کنید.")

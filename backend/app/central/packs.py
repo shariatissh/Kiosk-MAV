@@ -97,7 +97,7 @@ def add_cvd_files(saved: list[tuple[str, Path]], actor: str) -> dict[str, Any]:
             raise updates.PackRejected(f"«{name or '?'}» فایل رسمی ClamAV نیست (فقط main.cvd، daily.cvd، bytecode.cvd).")
         head = updates.read_cvd_header(path)
         if head is None:
-            raise updates.PackRejected(f"«{name}» سرآیند دیتابیس ClamAV ندارد؛ فایل خراب یا اشتباه است.")
+            raise updates.PackRejected(f"«{name}» شبیه فایل بانک ویروس ClamAV نیست؛ فایل خراب یا اشتباه است.")
         old = updates.read_cvd_header(keep / name)
         if old and head["version"] < old["version"]:
             raise updates.PackRejected(f"«{name}» نسخه {head['version']} از نسخه موجود کنسول ({old['version']}) قدیمی‌تر است.")

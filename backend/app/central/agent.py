@@ -302,7 +302,15 @@ def collect_facts() -> dict[str, Any]:
             if upd is not None and upd.tzinfo is None:
                 upd = upd.replace(tzinfo=timezone.utc)
             source = json.loads(e.update_json or "{}").get("source", "vendor") if e.update_json else "vendor"
+            # 2.6: where it runs and which build scans, so the console sees the same as the kiosk's engines page
+            try:
+                from backend.app.enginepack.runtime import describe_json
+
+                rt = describe_json(e.engine_type, e.config_json)
+            except Exception:
+                rt = {}
             engines.append({
+                "runtime": rt.get("runtime", ""), "engine_version": rt.get("version", ""), "digest": rt.get("digest", ""),
                 "name": e.name, "type": e.engine_type, "enabled": e.enabled, "required": e.required,
                 "health": e.last_health_status, "db_version": e.last_db_version,
                 "db_age_hours": round((_now() - upd).total_seconds() / 3600, 1) if upd else None,
@@ -331,11 +339,47 @@ def collect_facts() -> dict[str, Any]:
         "engines": engines, "scratch_used_percent": scratch.get("used_percent"),
         "transfers_24h": transfers, "threats_24h": threats, "quarantine": quarantine, "support_open": support,
         "kernel_usb_cves_ok": bool(h["checks"].get("kernel_usb_cves", {}).get("ok", True)),
+        # 2.5.3: hardening baseline (all checks, texts only for those that need a fix) and the inventory hash
+        "hardening": _hardening_facts(), "inventory_hash": _inventory().get("hash", ""),
         "applied_serial": int(s.get("applied_serial", 0)), "compliance": compliance(),
         "lockdown": s.get("lockdown", "off"), "override_until": s.get("override_until", ""),
         "cert_not_after": s.get("cert_not_after", ""), "last_error": s.get("last_error", ""),
         "last_drift": s.get("last_drift") or {}, "time": _iso(_now()),
     }
+
+
+_INV_CACHE: dict[str, Any] = {}
+
+
+def _inventory() -> dict[str, Any]:
+    """The software inventory (inventory.py), rebuilt only when dpkg's database, the kernel or the version changed."""
+    import platform
+
+    from backend.app import __version__
+    from backend.app import inventory
+
+    try:
+        mt = Path("/var/lib/dpkg/status").stat().st_mtime_ns
+    except OSError:
+        mt = 0
+    key = f"{mt}|{platform.release()}|{__version__}"
+    if _INV_CACHE.get("key") != key:
+        try:
+            _INV_CACHE.update(key=key, inv=inventory.collect())
+        except Exception:
+            log.exception("inventory failed")
+            return {}
+    return _INV_CACHE["inv"]
+
+
+def _hardening_facts() -> list[dict[str, Any]]:
+    from backend.app import hardening
+
+    try:
+        return hardening.compact(hardening.cached_checks())
+    except Exception:
+        log.exception("hardening checks failed")
+        return []
 
 
 # ------------------------------------------------------------------------------------------------ connect
@@ -346,7 +390,7 @@ def parse_connect_code(text: str) -> dict[str, Any]:
                                      "(با kmav:// شروع می‌شود).")
     port = int(m["port"])
     if not 1 <= port <= 65535:
-        raise AgentError("BAD_CODE", "درگاه داخل کد اتصال نامعتبر است.")
+        raise AgentError("BAD_CODE", "شماره درگاه داخل کد اتصال درست نیست.")
     return {"host": m["host"], "port": port, "code": m["code"].upper(), "fingerprint": m["fp"].lower()}
 
 
@@ -373,10 +417,10 @@ def _check_issued(cert_pem: str, ca_pem: str, device_id: str, key_pem: bytes) ->
     cert.verify_directly_issued_by(ca)
     cn = cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
     if not cn or cn[0].value != device_id:
-        raise AgentError("BAD_REPLY", "گواهی صادرشده با این دستگاه نمی‌خواند.")
+        raise AgentError("BAD_REPLY", "گواهی‌ای که کنسول داد با این دستگاه جور نیست.")
     key = serialization.load_pem_private_key(key_pem, password=None)
     if cert.public_key().public_numbers() != key.public_key().public_numbers():  # type: ignore[union-attr]
-        raise AgentError("BAD_REPLY", "گواهی صادرشده با کلید این دستگاه نمی‌خواند.")
+        raise AgentError("BAD_REPLY", "گواهی‌ای که کنسول داد با کلید این دستگاه جور نیست.")
     return cert.not_valid_after_utc
 
 
@@ -400,12 +444,12 @@ def connect(code_text: str, actor: str) -> dict[str, Any]:
             raise
         except Exception as exc:
             raise AgentError("UNREACHABLE", f"کنسول مرکزی در {host}:{c['port']} در دسترس نیست "
-                                            f"({exc.__class__.__name__}). نشانی، درگاه و فایروال را بررسی کنید.") from exc
+                                            f"({exc.__class__.__name__}). نشانی، درگاه و دیوار آتش (فایروال) را بررسی کنید.") from exc
         fp = hashlib.sha256(ca.public_bytes(serialization.Encoding.DER)).hexdigest()
         if fp != c["fingerprint"]:
             record_audit(action="agent.connect_ca_mismatch", actor=actor, severity="CRITICAL", resource_type="agent",
                          details={"console": f"{host}:{c['port']}"})
-            raise AgentError("CA_MISMATCH", "گواهی کنسول با کد اتصال نمی‌خواند. ممکن است کسی میان راه باشد یا کد مال "
+            raise AgentError("CA_MISMATCH", "گواهی کنسول با کد اتصال جور نیست. ممکن است کسی در مسیر شبکه خودش را جای کنسول جا زده باشد یا کد مال "
                                             "کنسول دیگری است. اتصال انجام نشد.")
         key_pem, csr = _new_key_and_csr()
         facts = {"hostname": socket.gethostname(), "role": cm.config.deployment.role,
@@ -421,10 +465,10 @@ def connect(code_text: str, actor: str) -> dict[str, Any]:
         if code != 200 or not isinstance(body, dict):
             detail = body.get("detail") if isinstance(body, dict) else None
             msg = detail.get("message") if isinstance(detail, dict) else None
-            raise AgentError("REFUSED", msg or "کنسول مرکزی کد اتصال را نپذیرفت (نادرست، منقضی یا قبلاً استفاده‌شده).")
+            raise AgentError("REFUSED", msg or "کنسول مرکزی کد اتصال را نپذیرفت (کد اشتباه است، مهلتش تمام شده یا قبلاً استفاده شده).")
         device_id = str(body.get("device_id") or "")
         if not re.match(r"^kmav-[a-z0-9]{8,32}$", device_id):
-            raise AgentError("BAD_REPLY", "پاسخ کنسول نامعتبر است.")
+            raise AgentError("BAD_REPLY", "کنسول پاسخ نامفهومی داد.")
         not_after = _check_issued(str(body.get("cert") or ""), ca_pem, device_id, key_pem)
         d = agent_dir()
         if d.exists():
@@ -598,6 +642,12 @@ def run_once() -> dict[str, Any]:
             _set_error(f"console answered {code}")
             return {"status": "error", "http": code}
         result: dict[str, Any] = {"status": "ok", "applied_serial": int(s.get("applied_serial", 0))}
+        if body.get("inventory_wanted"):  # 2.5.3: the console has not seen this software inventory yet
+            try:
+                icode, _ = _call("POST", "/api/agent/v1/inventory", {"inventory": _inventory()})
+                result["inventory_sent"] = icode == 200
+            except Exception as exc:
+                log.warning("inventory not sent: %s", exc.__class__.__name__)
         if int(body.get("desired_serial") or 0) > int(s.get("applied_serial", 0)):
             code, doc = _call("GET", "/api/agent/v1/state")
             try:
@@ -671,7 +721,7 @@ def emergency_answer(answer: str, actor: str) -> dict[str, Any]:
         req = s.get("emergency_request") or {}
         exp = _parse(req.get("expires_at"))
         if not req or not exp or exp < _now():
-            raise AgentError("NO_REQUEST", "کد درخواست منقضی شده است؛ «کد درخواست تازه» بگیرید.")
+            raise AgentError("NO_REQUEST", "مهلت کد درخواست تمام شده؛ «کد درخواست تازه» بگیرید.")
         secret = get_config_manager().decrypt_value(str(s.get("emergency_secret", ""))).decode("ascii")
         res = st.check_answer(secret, str(s.get("device_id")), req["code"], answer)
         if res is None:
@@ -683,7 +733,7 @@ def emergency_answer(answer: str, actor: str) -> dict[str, Any]:
             save_state(s)
             record_audit(action="agent.emergency_failed", actor=actor, severity="WARNING", resource_type="agent",
                          details={"tries": req["tries"]})
-            raise AgentError("BAD_ANSWER", "کد پاسخ درست نیست." + (" کد درخواست باطل شد؛ کد تازه بگیرید."
+            raise AgentError("BAD_ANSWER", "کد پاسخ درست نیست." + (" کد درخواست دیگر کار نمی‌کند؛ کد تازه بگیرید."
                                                                    if req["tries"] >= REQUEST_MAX_TRIES else ""))
         action, hours = res
         s.pop("emergency_request", None)

@@ -111,17 +111,17 @@ def password_policy_errors(password: str, username: str = "") -> list[str]:
     cfg = get_config_manager().config.auth
     errors: list[str] = []
     if len(password) < cfg.password_min_length:
-        errors.append(f"رمز عبور باید حداقل {cfg.password_min_length} کاراکتر باشد")
+        errors.append(f"رمز باید دست‌کم {cfg.password_min_length} حرف باشد")
     classes = sum(
         bool(re.search(p, password)) for p in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]")
     )
     if classes < 3:
-        errors.append("رمز عبور باید حداقل سه نوع از حروف کوچک، بزرگ، عدد و نماد را داشته باشد")
+        errors.append("رمز باید دست‌کم سه نوع از این‌ها را داشته باشد: حرف کوچک، حرف بزرگ، عدد و نماد")
     lowered = password.lower()
     if username and len(username) >= 4 and username.lower() in lowered:
-        errors.append("رمز عبور نباید شامل نام کاربری باشد")
+        errors.append("نام کاربری نباید داخل رمز باشد")
     if lowered in _COMMON_PASSWORDS:
-        errors.append("این رمز عبور بسیار رایج است")
+        errors.append("این رمز خیلی رایج است و راحت حدس زده می‌شود؛ رمز دیگری انتخاب کنید")
     return errors
 
 

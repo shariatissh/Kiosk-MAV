@@ -26,6 +26,9 @@ SEVERITY = {
     "offline": "critical", "not_ready": "critical", "profile_rejected": "critical",
     "stale_db": "warning", "engine_problem": "warning", "not_compliant": "warning", "emergency_open": "warning",
     "cert_expiring": "warning", "kernel_usb": "warning", "support_waiting": "warning",
+    # 2.5.3 security assessment (central/vulnscan.py); "hardening" and "vulnerable" become critical when a
+    # critical check fails / a critical fix is waiting
+    "hardening": "warning", "vulnerable": "warning", "release_needed": "warning", "vuln_feed": "warning",
     "drift_corrected": "info", "threats_blocked": "info", "device_left": "info",
 }
 # kinds that describe something that happened (not a state): they stay open until acknowledged
@@ -50,26 +53,30 @@ def _parse(ts: Any) -> datetime | None:
         return None
 
 
-def open_alert(db: Session, dev: CentralDevice | None, kind: str, detail: dict[str, Any]) -> CentralAlert:
+def open_alert(db: Session, dev: CentralDevice | None, kind: str, detail: dict[str, Any],
+               severity: str | None = None) -> CentralAlert:
     q = db.query(CentralAlert).filter(CentralAlert.kind == kind, CentralAlert.status.in_(["open", "acknowledged"]))
     q = q.filter(CentralAlert.device_pk == dev.id) if dev else q.filter(CentralAlert.device_pk.is_(None))
     row = q.first()
     now = _now()
+    sev = severity or SEVERITY.get(kind, "warning")
     if row is not None:
         row.last_seen_at = now
+        row.severity = sev
         if json.loads(row.detail_json or "{}") != detail:
             row.detail_json = json.dumps(detail, ensure_ascii=False)
             if kind in EVENT_KINDS and row.status == "acknowledged":
                 row.status = "open"  # a new event of the same kind asks for attention again
         return row
-    row = CentralAlert(device_pk=dev.id if dev else None, kind=kind, severity=SEVERITY.get(kind, "warning"),
+    row = CentralAlert(device_pk=dev.id if dev else None, kind=kind, severity=sev,
                        detail_json=json.dumps(detail, ensure_ascii=False), status="open", opened_at=now,
                        last_seen_at=now)
     db.add(row)
     _later(db, dict(action="central.alert_opened", actor="central", severity=AUDIT_SEVERITY[row.severity],
                     resource_type="central_alert", row=row,
                     details={"kind": kind, "device": dev.device_id if dev else "", "name": dev.name if dev else "",
-                             **{k: v for k, v in detail.items() if k in ("engines", "problems", "settings", "count")}}))
+                             **{k: v for k, v in detail.items() if k in ("engines", "problems", "settings", "count", "checks",
+                                                                         "packages", "components", "reason")}}))
     return row
 
 
@@ -100,6 +107,17 @@ def resolve(db: Session, dev: CentralDevice, kinds: set[str]) -> None:
         row.resolved_at = now
         _later(db, dict(action="central.alert_resolved", actor="central", resource_type="central_alert",
                         resource_id=str(row.id), details={"kind": row.kind, "device": dev.device_id}))
+
+
+def resolve_console(db: Session, kinds: set[str]) -> None:
+    """Resolves console-level alerts (no device), e.g. the vulnerability database alert."""
+    now = _now()
+    for row in (db.query(CentralAlert).filter(CentralAlert.device_pk.is_(None), CentralAlert.kind.in_(kinds),
+                                              CentralAlert.status.in_(["open", "acknowledged"])).all()):
+        row.status = "resolved"
+        row.resolved_at = now
+        _later(db, dict(action="central.alert_resolved", actor="central", resource_type="central_alert",
+                        resource_id=str(row.id), details={"kind": row.kind, "device": ""}))
 
 
 def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[str, Any]) -> None:
@@ -134,10 +152,20 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
         active["kernel_usb"] = {}
     if int(facts.get("support_open") or 0) > 0:
         active["support_waiting"] = {"count": int(facts["support_open"])}
+    # 2.5.3: hardening baseline (hardening.py): failed baseline checks of warning/critical level raise an alert;
+    # "recommended" (info) items only show on the Security page
+    hfail = [h for h in facts.get("hardening") or [] if isinstance(h, dict) and h.get("state") == "fail"
+             and h.get("id") != "kernel_usb_cves"  # has its own "kernel_usb" alert
+             and h.get("severity") in ("critical", "warning")]
+    sev_override: dict[str, str] = {}
+    if hfail:
+        active["hardening"] = {"checks": [str(h.get("id")) for h in hfail][:30]}
+        if any(h.get("severity") == "critical" for h in hfail):
+            sev_override["hardening"] = "critical"
     for kind, detail in active.items():
-        open_alert(db, dev, kind, detail)
+        open_alert(db, dev, kind, detail, severity=sev_override.get(kind))
     state_kinds = {"not_ready", "stale_db", "engine_problem", "not_compliant", "emergency_open", "cert_expiring",
-                   "kernel_usb", "support_waiting", "offline"}
+                   "kernel_usb", "support_waiting", "offline", "hardening"}
     resolve(db, dev, state_kinds - set(active))
     # events
     threats = int(facts.get("threats_24h") or 0)
@@ -203,6 +231,13 @@ class Monitor:
                 sweep(db)
             except Exception:
                 log.exception("central monitor pass failed")
+                db.rollback()
+            try:  # 2.5.3: vulnerability assessment of devices that are due (and online refresh, if on)
+                from backend.app.central import vulnscan
+
+                vulnscan.tick(db)
+            except Exception:
+                log.exception("vulnerability assessment pass failed")
                 db.rollback()
             finally:
                 db.close()
