@@ -26,6 +26,12 @@ and PackScanner; Podman in 2.6.1, build pipeline in 2.6.2, Kaspersky pack in 2.6
   `--allow-unsupported-os`); `upgrade.sh` only warns on 22.04.
 - **Upgrade without reinstall**: `upgrade.sh` moves the existing ClamAV database into slot A; a rollback to an older
   version undoes the slots first. No database schema migration.
+- **Pictures in the guide** (Saeed: use pictures in the guide): sections about a screen show screenshots of it in the
+  reader's language (Persian or English), tap to enlarge. User screens (sign-in, the five transfer steps, the
+  file-by-file report, a disguised file, My transfers, the guide) are public files in `frontend/guide-img/`;
+  pictures of admin screens (overview, engines, quarantine, transfers, events, roles, users, destinations, policy,
+  settings, system) are sent only to administrators by `GET /api/guide/img/<name>`, like the admin guide text.
+  `docs/GUIDE.md` rule 7 says how to add and retake them.
 - Guide (users and administrators, Persian and English), `docs/ENGINE-PACKS.md` (new), `AV-UPDATES.md`,
   `INSTALL.md`, `UPGRADE.md`, `ADMIN-GUIDE.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATUS.md` and tests updated.
 - Not yet tested on real hardware.

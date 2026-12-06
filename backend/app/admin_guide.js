@@ -331,6 +331,7 @@
         {
           id: "overview", who: "admin", title: T("نمای کلی", "Overview"),
           summary: T("در یک نگاه: آیا انتقال ممکن است، آنتی‌ویروس‌ها سالم‌اند، فضای کار و قرنطینه چه وضعی دارند.", "At a glance: can transfers run, are the engines healthy, how are scratch space and quarantine."),
+          shots: [{ img: "admin-overview", cap: T("نمای کلی: وضعیت انتقال، آنتی‌ویروس‌ها، فضا و قرنطینه در یک صفحه.", "Overview: transfers, engines, space and quarantine on one page.") }],
           pages: ["admin:overview"], where: { view: "admin", page: "overview", spot: "#ov-audit" },
           steps: [
             T("از **مدیریت** در نوار بالا وارد پنل شوید؛ **نمای کلی** اولین صفحه است.", "Open the panel with **Admin** in the top bar; **Overview** is the first page."),
@@ -401,6 +402,7 @@
         {
           id: "engines", who: "admin", title: T("آنتی‌ویروس‌ها", "Antivirus engines"),
           summary: T("آنتی‌ویروس اضافه کنید، سلامتشان را بسنجید، دیتابیس را به‌روز کنید و با فایل EICAR آزمایش کنید.", "Add engines, check their health, update their database and test them with the EICAR file."),
+          shots: [{ img: "admin-engines", cap: T("آنتی‌ویروس‌ها: سلامت، منبع اجرا، نسخه، اثرانگشت و جای A/B دیتابیس هر موتور.", "Engines: health, runtime, version, digest and the A/B database slot of each engine.") }],
           pages: ["admin:engines"], where: { view: "admin", page: "engines", spot: "#add-engine" },
           steps: [
             T("**افزودن آنتی‌ویروس** را بزنید و **نوع آنتی‌ویروس** را انتخاب کنید (KESL، ClamAV، YARA، ICAP و…).", "Tap **Add engine** and pick the **Engine type** (KESL, ClamAV, YARA, ICAP…)."),
@@ -501,6 +503,7 @@
         {
           id: "quarantine", who: "admin", title: T("قرنطینه", "Quarantine"),
           summary: T("فایل‌های آلوده یا جعلی رمزنگاری‌شده و جدا نگه داشته می‌شوند و بعد از مدت تعیین‌شده خودشان پاک می‌شوند.", "Infected or disguised files are kept encrypted and isolated, and deleted automatically after the set time."),
+          shots: [{ img: "admin-quarantine", cap: T("قرنطینه: فایل رمزنگاری‌شده، دلیل، کاربر و SHA-256.", "Quarantine: the encrypted file, the reason, the user and the SHA-256.") }],
           pages: ["admin:quarantine"], where: { view: "admin", page: "quarantine" },
           steps: [
             T("از منوی کناری **قرنطینه** را باز کنید.", "Open **Quarantine** in the side menu."),
@@ -517,6 +520,7 @@
         {
           id: "reports", who: "admin", title: T("گزارش انتقال‌ها و بررسی فایل‌ها", "Transfer and file-check reports"),
           summary: T("همه انتقال‌ها با رسید، و نتیجه هر فایل با رأی تک‌تک آنتی‌ویروس‌ها.", "Every transfer with its receipt, and every file with each engine's verdict."),
+          shots: [{ img: "admin-transfers", cap: T("انتقال‌ها: همه انتقال‌ها با جستجو و فیلتر نتیجه.", "Transfers: every transfer, with search and a result filter.") }],
           pages: ["admin:transfers", "admin:scanlogs"], where: { view: "admin", page: "transfers", spot: "#tx-q" },
           steps: [
             T("**انتقال‌ها**: در **جستجوی پروژه، کاربر، مقصد…** بنویسید و با فیلتر وضعیت (کامل شده، با تهدید، ناموفق، لغو شده) محدود کنید. روی ردیف بزنید تا رسید باز شود.", "**Transfers**: type in **Search project, user, destination…** and narrow with the status filter (Completed, With a threat, Failed, Cancelled). Tap a row to open the receipt."),
@@ -529,6 +533,7 @@
         {
           id: "audit", who: "admin", title: T("رویدادهای سیستم و زنجیره ممیزی", "System events and the audit chain"),
           summary: T("سابقه زنجیره‌ای و ضددست‌کاری همه کارهای مهم: ورودها، تغییر تنظیمات، انتقال‌ها و قرنطینه.", "A chained, tamper-evident record of every important action: sign-ins, setting changes, transfers, quarantine."),
+          shots: [{ img: "admin-audit", cap: T("رویدادهای سیستم: چه کسی، کی، چه کاری کرد.", "System events: who did what, and when.") }],
           pages: ["admin:audit"], where: { view: "admin", page: "audit", spot: "#au-verify" },
           steps: [
             T("**رویدادهای سیستم** را باز کنید و با **کاربر، کار یا شناسه…** و فیلتر سطح جستجو کنید.", "Open **System events** and search with **User, action or ID…** and the level filter."),
@@ -552,6 +557,7 @@
         {
           id: "roles", who: "admin", title: T("نقش‌ها و فرمت‌ها", "Roles and formats"),
           summary: T("هر کاربر یک نقش دارد. نقش تعیین می‌کند چه فرمت‌هایی، چه حجمی و به کدام مقصد. فرمت‌ها هیچ جای دیگری تعیین نمی‌شوند.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
+          shots: [{ img: "admin-roles", cap: T("نقش‌ها و فرمت‌ها: هر نقش چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل کند.", "Roles and formats: which formats, how much and to which destination each role may transfer.") }],
           pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
           steps: [
             T("**نقش‌ها و فرمت‌ها** را باز کنید و **نقش تازه** را بزنید (یا در منوی **مدیریت** یک نقش، **ویرایش نقش و فرمت‌ها**).", "Open **Roles & formats** and tap **New role** (or **Edit role and formats** in a role's **Manage** menu)."),
@@ -623,6 +629,7 @@
         {
           id: "users", who: "admin", title: T("کاربران", "Users"),
           summary: T("حساب محلی بسازید، نقش بدهید، رمز تازه بگذارید یا حساب را غیرفعال کنید.", "Create local accounts, give roles, set new passwords or deactivate accounts."),
+          shots: [{ img: "admin-users", cap: T("کاربران: نقش، آخرین ورود و «مدیریت» هر کاربر.", "Users: role, last sign-in and “Manage” for each user.") }],
           pages: ["admin:users", "admin:users:users"], where: { view: "admin", page: "users", tab: "users", spot: "#add-user" },
           steps: [
             T("**کاربران** را باز کنید و **کاربر تازه** را بزنید.", "Open **Users** and tap **New user**."),
@@ -741,6 +748,7 @@
         {
           id: "destinations", who: "admin", title: T("مقصدها", "Destinations"),
           summary: T("جایی که فایل‌های سالم کپی می‌شوند: پوشه محلی، SMB، SFTP یا NFS.", "Where clean files are copied: a local folder, SMB, SFTP or NFS."),
+          shots: [{ img: "admin-destinations", cap: T("مقصدها: جایی که فایل‌های سالم ذخیره می‌شوند.", "Destinations: where clean files are stored.") }],
           pages: ["admin:destinations"], where: { view: "admin", page: "destinations", spot: "#add-dest" },
           steps: [
             T("**مقصدها** را باز کنید و **مقصد تازه** را بزنید.", "Open **Destinations** and tap **New destination**."),
@@ -761,6 +769,7 @@
         {
           id: "policy", who: "admin", title: T("سیاست بررسی", "Scan policy"),
           summary: T("کیوسک با فایل آلوده، جعلی یا غیرمجاز چه کند، چند موتور لازم است و کدام محافظت‌ها روشن باشد.", "What the kiosk does with infected, disguised or disallowed files, how many engines are needed and which protections are on."),
+          shots: [{ img: "admin-policy", cap: T("سیاست بررسی: با فایل آلوده یا جعلی چه شود.", "Scan policy: what happens to an infected or disguised file.") }],
           pages: ["admin:policy"], where: { view: "admin", page: "policy", spot: "#pol-min" },
           steps: [
             T("**سیاست بررسی** را باز کنید.", "Open **Scan policy**."),
@@ -780,6 +789,7 @@
         {
           id: "settings-general", who: "admin", title: T("تنظیمات عمومی", "General settings"),
           summary: T("نام کیوسک، زبان پیش‌فرض و شروع در حالت لمسی.", "Kiosk name, default language and starting in touch mode."),
+          shots: [{ img: "admin-settings", cap: T("تنظیمات عمومی: نام کیوسک، زبان پیش‌فرض و حالت لمسی.", "General settings: kiosk name, default language and touch mode.") }],
           pages: ["admin:settings", "admin:settings:general"], where: { view: "admin", page: "settings", tab: "general", spot: "#ui-kiosk" },
           steps: [
             T("**تنظیمات** را باز کنید؛ زبانه **عمومی**.", "Open **Settings**, tab **General**."),
@@ -863,6 +873,7 @@
         {
           id: "system-console", who: "admin", title: T("سیستم و شبکه در یک نگاه", "System and network at a glance"),
           summary: T("سلامت پردازنده، حافظه، دیسک، سرویس‌ها، ساعت و وضعیت شبکه؛ حتی وقتی شبکه قطع است.", "CPU, memory, disk, services, clock and network state, even when the network is down."),
+          shots: [{ img: "admin-system", cap: T("سیستم و شبکه: وضعیت، شبکه، عیب‌یابی و نگهداری.", "System and network: status, network, diagnostics and maintenance.") }],
           pages: ["admin:system", "admin:system:status"], where: { view: "admin", page: "system", tab: "status", spot: "#sys-netline" },
           steps: [
             T("اگر شبکه قطع است، کنار خود کیوسک بروید و با **حساب ادمین محلی** وارد شوید (حساب‌هایی که در «کاربران» ساخته شده‌اند، نه حساب Active Directory). روی صفحه خود کیوسک این کار به شبکه نیازی ندارد.", "If the network is down, go to the kiosk and sign in with a **local admin account** (one made under “Users”, not an Active Directory account). At the kiosk's own screen this needs no network."),

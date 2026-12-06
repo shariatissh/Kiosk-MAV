@@ -4968,6 +4968,7 @@ function renderGuide(main) {
         <h1 class="g-title">${esc(gt(s.title))}</h1>
         <p class="g-summary">${rich(gt(s.summary))}</p>
         ${go ? `<div class="g-actions">${go}</div>` : ""}
+        ${guideShots(s)}
         ${(s.steps || []).length ? `<div class="section-title">${L("قدم به قدم", "Step by step")}</div>
           <ol class="g-steps">${s.steps.map((st, n) => `<li><span class="g-n">${num(n + 1)}</span><span>${rich(gt(st))}</span></li>`).join("")}</ol>` : ""}
         ${(s.tips || []).length ? `<div class="g-tips">${s.tips.map((t) => `<div class="g-tip">${ic("bulb", "ic-sm")}<span>${rich(gt(t))}</span></div>`).join("")}</div>` : ""}
@@ -5004,6 +5005,8 @@ function renderGuide(main) {
   }
   main.innerHTML = `<div class="page guide">${html}</div>`;
   main.addEventListener("click", guideClicks);
+  // a missing picture (e.g. an admin picture outside the management network) is left out, not shown broken
+  $$(".g-shot img", main).forEach((im) => im.addEventListener("error", () => im.closest("figure")?.remove(), { once: true }));
   if ($("#g-q", main)) {
     const draw = (v) => {
       S.guide.q = v;
@@ -5017,7 +5020,29 @@ function renderGuide(main) {
     if (g.q) draw(g.q);
   }
 }
+/* 2.6: screenshots of the screens a section talks about (`shots: [{ img, cap }]`), in the reader's language.
+ * Users' pictures are public files (frontend/guide-img/<img>-<fa|en>.webp); a picture of an admin screen is named
+ * admin-… and comes from GET /api/guide/img/ only for a signed-in administrator, like admin_guide.js. */
+function guideImgUrl(img) {
+  if (!/^[a-z0-9-]{1,80}$/.test(img || "")) return "";
+  const file = `${img}-${S.lang === "en" ? "en" : "fa"}.webp`;
+  return img.startsWith("admin-") ? (isAdmin() ? `/api/guide/img/${file}` : "") : `/static/guide-img/${file}`;
+}
+function guideShots(s) {
+  const list = (s.shots || []).map((x) => ({ url: guideImgUrl(x.img), cap: gt(x.cap) })).filter((x) => x.url);
+  if (!list.length) return "";
+  return `<div class="g-shots ${list.length > 1 ? "two" : ""}">${list.map((x) => `<figure class="g-shot">
+    <button type="button" class="g-shot-btn" data-gimg="${esc(x.url)}" data-gcap="${esc(x.cap)}" aria-label="${esc(L(`بزرگ‌تر: ${x.cap}`, `Enlarge: ${x.cap}`))}">
+      <img src="${esc(x.url)}" alt="${esc(x.cap)}" width="1280" height="800" loading="lazy" decoding="async" /></button>
+    <figcaption>${rich(x.cap)}</figcaption></figure>`).join("")}</div>`;
+}
 function guideClicks(e) {
+  const im = e.target.closest("[data-gimg]");
+  if (im && S.view === "guide") {
+    e.preventDefault();
+    sheet({ title: im.dataset.gcap || L("تصویر صفحه", "Screenshot"), wide: true, body: `<img class="g-shot-big" src="${esc(im.dataset.gimg)}" alt="${esc(im.dataset.gcap || "")}" />` });
+    return;
+  }
   const a = e.target.closest("[data-gs], [data-ggo]");
   if (!a || S.view !== "guide") return;
   e.preventDefault();
