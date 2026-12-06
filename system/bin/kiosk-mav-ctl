@@ -23,12 +23,65 @@ case "$CMD" in
     curl -fsS --max-time 3 http://127.0.0.1:8440/api/health 2>/dev/null && echo || echo "API not answering"
     ;;
   host-check)
-    (cd "$APP_DIR" && "$PY" - <<'PYEOF'
-import json
+    # 2.5.3: kernel USB CVE state + the whole hardening baseline (the same checks the central console shows)
+    (cd "$APP_DIR" && "$PY" - "${1:-}" <<'PYEOF'
+import json, sys
 from backend.app.hostsec import kernel_usb_cve_status
-print(json.dumps(kernel_usb_cve_status(), indent=2))
+from backend.app import hardening
+from backend.app.config import get_config_manager
+k = kernel_usb_cve_status()
+if sys.argv[1:] == ["--json"]:
+    print(json.dumps({"kernel": k, "hardening": hardening.run_checks(kernel=k)}, indent=2, ensure_ascii=False)); sys.exit(0)
+print(f"kernel {k['kernel']}: " + ", ".join(f"{f['cve']} ({f['name']}) {f['state']}" for f in k["findings"]))
+if k["advice"]:
+    print("  ! " + k["advice"])
+print("hardening baseline:")
+mark = {"pass": "ok  ", "fail": "FAIL", "unknown": "??  ", "na": "n/a "}
+for r in hardening.run_checks(kernel=k):
+    print(f"  [{mark[r['state']]}] {r['severity']:<8} {r['title']['en']} - {r['observed']}")
+    if r["state"] in ("fail", "unknown") and r["command"]:
+        print(f"         fix: {r['command']}")
 PYEOF
     ) ;;
+  harden)
+    # 2.5.3: put back everything the installer hardens (what "host-check" / the central console reports as failed)
+    need_root
+    REL="$(readlink -f "$APP_DIR")"
+    ROLE="$(manage role 2>/dev/null || echo kiosk)"
+    install -m 0644 "$REL/system/sysctl/80-kiosk-mav-hardening.conf" /etc/sysctl.d/80-kiosk-mav-hardening.conf
+    sysctl -q -p /etc/sysctl.d/80-kiosk-mav-hardening.conf 2>/dev/null || true
+    echo "kernel hardening sysctls applied"
+    if [ "$ROLE" = kiosk ] && [ -d /etc/udev/rules.d ]; then
+      install -m 0644 "$REL/system/udev/99-kiosk-mav-usb.rules" /etc/udev/rules.d/99-kiosk-mav-usb.rules
+      udevadm control --reload-rules 2>/dev/null || true
+      echo "udev media isolation rule installed"
+    fi
+    for f in /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-av-update /usr/local/bin/kiosk-mav-ctl \
+             /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack \
+             /usr/local/bin/kiosk-mav-remote /usr/local/bin/kiosk-mav-usb-diagnose /usr/local/sbin/kiosk-mav-usbguard-policy \
+             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/libexec/kiosk-mav/kesl-wrapper; do
+      src="$REL/system/bin/$(basename "$f")"; [ "$(basename "$f")" = kesl-wrapper ] && src="$REL/system/libexec/kesl-wrapper"
+      if [ -L "$f" ] || [ ! -e "$f" ]; then
+        if [ -f "$src" ]; then rm -f "$f"; install -D -m 0755 -o root -g root "$src" "$f"; fi
+      else chown root:root "$f"; chmod 0755 "$f"; fi
+    done
+    echo "system tools: owner root, mode 0755"
+    chown -R root:root "$REL"; chmod -R go-w "$REL"
+    echo "release folder $REL: owner root, not writable by the service"
+    if [ -e /etc/sudoers.d/kiosk-mav ]; then rm -f /etc/sudoers.d/kiosk-mav; echo "removed v1 sudoers grant"; fi
+    chmod 0700 /etc/kiosk-mav/credentials 2>/dev/null && chown root:root /etc/kiosk-mav/credentials && chmod 0600 /etc/kiosk-mav/credentials/* 2>/dev/null || true
+    chmod 0750 /var/lib/kiosk-mav 2>/dev/null || true
+    for f in /etc/kiosk-mav/config.yaml /etc/kiosk-mav/secrets.json; do if [ -e "$f" ]; then chmod 0600 "$f"; fi; done
+    echo "credentials, settings and database: private"
+    systemctl enable --now kiosk-mav-helperd.service >/dev/null 2>&1 || true
+    systemctl enable kiosk-mav-net-guard.service >/dev/null 2>&1 || true
+    if [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
+      grep -q "kiosk-mav" /etc/usbguard/rules.conf 2>/dev/null || /usr/local/sbin/kiosk-mav-usbguard-policy >/dev/null 2>&1 || true
+      systemctl enable --now usbguard.service >/dev/null 2>&1 || true
+      echo "USBGuard on (an approved-media list, if any, is kept)"
+    fi
+    echo "done. Check: kiosk-mav-ctl host-check"
+    ;;
   upgrade)
     need_root
     SRC="${1:?usage: kiosk-mav-ctl upgrade <extracted release dir | release .tar.gz>}"; shift
@@ -159,7 +212,8 @@ Usage: kiosk-mav-ctl <command>
   admin-shell on|off     allow the admin terminal (Linux login prompt) at the kiosk's own screen
   network [status|undo|keep]  network settings, undo / keep a change made in the admin panel
   diagnostics [DIR]      save a diagnostic bundle (no secrets) to DIR (default /var/backups/kiosk-mav)
-  host-check             kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell), USB authorization
+  host-check [--json]    hardening baseline + kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell)
+  harden                 put back the hardening the installer applies (sysctls, udev rule, tool owners, private files)
   upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
   rollback [backup-dir]  return to the previous version (schema downgraded, data kept)
   cleanup                remove the kept v1 tree and all but the 5 newest backups

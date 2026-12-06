@@ -84,9 +84,54 @@ action and hours with the device's secret, so it works with no network. Issuing 
 ## Alerts
 
 One open alert per device and kind. Critical: `offline`, `not_ready`, `profile_rejected`. Warning: `stale_db`,
-`engine_problem`, `not_compliant`, `emergency_open`, `cert_expiring`, `kernel_usb`, `support_waiting`.
+`engine_problem`, `not_compliant`, `emergency_open`, `cert_expiring`, `kernel_usb`, `support_waiting`, and since
+2.5.3 `hardening` and `vulnerable` (critical when a critical item is involved), `release_needed`, and the console-level
+`vuln_feed` (no vulnerability database, or an old one).
 Info events (closed with "Seen"): `threats_blocked`, `drift_corrected`, `device_left`. Every alert is an audit
 record, so it reaches the SIEM when forwarding is on.
+
+## Device security: hardening and vulnerabilities (2.5.3)
+
+Menu **Devices › Device security** (`/api/central/security`). Two parts:
+
+**Hardening baseline** (`backend/app/hardening.py`, runs on every device, read-only, as the service account). Each
+check-in carries every result (`facts.hardening`: id, category, severity, state, observed; title/fix/command in Persian
+and English for failed and unknown items). Checks: `sysctl_file`, `sysctl_live` (the values of
+`80-kiosk-mav-hardening.conf` in `/proc/sys`), `udev_media_rule`, `helpers_root_owned`, `app_code_readonly`,
+`no_v1_sudoers`, `private_files`, `services`, `usbguard`, `kernel_usb_cves`, `reboot_pending` (baseline) and
+`usb_deny_before_bind`, `secure_boot`, `apparmor`, `ssh` (recommended; no alert). Failed baseline checks of level
+warning/critical raise the `hardening` alert (except `kernel_usb_cves`, which keeps its own `kernel_usb` alert). On the
+device: `kiosk-mav-ctl host-check [--json]` shows the same list, `sudo kiosk-mav-ctl harden` puts back everything the
+installer owns. New checks are added to `run_checks()`; the console shows whatever a
+device reports, so an older console shows a newer device's checks.
+
+**Vulnerability assessment** (`backend/app/inventory.py` on the device, `central/vulndb.py` + `central/vulnscan.py`
+on the console).
+
+1. The device builds its software inventory: `/etc/os-release`, running kernel, every installed package from
+   `/var/lib/dpkg/status` (name, version, source package and version) with a `use` mark (`running_kernel`,
+   `old_kernel`, `media` = handles untrusted drives/files, `network`), and the libraries bundled in Kiosk-MAV
+   (Python environment, vendored npm libraries). The check-in carries only its SHA-256; the console answers
+   `inventory_wanted` when it differs and the device sends it to `POST /api/agent/v1/inventory` (nginx: 4 MB).
+2. The administrator uploads OSV files (**Vulnerability database** tab, `POST /api/central/security/feeds`, ≤ 2 GB):
+   `https://storage.googleapis.com/osv-vulnerabilities/{Ubuntu,Debian,PyPI}/all.zip`, or a JSON/zip with Kiosk-MAV's own
+   advisories (ecosystem `Kiosk-MAV`, package `kiosk-mav`). Files stay in `<data_dir>/vulnfeed/`; a new file for the
+   same ecosystems replaces the old one. Online refresh (`central.vuln_online_refresh`, off by default) fetches
+   `central.vuln_feed_urls` every `vuln_check_hours`; **Fetch from the internet** does it once.
+3. The console builds an index of only the (ecosystem, release, package) pairs its devices have and matches each
+   device: Debian version ordering (`dpkg --compare-versions` rules), PEP 440 for PyPI, semver for npm/Kiosk-MAV; OSV
+   `ECOSYSTEM`/`SEMVER` ranges (`introduced`/`fixed`/`last_affected`). Ubuntu Pro (ESM) ranges count only with
+   `vuln_include_ubuntu_pro`. Severity: the record's own rating (Ubuntu priority, GHSA level) or the CVSS 3.x base score.
+4. Findings are grouped per source package and version, with the version that closes every fixable advisory and a
+   fix path: `os_update`, `no_fix_yet`, `kiosk_mav_release` (a library inside the Kiosk-MAV package: only a new
+   Kiosk-MAV release fixes it) or `kiosk_mav_upgrade` (a Kiosk-MAV advisory with a fixed version). The fleet view sums
+   the last two up as **A new Kiosk-MAV release is needed** with the components, fixed versions and device counts.
+5. Devices are re-checked when their inventory changes, when a database file is added or removed, every
+   `vuln_check_hours` (24) and with **Check all again**. Alerts: `vulnerable` when a fix exists for something of at least
+   `vuln_alert_min_severity` (high) that is not an old, non-running kernel; `release_needed`; `vuln_feed` when no file is
+   loaded while devices report, or the newest change in it is older than `vuln_feed_max_age_days` (14).
+
+Only Ubuntu and Debian are matched for the operating system; on any other OS only the bundled libraries are.
 
 ## Antivirus packages from the console
 
@@ -112,6 +157,8 @@ sudo kiosk-mav-ctl central-init [--force]    # console: CA + agent-port certific
 sudo kiosk-mav-ctl central-connect 'kmav://…'  # device: connect
 sudo kiosk-mav-ctl central-status            # device: connection, group, lockdown, compliance (JSON)
 sudo kiosk-mav-ctl central-leave             # device: back to fully local, whatever the lockdown (CRITICAL event)
+kiosk-mav-ctl host-check [--json]            # any role: hardening baseline + kernel USB CVE state (2.5.3)
+sudo kiosk-mav-ctl harden                    # any role: put back the installer's hardening (2.5.3)
 ```
 
 ## Firewall

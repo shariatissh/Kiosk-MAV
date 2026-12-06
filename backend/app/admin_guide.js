@@ -205,6 +205,7 @@
             T("در برگه دستگاه **نام**، **گروه** و **یادداشت** را عوض و **ذخیره** کنید؛ پروفایل گروه تازه در تماس بعدی دستگاه اعمال می‌شود.", "On the device sheet change **Name**, **Group** and **Notes** and tap **Save**; the new group's profile applies at the device's next check-in."),
             T("ستون **پروفایل**: «همگام» یعنی دستگاه آخرین پروفایل را گرفته؛ «در انتظار» یعنی هنوز تماس نگرفته؛ «ناسازگار» یعنی کسی روی خود دستگاه تنظیم مدیریت‌شده‌ای را عوض کرده.", "The **Profile** column: “In sync” means the device has the latest profile; “Pending” means it has not checked in yet; “Not compliant” means someone changed a managed setting on the device itself."),
             T("برای دستگاه ناسازگار **برگرداندن به پروفایل** (یا **کارهای بیشتر › اعمال دوباره پروفایل**) را بزنید.", "For a non-compliant device tap **Put back to the profile** (or **More › Apply the profile again**)."),
+            T("دکمه **هاردنینگ و آسیب‌پذیری‌ها** در برگه دستگاه (یا **کارهای بیشتر › امنیت**) فهرست هاردنینگ و آسیب‌پذیری‌های همان دستگاه را با راه رفع هر کدام باز می‌کند ([[central-security]]).", "The **Hardening and vulnerabilities** button on the device sheet (or **More › Security**) opens that device's hardening list and vulnerabilities with the fix for each ([[central-security]])."),
             T("**کارهای بیشتر › حذف از کنسول** دستگاه را مثل جدا کردن هاست از vCenter رها می‌کند: در تماس بعدی کاملاً محلی می‌شود، قفلش برداشته می‌شود و گواهی‌اش دیگر پذیرفته نمی‌شود. سابقه‌اش در تب **حذف‌شده‌ها** می‌ماند تا **پاک کردن سابقه** را بزنید.", "**More › Remove from the console** releases the device like removing a host from vCenter: at its next check-in it becomes fully local, its lockdown ends and its certificate is no longer accepted. Its record stays on the **Removed** tab until you tap **Delete the record**."),
           ],
           tips: [
@@ -279,7 +280,7 @@
           pages: ["central:alerts"], where: { view: "admin", page: "alerts" },
           steps: [
             T("در **هشدارها** فهرست هشدارهای باز را با سطح (بحرانی، هشدار، اطلاع) و دستگاه ببینید؛ روی نام دستگاه بزنید تا جزئیاتش باز شود.", "In **Alerts** see the open alerts with their level (critical, warning, info) and device; tap the device name to open its details."),
-            T("هشدارهای بحرانی: دستگاه بی‌ارتباط، دستگاه آماده کار نیست، دستگاه پروفایل را نپذیرفت. هشدار: دیتابیس آنتی‌ویروس کهنه، آنتی‌ویروس ناسالم، ناسازگار با پروفایل، باز بودن پنل با کد اضطراری، نزدیک بودن پایان گواهی، هسته بدون وصله USB، درخواست پشتیبانی منتظر.", "Critical: device offline, device not ready, device refused the profile. Warning: old antivirus database, unhealthy engine, not compliant, panel open with an emergency code, certificate ending soon, kernel without the USB patches, a support request waiting."),
+            T("هشدارهای بحرانی: دستگاه بی‌ارتباط، دستگاه آماده کار نیست، دستگاه پروفایل را نپذیرفت. هشدار: دیتابیس آنتی‌ویروس کهنه، آنتی‌ویروس ناسالم، ناسازگار با پروفایل، باز بودن پنل با کد اضطراری، نزدیک بودن پایان گواهی، هسته بدون وصله USB، درخواست پشتیبانی منتظر، ایراد هاردنینگ، آسیب‌پذیری با وصله آماده، نیاز به نسخه جدید Kiosk-MAV، بانک آسیب‌پذیری نیست یا کهنه است ([[central-security]]). «ایراد هاردنینگ» و «آسیب‌پذیری» وقتی مورد بحرانی باشد بحرانی می‌شوند.", "Critical: device offline, device not ready, device refused the profile. Warning: old antivirus database, unhealthy engine, not compliant, panel open with an emergency code, certificate ending soon, kernel without the USB patches, a support request waiting, hardening problems, vulnerabilities with a ready fix, a new Kiosk-MAV release needed, no or an old vulnerability database ([[central-security]]). “Hardening problems” and “vulnerabilities” become critical when a critical item is involved."),
             T("رویدادها (تهدید پیدا و متوقف شد، تغییر محلی برگردانده شد، دستگاه جدا شد) با **دیدم** بسته می‌شوند. هشدار وضعیت وقتی مشکل رفع شود خودش «برطرف‌شده» می‌شود.", "Events (a threat found and stopped, a local change put back, a device left) close with **Seen**. A state alert becomes “Resolved” by itself when the problem is gone."),
           ],
           tips: [
@@ -288,6 +289,35 @@
           ],
           example: T("ساعت ۲ بامداد کیوسک «پذیرش» قطع شد؛ پس از ۲۰ دقیقه هشدار بحرانی «دستگاه بی‌ارتباط است» در SIEM سازمان دیده شد و شیفت شب پیگیری کرد.", "At 2 a.m. the “Reception” kiosk went down; after 20 minutes the critical alert “The device is offline” showed in the company SIEM and the night shift followed up."),
           keywords: T("هشدار alert بحرانی siem پایش مانیتورینگ بی ارتباط دیدم", "alert critical siem monitoring offline seen acknowledge"),
+        },
+        {
+          id: "central-security", who: "admin", roles: ["central"], title: T("امنیت دستگاه‌ها: هاردنینگ و آسیب‌پذیری‌ها", "Device security: hardening and vulnerabilities"),
+          summary: T("کنسول هاردنینگ هر دستگاه را در هر تماس و آسیب‌پذیری‌های سیستم‌عامل، هسته و کتابخانه‌هایش را به‌صورت دوره‌ای با بانک آفلاین OSV بررسی می‌کند و می‌گوید کدام با به‌روزرسانی سیستم‌عامل رفع می‌شود و کدام نسخه جدید Kiosk-MAV لازم دارد.", "The console checks each device's hardening at every check-in and, periodically, the vulnerabilities of its operating system, kernel and libraries against an offline OSV database, and says which are fixed by an operating system update and which need a new Kiosk-MAV release."),
+          pages: ["central:security", "central:security:devices", "central:security:db"], where: { view: "admin", page: "security", spot: "#sec-recheck" },
+          steps: [
+            T("در **امنیت دستگاه‌ها** کاشی‌ها نشان می‌دهند چند دستگاه **ایراد هاردنینگ** دارند، چند دستگاه **نیازمند وصله**‌اند، آیا **نسخه جدید Kiosk-MAV** لازم است و چند دستگاه هنوز گزارشی نفرستاده‌اند (نسخه قدیمی‌تر از ۲.۵.۳).", "In **Device security** the tiles show how many devices have **Hardening problems**, how many **Need patching**, whether a **New Kiosk-MAV release** is needed and how many devices are **Not reporting** yet (older than 2.5.3)."),
+            T("بار اول در تب **بانک آسیب‌پذیری** فایل‌های OSV را بفرستید: روی رایانه‌ای با اینترنت `Ubuntu/all.zip` (یا `Debian/all.zip`) و `PyPI/all.zip` را از نشانی‌هایی که همان صفحه نشان می‌دهد بگیرید و با **فرستادن فایل OSV** یکی‌یکی بدهید. فایل تازه برای همان منبع جای قبلی را می‌گیرد.", "The first time, send the OSV files on the **Vulnerability database** tab: on a computer with internet download `Ubuntu/all.zip` (or `Debian/all.zip`) and `PyPI/all.zip` from the addresses the page shows and give them one by one with **Send an OSV file**. A new file for the same source replaces the old one."),
+            T("کمتر از یک دقیقه بعد همه دستگاه‌ها بررسی می‌شوند. روی هر دستگاه در جدول بزنید تا برگه **امنیت** آن باز شود: بالای آن فهرست **هاردنینگ** با وضعیت هر مورد، و برای هر ایراد توضیح و دستور رفع؛ پایین آن **آسیب‌پذیری‌ها**، جدا برای **قابل رفع** و **بدون وصله منتشرشده**.", "Within a minute every device is checked. Tap a device in the table to open its **Security** sheet: at the top the **Hardening** list with each item's state and, for each problem, an explanation and the command that fixes it; below, the **Vulnerabilities**, split into **Fixable** and **No fix published**."),
+            T("هر بسته آسیب‌پذیر را باز کنید تا شناسه‌ها (CVE و USN/DSA/GHSA)، شدت، نسخه‌ای که همه را می‌بندد و راه رفع را ببینید: **به‌روزرسانی سیستم‌عامل**، **نیاز به نسخه جدید Kiosk-MAV**، **ارتقای Kiosk-MAV** یا **هنوز وصله‌ای منتشر نشده**.", "Open each vulnerable package to see the IDs (CVE and USN/DSA/GHSA), the severity, the version that closes them all and the fix path: **Operating system update**, **Needs a new Kiosk-MAV release**, **Upgrade Kiosk-MAV** or **No fix published yet**."),
+            T("اگر کارت قرمز **یک نسخه جدید Kiosk-MAV لازم است** دیده شد، اجزای نام‌برده (کتابخانه‌های داخل بسته Kiosk-MAV) با به‌روزرسانی سیستم‌عامل درست نمی‌شوند؛ نسخه‌ای با این اجزای به‌روز بسازید یا از تأمین‌کننده بخواهید و دستگاه‌ها را ارتقا دهید.", "If the red card **A new Kiosk-MAV release is needed** shows, the named components (libraries inside the Kiosk-MAV package) are not fixed by an operating system update; build or ask your supplier for a release with those components updated and upgrade the devices."),
+            T("بازه بررسی دوره‌ای، زمان هشدار کهنه بودن بانک، کمترین شدتی که هشدار می‌دهد، دریافت خودکار از اینترنت و Ubuntu Pro را در همان تب **بانک آسیب‌پذیری** تنظیم و **ذخیره** کنید. **بررسی دوباره همه** بررسی را همین حالا انجام می‌دهد.", "Set the periodic check interval, when the database counts as old, the lowest severity that raises an alert, fetching from the internet and Ubuntu Pro on the same **Vulnerability database** tab and tap **Save**. **Check all again** runs the check right now."),
+          ],
+          tips: [
+            T("هاردنینگ همان چیزهایی را بررسی می‌کند که نصب‌کننده اعمال می‌کند: تنظیمات امنیتی هسته (sysctl)، قانون udev که جلوی سوار شدن خودکار حافظه‌ها را می‌گیرد، مالکیت root ابزارهای سیستمی و کد برنامه، خصوصی بودن کلیدها و تنظیمات، پاک بودن sudo نسخه ۱، روشن بودن سرویس‌ها و USBGuard، وصله USB هسته و راه‌اندازی مجدد معوق. «توصیه»‌ها (Secure Boot، AppArmor، SSH، حالت فقط حافظه‌های مجاز) هشدار نمی‌دهند و فقط در برگه دستگاه دیده می‌شوند.", "Hardening checks what the installer applies: kernel security settings (sysctl), the udev rule that stops drives mounting on their own, root ownership of the system tools and the program code, private keys and settings, the version 1 sudo grant being gone, the services and USBGuard running, the kernel's USB patch and a pending reboot. “Recommended” items (Secure Boot, AppArmor, SSH, approved-media mode) raise no alert and only show on the device sheet."),
+            T("بیشتر ایرادهای هاردنینگ با یک دستور روی خود دستگاه رفع می‌شوند: `sudo kiosk-mav-ctl harden`. با `kiosk-mav-ctl host-check` همان فهرست روی دستگاه دیده می‌شود. ایرادی که کسی عمداً ایجاد نکرده (مثلاً ابزار سیستمی نوشتنی یا sudo نسخه ۱) را نشانه احتمالی نفوذ بدانید.", "Most hardening problems are fixed with one command on the device itself: `sudo kiosk-mav-ctl harden`. `kiosk-mav-ctl host-check` shows the same list on the device. Treat a problem nobody caused on purpose (for example a writable system tool or the version 1 sudo grant) as a possible sign of intrusion."),
+            T("کنسول برای این کار به اینترنت نیاز ندارد. دستگاه‌ها فقط وقتی نرم‌افزارشان عوض شود فهرست بسته‌ها را می‌فرستند (بدون نام فایل یا داده کاربران) و مقایسه روی خود کنسول انجام می‌شود. دریافت خودکار از اینترنت پیش‌فرض خاموش است؛ نشانی‌ها را می‌شود با آینه داخلی سازمان عوض کرد.", "The console needs no internet for this. Devices send their package list only when their software changes (no file names or user data) and the comparison runs on the console. Fetching from the internet is off by default; the addresses can be replaced with your organisation's internal mirror."),
+            T("آسیب‌پذیری‌های بسته‌هایی که با حافظه و فایل‌های ناشناس کار می‌کنند (فایل‌سیستم‌ها، آرشیوها، آنتی‌ویروس، ویدیو)، با شبکه کار می‌کنند یا هسته در حال اجرا هستند بالاتر نشان داده می‌شوند. هسته قدیمی‌ای که نصب است ولی اجرا نمی‌شود هشدار نمی‌دهد.", "Vulnerabilities in packages that handle untrusted drives and files (file systems, archives, antivirus, video), talk to the network, or are the running kernel are shown first. An old kernel that is installed but not running raises no alert."),
+            T("پس از به‌روزرسانی سیستم‌عامل دستگاه، فهرست تازه در تماس بعدی فرستاده می‌شود و آسیب‌پذیری‌های رفع‌شده خودشان از فهرست و هشدارها پاک می‌شوند. اگر هسته به‌روز شده ولی دستگاه راه‌اندازی مجدد نشده، هاردنینگ «راه‌اندازی مجدد معوق» را نشان می‌دهد.", "After a device's operating system is updated, the new list is sent at the next check-in and fixed vulnerabilities leave the list and the alerts by themselves. If the kernel was updated but the device not rebooted, hardening shows “reboot pending”."),
+            T("اطلاعیه‌های خود Kiosk-MAV هم با همین قالب (فایل JSON با اکوسیستم Kiosk-MAV) فرستاده می‌شوند؛ اگر نسخه دستگاه‌ها آسیب‌پذیر باشد، «ارتقای Kiosk-MAV» با نسخه رفع‌شده نشان داده می‌شود.", "Kiosk-MAV's own advisories are sent the same way (a JSON file with the ecosystem Kiosk-MAV); if the devices' version is affected, “Upgrade Kiosk-MAV” is shown with the fixed version."),
+          ],
+          example: T("رضا ماهی یک بار سه فایل all.zip را روی رایانه پراکسی‌دار می‌گیرد و به کنسول می‌دهد. این بار کنسول نشان داد هسته ۸ کیوسک آسیب‌پذیری «بالا» با وصله آماده دارد (راه رفع: به‌روزرسانی سیستم‌عامل) و کارت قرمز گفت کتابخانه jinja2 داخل Kiosk-MAV نسخه جدید لازم دارد. رضا شب کیوسک‌ها را به‌روز و راه‌اندازی مجدد کرد و برای jinja2 از تأمین‌کننده نسخه تازه خواست.", "Once a month Reza downloads the three all.zip files on the proxied computer and gives them to the console. This time the console showed that 8 kiosks' kernels have a “high” vulnerability with a ready fix (fix path: operating system update) and the red card said the jinja2 library inside Kiosk-MAV needs a new release. Reza updated and rebooted the kiosks that night and asked the supplier for a new release for jinja2."),
+          trouble: [
+            [T("«بانک آسیب‌پذیری بارگذاری نشده است» یا «کهنه است»", "“No vulnerability database is loaded” or “is old”"), T("[[p-vuln-db]] را ببینید.", "See [[p-vuln-db]].")],
+            [T("دستگاه «گزارش نشده» یا «بدون گزارش» است", "A device shows “Not reported” or “Not reporting”"), T("دستگاه نسخه قدیمی‌تر از ۲.۵.۳ دارد یا هنوز تماس دوم را نگرفته؛ آن را ارتقا دهید و چند دقیقه صبر کنید.", "The device runs a version older than 2.5.3 or has not made its second check-in yet; upgrade it and wait a few minutes.")],
+            [T("«سیستم‌عامل در بانک‌های Ubuntu/Debian نیست»", "“The operating system is not in the Ubuntu/Debian databases”"), T("فقط Ubuntu و Debian پشتیبانی می‌شوند؛ برای سیستم‌عامل دیگر فقط کتابخانه‌های داخل Kiosk-MAV بررسی می‌شوند.", "Only Ubuntu and Debian are supported; for another operating system only the libraries inside Kiosk-MAV are checked.")],
+            [T("ایراد هاردنینگ پس از `harden` برنمی‌گردد", "A hardening problem does not clear after `harden`"), T("[[p-hardening]] را ببینید.", "See [[p-hardening]].")],
+          ],
+          keywords: T("امنیت هاردنینگ امن سازی آسیب پذیری cve osv usn وصله پچ بانک آسیب پذیری نسخه جدید هسته sysctl usbguard secure boot apparmor", "security hardening vulnerability cve osv usn patch vulnerability database new release kernel sysctl usbguard secure boot apparmor baseline cis"),
         },
         {
           id: "central-updates", who: "admin", roles: ["central"], title: T("به‌روزرسانی آنتی‌ویروس از کنسول", "Antivirus updates from the console"),
@@ -344,9 +374,10 @@
           ],
           example: T("رضا صبح نمای کلی را باز می‌کند: «آنتی‌ویروس سالم ۲ از ۳». روی کاشی می‌زند و در صفحه آنتی‌ویروس‌ها می‌بیند دیتابیس ClamAV قدیمی است ([[engines]]).", "Reza opens the overview in the morning: “Healthy engines 2 of 3”. He taps the tile and on the engines page sees ClamAV's database is old ([[engines]])."),
           trouble: [
-            [T("«هسته … وصله نشده است»", "“Kernel … is not patched”"), T("[[p-kernel]] را ببینید.", "See [[p-kernel]].")],
+            [T("«هسته … وصله نشده است» یا «… قابل بررسی نیست»", "“Kernel … is not patched” or “… cannot be checked”"), T("[[p-kernel]] را ببینید.", "See [[p-kernel]].")],
+            [T("«… مورد از هاردنینگ سیستم ایراد دارد»", "“… system hardening item(s) have a problem”"), T("[[p-hardening]] را ببینید.", "See [[p-hardening]].")],
           ],
-          keywords: T("نمای کلی داشبورد سلامت وضعیت مسدود کاشی", "overview dashboard health status blocked tiles"),
+          keywords: T("نمای کلی داشبورد سلامت وضعیت مسدود کاشی هاردنینگ", "overview dashboard health status blocked tiles"),
         },
         {
           id: "support", who: "admin", title: T("پشتیبانی و جلسه از راه دور", "Support and remote sessions"),
@@ -1157,16 +1188,53 @@
           keywords: T("شبکه قطع وصل نمی شود پنل باز نمی شود از راه دور ip dns دروازه کابل", "network down not connecting panel unreachable remote ip dns gateway cable"),
         },
         {
-          id: "p-kernel", who: "admin", title: T("«هسته وصله نشده است»", "“Kernel is not patched”"),
-          summary: T("هسته لینوکس در برابر حمله‌های USB هنگام وصل کردن حافظه (پیش از هر اسکن) آسیب‌پذیر است.", "The Linux kernel is vulnerable to USB attacks that happen when a drive is plugged in, before any scan."),
+          id: "p-kernel", who: "admin", title: T("«هسته وصله نشده است» یا «قابل بررسی نیست»", "“Kernel is not patched” or “cannot be checked”"),
+          summary: T("هسته لینوکس در برابر حمله‌های USB هنگام وصل کردن حافظه (پیش از هر اسکن) آسیب‌پذیر است، یا وصله بودنش روی خود دستگاه قابل بررسی نیست.", "The Linux kernel is vulnerable to USB attacks that happen when a drive is plugged in, before any scan, or whether it is patched cannot be checked on the device itself."),
           pages: [],
           steps: [
-            T("هسته را به‌روز کنید و دستگاه را دوباره راه بیندازید.", "Update the kernel and reboot."),
-            T("تا آن موقع حالت حافظه‌های تأییدشده USBGuard را روشن کنید.", "Until then turn on USBGuard's approved-media mode."),
-            T("اگر بنر می‌گوید هسته تازه نصب شده، فقط راه‌اندازی مجدد لازم است.", "If the banner says a new kernel is installed, only a reboot is needed."),
+            T("بنر زرد **«هسته … وصله نشده است»**: فهرست تغییرات هسته خوانده شد و وصله در آن نیست. هسته را به‌روز کنید (`sudo apt update && sudo apt install --only-upgrade 'linux-image-*' 'linux-modules-*'`) و دستگاه را دوباره راه بیندازید.", "Yellow banner **“Kernel … is not patched”**: the kernel changelog was read and the fix is not in it. Update the kernel (`sudo apt update && sudo apt install --only-upgrade 'linux-image-*' 'linux-modules-*'`) and reboot."),
+            T("تا آن موقع حالت حافظه‌های تأییدشده USBGuard را روشن کنید (`sudo kiosk-mav-ctl usb-approved-media`).", "Until then turn on USBGuard's approved-media mode (`sudo kiosk-mav-ctl usb-approved-media`)."),
+            T("بنر آبی **«وصله بودن هسته … قابل بررسی نیست»**: فهرست تغییرات هسته روی دستگاه نیست (مثلاً ‎/usr/share/doc در نصب حداقلی حذف شده). این به معنی وصله‌نبودن نیست؛ با اطلاعیه سازنده مطابقت دهید، یا دستگاه را به کنسول مرکزی وصل کنید تا بسته هسته با بانک آسیب‌پذیری آنجا بررسی شود ([[central-security]]).", "Blue banner **“Whether kernel … is patched cannot be checked”**: the kernel changelog is not on the device (for example /usr/share/doc removed on a minimal install). This does not mean unpatched; compare with the vendor advisory, or connect the device to a central console so the kernel package is checked against the vulnerability database there ([[central-security]])."),
+            T("اگر بنر می‌گوید هسته تازه نصب شده، فقط راه‌اندازی مجدد لازم است. `kiosk-mav-ctl host-check` وضعیت را روی خود دستگاه نشان می‌دهد.", "If the banner says a new kernel is installed, only a reboot is needed. `kiosk-mav-ctl host-check` shows the state on the device itself."),
+          ],
+          tips: [
+            T("تا نسخه ۲.۵.۲ این بررسی روی Ubuntu تقریباً همیشه «وصله نشده» می‌گفت، چون فهرست تغییرات بسته linux-image (که فقط «Main version» دارد) به‌جای فهرست واقعی linux-modules خوانده می‌شد. از ۲.۵.۳ همه فهرست‌ها خوانده می‌شوند و «نامشخص» جدا نشان داده می‌شود.", "Up to version 2.5.2 this check almost always said “not patched” on Ubuntu, because the linux-image changelog (which only says “Main version”) was read instead of the real linux-modules changelog. Since 2.5.3 every changelog is read and “unknown” is shown separately."),
           ],
           example: T("بعد از به‌روزرسانی ماهانه، بنر زرد می‌گوید هسته تازه نصب شده؛ رضا شب دستگاه را دوباره راه می‌اندازد.", "After the monthly update, a yellow banner says a new kernel is installed; Reza reboots the appliance at night."),
-          keywords: T("هسته کرنل وصله usb2shell آسیب پذیری usbguard", "kernel patch usb2shell vulnerability usbguard reboot"),
+          keywords: T("هسته کرنل وصله usb2shell آسیب پذیری usbguard نامشخص قابل بررسی نیست changelog", "kernel patch usb2shell vulnerability usbguard reboot unknown cannot be checked changelog"),
+        },
+        {
+          id: "p-hardening", who: "admin", title: T("«… مورد از هاردنینگ سیستم ایراد دارد»", "“… system hardening item(s) have a problem”"),
+          summary: T("یکی از تنظیمات امنیتی که نصب‌کننده اعمال کرده بود عوض شده یا سر جایش نیست.", "One of the security settings the installer applied has changed or is missing."),
+          pages: [], where: { view: "admin", page: "overview", spot: "#ov-harden" },
+          steps: [
+            T("در **نمای کلی** روی **دیدن ایرادها و راه رفع** بزنید؛ هر مورد توضیح و دستور رفع دارد. در کنسول مرکزی همین فهرست در برگه **امنیت** دستگاه است ([[central-security]]).", "In **Overview** tap **See the problems and fixes**; each item has an explanation and the command that fixes it. On a central console the same list is on the device's **Security** sheet ([[central-security]])."),
+            T("روی خود دستگاه در ترمینال `sudo kiosk-mav-ctl harden` را بزنید؛ sysctlها، قانون udev، مالکیت ابزارها و کد برنامه، خصوصی بودن فایل‌ها، سرویس‌ها و USBGuard را برمی‌گرداند (فهرست حافظه‌های مجاز دست نمی‌خورد).", "On the device itself run `sudo kiosk-mav-ctl harden` in a terminal; it puts back the sysctls, the udev rule, tool and program ownership, private files, services and USBGuard (an approved-media list is kept)."),
+            T("با `kiosk-mav-ctl host-check` دوباره بررسی کنید. مواردی مثل راه‌اندازی مجدد معوق، Secure Boot یا SSH را باید جداگانه و طبق توضیح خودشان رفع کرد.", "Check again with `kiosk-mav-ctl host-check`. Items such as a pending reboot, Secure Boot or SSH must be fixed separately as their own text says."),
+          ],
+          tips: [
+            T("ایراد «ابزارهای سیستمی» یا «sudo قدیمی» بحرانی است: ابزاری که با root اجرا می‌شود و دیگران می‌توانند تغییرش دهند راه گرفتن کنترل دستگاه است. اگر خودتان تغییری نداده‌اید، دستگاه را از نظر نفوذ بررسی کنید.", "A “system tools” or “old sudo grant” problem is critical: a tool that runs as root but that others can change is a way to take over the device. If nobody here changed it, check the device for intrusion."),
+            T("«نامشخص» یعنی سرویس اجازه دیدن آن را ندارد (مثلاً بدون systemd)؛ ایراد حساب نمی‌شود.", "“Unknown” means the service cannot see it (for example without systemd); it is not counted as a problem."),
+          ],
+          example: T("کسی برای آزمایش kernel.kptr_restrict را صفر کرده بود و کنسول هشدار «هاردنینگ دستگاه ایراد دارد» داد. رضا روی کیوسک `sudo kiosk-mav-ctl harden` زد و در تماس بعدی هشدار بسته شد.", "Someone had set kernel.kptr_restrict to 0 for a test and the console raised “The device's hardening has problems”. Reza ran `sudo kiosk-mav-ctl harden` on the kiosk and the alert closed at the next check-in."),
+          keywords: T("هاردنینگ امن سازی sysctl udev harden host-check ایراد تنظیمات امنیتی", "hardening sysctl udev harden host-check problem security settings baseline drift"),
+        },
+        {
+          id: "p-vuln-db", who: "admin", roles: ["central"], title: T("«بانک آسیب‌پذیری بارگذاری نشده است» یا «کهنه است»", "“No vulnerability database is loaded” or “is old”"),
+          summary: T("کنسول برای دیدن آسیب‌پذیری‌ها به فایل‌های OSV نیاز دارد و آسیب‌پذیری‌های تازه را فقط با فایل تازه می‌بیند.", "The console needs OSV files to see vulnerabilities, and sees new ones only with fresh files."),
+          pages: [], where: { view: "admin", page: "security", tab: "db", spot: "#sec-up" },
+          steps: [
+            T("روی رایانه‌ای با اینترنت این فایل‌ها را بگیرید: https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip (یا Debian/all.zip) و PyPI/all.zip.", "On a computer with internet download: https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip (or Debian/all.zip) and PyPI/all.zip."),
+            T("در **امنیت دستگاه‌ها › بانک آسیب‌پذیری** هر فایل را با **فرستادن فایل OSV** بدهید. کمتر از یک دقیقه بعد دستگاه‌ها دوباره بررسی می‌شوند.", "In **Device security › Vulnerability database** give each file with **Send an OSV file**. Within a minute the devices are checked again."),
+            T("اگر کنسول به اینترنت (یا آینه داخلی) دسترسی دارد، **دریافت خودکار از اینترنت** را روشن کنید تا خودش در هر دوره بگیرد، یا **دریافت از اینترنت** را بزنید.", "If the console can reach the internet (or an internal mirror), turn on **Fetch automatically from the internet** so it fetches each period, or tap **Fetch from the internet**."),
+          ],
+          tips: [
+            T("«کهنه» یعنی تازه‌ترین تغییر داخل فایل از زمان تعیین‌شده (پیش‌فرض ۱۴ روز) قدیمی‌تر است.", "“Old” means the newest change inside the file is older than the set time (14 days by default)."),
+            T("اگر فایل پذیرفته نشد: فایل باید zip یا JSON با قالب OSV باشد و دست‌کم یک مورد برای Ubuntu، Debian، PyPI، npm یا Kiosk-MAV داشته باشد. حداکثر ۲ گیگابایت.", "If the file is refused: it must be a zip or JSON in OSV format with at least one entry for Ubuntu, Debian, PyPI, npm or Kiosk-MAV. At most 2 GB."),
+            T("در شبکه‌هایی که storage.googleapis.com بسته است، دریافت خودکار خطا می‌دهد؛ همان روش فرستادن دستی کار می‌کند.", "On networks where storage.googleapis.com is blocked, fetching fails; uploading by hand still works."),
+          ],
+          example: T("هشدار «بانک آسیب‌پذیری کهنه است (۱۸ روز)» آمد. رضا دو فایل تازه را از رایانه پراکسی‌دار برداشت و فرستاد؛ هشدار خودش بسته شد.", "The alert “The vulnerability database is old (18 days)” came up. Reza took two fresh files from the proxied computer and sent them; the alert closed by itself."),
+          keywords: T("بانک آسیب پذیری osv all.zip کهنه بارگذاری فید دریافت اینترنت", "vulnerability database osv all.zip old load feed fetch internet"),
         },
         {
           id: "p-chain", who: "admin", title: T("«زنجیره رویدادها شکسته است»", "“The event chain breaks”"),
@@ -1254,6 +1322,10 @@
     [T("زنجیره ممیزی", "Audit chain"), T("هر رویداد به رویداد قبلی گره خورده است، پس تغییر یا پاک کردن یکی دیده می‌شود.", "Each event is linked to the one before it, so changing or removing one shows.")],
     [T("شبکه مدیریت", "Management network"), T("محدوده‌های IP که مدیران از آن‌ها می‌توانند وارد پنل مدیریت شوند؛ صفحه خود کیوسک همیشه مجاز است.", "The IP ranges administrators may open the admin panel from; the kiosk's own screen is always allowed.")],
     [T("SIEM", "SIEM"), T("سامانه مرکزی امنیت سازمان که رویدادها را جمع و تحلیل می‌کند.", "The company's central security system that collects and analyses events.")],
+    [T("هاردنینگ (امن‌سازی)", "Hardening"), T("تنظیمات امنیتی سیستم‌عامل که نصب‌کننده اعمال می‌کند تا حمله سخت‌تر شود؛ کنسول مرتب بررسی می‌کند سر جایشان باشند.", "Operating system security settings the installer applies to make attacks harder; the console keeps checking that they are in place.")],
+    [T("CVE / USN / DSA / GHSA", "CVE / USN / DSA / GHSA"), T("شناسه‌های عمومی آسیب‌پذیری: CVE شناسه جهانی است؛ USN اطلاعیه Ubuntu، DSA/DLA اطلاعیه Debian و GHSA اطلاعیه کتابخانه‌های برنامه‌نویسی است.", "Public vulnerability IDs: CVE is the global ID; USN is an Ubuntu notice, DSA/DLA a Debian notice and GHSA a programming library notice.")],
+    [T("OSV", "OSV"), T("قالب باز و رایگان بانک آسیب‌پذیری که Ubuntu، Debian و PyPI منتشر می‌کنند؛ کنسول فایل‌های all.zip آن را آفلاین می‌خواند.", "The open, free vulnerability database format that Ubuntu, Debian and PyPI publish; the console reads its all.zip files offline.")],
+    [T("نیاز به نسخه جدید Kiosk-MAV", "New Kiosk-MAV release needed"), T("آسیب‌پذیری در جزئی که داخل بسته Kiosk-MAV می‌آید (کتابخانه‌های پایتون یا وب)؛ به‌روزرسانی سیستم‌عامل آن را رفع نمی‌کند.", "A vulnerability in a component that ships inside the Kiosk-MAV package (Python or web libraries); an operating system update does not fix it.")],
   ];
 
   window.KMGuideAdmin = {
@@ -1262,6 +1334,6 @@
     append: { problems: PROBLEMS },
     notes: NOTES,
     words: WORDS,
-    quick: ["setup-roles", "central-connect", "central-groups", "central-lockdown", "agent-connect", "mav-admin", "setup-install", "support", "system-console", "system-network", "system-tools", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
+    quick: ["setup-roles", "central-connect", "central-groups", "central-lockdown", "central-security", "agent-connect", "mav-admin", "setup-install", "support", "system-console", "system-network", "system-tools", "roles", "users", "secure-storage-admin", "engines", "update-sources", "destinations", "policy", "branding", "search"],
   };
 })();

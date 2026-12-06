@@ -1,4 +1,4 @@
-# Architecture (2.5.2)
+# Architecture (2.5.3)
 
 ## Processes on one appliance
 
@@ -89,7 +89,10 @@ chapters (`roles` on chapters and sections) and search entries.
 Devices pull: the agent checks in every `agent.checkin_minutes` (5) over mutual TLS, sends facts, receives the
 signed desired state (Ed25519, increasing serial) and applies it all-or-nothing against the allow-list in
 `central/profile.py`. Lockdown (off / normal / strict) is evaluated on the device by `agent.admin_lockdown_denial`.
-Emergency codes are HMACs with a per-device secret and work offline. Details: [CENTRAL.md](CENTRAL.md).
+Emergency codes are HMACs with a per-device secret and work offline. Since 2.5.3 the facts also carry the hardening
+baseline (`hardening.py`) and the hash of the software inventory (`inventory.py`), which the device sends separately
+when the console asks; the console's minute timer checks inventories against the uploaded OSV files
+(`central/vulndb.py`, `central/vulnscan.py`). Details: [CENTRAL.md](CENTRAL.md).
 
 ## Database tables
 
@@ -97,4 +100,4 @@ Roles (`RoleProfile`, `CustomFormat`), users and sessions (`User`, `AuthSession`
 engines and destinations (`ScannerEngine`, `StorageDestination`), transfers (`TransferSession`, `TransferFile`,
 `QuarantineRecord`), secure storage (`OrgDrive`, `SecureStorageAssignment`), support (`SupportRequest`), audit
 (`AuditLog`, hash-chained), central (`CentralGroup`, `CentralDevice`, `CentralConnectCode`, `CentralAlert`,
-`CentralCheckin`) and MAV (`MavScan`).
+`CentralCheckin`, and since 2.5.3 `CentralInventory`, `CentralVulnFeed`) and MAV (`MavScan`).
