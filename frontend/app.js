@@ -2531,17 +2531,19 @@ async function engineAction(e, kind) {
     } else if (kind === "update-db") {
       // 2.3.3: four outcomes, each with its own title: updated; refused by the ClamAV CDN; the run failed;
       // the run worked but the engine is still not healthy (e.g. the source itself has an old database).
-      const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused" || r.code === "rolled_back";
+      const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused" || r.code === "rolled_back" || r.code === "config_error";
       const ran = r.ran !== undefined ? r.ran : r.ok;
       const title = r.ok ? L("بانک ویروس به‌روز شد", "Database updated")
         : r.code === "cdn_blocked" ? L("سرورهای ClamAV به این کیوسک به‌روزرسانی نمی‌دهند", "The ClamAV servers refuse the download")
         : r.code === "mirror_refused" ? L("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد", "The company mirror refused the request")
         : r.code === "rolled_back" ? L("بانک ویروس جدید پذیرفته نشد و بانک ویروس قبلی سر جایش ماند", "The new database was refused; the previous one stays")
+        : r.code === "config_error" ? L("به‌روزرسانی شروع نشد: freshclam فایل تنظیماتش را نخواند", "The update did not start: freshclam could not read its settings file")
         : ran ? L("به‌روزرسانی انجام شد ولی آنتی‌ویروس هنوز آماده نیست", "The update ran but the engine is still not healthy")
         : L("به‌روزرسانی انجام نشد", "Update failed");
       const text = r.code === "cdn_blocked" ? cdnBlockedText(r.cooldown_until)
         : r.code === "mirror_refused" ? L("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد (پاسخ HTTP 403 یا 429). نشانی آن سرور و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
         : r.code === "rolled_back" ? L(`بانک ویروس جدید در آزمایش رد شد (فایلش خراب بود، ClamAV نتوانست آن را بخواند، یا فایل آزمایشی ویروس EICAR را نشناخت). برای همین ClamAV خودکار با بانک ویروس قبلی کار می‌کند و اسکن‌ها بدون وقفه ادامه دارند. علت:  ${String(r.message || "").replace(/^.*علت:\s*/, "")}`, `The new database failed its test (a damaged file, ClamAV did not load it, or it missed the EICAR test file), so ClamAV stayed on the previous database and scanning goes on. Reason: ${String(r.output || "").match(/KMAV-ROLLED-BACK (.*)/)?.[1] || ""}`)
+        : r.code === "config_error" ? L(`برنامه دانلود بانک ویروس (freshclam) نتوانست فایل تنظیماتی را که Kiosk-MAV برایش ساخته بود بخواند، پس چیزی دانلود نشد. بانک ویروس فعلی سر جایش است و بررسی فایل‌ها ادامه دارد. راه حل در راهنما، بخش «مشکلات رایج»، آمده است؛ اگر حل نشد «خروجی کامل» را برای پشتیبانی بفرستید. علت: ${configErrorReason(r.output)}`, `freshclam could not read the settings file Kiosk-MAV made for it, so nothing was downloaded. The current database stays and scanning goes on. The guide’s “Common problems” section has the fix; if it does not help, send the “Full output” to support. Reason: ${configErrorReason(r.output)}`)
         : ran && !r.ok ? engineHealthText({ last_health_message: r.health?.message || "" }) : (r.message || "");
       body = `<div class="banner ${r.ok ? "ok" : blocked || ran ? "warn" : "err"}">${ic(r.ok ? "check" : blocked || ran ? "alert" : "octagon")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div></div></div>
         ${!r.ok && (e.update?.sources || []).length > 1 ? `<div style="margin:12px 0"><button type="button" class="btn btn-secondary" id="ea-src">${ic("download")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button></div>` : ""}
@@ -2557,6 +2559,8 @@ async function engineAction(e, kind) {
     drawPage();
   } catch (err) { $(".sheet-body", s.el).innerHTML = errorBlock(err); }
 }
+// 2.8.1: the reason line the update helper prints when freshclam cannot read its settings file
+function configErrorReason(output) { return String(output || "").match(/KMAV-FC-CONFIG (.*)/)?.[1] || ""; }
 const UPDATE_SOURCES = () => ({
   vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک از راه اینترنت، مستقیم از سرورهای ClamAV یا کسپرسکی به‌روز می‌شود، پس باید به اینترنت دسترسی داشته باشد. سرورهای ClamAV به نشانی‌های ایران و چند کشور دیگر سرویس نمی‌دهند؛ در این کشورها «سرور داخلی سازمان» یا «بسته آفلاین» را انتخاب کنید.", "The kiosk updates straight from ClamAV's or Kaspersky's servers. The kiosk needs internet access. The ClamAV servers block Iran and some other countries; there, choose a company mirror or an offline package.")],
   mirror: [L("سرور به‌روزرسانی داخلی سازمان (آینه)", "Company mirror"), L("سروری در شبکه خود سازمان که یک نسخه از به‌روزرسانی‌های آنتی‌ویروس‌ها را نگه می‌دارد (مثلاً آینه ClamAV، یا پوشه به‌روزرسانی کسپرسکی روی یک وب‌سرور داخلی).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror or a Kaspersky update folder on an internal web server).")],

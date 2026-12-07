@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.8.1
+
+**ClamAV "Update database" failed with "Can't open/parse the config file"** (Saeed, 2026-12-07: the panel showed
+`ERROR: Can't open/parse the config file /run/kiosk-mav-freshclam.19wQWa.conf` and `freshclam failed with exit code 2`
+while the database version was from the same morning)
+- **Cause.** Since 2.6.0 every vendor or mirror update from the panel runs freshclam with a temporary config. The
+  helper created it in `/run`, but Ubuntu enforces an AppArmor profile for freshclam that only allows
+  `/etc/clamav/*.conf` and `/var/lib/clamav/**`, so freshclam could not open it. The background `clamav-freshclam`
+  service kept the database fresh, which hid the problem. The tests rewrote the `/run` path, so they never saw it.
+- **Fix.** The temporary config is now created in `/var/lib/clamav` (next to the A/B slots; leftovers removed after an
+  hour) and parsed with `freshclam --config-file=… --version` before anything is downloaded.
+- **Clear message.** A config freshclam cannot read stops the update with `KMAV-FC-CONFIG <reason>` (exit 31): the
+  exact parse line from freshclam (`Parse error at <file>:<line>: Unknown option …`), an AppArmor denial from the
+  kernel log, or a permission problem. The panel shows "The update did not start: freshclam could not read its
+  settings file" with that reason (code `config_error`).
+- Tests: the fake freshclam now enforces the same AppArmor rule (the old code fails), the generated vendor and mirror
+  configs are checked line by line and, where present, parsed by the real freshclam; parse-error and cleanup cases.
+- Guide (FA/EN): new problem entry "The update did not start: freshclam could not read its settings file" with each
+  reason and what to do, linked from the engines and update-source troubleshooting and the old-database steps.
+  Docs: AV-UPDATES (new section and troubleshooting row), UPGRADE, STATUS.
+
 ## 2.8.0
 
 **Live review and live scan** (Saeed, 2026-12-07: with many folders or "All allowed files" the review took long and
