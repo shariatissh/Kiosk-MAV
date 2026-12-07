@@ -588,7 +588,8 @@
         {
           id: "roles", who: "admin", title: T("نقش‌ها و فرمت‌ها", "Roles and formats"),
           summary: T("هر کاربر یک نقش دارد. نقش تعیین می‌کند کاربر چه نوع فایل‌هایی، تا چه حجمی و به کدام مقصد منتقل کند. فرمت‌ها فقط همین‌جا تعیین می‌شوند.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
-          shots: [{ img: "admin-roles", cap: T("نقش‌ها و فرمت‌ها: هر نقش چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل کند.", "Roles and formats: which formats, how much and to which destination each role may transfer.") }],
+          shots: [{ img: "admin-roles", cap: T("نقش‌ها و فرمت‌ها: هر نقش چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل کند.", "Roles and formats: which formats, how much and to which destination each role may transfer.") },
+            { img: "admin-role-formats", cap: T("ویرایش نقش: «شروع از یک الگو»، جستجوی فرمت یا برنامه، و دسته‌های فرمت.", "Editing a role: “Start from a template”, the format or program search, and the format families.") }],
           pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
           steps: [
             T("**نقش‌ها و فرمت‌ها** را باز کنید و **نقش تازه** را بزنید (یا در منوی **مدیریت** یک نقش، **ویرایش نقش و فرمت‌ها**).", "Open **Roles & formats** and tap **New role** (or **Edit role and formats** in a role's **Manage** menu)."),
@@ -621,6 +622,7 @@
         {
           id: "format-families", who: "admin", title: T("دسته‌های فرمت و الگوهای آماده نقش", "Format families and role templates"),
           summary: T("کیوسک فقط برای رسانه نیست. فرمت‌ها بر اساس کاربرد دسته‌بندی شده‌اند و کیوسک محتوای واقعی هر کدام را خودش بررسی می‌کند.", "The kiosk is not only for media. Formats are grouped by use, and the kiosk checks each one's real content itself."),
+          shots: [{ img: "admin-role-families", cap: T("چند دسته از فرمت‌ها؛ کادر خط‌چین یعنی خطر متوسط.", "Some format families; a dashed border means medium risk.") }],
           pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
           steps: [
             T("**عکس و تصویر**، **خام دوربین**، **ویدیو**، **دوربین سینمایی و اسکن فیلم**، **صدا**، **فایل‌های همراه فیلم و عکس** و **فایل‌های فهرست کارت دوربین**: کار رسانه.", "**Photos and images**, **Camera RAW**, **Video**, **Cinema cameras and film scans**, **Audio**, **Sidecar files** and **Camera card index files**: media work."),
@@ -661,6 +663,8 @@
         {
           id: "approved-software", who: "admin", title: T("نرم‌افزارهای تأییدشده (برنامه، فایل نصب، اسکریپت، ایمیج، فرم‌ور)", "Approved software (programs, installers, scripts, images, firmware)"),
           summary: T("نرم‌افزار فقط با محافظ‌های سخت منتقل می‌شود: نقش باید اجازه داشته باشد، همه آنتی‌ویروس‌ها فایل را سالم بدانند و دو مدیر مختلف دقیقاً همان فایل را تأیید کرده باشند.", "Software is transferred only with strict guards: the role must allow it, every antivirus must say clean, and two different administrators must have approved that exact file."),
+          shots: [{ img: "admin-software", cap: T("نرم‌افزارهای تأییدشده: درخواست تازه، فایلی که یک تأیید از دو گرفته، و فایل تأییدشده.", "Approved software: a new request, a file with 1 of 2 approvals, and an approved file.") },
+            { img: "admin-role-software", cap: T("در ویرایش نقش: «نرم‌افزار و فایل‌های اجرایی».", "In the role editor: “Software and programs”.") }],
           pages: ["admin:software"], where: { view: "admin", page: "software", spot: "#add-soft" },
           steps: [
             T("در **نقش‌ها و فرمت‌ها** نقش لازم (مثلاً «فناوری اطلاعات») را باز کنید، **نرم‌افزار و فایل‌های اجرایی** را روی **فقط فایل‌های تأییدشده** بگذارید و در دسته **نرم‌افزار و فایل اجرایی** فقط فرمت‌های لازم را علامت بزنید (مثلاً msi و bin).", "In **Roles & formats** open the role (for example “IT”), set **Software and programs** to **Only approved files**, and tick only the needed formats in the **Software** family (for example msi and bin)."),

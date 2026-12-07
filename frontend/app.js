@@ -2609,13 +2609,15 @@ function roleSheet(existing) {
   const shown = (g) => $$(`[data-group="${g}"] [data-ext]`, s.el).filter((c) => !c.hidden).map((c) => c.dataset.ext);
   const filter = () => {
     const fq = fold(q); let total = 0;
+    // 2.7: a format matches by its extension, or by a word of its name that starts with the query ("AutoCAD"
+    // finds dwg/dxf/dwf, "raw" does not find "drawing"); a family matches by its title without the examples in
+    // brackets, so "AutoCAD" does not list every engineering format.
+    const own = (e) => { const m = meta[e] || {}; return e.includes(fq) || fold(`${m.name || ""} ${m.name_fa || ""} ${m.label || ""}`).split(/[\s/()·,،-]+/).some((w) => w.startsWith(fq)); };
     $$("[data-group]", s.el).forEach((box) => {
-      const g = box.dataset.group; const gName = fold((G[g] || G.other)[0]) + " " + g;
+      const g = box.dataset.group; const gName = fold((G[g] || G.other)[0].split("(")[0]) + " " + g;
       let n = 0;
       $$("[data-ext]", box).forEach((c) => {
-        const m = meta[c.dataset.ext] || {};
-        const words = fold(`${m.name || ""} ${m.name_fa || ""} ${m.label || ""}`);
-        const ok = (!fq || c.dataset.ext.includes(fq) || gName.includes(fq) || words.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
+        const ok = (!fq || own(c.dataset.ext) || gName.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
         c.hidden = !ok; if (ok) n++;
       });
       box.hidden = n === 0; total += n;
@@ -3436,7 +3438,7 @@ PAGES.software = async (box) => {
   const data = await api("/api/admin/software");
   const me = S.user?.username || "";
   const ST = SOFT_STATUS();
-  const scanText = (sc) => (sc || []).map((x) => `${x.engine}: ${x.verdict === "clean" ? L("سالم", "clean") : x.verdict}`).join(L("، ", ", "));
+  const scanText = (sc) => (sc || []).map((x) => `<bdi>${esc(x.engine)}</bdi>: ${esc(x.verdict === "clean" ? L("سالم", "clean") : x.verdict)}`).join(L("، ", ", "));
   box.innerHTML = `${pageHead(L("نرم‌افزارهای تأییدشده", "Approved software"), L("برنامه، فایل نصب، اسکریپت، ایمیج دیسک و فرم‌ور فقط وقتی منتقل می‌شوند که همه آنتی‌ویروس‌ها سالم بدانند و دو مدیر مختلف دقیقاً همان فایل را تأیید کرده باشند. وقتی کاربری چنین فایلی بیاورد، درخواستش خودکار همین‌جا می‌آید.", "Programs, installers, scripts, disk images and firmware are transferred only when every antivirus says clean and two different administrators approved that exact file. When a user brings one, the request appears here by itself."),
     `<button type="button" class="btn btn-primary" id="add-soft">${ic("plus")}<span>${L("افزودن با کد فایل", "Add by file code")}</span></button>`)}
     ${data.roles_with_software.length ? `<div class="banner" style="margin-bottom:14px">${ic("info")}<div>${L("نقش‌هایی که نرم‌افزار تأییدشده برایشان روشن است: ", "Roles with approved software on: ")}${esc(data.roles_with_software.join(L("، ", ", ")))}</div></div>`
@@ -3450,9 +3452,9 @@ PAGES.software = async (box) => {
       <div class="grow" style="min-width:0">
         <div class="row wrap"><span class="item-title truncate">${esc(r.file_name || L("(بی‌نام)", "(no name)"))}</span>${stateChip(kind, label)}${r.size_bytes ? `<span class="muted small">${esc(bytes(r.size_bytes))}</span>` : ""}</div>
         <div class="item-sub mono small ltr" style="overflow-wrap:anywhere">SHA-256 ${esc(r.sha256)}</div>
-        ${r.requested_by ? `<div class="item-sub">${L("آورده شده توسط", "Brought by")} ${esc(r.requested_by)} · ${L(`${num(r.request_count)} بار`, `${r.request_count} time(s)`)}${r.last_seen_at ? " · " + esc(when(r.last_seen_at)) : ""}</div>` : ""}
-        ${r.scan && r.scan.length ? `<div class="item-sub">${L("آنتی‌ویروس‌ها: ", "Antivirus: ")}${esc(scanText(r.scan))}</div>` : ""}
-        ${r.proposed_by ? `<div class="item-sub">${L("تأیید اول: ", "First approval: ")}${esc(r.proposed_by)}${r.approved_by ? ` · ${L("تأیید دوم: ", "Second approval: ")}${esc(r.approved_by)}` : ""}</div>` : ""}
+        ${r.requested_by ? `<div class="item-sub">${L("آورده شده توسط", "Brought by")} <bdi>${esc(r.requested_by)}</bdi> · ${L(`${num(r.request_count)} بار`, `${r.request_count} time(s)`)}${r.last_seen_at ? " · " + esc(when(r.last_seen_at)) : ""}</div>` : ""}
+        ${r.scan && r.scan.length ? `<div class="item-sub">${L("آنتی‌ویروس‌ها: ", "Antivirus: ")}${scanText(r.scan)}</div>` : ""}
+        ${r.proposed_by ? `<div class="item-sub">${L("تأیید اول: ", "First approval: ")}<bdi>${esc(r.proposed_by)}</bdi>${r.approved_by ? ` · ${L("تأیید دوم: ", "Second approval: ")}<bdi>${esc(r.approved_by)}</bdi>` : ""}</div>` : ""}
         ${r.note ? `<div class="item-sub">${esc(r.note)}</div>` : ""}
         ${r.status === "pending" && mine ? `<div class="item-sub" style="color:var(--warn)">${L("تأیید دوم باید با حساب یک مدیر دیگر انجام شود.", "The second approval must come from another administrator's account.")}</div>` : ""}
       </div>
