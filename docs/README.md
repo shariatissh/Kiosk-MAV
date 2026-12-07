@@ -1,6 +1,6 @@
 # Kiosk-MAV documentation / مستندات Kiosk-MAV
 
-Version covered: **2.5.2**. Every document here is checked against the code of that version. The in-app guide
+Version covered: **2.5.3**. Every document here is checked against the code of that version. The in-app guide
 (the **?** button and the **Guide** page, Persian and English) explains each screen to the person using it; these
 files are for the people who install, run, audit and develop the appliance.
 

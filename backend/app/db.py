@@ -419,6 +419,41 @@ class CentralAlert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class CentralInventory(Base):
+    """2.5.3: a device's software inventory (OS, kernel, packages, bundled libraries) and its vulnerability findings."""
+
+    __tablename__ = "central_inventory"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"), unique=True, index=True)
+    inv_hash: Mapped[str] = mapped_column(String(64), default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    inventory_json: Mapped[str] = mapped_column(Text, default="{}")
+    findings_json: Mapped[str] = mapped_column(Text, default="[]")
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    index_key: Mapped[str] = mapped_column(String(64), default="")
+
+
+class CentralVulnFeed(Base):
+    """2.5.3: an uploaded (or fetched) vulnerability database file in OSV format."""
+
+    __tablename__ = "central_vuln_feeds"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255), default="")
+    path: Mapped[str] = mapped_column(String(1024), default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    records: Mapped[int] = mapped_column(Integer, default=0)
+    families_json: Mapped[str] = mapped_column(Text, default="{}")
+    newest_modified: Mapped[str] = mapped_column(String(40), default="")
+    source: Mapped[str] = mapped_column(String(16), default="upload")  # upload | online
+    url: Mapped[str] = mapped_column(String(1024), default="")
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    imported_by: Mapped[str] = mapped_column(String(128), default="")
+
+
 class CentralCheckin(Base):
     """2.5 (central console): check-in history (status only; the full facts stay on the device row)."""
 

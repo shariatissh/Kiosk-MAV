@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
-from backend.app.central import monitor, packs, profile
+from backend.app.central import monitor, packs, profile, vulnscan
 from backend.app.central import state as st
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -222,8 +222,34 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
     monitor.resolve(db, dev, {"offline"})
     monitor.commit(db)
     na = _aware(dev.cert_not_after)
+    inv_hash = str(facts.get("inventory_hash") or "")
     return {"desired_serial": dev.desired_serial, "checkin_minutes": get_config_manager().config.central.checkin_minutes,
-            "renew": bool(na and na - _now() < timedelta(days=30))}
+            "renew": bool(na and na - _now() < timedelta(days=30)),
+            # 2.5.3: ask for the software inventory when the device's differs from the one the console has
+            "inventory_wanted": bool(inv_hash) and inv_hash != vulnscan.stored_hash(db, dev)}
+
+
+class InventoryIn(BaseModel):
+    inventory: dict[str, Any] = Field(default_factory=dict)
+
+
+@agent_router.post("/inventory")
+def agent_inventory(payload: InventoryIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    """2.5.3: the device's software inventory (inventory.py), checked against the vulnerability database by the
+    console's minute timer."""
+    from backend.app.inventory import inventory_hash
+
+    inv = payload.inventory
+    raw = json.dumps(inv, ensure_ascii=False, default=str)
+    if len(raw) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="inventory too large")
+    if not isinstance(inv.get("packages", []), list) or not isinstance(inv.get("bundled", []), list):
+        raise HTTPException(status_code=400, detail="bad inventory")
+    inv["hash"] = inventory_hash(inv)  # the console's own hash of what it stores
+    dev = db.merge(dev)
+    vulnscan.store_inventory(db, dev, inv)
+    db.commit()
+    return {"ok": True, "packages": len(inv.get("packages") or []), "hash": inv["hash"]}
 
 
 @agent_router.get("/state")
@@ -829,6 +855,94 @@ def api_trusted_keys(payload: KeysIn, admin: CurrentUser = Depends(central_admin
     record_audit(action="central.trusted_keys_updated", actor=admin.username, severity="WARNING",
                  resource_type="central_avpack", details={"keys": len(clean)})
     return {"trusted_keys": clean}
+
+
+# ------------------------------------------------------------------------------------------ 2.5.3 security
+@router.get("/security")
+def api_security(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Hardening and vulnerabilities of every device, the vulnerability database and the release check."""
+    return vulnscan.fleet_view(db)
+
+
+@router.get("/devices/{dev_id}/security")
+def api_device_security(dev_id: int, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    return vulnscan.device_view(db, _get_device(db, dev_id))
+
+
+@router.post("/security/feeds")
+def api_upload_feed(file: UploadFile = File(...), admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """An OSV vulnerability file (e.g. Ubuntu/all.zip from osv-vulnerabilities), uploaded offline."""
+    tmp = vulnscan.feed_dir() / f".upload-{secrets.token_hex(6)}"
+    total = 0
+    try:
+        with tmp.open("wb") as out:
+            while chunk := file.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > vulnscan.MAX_FEED_BYTES:
+                    raise HTTPException(status_code=413, detail="فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
+                out.write(chunk)
+        row = vulnscan.import_feed(db, tmp, file.filename or "osv", admin.username)
+        db.commit()
+    except vulnscan.FeedError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    record_audit(action="central.vuln_feed_imported", actor=admin.username, severity="WARNING", resource_type="central_vuln_feed",
+                 resource_id=str(row.id), details={"name": row.name, "records": row.records, "sha256": row.sha256[:16],
+                                                   "families": json.loads(row.families_json)})
+    return {"id": row.id, "name": row.name, "records": row.records, "families": json.loads(row.families_json),
+            "newest": row.newest_modified}
+
+
+@router.delete("/security/feeds/{feed_id}")
+def api_delete_feed(feed_id: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    try:
+        vulnscan.delete_feed(db, feed_id)
+    except vulnscan.FeedError as exc:
+        raise HTTPException(status_code=404, detail="Not found") from exc
+    db.commit()
+    record_audit(action="central.vuln_feed_deleted", actor=admin.username, severity="WARNING", resource_type="central_vuln_feed",
+                 resource_id=str(feed_id))
+    return {"ok": True}
+
+
+@router.post("/security/refresh")
+def api_refresh_feeds(admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Downloads the configured OSV files now (needs internet access on the console)."""
+    res = vulnscan.fetch_online(db, admin.username)
+    record_audit(action="central.vuln_feed_refreshed", actor=admin.username, resource_type="central_vuln_feed",
+                 details={"ok": sum(1 for r in res if r["ok"]), "failed": sum(1 for r in res if not r["ok"])})
+    return {"results": res}
+
+
+@router.post("/security/recheck")
+def api_recheck(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Checks every device against the database now (otherwise every ``vuln_check_hours``)."""
+    return vulnscan.evaluate_all(db, force=True)
+
+
+class SecuritySettingsIn(BaseModel):
+    vuln_check_hours: int | None = Field(default=None, ge=1, le=168)
+    vuln_feed_max_age_days: int | None = Field(default=None, ge=1, le=365)
+    vuln_alert_min_severity: str | None = Field(default=None, pattern="^(medium|high|critical)$")
+    vuln_online_refresh: bool | None = None
+    vuln_feed_urls: list[str] | None = Field(default=None, max_length=10)
+    vuln_include_ubuntu_pro: bool | None = None
+
+
+@router.put("/security/settings")
+def api_security_settings(payload: SecuritySettingsIn, admin: CurrentUser = Depends(central_admin),
+                          db: Session = Depends(get_db)):
+    vals = payload.model_dump(exclude_none=True)
+    if "vuln_feed_urls" in vals:
+        urls = [u.strip() for u in vals["vuln_feed_urls"] if u.strip()]
+        if any(not re.match(r"^https://[A-Za-z0-9.-]+(:\d+)?/\S*$", u) for u in urls):
+            raise HTTPException(status_code=400, detail={"code": "BAD_URL", "message": "Only https:// addresses"})
+        vals["vuln_feed_urls"] = urls
+    get_config_manager().update_section("central", vals)
+    record_audit(action="central.security_settings_updated", actor=admin.username, resource_type="central", details=vals)
+    return vulnscan.fleet_view(db)["settings"]
 
 
 # ------------------------------------------------------------------------------------------ console settings

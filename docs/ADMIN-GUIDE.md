@@ -1,4 +1,4 @@
-# Administrator guide (2.5.2)
+# Administrator guide (2.5.3)
 
 This file is the map. Step-by-step help for every screen is in the app: the **?** button on a page opens its
 section of the administrators' guide (Persian and English; it is only sent to signed-in administrators), and
@@ -117,7 +117,8 @@ package or official ClamAV `.cvd` files, central). Signatures older than 72 hour
 | `logs [N]` · `restart` | follow the service log · restart helper, service and nginx |
 | `backup-config` | configuration + credentials + database to `/var/backups/kiosk-mav` (store it like a key) |
 | `diagnostics [DIR]` | diagnostic bundle without secrets |
-| `host-check` | kernel exposure to plug-time USB CVEs (USB2Shell) and USB authorization |
+| `host-check [--json]` | hardening baseline (each check with its fix) and kernel exposure to plug-time USB CVEs (USB2Shell) |
+| `harden` | put back the hardening the installer applies: sysctls, udev drive rule, root-owned tools and program, private files, services, USBGuard (2.5.3) |
 | `upgrade <dir\|tar.gz>` · `rollback [backup-dir]` · `cleanup` | upgrade with backup and automatic rollback · go back · remove old backups (keeps 5) |
 | `migrate` | apply database migrations |
 | `audit-verify` | verify the audit hash chain |

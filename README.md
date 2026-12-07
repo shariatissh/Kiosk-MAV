@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.5.2** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.5.3** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -41,6 +41,7 @@
 12. **کنسول مدیریت مرکزی شبیه vCenter/ESXi (۲.۵):** اتصال دستگاه با **کد اتصال یک‌بارمصرف** که اثرانگشت مرجع گواهی کنسول را دارد، ارتباط فقط با **mTLS روی درگاه 8443** و فقط از دستگاه به کنسول، **پروفایل تنظیمات امضاشده** برای هر گروه (فهرست مجاز، سریال افزایشی، اعمال همه یا هیچ)، **قفل اختیاری** هر گروه (خاموش / عادی / سخت‌گیرانه) با کاربران استثنا، **کد اضطراری** چالش‌وپاسخ که بدون شبکه هم کار می‌کند، هشدارها (به SIEM هم می‌رود) و توزیع به‌روزرسانی آنتی‌ویروس. دستگاهی که جدا شود فوراً کاملاً محلی است.
 13. **بررسی فایل تحت وب (۲.۵):** کاربر از رایانه خودش فایل را در مرورگر می‌فرستد (تا ۳ گیگابایت)، همه موتورها هم‌زمان با همان قواعد Fail-Closed کیوسک بررسی می‌کنند و رأی هر موتور نشان داده می‌شود؛ فایل بلافاصله پس از بررسی پاک می‌شود.
 14. **راهنمای داخل برنامه و منوهای ساده (۲.۳.۱ تا ۲.۵.۱):** راهنمای کامل فارسی و انگلیسی با دکمه **?** در هر صفحه و «برو به این صفحه»؛ بخش مدیران فقط پس از ورود مدیر از سرور فرستاده می‌شود تا کاربر راه دور زدن قواعد را از راهنما یاد نگیرد. منوی مدیریت بر اساس کار گروه‌بندی شده (روزانه، حفاظت فایل، انتقال، گزارش‌ها، مدیریت)، کلید «انتقال / مدیریت» در وسط نوار بالا ثابت است و هر مشکل در نمای کلی دکمه **رفع** دارد.
+15. **امنیت دستگاه‌ها در کنسول مرکزی (۲.۵.۳):** هر دستگاه در هر تماس **هاردنینگ** خود را گزارش می‌کند (sysctlهای امنیتی، قانون udev، مالکیت root ابزارها و کد، فایل‌های خصوصی، سرویس‌ها، USBGuard، وصله USB هسته، راه‌اندازی مجدد معوق و توصیه‌های Secure Boot/AppArmor/SSH) با راه رفع فارسی و انگلیسی هر مورد (`sudo kiosk-mav-ctl harden`). کنسول فهرست سیستم‌عامل، هسته و بسته‌های هر دستگاه را **به‌صورت دوره‌ای** با بانک آسیب‌پذیری **OSV** (Ubuntu، Debian، PyPI) مقایسه می‌کند که **آفلاین** بارگذاری می‌شود، هشدار می‌دهد و می‌گوید کدام مورد با به‌روزرسانی سیستم‌عامل رفع می‌شود و کدام **نسخه جدید Kiosk-MAV** لازم دارد.
 
 ---
 
@@ -49,7 +50,7 @@
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-tar -xzf kiosk-mav-2.5.2.tar.gz && cd kiosk-mav-2.5.2
+tar -xzf kiosk-mav-2.5.3.tar.gz && cd kiosk-mav-2.5.3
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -116,7 +117,9 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 22.04/24.04) with three install rol
 - **Central management console** (2.5): vCenter-style management of kiosks and MAV servers: one-time connect codes,
   mutual TLS on port 8443 (devices pull, the console never connects to them), signed group profiles, optional
   lockdown per group (off / normal / strict) with offline emergency codes, alerts to the SIEM and antivirus package
-  distribution.
+  distribution. Since 2.5.3 also **device security**: each device's hardening baseline with a fix for every problem,
+  and periodic vulnerability assessment of its OS, kernel and packages against an offline OSV database, including
+  whether a new Kiosk-MAV release is needed.
 - **Web MAV server** (2.5): users upload a file in the browser and see every engine's verdict; the file is deleted
   after the check.
 

@@ -1,4 +1,4 @@
-# Status and known limitations (2.5.2) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.5.3) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
@@ -16,6 +16,7 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | :--- | :--- | :--- |
 | Install role question and browser first-run setup | 2.4 / 2.5 | tested in automated tests and in a browser against a dev server only |
 | Central console: connect codes, mTLS on 8443 through nginx, signed profiles, lockdown, emergency codes, AV package distribution | 2.5 | the nginx mTLS path and the certificate renewal have not run between two real machines |
+| Hardening baseline and vulnerability assessment (central console) | 2.5.3 | checks run against a fake host tree and a sample OSV file in tests; not yet run with the full Ubuntu/Debian `all.zip` files or on a real kiosk with systemd |
 | Web MAV server (role mav) | 2.5 | upload limits through nginx (3 GB) not tried with real large files |
 | 2.5.1 menu and top-bar layout | 2.5.1 | checked in screenshots, not on the touch screen of a real kiosk |
 | Network change with automatic rollback, power actions, admin terminal | 2.3 | depend on NetworkManager/netplan and systemd on the target |

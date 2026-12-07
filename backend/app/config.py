@@ -283,6 +283,23 @@ class CentralConfig(BaseModel):
     device_cert_days: int = Field(default=365, ge=30, le=825)
     # keep the per-device check-in history this long (alerts and audit records follow their own retention)
     history_days: int = Field(default=30, ge=1, le=365)
+    # 2.5.3: vulnerability assessment (central/vulnscan.py). Devices are re-checked against the vulnerability
+    # database this often, and whenever their software or the database changes.
+    vuln_check_hours: int = Field(default=24, ge=1, le=168)
+    # the database older than this raises a console alert ("load a newer one")
+    vuln_feed_max_age_days: int = Field(default=14, ge=1, le=365)
+    # a device alert is raised for fixable findings of at least this severity
+    vuln_alert_min_severity: Literal["medium", "high", "critical"] = "high"
+    # offline first: the database is uploaded by an administrator. Online refresh fetches these OSV files when the
+    # console has internet access (off by default; storage.googleapis.com is often unreachable where kiosks run)
+    vuln_online_refresh: bool = False
+    vuln_feed_urls: list[str] = Field(default_factory=lambda: [
+        "https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip",
+        "https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip",
+        "https://storage.googleapis.com/osv-vulnerabilities/PyPI/all.zip",
+    ], max_length=10)
+    # count fixes that need an Ubuntu Pro (ESM) subscription as available
+    vuln_include_ubuntu_pro: bool = False
 
 
 class MavConfig(BaseModel):

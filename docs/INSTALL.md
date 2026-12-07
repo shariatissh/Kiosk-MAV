@@ -1,4 +1,4 @@
-# Installing Kiosk-MAV (2.5.2)
+# Installing Kiosk-MAV (2.5.3)
 
 One package, three install roles. The command line does the base system and asks a single question (the role);
 everything else is done step by step in the browser **first-run setup**.
@@ -31,8 +31,8 @@ The role is stored in `/etc/kiosk-mav/config.yaml` (`deployment.role`). It is ne
 ## 3. Run the installer
 
 ```bash
-tar -xzf kiosk-mav-2.5.2.tar.gz && cd kiosk-mav-2.5.2
-sha256sum -c ../kiosk-mav-2.5.2.tar.gz.sha256      # check the download first
+tar -xzf kiosk-mav-2.5.3.tar.gz && cd kiosk-mav-2.5.3
+sha256sum -c ../kiosk-mav-2.5.3.tar.gz.sha256      # check the download first
 sudo ./install.sh                                  # asks: 1 kiosk / 2 central console / 3 web MAV
 ```
 
