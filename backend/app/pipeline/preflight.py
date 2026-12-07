@@ -6,13 +6,14 @@ v1 had three hand-copied variants of this loop that had already drifted apart.
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from backend.app.config import SecurityPolicyConfig
 from backend.app.roles import EffectiveRolePolicy, check_file_size_quota, check_session_quotas
-from backend.app.scanners.validator import ValidationStatus, fast_preflight_validate_file
+from backend.app.scanners.validator import ValidationStatus, fast_preflight_validate_file, needs_content_check
 
 
 @dataclass
@@ -67,28 +68,61 @@ class PreflightResult:
         return list(dir_map.values())
 
 
+PREFLIGHT_WORKERS = 4  # files read at the same time; USB sticks and SSDs answer several small reads faster
+_CHUNK = 64
+
+
 def evaluate_preflight(
     files: list[tuple[Path, str, int]],
     policy: SecurityPolicyConfig,
     role_pol: EffectiveRolePolicy,
+    progress: Any = None,
+    workers: int = 1,
 ) -> PreflightResult:
+    """2.8: ``progress`` (optional) gets ``reading(rel)`` when a file's content is read and ``decided(item, kind)``
+    (kind = valid | blocked | spoofed | junk) for every file, in the original order; ``decided`` may raise to stop
+    (cancel). With ``workers`` > 1 the header reads run in parallel; the result is the same as with one."""
     res = PreflightResult(total_files=len(files))
-    for src, rel, size in files:
-        v = fast_preflight_validate_file(src, rel, policy)
+
+    def check(entry: tuple[Path, str, int]):
+        src, rel, _size = entry
+        if progress is not None and needs_content_check(rel, policy):
+            progress.reading(rel)
+        return fast_preflight_validate_file(src, rel, policy)
+
+    def place(entry: tuple[Path, str, int], v) -> None:
+        src, rel, size = entry
         item = PreflightItem(src=src, rel=rel, size=size, mime=v.detected_mime, reason=v.reason)
         if v.status == ValidationStatus.SKIPPED_JUNK:
             res.junk.append(item)
+            kind = "junk"
         elif v.status == ValidationStatus.SPOOFED:
             res.spoofed.append(item)
+            kind = "spoofed"
         elif v.status == ValidationStatus.BLOCKED_POLICY:
             res.blocked.append(item)
+            kind = "blocked"
         else:
             ok, msg = check_file_size_quota(size, role_pol)
             if not ok:
                 item.reason = msg
                 res.blocked.append(item)
+                kind = "blocked"
             else:
                 item.reason = ""
                 res.valid.append(item)
+                kind = "valid"
+        if progress is not None:
+            progress.decided(item, kind)
+
+    if workers > 1 and len(files) > 1:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="preflight") as pool:
+            for start in range(0, len(files), _CHUNK):
+                chunk = files[start:start + _CHUNK]
+                for entry, v in zip(chunk, pool.map(check, chunk), strict=True):
+                    place(entry, v)
+    else:
+        for entry in files:
+            place(entry, check(entry))
     res.quota_violations = check_session_quotas(len(res.valid), res.valid_bytes, role_pol)
     return res

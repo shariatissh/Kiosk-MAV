@@ -15,6 +15,15 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.0
+
+- No database migration, no new setting, no new system package; nothing is downloaded.
+- The new live review and live scan need the new page: a browser that stayed open during the upgrade should be
+  reloaded once (sign in again). A review that was running is lost; press **Check files** again.
+- Scripts that call the API keep working: `POST /api/usb/devices/{id}/preflight` and `POST /api/transfers/start`
+  with `selected_paths` behave as before. New: `POST /api/usb/devices/{id}/review`, `GET /api/usb/reviews/{id}`,
+  and `review_id` / `excluded` on the start ([ARCHITECTURE.md](ARCHITECTURE.md), "Live progress").
+
 # Upgrading to 2.7.0
 
 - Database migration `0007_v27`: a new column `role_profiles.software_action` (every existing role gets `block`) and

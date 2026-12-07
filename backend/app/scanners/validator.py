@@ -128,6 +128,17 @@ class ValidationResult:
     active_content: list[str] | None = None
 
 
+def needs_content_check(relative_path: str, policy: SecurityPolicyConfig) -> bool:
+    """True when the pre-flight check must open the file (it is not junk, its name is safe and its format is
+    allowed). Used to count the files the live review still has to read, for an honest time estimate."""
+    if is_benign_junk(relative_path, policy.junk_patterns):
+        return False
+    if filename_rejection_reason(relative_path.replace("\\", "/").strip("/")):
+        return False
+    ext = Path(relative_path).suffix.lstrip(".").lower()
+    return ext in {e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())}
+
+
 def is_benign_junk(rel_path: str, junk_patterns: list[str]) -> bool:
     norm = rel_path.replace("\\", "/").lstrip("/")
     name = Path(norm).name
@@ -221,17 +232,18 @@ def fast_preflight_validate_file(
     # Formats come from the user's role (roles.EffectiveTransferPolicy); the global policy has none -> nothing allowed.
     allowed = {e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())}
 
+    # 2.8: a format the role does not allow is decided from the name alone. The file is never opened, which
+    # makes "All allowed files" on a big drive fast (most files on a drive are usually not allowed).
+    if ext not in allowed:
+        return ValidationResult(
+            status=ValidationStatus.BLOCKED_POLICY,
+            reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست",
+        )
+
     detected_mime, danger_sig, head = detect_mime_and_magic(file_path, fast_header_only=True)
     if danger_sig and danger_sig.startswith("Dangerous/disallowed MIME") and detected_mime.startswith(
             LEGIT_MIME_PREFIX.get(ext, "\0")):
         danger_sig = None
-
-    if ext not in allowed:
-        return ValidationResult(
-            status=ValidationStatus.BLOCKED_POLICY,
-            detected_mime=detected_mime,
-            reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست",
-        )
 
     # 2.7: an allowed software format IS a program, so a program signature is expected; it is released only
     # when its exact SHA-256 was approved by two administrators (pipeline/engine.py), whatever its header says.

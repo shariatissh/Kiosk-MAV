@@ -70,7 +70,7 @@ One state per kind of wait, so the motion tells what is happening:
 
 | State | Used for |
 | --- | --- |
-| `searching` | waiting for a USB drive, reading a folder, the review check, the scan itself |
+| `searching` | waiting for a USB drive, reading a folder, inside the live panel of the review and the scan |
 | `connecting` | talking to a server: LDAP, OIDC, destinations, engine database update |
 | `working` | copying, saving (button busy state) |
 | `solving` | checking engines (health, EICAR test), the gate re-check on the blocked screen |
@@ -78,6 +78,24 @@ One state per kind of wait, so the motion tells what is happening:
 
 Under "reduce motion" the orbs keep turning slowly (a wait must never look like a frozen page); they pause
 offscreen and in hidden tabs.
+
+## Live work (2.8)
+
+A wait longer than a few seconds that does real work (the review, the scan & transfer) is shown as a **live panel**,
+not only an orb, so nobody thinks the kiosk froze. Rules:
+
+- **Only what really happens.** Every number, path and dot comes from the server. No fake progress: a determinate bar
+  only when the total is known, otherwise the sliding bar and the words "the total is not known yet"; a time estimate
+  only after enough was measured.
+- **Parts** (`.lv`): stage pills (`.lv-phases`, the current one tinted and breathing, its real count under it), the
+  file-flow picture (`frontend/livescan.js`: drive → check gate with a blue beam → bins: accent / green = allowed or
+  clean, amber = left out, red = threat), "what is happening now" with the path (`.mono`, LTR) and an elapsed clock
+  that always moves, the bar with speed and estimate, stat tiles (`.lv-stats`; a threat tile turns red only when not
+  zero), and the feed of results with All / Left out / Threats tabs (`.lv-feed`, newest first, 60 rows).
+- **A slow file is named** ("Reading a big or slow file; the kiosk is working") after 4 s on the same file.
+- **Stop is always there** (`.btn-danger-text` in the action bar).
+- The panel is built once and moved back into its slot after each re-render, so the picture never restarts.
+- Reduce motion: no dot moves (the picture is redrawn still), the bar does not slide, rows do not slide in.
 
 ## Touch mode (the kiosk screen)
 

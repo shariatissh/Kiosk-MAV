@@ -610,11 +610,14 @@ def collect_selected_files(
     expand_archives: bool = False,
     allowed_exts: list[str] | set[str] | None = None,
     actor: str = "system",
+    progress: Any = None,
 ) -> list[tuple[Path, str, int]]:
     """Collects (absolute_path, relative_path, size_bytes) from a USB mount without following symlinks.
     2.2: with ``expand_archives`` the content of archives counts as folders (taken from the kiosk's sandbox;
     the relative path uses the new folder name). An archive whose content was taken is itself left out
-    unless the role allows its format; one that cannot be opened (password, damaged) stays a plain file."""
+    unless the role allows its format; one that cannot be opened (password, damaged) stays a plain file.
+    2.8: ``progress`` (optional) gets ``folder(path)``, ``archive(path)`` and ``found(rel, size)`` calls as the walk
+    goes, for the live review screen; ``found`` may raise to stop the walk (cancel)."""
     root_resolved = mount_root.resolve()
     allowed = {e.strip().lower().lstrip(".") for e in (allowed_exts or [])}
     targets: list[tuple[Path, list[str], int]] = []
@@ -650,11 +653,15 @@ def collect_selected_files(
         except OSError:
             return
         files.append((fp, rel, sz))
+        if progress is not None:
+            progress.found(rel, sz)
 
     def _maybe_archive(fp: Path, disp: list[str], nesting: int) -> bool:
         """Adds an archive's content; True when the archive file itself should be left out."""
         if not expand_archives or nesting >= archives.MAX_NESTING or not archives.archive_kind(fp.name):
             return False
+        if progress is not None:
+            progress.archive("/".join([*disp, fp.name]))
         try:
             inner = archives.ensure_extracted(fp, "/".join([*disp, fp.name]), scope=str(root_resolved), actor=actor,
                                               nesting=nesting + 1)
@@ -670,6 +677,8 @@ def collect_selected_files(
             if len(disp) + len(sub) > MAX_DIRECTORY_DEPTH:
                 raise ValueError(f"Directory nesting deeper than {MAX_DIRECTORY_DEPTH} levels")
             dirnames[:] = [d for d in sorted(dirnames) if not (Path(dirpath) / d).is_symlink()]
+            if progress is not None:
+                progress.folder("/".join([*disp, *sub]))
             for fn in sorted(filenames):
                 fp = Path(dirpath) / fn
                 if fn.endswith(archives.VIRTUAL_MARK) or fp.is_symlink():

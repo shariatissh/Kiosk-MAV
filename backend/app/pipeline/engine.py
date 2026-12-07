@@ -22,6 +22,7 @@ import secrets
 import shutil
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,7 @@ from backend.app.db import (
     TransferSession,
     get_session_factory,
 )
-from backend.app.pipeline.preflight import evaluate_preflight
+from backend.app.pipeline.preflight import PREFLIGHT_WORKERS, evaluate_preflight
 from backend.app.roles import apply_role_to_policy
 from backend.app.scanners.registry import (
     check_fail_closed_gate,
@@ -55,6 +56,7 @@ TERMINAL_STATUSES = frozenset(
     {"completed", "aborted_malware", "aborted_spoof", "aborted_policy", "aborted_user", "failed", "interrupted"}
 )
 ACTIVE_STATUSES = frozenset({"pending", "queued", "running"})
+LIVE_EVENTS = 40  # latest decisions carried in every live message (2.8)
 
 
 class ProgressHub:
@@ -210,20 +212,88 @@ def run_transfer_pipeline(
     started_monotonic = time.monotonic()
     usb_serial = ""
     c = _Counters(0, 0)
+    # 2.8: live screen. ``stage`` says what happens to the current file; ``events`` are the latest decisions
+    # (every outcome, not only clean files) with a sequence number, so a screen that missed a message still
+    # gets them from the next one.
+    live: dict[str, Any] = {"stage": "prepare", "file": "", "dest": "", "seq": 0, "engines": [],
+                            "precheck_done": 0, "precheck_total": 0, "found": 0, "last": 0.0, "scan_started": 0.0,
+                            "valid_bytes": 0, "left_bytes": 0, "finished": 0}
+    events: deque[dict[str, Any]] = deque(maxlen=LIVE_EVENTS)
 
-    def _emit(status: str, message: str, current_file: str = "", destination_path: str = "",
-              recent_event: dict[str, Any] | None = None) -> None:
-        elapsed = max(0.1, time.monotonic() - started_monotonic)
-        bps = c.transferred / elapsed
-        eta = int((c.total_bytes - c.transferred) / bps) if bps > 0 and c.total_bytes > c.transferred else 0
+    def _emit(status: str, message: str, current_file: str | None = None, destination_path: str | None = None,
+              recent_event: dict[str, Any] | None = None, stage: str | None = None) -> None:
+        if stage is not None:
+            live["stage"] = stage
+        if current_file is not None:
+            live["file"] = current_file
+        if destination_path is not None:
+            live["dest"] = destination_path
+        if recent_event is not None:
+            live["seq"] += 1
+            events.append(dict(recent_event, seq=live["seq"]))
+        now = time.monotonic()
+        live["last"] = now
+        elapsed = max(0.1, now - started_monotonic)
+        if live["stage"] in ("copy", "content", "antivirus", "save") and not live["scan_started"]:
+            live["scan_started"] = now
+        # speed and time left count only the scan itself (listing and the quick check are not copying), and the
+        # estimate waits until a few files and a few seconds were measured, so it is never a wild guess
+        spent = now - live["scan_started"] if live["scan_started"] else 0.0
+        bps = c.transferred / spent if spent > 0 else 0.0
+        done_bytes = live["valid_bytes"] - live["left_bytes"]  # bytes of files already finished, clean or not
+        rate = done_bytes / spent if spent > 0 else 0.0
+        eta = (int(live["left_bytes"] / rate) + 1 if rate > 0 and live["left_bytes"] > 0 and live["finished"] >= 3
+               and spent >= 3 else 0)
         progress_hub.publish(session_id, {
-            "session_id": session_id, "status": status, "message": message, "current_file": current_file,
+            "session_id": session_id, "status": status, "message": message, "current_file": live["file"],
             "total_files": c.total_files, "processed_files": c.processed, "clean_files": c.clean,
             "skipped_junk_files": c.junk, "blocked_policy_files": c.blocked, "infected_files": c.infected,
             "total_bytes": c.total_bytes, "transferred_bytes": c.transferred,
             "speed_mbps": round(bps / (1024 * 1024), 2), "eta_seconds": eta,
-            "destination_path": destination_path, "recent_event": recent_event,
+            "destination_path": live["dest"], "recent_event": recent_event,
+            "stage": live["stage"], "engines": live["engines"], "events": list(events), "seq": live["seq"],
+            "found_files": live["found"], "precheck_done": live["precheck_done"],
+            "precheck_total": live["precheck_total"], "elapsed": round(elapsed, 1),
         })
+
+    def _outcome(path: str, kind: str, size: int = 0, reason: str = "", emit: bool = True) -> None:
+        ev: dict[str, Any] = {"path": path, "status": kind, "size_bytes": size}
+        if reason:
+            ev["reason"] = reason[:300]
+        if emit:
+            _emit("running", f"{kind}: {path}", recent_event=ev)
+        else:
+            live["seq"] += 1
+            events.append(dict(ev, seq=live["seq"]))
+
+    class _Walk:
+        """Progress of the file list and the quick check before copying (throttled to a few messages a second)."""
+
+        def _tick(self, stage: str) -> None:
+            if time.monotonic() - live["last"] >= 0.25:
+                _emit("running", "", stage=stage)
+
+        def folder(self, path: str) -> None:
+            if cancel_ev.is_set():
+                raise TransferCancelledError("cancelled while listing files")
+            self._tick("list")
+
+        def archive(self, path: str) -> None:
+            live["file"] = path
+            self._tick("list")
+
+        def found(self, rel: str, size: int) -> None:
+            live["found"] += 1
+            self._tick("list")
+
+        def reading(self, rel: str) -> None:
+            live["file"] = rel
+
+        def decided(self, item: Any, kind: str) -> None:
+            if cancel_ev.is_set():
+                raise TransferCancelledError("cancelled during the quick check")
+            live["precheck_done"] += 1
+            self._tick("precheck")
 
     def _sync_row(row: TransferSession, heartbeat: bool = True) -> None:
         row.processed_files = c.processed
@@ -259,6 +329,7 @@ def run_transfer_pipeline(
             _emit("failed", gate_msg)
             return
         active_scanners = get_active_scanners(db=db)
+        live["engines"] = [str(getattr(sc, "name", "") or type(sc).__name__) for sc in active_scanners]
 
         # 2. Destination & device
         dest_row = db.query(StorageDestination).filter(
@@ -286,9 +357,17 @@ def run_transfer_pipeline(
         session_row.heartbeat_at = datetime.now(timezone.utc)
         db.commit()
 
-        file_list = collect_selected_files(mount_path, selected_paths,
-                                           expand_archives=role_pol.archive_action == "extract",
-                                           allowed_exts=policy.allowed_extensions, actor=username)
+        _emit("running", "Listing the files", stage="list")
+        walk = _Walk()
+        try:
+            file_list = collect_selected_files(mount_path, selected_paths,
+                                               expand_archives=role_pol.archive_action == "extract",
+                                               allowed_exts=policy.allowed_extensions, actor=username, progress=walk)
+        except TransferCancelledError:
+            file_list = []
+            cancel_ev.set()
+        if cancel_ev.is_set():
+            raise TransferCancelledError("Transfer cancelled by operator")
         if not file_list:
             raise ValueError("No files found in the selected USB path")
         # 2.2: files that came out of an archive carry the archive's path and SHA-256 into the manifest
@@ -300,7 +379,9 @@ def run_transfer_pipeline(
         db.commit()
 
         # 2.5 Unified pre-flight (header-only, before any copy or scan)
-        pre = evaluate_preflight(file_list, policy, role_pol)
+        live["precheck_total"] = len(file_list)
+        _emit("running", "Quick check of every file", stage="precheck")
+        pre = evaluate_preflight(file_list, policy, role_pol, progress=walk, workers=PREFLIGHT_WORKERS)
         if pre.quota_violations:
             raise ValueError(" | ".join(pre.quota_violations))
 
@@ -357,6 +438,7 @@ def run_transfer_pipeline(
                 db.add(TransferFile(session_id=session_id, relative_path=it.rel, size_bytes=it.size,
                                     detected_mime=it.mime, status=status, reason=it.reason))
                 manifest_files.append({"path": it.rel, "size_bytes": it.size, "status": status, "reason": it.reason})
+                _outcome(it.rel, status, it.size, it.reason, emit=False)
 
         if not pre.valid:
             raise ValueError("در پوشه انتخاب‌شده هیچ فایل مجازی نیست")
@@ -372,18 +454,22 @@ def run_transfer_pipeline(
 
         scratch_session_dir.mkdir(parents=True, exist_ok=True, mode=0o750)
         _emit("running", f"Pre-flight passed! Scanning {len(pre.valid)} file(s) with {len(active_scanners)} AV engine(s)...",
-              destination_path=planned_final_path)
+              destination_path=planned_final_path, stage="copy")
 
         abort_status: str | None = None
         abort_reason = ""
 
         # 4. Streaming file-by-file loop
+        live["valid_bytes"] = live["left_bytes"] = pre.valid_bytes
         for idx, item in enumerate(pre.valid):
             src_path, rel_path, size_bytes = item.src, item.rel, item.size
+            if idx:
+                live["left_bytes"] -= pre.valid[idx - 1].size
+                live["finished"] = idx
             if cancel_ev.is_set():
                 abort_status, abort_reason = "aborted_user", "Transfer cancelled by operator"
                 break
-            _emit("running", f"Processing {rel_path}", current_file=rel_path, destination_path=planned_final_path)
+            _emit("running", f"Processing {rel_path}", current_file=rel_path, stage="copy")
 
             usage = shutil.disk_usage(scratch_session_dir)
             projected = ((usage.used + size_bytes) / usage.total) * 100
@@ -400,6 +486,7 @@ def run_transfer_pipeline(
                 if cancel_ev.is_set():
                     raise TransferCancelledError("Transfer cancelled before media validation")
 
+                _emit("running", f"Checking the content of {rel_path}", stage="content")
                 val = validate_media_file(scratch_file, rel_path, policy)
                 if val.status == ValidationStatus.UNVERIFIABLE:
                     raise RuntimeError(f"Fail-Closed: '{rel_path}' could not be verified: {val.reason}")
@@ -410,6 +497,7 @@ def run_transfer_pipeline(
                                         sha256=file_sha256, detected_mime=val.detected_mime, status="skipped_junk",
                                         reason=val.reason))
                     manifest_files.append({"path": rel_path, "status": "skipped_junk", "reason": val.reason})
+                    _outcome(rel_path, "skipped_junk", size_bytes, val.reason)
                     continue
                 if val.status == ValidationStatus.BLOCKED_POLICY:
                     c.blocked += 1
@@ -419,6 +507,7 @@ def run_transfer_pipeline(
                                         reason=val.reason))
                     manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
                                            "status": "blocked_policy", "reason": val.reason})
+                    _outcome(rel_path, "blocked_policy", size_bytes, val.reason)
                     if policy.unsupported_action in ("strict_abort_rollback", "block_preflight"):
                         abort_status = "aborted_policy"
                         abort_reason = f"File blocked by deep validation: {rel_path} ({val.reason})"
@@ -444,6 +533,7 @@ def run_transfer_pipeline(
                                  resource_type="transfer_session", resource_id=session_id,
                                  details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial, "reason": val.reason})
                     manifest_files.append({"path": rel_path, "sha256": file_sha256, "status": "spoofed", "reason": val.reason})
+                    _outcome(rel_path, "spoofed", size_bytes, val.reason)
                     if policy.spoof_action == "strict_abort_rollback":
                         abort_status = "aborted_spoof"
                         abort_reason = f"SECURITY ALERT: Spoofed/malformed file '{rel_path}' ({val.reason}). Transfer aborted & rolled back."
@@ -453,6 +543,7 @@ def run_transfer_pipeline(
                 if cancel_ev.is_set():
                     raise TransferCancelledError("Transfer cancelled before AV scan")
 
+                _emit("running", f"Antivirus check of {rel_path}", stage="antivirus")
                 scan_results = scan_file_multi_engine(scratch_file, active_scanners)
                 if cancel_ev.is_set():
                     raise TransferCancelledError("Transfer cancelled after AV scan")
@@ -483,6 +574,7 @@ def run_transfer_pipeline(
                                           "detections": decision.reason})
                     manifest_files.append({"path": rel_path, "sha256": file_sha256, "status": "infected",
                                            "detections": decision.reason})
+                    _outcome(rel_path, "infected", size_bytes, decision.reason)
                     if policy.malware_action == "strict_abort_rollback":
                         abort_status = "aborted_malware"
                         abort_reason = f"MALWARE DETECTED in '{rel_path}' ({decision.reason}). Transfer aborted & rolled back."
@@ -536,6 +628,7 @@ def run_transfer_pipeline(
                         upload_path, upload_sha = cdr_file, cdr_sha
                         cdr_info = {"original_sha256": file_sha256, **info}
 
+                _emit("running", f"Saving {rel_path}", stage="save")
                 storage_driver.upload_file(local_path=upload_path, rel_file_path=rel_path,
                                            expected_sha256=upload_sha, cancel_event=cancel_ev)
                 c.clean += 1
@@ -566,7 +659,6 @@ def run_transfer_pipeline(
                 manifest_files.append(entry)
                 _sync_row(session_row)
                 _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
-                      destination_path=planned_final_path,
                       recent_event={"path": rel_path, "status": "clean", "size_bytes": size_bytes})
             except TransferCancelledError:
                 abort_status = "aborted_user"
@@ -643,7 +735,7 @@ def run_transfer_pipeline(
                      details={"clean_files": c.clean, "transferred_bytes": c.transferred,
                               "destination_path": final_committed_path, "usb_serial": usb_serial,
                               "manifest_sha256": sig_doc["sha256"], "manifest_key_id": sig_doc["key_id"]})
-        _emit("completed", session_row.status_message, destination_path=final_committed_path)
+        _emit("completed", session_row.status_message, destination_path=final_committed_path, stage="done")
     except Exception as exc:
         if storage_started and storage_driver:
             try:
@@ -656,13 +748,16 @@ def run_transfer_pipeline(
             pass
         c.clean = 0
         c.transferred = 0
-        session_row.status = "failed"
-        session_row.status_message = f"Transfer failed (rolled back): {exc}"[:4000]
+        cancelled = isinstance(exc, TransferCancelledError)  # 2.8: cancel while listing or quick-checking
+        session_row.status = "aborted_user" if cancelled else "failed"
+        session_row.status_message = ("انتقال را کاربر لغو کرد" if cancelled
+                                      else f"Transfer failed (rolled back): {exc}"[:4000])
         session_row.finished_at = datetime.now(timezone.utc)
         _sync_row(session_row, heartbeat=False)
-        record_audit(action="transfer.failed", actor=username, severity="ERROR", resource_type="transfer_session",
+        record_audit(action="transfer.aborted_user" if cancelled else "transfer.failed", actor=username,
+                     severity="WARNING" if cancelled else "ERROR", resource_type="transfer_session",
                      resource_id=session_id, details={"error": str(exc)[:2000]})
-        _emit("failed", session_row.status_message)
+        _emit(session_row.status, session_row.status_message)
     finally:
         if scratch_session_dir.exists():
             shutil.rmtree(scratch_session_dir, ignore_errors=True)
