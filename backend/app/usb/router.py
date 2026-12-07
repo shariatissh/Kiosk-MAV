@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, get_current_user
 from backend.app.db import TransferSession, get_db, get_session_factory
-from backend.app.pipeline.preflight import evaluate_preflight
+from backend.app.pipeline.preflight import PREFLIGHT_WORKERS, evaluate_preflight
+from backend.app.pipeline.review import ReviewJob, get_review, set_phase, start_review
 from backend.app.roles import apply_role_to_policy
 from backend.app.usb.archives import ArchiveError, ArchivePasswordRequired, ArchiveWrongPassword
 from backend.app.usb.monitor import (
@@ -63,31 +64,13 @@ def _mount_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
-@router.post("/devices/{device_id}/preflight")
-def api_preflight_usb(
-    device_id: str,
-    payload: PreflightRequest,
-    user: CurrentUser = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Header-only pre-transfer review grouped by directory, with role quotas (shared evaluator, Q3)."""
-    _refuse_org_drive(device_id)
-    effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
-    try:
-        mp = mount_usb_readonly(device_id)
-        files = collect_selected_files(mp, payload.selected_paths or None,
-                                       expand_archives=role_pol.archive_action == "extract",
-                                       allowed_exts=effective_policy.allowed_extensions, actor=user.username)
-    except Exception as exc:
-        raise _mount_error(exc)
-
-    pf = evaluate_preflight(files, effective_policy, role_pol)
+def _preflight_payload(pf, effective_policy, role_pol, username: str, device_id: str) -> dict:
     valid_files = [i.to_dict() for i in pf.valid]
     blocked_files = [i.to_dict() for i in pf.blocked]
     spoofed_files = [i.to_dict() for i in pf.spoofed]
 
     if spoofed_files:
-        record_audit(action="security.preflight_spoof_blocked", actor=user.username, severity="CRITICAL",
+        record_audit(action="security.preflight_spoof_blocked", actor=username, severity="CRITICAL",
                      resource_type="usb_device", resource_id=device_id, details={"spoofed_files": spoofed_files[:20]})
 
     return {
@@ -108,6 +91,84 @@ def api_preflight_usb(
         # the review screen blocks "start" when a spoofed file was found and the policy aborts on spoofs
         "spoof_action": effective_policy.spoof_action,
     }
+
+
+@router.post("/devices/{device_id}/preflight")
+def api_preflight_usb(
+    device_id: str,
+    payload: PreflightRequest,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Header-only pre-transfer review grouped by directory, with role quotas (shared evaluator, Q3).
+    One request that answers when everything is read; the screen uses the live ``/review`` job since 2.8."""
+    _refuse_org_drive(device_id)
+    effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
+    try:
+        mp = mount_usb_readonly(device_id)
+        files = collect_selected_files(mp, payload.selected_paths or None,
+                                       expand_archives=role_pol.archive_action == "extract",
+                                       allowed_exts=effective_policy.allowed_extensions, actor=user.username)
+    except Exception as exc:
+        raise _mount_error(exc)
+
+    pf = evaluate_preflight(files, effective_policy, role_pol, workers=PREFLIGHT_WORKERS)
+    return _preflight_payload(pf, effective_policy, role_pol, user.username, device_id)
+
+
+def _error_for_screen(exc: Exception) -> dict:
+    err = exc if isinstance(exc, HTTPException) else _mount_error(exc)
+    return {"status": err.status_code, "detail": err.detail}
+
+
+@router.post("/devices/{device_id}/review")
+def api_start_review(
+    device_id: str,
+    payload: PreflightRequest,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """2.8: starts the live review (walk + header check) and answers at once with the job id. The screen polls
+    ``GET /api/usb/reviews/{id}``. Errors found before the walk (org drive, locked drive) answer here."""
+    _refuse_org_drive(device_id)
+    effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
+    try:
+        mp = mount_usb_readonly(device_id)
+    except Exception as exc:
+        raise _mount_error(exc)
+    selected = payload.selected_paths or []
+
+    def work(job: ReviewJob) -> dict:
+        set_phase(job, "walk")
+        files = collect_selected_files(mp, selected or None,
+                                       expand_archives=role_pol.archive_action == "extract",
+                                       allowed_exts=effective_policy.allowed_extensions, actor=user.username,
+                                       progress=job)
+        set_phase(job, "check")
+        pf = evaluate_preflight(files, effective_policy, role_pol, progress=job, workers=PREFLIGHT_WORKERS)
+        job.valid_paths = {i.rel: i.size for i in pf.valid}
+        return _preflight_payload(pf, effective_policy, role_pol, user.username, device_id)
+
+    job = start_review(user.username, device_id, selected, effective_policy, work, _error_for_screen)
+    return {"id": job.id}
+
+
+@router.get("/reviews/{review_id}")
+def api_review_progress(review_id: str, since: int = Query(default=0, ge=0),
+                        user: CurrentUser = Depends(get_current_user)):
+    job = get_review(review_id, user.username)
+    if job is None:
+        raise HTTPException(status_code=404, detail="این بررسی پیدا نشد یا خیلی وقت پیش تمام شده است؛ دوباره بررسی کنید.")
+    return job.snapshot(since)
+
+
+@router.post("/reviews/{review_id}/cancel")
+def api_review_cancel(review_id: str, user: CurrentUser = Depends(get_current_user)):
+    job = get_review(review_id, user.username)
+    if job is None:
+        raise HTTPException(status_code=404, detail="این بررسی پیدا نشد.")
+    job.cancel.set()
+    return {"ok": True}
 
 
 def _device_busy(device_id: str) -> bool:

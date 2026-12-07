@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.8.0
+
+**Live review and live scan** (Saeed, 2026-12-07: with many folders or "All allowed files" the review took long and
+nothing showed what was happening, so users thought the kiosk froze)
+- **The review is a live job.** `POST /api/usb/devices/{id}/review` starts it and the screen polls
+  `GET /api/usb/reviews/{id}`. The screen shows the four stages (walking folders, sorting out allowed formats,
+  checking file contents, result) with their real counts, a file-flow picture (every dot is a real file passing the
+  check gate into allowed / won't transfer / disguised), the folder or file being read, an elapsed clock, files per
+  second, a time estimate only once the total is known and enough was measured, exact counters, and each file's
+  result with its reason (All / Left out / Threats). A file read for more than 4 seconds is named ("reading a big or
+  slow file"). **Stop the check** cancels it.
+- **Faster review.** A file whose format the role does not allow is decided by its name and never opened (most files
+  on a big drive); the allowed ones are read four at a time. Big folders in the review list build their rows only when
+  opened (at most 1000 rows each).
+- **Faster start.** **Scan and transfer** reuses the review (`review_id` + unticked `excluded`) instead of reading every
+  file again, and no longer stops at 10 000 files or 5 000 listed files. The transfer itself still re-checks every
+  file right before copying. An old or missing review answers `REVIEW_EXPIRED` and the screen checks again; it never
+  falls back to the whole drive.
+- **Live scan & transfer.** Stages (listing, quick re-check, scan and transfer, finishing) and, per file, safe copy →
+  content check → antivirus (named) → save and verify; every outcome (clean, left out, disguised, infected, system
+  file) reaches the feed, not only clean files. Speed and time left now count the scan only and wait for 3 files.
+  Cancel also works while listing and during the quick re-check (it used to end as "failed").
+- Touch mode, phone, light/dark, Persian/English and "reduce motion" (a still picture) are covered; offline, a plain
+  canvas (`frontend/livescan.js`).
+- Guide (FA/EN): steps 4 and 5 rewritten, new picture of the live review, steps 4 and 5 pictures retaken, new
+  "takes long / is it frozen?" answers, admin note on review reuse. Docs: ARCHITECTURE (live progress API),
+  DESIGN-LANGUAGE ("Live work"), USER-GUIDE, FA-STYLE words, UPGRADE, STATUS.
+
 ## 2.7.0
 
 **Formats for every kind of organisation, not only media** (Saeed, 2026-12-07: the formats a role can pick were

@@ -1,4 +1,4 @@
-# Status and known limitations (2.7.0) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.8.0) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
@@ -25,6 +25,7 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | ClamAV database A/B switch, live test and automatic rollback | 2.6.0 | the helper is tested with fake clamd/freshclam/sigtool; the real clamd reload timing, AppArmor with the `current` symlink and the 4 GB `ConcurrentDatabaseReload no` behaviour need a real 24.04 kiosk |
 | Engine Packs | 2.6.0 | contract, shim and adapter are tested with a fake pack; no real pack ships yet and containers are not started until 2.6.1 (Podman, rootless) |
 | Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
+| Live review and live scan screens | 2.8.0 | measured with simulated drives (a few thousand files, header reads slowed on purpose); check speed and the "slow file" note with a real slow USB 2 stick and a drive with tens of thousands of files |
 | Kaspersky KESL, Microsoft Defender, ESET, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |
 
 Recommendation: before a production roll-out, run `sudo kiosk-mav-ctl selftest` on the target hardware, try one

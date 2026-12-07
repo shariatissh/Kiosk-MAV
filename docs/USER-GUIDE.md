@@ -23,8 +23,8 @@ the kiosk itself: the **?** button at the top of each screen opens the section f
 1. **حافظه**: حافظه را وصل کنید و رویش بزنید. حافظه رمزگذاری‌شده (BitLocker، FileVault، LUKS) رمز یا کلید بازیابی می‌خواهد که ذخیره نمی‌شود.
 2. **فایل‌ها**: همه فایل‌های مجاز را انتخاب کنید، یا فقط پوشه‌ها و فایل‌هایی که لازم دارید. فایل‌های فشرده (zip، 7z، rar، tar) مثل پوشه باز می‌شوند.
 3. **مقصد**: نام پروژه و جایی که فایل‌ها می‌روند؛ اگر مدیر برایتان حافظه امن سازمانی تعیین کرده، آن هم اینجاست.
-4. **بررسی**: کیوسک نوع واقعی هر فایل را می‌خواند و فهرست نهایی را نشان می‌دهد. فایل‌هایی که فرمتشان برای نقش شما مجاز نیست کنار گذاشته می‌شوند.
-5. **اسکن و انتقال**: آنتی‌ویروس‌ها فایل‌ها را بررسی می‌کنند، فایل‌های سالم کپی می‌شوند و کیوسک مطمئن می‌شود که هر فایل در مقصد دقیقاً همان فایل اصلی است (SHA-256).
+4. **بررسی**: کیوسک پوشه‌ها را می‌گردد، فایل‌هایی را که فرمتشان برای نقش شما مجاز نیست همان لحظه و بدون باز کردن کنار می‌گذارد و نوع واقعی بقیه را می‌خواند. همهٔ این‌ها را زنده می‌بینید: مرحله‌ها، پوشه یا فایلی که الان خوانده می‌شود، شمارنده‌ها، سرعت، زمان سپری‌شده و نتیجهٔ هر فایل با دلیلش. زمان باقی‌مانده فقط وقتی گفته می‌شود که تعداد کل معلوم باشد. تا وقتی ساعت جلو می‌رود، کیوسک کار می‌کند. بعد فهرست نهایی می‌آید.
+5. **اسکن و انتقال**: آنتی‌ویروس‌ها فایل‌ها را بررسی می‌کنند، فایل‌های سالم کپی می‌شوند و کیوسک مطمئن می‌شود که هر فایل در مقصد دقیقاً همان فایل اصلی است (SHA-256). صفحه نشان می‌دهد روی فایل فعلی چه کاری انجام می‌شود (کپی امن، بررسی محتوا، آنتی‌ویروس‌ها، ذخیره و تطبیق) و نتیجهٔ هر فایل همان لحظه می‌آید.
 
 با دکمه برگشت کنار دکمه اصلی (پایین صفحه) به قدم قبل برمی‌گردید و انتخاب‌هایتان می‌ماند.
 
@@ -66,8 +66,8 @@ scan the **QR code** with an authenticator app. After a few idle minutes the kio
 1. **Drive**: plug in the drive and tap it. An encrypted drive (BitLocker, FileVault, LUKS) asks for its password or recovery key, which is not stored.
 2. **Files**: all allowed files, or only chosen folders and files. Archives (zip, 7z, rar, tar) open like folders.
 3. **Destination**: a project name and where the files go; your secure company storage is here too if the administrator gave you one.
-4. **Review**: the kiosk reads what each file really is and shows the final list. Files whose format your role may not transfer are left out.
-5. **Scan & transfer**: the engines check the files; clean files are copied and verified with SHA-256.
+4. **Review**: the kiosk walks the folders, leaves out files whose format your role may not transfer at once (without opening them) and reads what the others really are. You watch it live: the stages, the folder or file being read, counters, speed, elapsed time and each file's result with its reason. A time estimate appears only once the total is known. As long as the clock moves, the kiosk is working. Then the final list appears.
+5. **Scan & transfer**: the engines check the files; clean files are copied and verified with SHA-256. The screen shows what is being done to the current file (safe copy, content check, antivirus, save and verify) and each file's result as it happens.
 
 The back button next to the main button returns to the previous step and keeps your choices.
 

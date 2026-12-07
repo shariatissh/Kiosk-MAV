@@ -71,8 +71,10 @@
    nothing starts ("Transfers are paused").
 2. **Mount**: the helper sets the block device read-only and mounts it `ro,noexec,nosuid,nodev,nosymfollow` without
    journal replay; encrypted volumes through a read-only device-mapper mapping.
-3. **Pre-flight**: every selected file is classified by magic bytes, not by name; junk files are skipped; formats the
-   user's role does not allow are blocked before anything is copied.
+3. **Pre-flight**: junk files are skipped; a file whose format the user's role does not allow is blocked by its name
+   alone and never opened (2.8); every other file is classified by magic bytes, not by name, with a few files read in
+   parallel. Nothing is copied before this. The review screen runs the same check as a live job (below), and the
+   worker runs it again right before copying (the drive may have changed).
 4. **Per file**, streamed one at a time: copy to scratch with SHA-256 → structure validation (ffprobe for media,
    trailing data) → optional image CDR → scan by every enabled engine in parallel → coverage decision (enough clean
    verdicts, no detection, no engine error) → upload into the destination's hidden `.inflight` folder → read back and
@@ -84,6 +86,27 @@
 6. **Always**: scratch cleanup, unmount, connection close, audit records.
 
 `kiosk-mav-verify` checks a delivered folder against its manifest and the pinned public key.
+
+### Live progress (2.8)
+
+- **Review**: `POST /api/usb/devices/{id}/review` starts a background job (`backend/app/pipeline/review.py`) and answers
+  with its id; the screen polls `GET /api/usb/reviews/{id}?since=<seq>` about three times a second. The answer has
+  the phase (`walk`, `check`, `done`, `failed`, `cancelled`), exact counters (folders, files found, files to read,
+  read, allowed, left out, disguised, system files), the folder or file being read, a file that has been read for
+  more than 4 s (`slow_file`), the measured speed and a time estimate only once it is honest (the total is known,
+  at least 20 files and 2 s measured). New decisions come with a sequence number; at most 80 per answer, older ones
+  are only counted. `POST /api/usb/reviews/{id}/cancel` stops it; a new review by the same user cancels the old
+  one. Jobs belong to their user and are kept 15 minutes after they finish. The old one-shot
+  `POST /api/usb/devices/{id}/preflight` still works.
+- **Start**: `POST /api/transfers/start` with `review_id` and `excluded` (unticked files) takes "every file the
+  review allowed, minus `excluded`" (no 10 000-path limit) and does not read every file again; the worker still
+  re-checks every file before copying. A missing or old review answers 409 `REVIEW_EXPIRED` (never "the whole drive").
+- **Transfer**: every WebSocket / polling message carries `stage` (`prepare`, `list`, `precheck`, `copy`, `content`,
+  `antivirus`, `save`, `done`), the engines in use, list and quick-check counts, and the latest 40 decisions of every
+  kind (`events`, each with `seq`). Speed and time left count only the scan itself and appear after 3 finished files
+  and 3 s. Cancel works while listing and during the quick check too.
+- **Screen**: the live panel (`liveBuild`/`liveRender` in `app.js`) and the file-flow picture (`frontend/livescan.js`,
+  a plain canvas; every dot is a reported event).
 
 ## Roles
 

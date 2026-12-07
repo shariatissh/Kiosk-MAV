@@ -1167,25 +1167,356 @@ function stepDestination() {
   };
 }
 
-/* ---- step 4: review (header check of every file, grouped by folder) ---- */
+/* ---- live panel (2.8): what the kiosk is doing right now, for the review and for the scan & transfer ----
+ * Built once per review / transfer and kept across re-renders (the step's bind() puts it back in its slot), so the
+ * picture never restarts. Everything shown comes from the server: counters, the folder or file being read, the
+ * measured speed, an estimate only once it can be honest, and the decisions with their reasons. */
+const LIVE_FEED_MAX = 300;
+function liveText(mode) {
+  return mode === "review" ? {
+    phases: [
+      { id: "walk", icon: "folder", t: L("گشتن پوشه‌ها", "Walking folders") },
+      { id: "filter", icon: "file-type", t: L("جدا کردن فرمت‌های مجاز", "Sorting out allowed formats") },
+      { id: "check", icon: "scan", t: L("بررسی محتوای فایل‌ها", "Checking file contents") },
+      { id: "done", icon: "check-circle", t: L("نتیجه", "Result") },
+    ],
+    bins: [L("مجاز", "Allowed"), L("منتقل نمی‌شود", "Won't transfer"), L("جعلی", "Disguised")],
+    stats: [
+      ["folders", L("پوشه", "folders"), ""], ["found", L("فایل پیدا شد", "files found"), ""],
+      ["valid", L("مجاز", "allowed"), "tint"], ["blocked", L("منتقل نمی‌شود", "won't transfer"), "warn"],
+      ["spoofed", L("جعلی", "disguised"), "err"],
+    ],
+  } : {
+    phases: [
+      { id: "list", icon: "folder", t: L("فهرست فایل‌ها", "Listing files") },
+      { id: "precheck", icon: "file-type", t: L("بررسی سریع دوباره", "Quick re-check") },
+      { id: "scan", icon: "shield", t: L("اسکن و انتقال", "Scan and transfer") },
+      { id: "done", icon: "check-circle", t: L("ثبت نهایی", "Finishing") },
+    ],
+    bins: [L("سالم، منتقل شد", "Clean, sent"), L("منتقل نمی‌شود", "Won't transfer"), L("آلوده یا جعلی", "Infected or disguised")],
+    stats: [
+      ["clean", L("سالم و منتقل‌شده", "clean and sent"), "ok"], ["blocked", L("منتقل نمی‌شود", "won't transfer"), "warn"],
+      ["threat", L("آلوده یا جعلی", "infected or disguised"), "err"], ["junk", L("فایل سیستمی", "system files"), ""],
+    ],
+  };
+}
+function liveKind(mode, k) {
+  // [bin lane, label, chip kind]
+  const map = mode === "review" ? {
+    valid: ["ok", L("مجاز", "Allowed"), "tint"], blocked: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
+    spoofed: ["err", L("جعلی", "Disguised"), "err"], archive: ["", L("فایل فشرده باز شد", "Archive opened"), ""],
+  } : {
+    clean: ["ok", L("سالم، منتقل شد", "Clean, sent"), "ok"], blocked_policy: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
+    spoofed: ["err", L("جعلی", "Disguised"), "err"], infected: ["err", L("آلوده", "Infected"), "err"],
+    skipped_junk: ["", L("فایل سیستمی", "System file"), ""],
+  };
+  return map[k] || ["", k, ""];
+}
+function newLive(mode) {
+  return { mode, lang: S.lang, el: null, flow: null, seq: 0, feed: [], tab: "all", snap: {}, t0: performance.now(), running: true, clock: 0, drawAt: 0 };
+}
+function liveBuild(lv) {
+  const T = liveText(lv.mode);
+  const el = document.createElement("section");
+  el.className = "lv";
+  el.dataset.mode = lv.mode;
+  el.setAttribute("aria-label", lv.mode === "review" ? L("پیشرفت زندهٔ بررسی", "Live check progress") : L("پیشرفت زندهٔ اسکن", "Live scan progress"));
+  el.innerHTML = `
+    <ol class="lv-phases">${T.phases.map((p) => `<li data-ph="${p.id}"><span class="lv-ph-ic">${ic(p.icon, "ic-sm")}</span><span class="lv-ph-txt"><span class="lv-ph-t">${esc(p.t)}</span><span class="lv-ph-n" data-phn="${p.id}"></span></span></li>`).join("")}</ol>
+    <div class="lv-stage">
+      <canvas class="lv-canvas" aria-hidden="true"></canvas>
+      <div class="lv-ends"><span class="lv-end">${ic("usb", "ic-sm")}<span>${L("حافظه", "Drive")}</span></span>
+        <span class="lv-end">${ic("scan", "ic-sm")}<span>${L("بررسی", "Check")}</span></span>
+        <span class="lv-end lv-bins">${T.bins.map((b, i) => `<span class="lv-bin b${i}"><i></i>${esc(b)}</span>`).join("")}</span></div>
+    </div>
+    <div class="lv-now">${orb("searching", 28)}<div class="grow" style="min-width:0"><div class="lv-now-t" data-k="title"></div><div class="lv-now-p mono" data-k="path"></div></div>
+      <div class="lv-clock" data-k="clock" title="${L("زمان سپری‌شده", "Elapsed time")}"></div></div>
+    ${lv.mode === "transfer" ? `<ol class="lv-file-steps" data-k="fsteps">${[
+      ["copy", "copy", L("کپی امن در کیوسک", "Safe copy to the kiosk")], ["content", "file-type", L("بررسی محتوا", "Content check")],
+      ["antivirus", "bug", L("آنتی‌ویروس‌ها", "Antivirus")], ["save", "server", L("ذخیره و تطبیق در مقصد", "Save and verify")],
+    ].map(([id, icon, t]) => `<li data-fs="${id}">${ic(icon, "ic-sm")}<span>${esc(t)}</span></li>`).join("")}</ol>` : ""}
+    <div class="lv-meter"><div class="progress" data-k="bar"><span></span></div><div class="lv-meter-line" data-k="meter"></div></div>
+    <div class="lv-stats">${T.stats.map(([k, t, kind]) => `<div class="lv-stat ${kind}" data-st="${k}"><span class="lv-stat-v" data-sv="${k}">${num(0)}</span><span class="lv-stat-l">${esc(t)}</span></div>`).join("")}</div>
+    <div class="lv-feed">
+      <div class="lv-feed-head"><span class="lv-feed-title">${L("نتیجهٔ هر فایل، همین لحظه", "Each file's result, as it happens")}</span>
+        <div class="seg lv-tabs" role="tablist">
+          <button type="button" role="tab" data-lt="all" aria-selected="true">${L("همه", "All")}</button>
+          <button type="button" role="tab" data-lt="out" aria-selected="false">${L("منتقل نمی‌شوند", "Left out")} <span data-ltn="out"></span></button>
+          <button type="button" role="tab" data-lt="threat" aria-selected="false">${L("خطرناک", "Threats")} <span data-ltn="threat"></span></button>
+        </div></div>
+      <div class="lv-list" data-k="list"></div>
+    </div>`;
+  lv.el = el;
+  lv.lang = S.lang;
+  lv.flow = window.KMFlow ? window.KMFlow.create($(".lv-canvas", el), { okVar: lv.mode === "review" ? "--tint" : "--ok" }) : null;
+  $$("[data-lt]", el).forEach((b) => b.addEventListener("click", () => {
+    lv.tab = b.dataset.lt;
+    $$("[data-lt]", el).forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+    liveDrawFeed(lv, true);
+  }));
+}
+function liveMount(lv, slot) {
+  if (!slot) return;
+  if (!lv.el || lv.lang !== S.lang) liveBuild(lv);
+  slot.replaceWith(lv.el);
+  startOrbs(lv.el);
+  liveRender(lv);
+  liveDrawFeed(lv, true);
+  if (lv.flow) lv.flow.wake();
+  if (!lv.clock) {
+    lv.clock = setInterval(() => {
+      if (!lv.running || !S.flow || (S.flow.rv !== lv && S.flow.tv !== lv)) { clearInterval(lv.clock); lv.clock = 0; return; }
+      const c = lv.el && $("[data-k=clock]", lv.el);
+      if (c) c.textContent = clockText((performance.now() - lv.t0) / 1000);
+    }, 1000);
+  }
+}
+function clockText(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return S.lang === "fa" ? t.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]) : t;
+}
+function liveAddEvents(lv, events) {
+  for (const e of events || []) {
+    if (!e || e.seq <= lv.seq) continue;
+    lv.seq = e.seq;
+    const kind = e.kind || e.status;
+    lv.feed.push({ seq: e.seq, path: e.path, kind, reason: e.reason || "", size: e.size || e.size_bytes || 0 });
+    const lane = liveKind(lv.mode, kind)[0];
+    if (lane && lv.flow) lv.flow.push(lane);
+  }
+  if (lv.feed.length > LIVE_FEED_MAX) lv.feed.splice(0, lv.feed.length - LIVE_FEED_MAX);
+}
+function liveDrawFeed(lv, force) {
+  if (!lv.el) return;
+  const now = performance.now();
+  if (!force && now - lv.drawAt < 300) return;
+  lv.drawAt = now;
+  const box = $("[data-k=list]", lv.el);
+  const want = (k) => {
+    const lane = liveKind(lv.mode, k)[0];
+    return lv.tab === "all" || (lv.tab === "out" && lane === "warn") || (lv.tab === "threat" && lane === "err");
+  };
+  const rows = [];
+  for (let i = lv.feed.length - 1; i >= 0 && rows.length < 60; i--) {
+    const x = lv.feed[i];
+    if (!want(x.kind)) continue;
+    const [lane, label, chip] = liveKind(lv.mode, x.kind);
+    rows.push(`<div class="lv-row ${lane ? "l-" + lane : ""}${x.seq > (lv.shownSeq || 0) ? " fresh" : ""}"><span class="lv-dot"></span><span class="lv-row-main"><span class="lv-row-p mono">${esc(x.path)}</span>${x.reason ? `<span class="lv-why">${esc(x.reason)}</span>` : ""}</span><span class="chip ${chip}">${esc(label)}</span></div>`);
+  }
+  const empty = lv.tab === "all" ? (lv.mode === "review" ? L("هنوز فایلی بررسی نشده است.", "No file checked yet.") : L("هنوز فایلی تمام نشده است.", "No file finished yet."))
+    : lv.tab === "out" ? L("تا این لحظه همهٔ فایل‌ها قابل انتقال بوده‌اند.", "So far every file can be transferred.")
+      : L("تا این لحظه فایل خطرناکی پیدا نشده است.", "No threat so far.");
+  box.innerHTML = rows.join("") || `<div class="lv-empty">${esc(empty)}</div>`;
+  lv.shownSeq = lv.seq; // only rows that arrived since the last drawing slide in
+}
+function setText(el, sel, text) { const n = $(sel, el); if (n && n.textContent !== text) n.textContent = text; }
+function livePhases(lv, cur, notes) {
+  const ids = $$("[data-ph]", lv.el).map((x) => x.dataset.ph);
+  const ci = ids.indexOf(cur);
+  $$("[data-ph]", lv.el).forEach((li, i) => {
+    const now = Array.isArray(cur) ? cur.includes(li.dataset.ph) : i === ci;
+    li.className = now ? "now" : (Array.isArray(cur) ? i < ids.indexOf(cur[0]) : i < ci) ? "done" : "";
+    if (now) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+  });
+  Object.entries(notes).forEach(([k, v]) => setText(lv.el, `[data-phn="${k}"]`, v || ""));
+}
+function liveBar(lv, pct) {
+  const bar = $("[data-k=bar]", lv.el);
+  if (!bar) return;
+  bar.classList.toggle("indet", pct === null);
+  bar.firstElementChild.style.width = pct === null ? "" : `${Math.max(0, Math.min(100, pct))}%`;
+}
+function liveStats(lv, vals) {
+  Object.entries(vals).forEach(([k, v]) => {
+    setText(lv.el, `[data-sv="${k}"]`, num(v));
+    const tile = $(`[data-st="${k}"]`, lv.el);
+    if (tile) tile.classList.toggle("zero", !v);
+  });
+}
+function liveRender(lv) {
+  if (!lv.el) return;
+  if (lv.mode === "review") liveRenderReview(lv); else liveRenderTransfer(lv);
+  liveDrawFeed(lv);
+}
+function liveRenderReview(lv) {
+  const s = lv.snap;
+  const ph = s.phase || "starting";
+  if (lv.flow) lv.flow.phase(ph === "done" ? "done" : ph === "check" ? "check" : "walk");
+  livePhases(lv, ph === "check" ? "check" : ph === "done" ? "done" : ["walk", "filter"], {
+    walk: s.folders ? L(`${num(s.folders)} پوشه`, `${s.folders} folders`) : "",
+    filter: s.found ? L(`${num(s.to_read)} از ${num(s.found)} با فرمت مجاز`, `${s.to_read} of ${s.found} allowed`) : "",
+    check: s.to_read ? L(`${num(s.read || 0)} از ${num(s.to_read)}`, `${s.read || 0} of ${s.to_read}`) : "",
+    done: ph === "done" ? L(`${num(s.valid)} مجاز`, `${s.valid} allowed`) : "",
+  });
+  let title; let path = "";
+  if (s.slow_file) { title = L("یک فایل بزرگ یا کند در حال خواندن است؛ کیوسک کار می‌کند", "Reading a big or slow file; the kiosk is working"); path = s.slow_file; }
+  else if (ph === "walk" || ph === "starting") { title = L("در حال گشتن پوشه‌ها و پیدا کردن فایل‌ها", "Walking folders and finding files"); path = s.current_folder ? `/${s.current_folder}` : ""; }
+  else if (ph === "check") { title = L("در حال بررسی محتوای فایل‌ها", "Checking what each file really is"); path = s.current_file || ""; }
+  else if (ph === "done") title = L("بررسی تمام شد", "Check finished");
+  else title = "";
+  setText(lv.el, "[data-k=title]", title);
+  setText(lv.el, "[data-k=path]", path);
+  if (s.elapsed !== undefined) lv.t0 = performance.now() - s.elapsed * 1000;
+  setText(lv.el, "[data-k=clock]", clockText(s.elapsed || 0));
+  const parts = [];
+  if (ph === "check" && s.to_read) {
+    liveBar(lv, Math.round(((s.read || 0) / s.to_read) * 100));
+    parts.push(L(`${num(s.read || 0)} از ${num(s.to_read)} فایل بررسی شد`, `${s.read || 0} of ${s.to_read} files checked`));
+    if (s.rate) parts.push(L(`${num(s.rate, { maximumFractionDigits: 0 })} فایل در ثانیه`, `${Math.round(s.rate)} files/s`));
+    parts.push(s.eta_seconds === null || s.eta_seconds === undefined ? L("در حال اندازه‌گیری سرعت…", "Measuring the speed…")
+      : s.eta_seconds ? L(`حدود ${duration(s.eta_seconds)} مانده`, `about ${duration(s.eta_seconds)} left`) : L("رو به پایان", "almost done"));
+  } else if (ph === "done") {
+    liveBar(lv, 100);
+    parts.push(L(`${num(s.found)} فایل در ${duration(s.elapsed)} بررسی شد`, `${s.found} files checked in ${duration(s.elapsed)}`));
+  } else {
+    liveBar(lv, ph === "check" ? 100 : null);
+    parts.push(s.found ? L(`تا این لحظه ${num(s.found)} فایل در ${num(s.folders)} پوشه پیدا شد`, `${s.found} files in ${s.folders} folders so far`) : L("در حال شروع…", "Starting…"));
+    if (s.rate && s.found > 20) parts.push(L(`${num(s.rate, { maximumFractionDigits: 0 })} فایل در ثانیه`, `${Math.round(s.rate)} files/s`));
+    if (s.archives) parts.push(L(`${num(s.archives)} فایل فشرده باز شد`, `${s.archives} archives opened`));
+    parts.push(L("تعداد کل هنوز معلوم نیست، پس زمان باقی‌مانده هم گفته نمی‌شود", "The total is not known yet, so no time estimate"));
+  }
+  setText(lv.el, "[data-k=meter]", parts.join(" · "));
+  liveStats(lv, { folders: s.folders || 0, found: s.found || 0, valid: s.valid || 0, blocked: s.blocked || 0, spoofed: s.spoofed || 0 });
+  setText(lv.el, '[data-ltn="out"]', s.blocked ? `(${num(s.blocked)})` : "");
+  setText(lv.el, '[data-ltn="threat"]', s.spoofed ? `(${num(s.spoofed)})` : "");
+}
+function liveRenderTransfer(lv) {
+  const p = lv.snap;
+  const stage = p.stage || "prepare";
+  const big = stage === "done" || p.status === "completed" ? "done" : stage === "precheck" ? "precheck" : ["copy", "content", "antivirus", "save"].includes(stage) ? "scan" : "list";
+  if (lv.flow) lv.flow.phase(big === "scan" ? "check" : big === "done" ? "done" : "walk");
+  const total = p.total_files || 0; const done = p.processed_files || 0;
+  livePhases(lv, big, {
+    list: p.found_files ? L(`${num(p.found_files)} فایل`, `${p.found_files} files`) : "",
+    precheck: p.precheck_total ? L(`${num(p.precheck_done)} از ${num(p.precheck_total)}`, `${p.precheck_done} of ${p.precheck_total}`) : "",
+    scan: total ? L(`${num(done)} از ${num(total)}`, `${done} of ${total}`) : "",
+    done: "",
+  });
+  const queued = ["pending", "queued"].includes(p.status);
+  const engines = (p.engines || []).join(L("، ", ", "));
+  const stageTitle = {
+    prepare: queued ? L("در صف شروع؛ کیوسک آنتی‌ویروس‌ها را آماده می‌کند", "Waiting to start; getting the antivirus engines ready") : L("آماده‌سازی", "Getting ready"),
+    list: L("در حال فهرست کردن فایل‌های انتخاب‌شده", "Listing the chosen files"),
+    precheck: L("بررسی سریع دوباره، درست پیش از کپی", "Quick re-check, right before copying"),
+    copy: L("کپی امن فایل در فضای جدای کیوسک", "Copying the file to the kiosk's separate space"),
+    content: L("بررسی محتوای واقعی فایل", "Checking what the file really is"),
+    antivirus: engines ? L(`بررسی با آنتی‌ویروس‌ها: ${engines}`, `Antivirus check: ${engines}`) : L("بررسی با آنتی‌ویروس‌ها", "Antivirus check"),
+    save: L("ذخیره در مقصد و تطبیق با فایل اصلی", "Saving to the destination and verifying it"),
+    done: L("ثبت گزارش امضاشده", "Writing the signed report"),
+  }[stage] || "";
+  setText(lv.el, "[data-k=title]", stageTitle);
+  setText(lv.el, "[data-k=path]", ["prepare", "done"].includes(stage) ? "" : p.current_file || "");
+  if (p.elapsed !== undefined) lv.t0 = performance.now() - p.elapsed * 1000;
+  const fs = $("[data-k=fsteps]", lv.el);
+  if (fs) {
+    fs.classList.toggle("hidden", big !== "scan");
+    const order = ["copy", "content", "antivirus", "save"];
+    $$("[data-fs]", fs).forEach((li) => { const i = order.indexOf(li.dataset.fs); const c = order.indexOf(stage); li.className = i === c ? "now" : i < c ? "done" : ""; });
+  }
+  const parts = [];
+  if (big === "precheck" && p.precheck_total) {
+    liveBar(lv, Math.round((p.precheck_done / p.precheck_total) * 100));
+    parts.push(L(`${num(p.precheck_done)} از ${num(p.precheck_total)} فایل`, `${p.precheck_done} of ${p.precheck_total} files`));
+  } else if (big === "scan" || big === "done") {
+    const pct = p.status === "completed" ? 100 : total ? Math.round((done / total) * 100) : 0;
+    liveBar(lv, pct);
+    if (total) parts.push(L(`${num(done)} از ${num(total)} فایل`, `${done} of ${total} files`));
+    if (p.speed_mbps) parts.push(L(`${num(p.speed_mbps, { maximumFractionDigits: 1 })} مگابایت بر ثانیه`, `${p.speed_mbps} MB/s`));
+    if (p.eta_seconds) parts.push(L(`حدود ${duration(p.eta_seconds)} مانده`, `about ${duration(p.eta_seconds)} left`));
+  } else {
+    liveBar(lv, null);
+    parts.push(p.found_files ? L(`${num(p.found_files)} فایل پیدا شد`, `${p.found_files} files found`) : L("در حال آماده‌سازی…", "Getting ready…"));
+  }
+  setText(lv.el, "[data-k=meter]", parts.join(" · "));
+  const threat = (p.infected_files || 0);
+  liveStats(lv, { clean: p.clean_files || 0, blocked: p.blocked_policy_files || 0, threat, junk: p.skipped_junk_files || 0 });
+  setText(lv.el, '[data-ltn="out"]', p.blocked_policy_files ? `(${num(p.blocked_policy_files)})` : "");
+  setText(lv.el, '[data-ltn="threat"]', threat ? `(${num(threat)})` : "");
+}
+
+/* ---- step 4: review (header check of every file, grouped by folder) ----
+ * 2.8: a live job on the server. The screen shows the live panel while folders are walked and files are read,
+ * then the usual review. Going back cancels the job. */
+function allReviewPaths(r) {
+  const out = [];
+  (r.directories || []).forEach((d) => (d.valid_files || []).forEach((x) => out.push(x)));
+  return out.length || !(r.valid_files || []).length ? out : r.valid_files;
+}
+function stopReview(cancel) {
+  const f = S.flow; if (!f) return;
+  clearTimeout(f.rvTimer); f.rvTimer = 0;
+  if (cancel && f.reviewId && !f.review) api(`/api/usb/reviews/${encodeURIComponent(f.reviewId)}/cancel`, { method: "POST" }).catch(() => {});
+  if (f.rv) f.rv.running = false;
+}
+function reviewFailed(err) {
+  const f = S.flow;
+  stopReview(false);
+  if (handleLocked(err)) return;
+  f.reviewError = err.payload?.code === "ARCHIVE_PASSWORD"
+    ? L("یکی از فایل‌های فشرده‌ای که انتخاب کردید رمز دارد. به قدم ۲ برگردید، پوشه آن را باز کنید و رمزش را وارد کنید.", "One of the archives you chose has a password. Go back to step 2, open its folder and enter the password.")
+    : err.message;
+  rerenderFlow();
+}
 async function runPreflight() {
   const f = S.flow;
+  stopReview(true);
+  Object.assign(f, { review: null, reviewError: null, reviewId: null, rv: newLive("review"), openDirs: new Set(), dirsInit: false, reviewStats: null });
+  rerenderFlow();
   try {
-    const r = await api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/preflight`, {
+    const r = await api(`/api/usb/devices/${encodeURIComponent(f.deviceId)}/review`, {
       method: "POST", json: { selected_paths: f.mode === "pick" ? Array.from(f.picked) : [] },
     });
-    f.review = r; f.keep = new Set((r.valid_files || []).map((x) => x.path));
+    if (S.flow !== f || f.step !== 4) { api(`/api/usb/reviews/${encodeURIComponent(r.id)}/cancel`, { method: "POST" }).catch(() => {}); return; }
+    f.reviewId = r.id;
+    pollReview(r.id, 0);
+  } catch (err) { reviewFailed(err); }
+}
+async function pollReview(id, fails) {
+  const f = S.flow;
+  if (!f || f.reviewId !== id || f.step !== 4 || f.review) return;
+  let snap;
+  try {
+    snap = await api(`/api/usb/reviews/${encodeURIComponent(id)}?since=${f.rv.seq}`);
   } catch (err) {
-    if (handleLocked(err)) return;
-    f.reviewError = err.payload?.code === "ARCHIVE_PASSWORD"
-      ? L("یکی از فایل‌های فشرده‌ای که انتخاب کردید رمز دارد. به قدم ۲ برگردید، پوشه آن را باز کنید و رمزش را وارد کنید.", "One of the archives you chose has a password. Go back to step 2, open its folder and enter the password.")
-      : err.message;
+    if (err.status === 404 || fails >= 8) { reviewFailed(err); return; }
+    f.rvTimer = setTimeout(() => pollReview(id, fails + 1), 1000);
+    return;
   }
-  rerenderFlow();
+  if (S.flow !== f || f.reviewId !== id) return;
+  const lv = f.rv;
+  if (lv.flow) {
+    // folders and found files are drawn too (counts since the last answer; the newest few if many)
+    const dFold = Math.min(4, (snap.folders || 0) - (lv.snap.folders || 0));
+    const dFound = Math.min(30, (snap.found || 0) - (lv.snap.found || 0));
+    for (let i = 0; i < dFold; i++) lv.flow.push("folder");
+    if (snap.phase === "walk") for (let i = 0; i < dFound; i++) lv.flow.push("found");
+  }
+  liveAddEvents(lv, snap.events);
+  lv.snap = snap;
+  liveRender(lv);
+  if (snap.phase === "done") {
+    lv.running = false;
+    const r = snap.result;
+    f.reviewStats = { found: snap.found, folders: snap.folders, elapsed: snap.elapsed };
+    f.keep = new Set(allReviewPaths(r).map((x) => x.path));
+    // a short moment on the finished picture, then the review itself
+    setTimeout(() => { if (S.flow === f && f.reviewId === id) { f.review = r; rerenderFlow(); } }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900);
+    return;
+  }
+  if (snap.phase === "failed") {
+    const d = snap.error?.detail;
+    const err = new Error(typeof d === "string" ? d : d?.message || L("بررسی انجام نشد.", "The check did not work."));
+    err.status = snap.error?.status; err.payload = d;
+    reviewFailed(err);
+    return;
+  }
+  if (snap.phase === "cancelled") return;
+  f.rvTimer = setTimeout(() => pollReview(id, 0), 350);
 }
 function reviewNumbers() {
   const f = S.flow; const r = f.review;
-  const kept = (r.valid_files || []).filter((x) => f.keep.has(x.path));
+  const kept = allReviewPaths(r).filter((x) => f.keep.has(x.path));
   const size = kept.reduce((a, x) => a + (x.size_bytes || 0), 0);
   const rp = r.role_policy || {};
   const over = [];
@@ -1205,7 +1536,19 @@ function stepReview() {
       },
     };
   }
-  if (!f.review) return { html: `${stepHead(L("در حال بررسی فایل‌ها", "Checking your files"))}${loadingBlock("searching", L("کیوسک محتوای هر فایل را نگاه می‌کند تا نوع واقعی‌اش را بفهمد… ممکن است کمی طول بکشد.", "Reading what every file really is… this can take a moment."))}`, bar: { back: L("مقصد", "Destination") }, bind() { $("#back-btn").addEventListener("click", () => { f.step = 3; rerenderFlow(); }); } };
+  if (!f.review) {
+    if (!f.rv) f.rv = newLive("review");
+    return {
+      html: `${stepHead(L("در حال بررسی فایل‌ها", "Checking your files"), L("کیوسک پوشه‌ها را می‌گردد، فایل‌هایی را که نقش شما اجازه می‌دهد جدا می‌کند و محتوای واقعی هر کدام را نگاه می‌کند. هر چه این‌جا می‌بینید همین لحظه در حال انجام است.", "The kiosk walks the folders, keeps the files your role allows and reads what each one really is. Everything here is happening right now."))}
+        <div id="live-slot"></div>`,
+      bar: { back: L("مقصد", "Destination"), extra: `<button type="button" class="btn btn-danger-text" id="review-stop">${ic("x")}<span>${L("توقف بررسی", "Stop the check")}</span></button>` },
+      bind(root) {
+        liveMount(f.rv, $("#live-slot", root));
+        $("#back-btn").addEventListener("click", () => { stopReview(true); f.step = 3; f.rv = null; rerenderFlow(); });
+        $("#review-stop").addEventListener("click", () => { stopReview(true); f.step = 3; f.rv = null; rerenderFlow(); toast(L("بررسی متوقف شد.", "The check was stopped."), "info"); });
+      },
+    };
+  }
   const r = f.review;
   const { kept, size, over } = reviewNumbers();
   const spoofBlocks = r.spoofed_count > 0 && r.spoof_action !== "per_file_quarantine";
@@ -1224,15 +1567,22 @@ function stepReview() {
   if (r.spoofed_count) facts.push(`<div class="fact"><span class="f-v" style="color:var(--err)">${num(r.spoofed_count)}</span><span class="f-l">${L("جعلی", "disguised")}</span></div>`);
   if (r.junk_count) facts.push(`<div class="fact"><span class="f-v">${num(r.junk_count)}</span><span class="f-l">${L("فایل سیستمی (کنار گذاشته شد)", "system files (ignored)")}</span></div>`);
   const dirs = (r.directories || []).filter((d) => (d.valid_files || []).length);
+  if (!f.openDirs) f.openDirs = new Set();
+  if (dirs.length <= 2 && !f.dirsInit) { dirs.forEach((d) => f.openDirs.add(d.directory)); }
+  f.dirsInit = true;
+  const ROWS_MAX = 1000;
   const dirHtml = dirs.map((d, i) => {
     const inDir = d.valid_files.filter((x) => f.keep.has(x.path)).length;
-    return `<details class="fold" ${dirs.length <= 2 ? "open" : ""}>
+    const open = f.openDirs.has(d.directory);
+    // 2.8: a folder's rows are built only when it is open (thousands of rows made the screen slow)
+    return `<details class="fold" data-dir="${i}" ${open ? "open" : ""}>
       <summary><span class="item-icon">${ic("folder", "ic-sm")}</span><span class="grow"><span class="item-title" style="display:block"><span class="mono">${esc(d.directory || "/")}</span></span>
         <span class="item-sub">${L(`${num(inDir)} از ${num(d.valid_files.length)} فایل`, `${inDir} of ${d.valid_files.length} files`)}</span></span>
         <button type="button" class="btn btn-plain btn-sm" data-dirall="${i}">${inDir === d.valid_files.length ? L("برداشتن همه", "Untick all") : L("انتخاب همه", "Tick all")}</button>${ic("chev-down", "chev")}</summary>
-      <div class="fold-body">${d.valid_files.map((x) => `
+      <div class="fold-body">${open ? d.valid_files.slice(0, ROWS_MAX).map((x) => `
         <label class="file-row"><input type="checkbox" class="tick" data-keep="${esc(x.path)}" ${f.keep.has(x.path) ? "checked" : ""}/>
-          <span class="fr-name">${esc(x.name)}</span><span class="e-size">${bytes(x.size_bytes)}</span></label>`).join("")}</div></details>`;
+          <span class="fr-name">${esc(x.name)}</span><span class="e-size">${bytes(x.size_bytes)}</span></label>`).join("")
+        + (d.valid_files.length > ROWS_MAX ? `<div class="muted small" style="padding:10px 16px">${L(`${num(d.valid_files.length - ROWS_MAX)} فایل دیگر این پوشه این‌جا نشان داده نمی‌شوند، ولی طبق دکمهٔ «انتخاب همه / برداشتن همه» همین پوشه منتقل می‌شوند یا نمی‌شوند.`, `${d.valid_files.length - ROWS_MAX} more files of this folder are not listed; they follow the folder's Tick all / Untick all button.`)}</div>` : "") : ""}</div></details>`;
   }).join("");
   const problems = [...(r.spoofed_files || []).map((x) => ({ ...x, kind: "err" })), ...(r.blocked_files || []).map((x) => ({ ...x, kind: "warn" }))];
   const problemHtml = problems.length ? `<details class="fold"><summary><span class="item-icon warn">${ic("alert", "ic-sm")}</span><span class="grow item-title">${L(`فایل‌هایی که منتقل نمی‌شوند (${num(problems.length)})`, `Files that will not be transferred (${problems.length})`)}</span>${ic("chev-down", "chev")}</summary>
@@ -1241,6 +1591,7 @@ function stepReview() {
     : !kept.length ? L("دست‌کم یک فایل را علامت بزنید.", "Tick at least one file.") : over[0] || "";
   return {
     html: `${stepHead(L("بررسی پیش از انتقال", "Check before transfer"), L("فایل‌هایی را که نمی‌خواهید، علامتشان را بردارید.", "Untick anything you don't want to send."))}
+      ${f.reviewStats ? `<div class="small muted review-took">${ic("check", "ic-sm")} ${L(`${num(f.reviewStats.found)} فایل در ${num(f.reviewStats.folders)} پوشه، در ${duration(f.reviewStats.elapsed)} بررسی شد.`, `${f.reviewStats.found} files in ${f.reviewStats.folders} folders checked in ${duration(f.reviewStats.elapsed)}.`)}</div>` : ""}
       <div class="stack">
         <div class="summary-hero">
           <div class="item-icon ok" style="width:64px;height:64px;border-radius:18px">${ic("check-circle", "ic-lg")}</div>
@@ -1259,6 +1610,12 @@ function stepReview() {
     },
     bind(root) {
       $$("[data-keep]", root).forEach((cb) => cb.addEventListener("change", () => { if (cb.checked) f.keep.add(cb.dataset.keep); else f.keep.delete(cb.dataset.keep); rerenderKeepOpen(); }));
+      $$("details.fold[data-dir]", root).forEach((det) => det.addEventListener("toggle", () => {
+        const d = dirs[Number(det.dataset.dir)];
+        if (!d || det.open === f.openDirs.has(d.directory)) return;
+        if (det.open) f.openDirs.add(d.directory); else f.openDirs.delete(d.directory);
+        if (det.open) rerenderKeepOpen();
+      }));
       $$("[data-dirall]", root).forEach((b) => b.addEventListener("click", (e) => {
         e.preventDefault(); e.stopPropagation();
         const d = dirs[Number(b.dataset.dirall)];
@@ -1266,7 +1623,7 @@ function stepReview() {
         d.valid_files.forEach((x) => (all ? f.keep.delete(x.path) : f.keep.add(x.path)));
         rerenderKeepOpen();
       }));
-      $("#back-btn").addEventListener("click", () => { f.step = 3; rerenderFlow(); });
+      $("#back-btn").addEventListener("click", () => { f.step = 3; f.rv = null; rerenderFlow(); });
       $("#next-btn").addEventListener("click", (e) => startTransfer(e.currentTarget));
     },
   };
@@ -1287,17 +1644,24 @@ function destName() {
 
 async function startTransfer(btn) {
   const f = S.flow;
-  const list = Array.from(f.keep);
+  // 2.8: with the review's id the server takes "every file the review allowed, minus the unticked ones" and does
+  // not read them all again before answering (the transfer itself still checks every file before copying)
+  const body = { device_id: f.deviceId, destination_id: f.destId, project_name: f.project };
+  if (f.reviewId) {
+    body.review_id = f.reviewId;
+    body.excluded = allReviewPaths(f.review).map((x) => x.path).filter((x) => !f.keep.has(x));
+  } else body.selected_paths = Array.from(f.keep);
   await busy(btn, L("در حال شروع…", "Starting…"), async () => {
     try {
-      const tx = await api("/api/transfers/start", { method: "POST", json: { device_id: f.deviceId, destination_id: f.destId, project_name: f.project, selected_paths: list } });
-      Object.assign(f, { txId: tx.id, step: 5, live: tx, log: [], finished: false });
+      const tx = await api("/api/transfers/start", { method: "POST", json: body });
+      Object.assign(f, { txId: tx.id, step: 5, live: tx, log: [], finished: false, tv: newLive("transfer") });
       stopTimers();
       openLive(tx.id);
       rerenderFlow();
     } catch (err) {
       if (handleLocked(err)) return;
       const p = err.payload;
+      if (p?.code === "REVIEW_EXPIRED") { toast(p.message, "info"); runPreflight(); return; }
       toast(p?.message || err.message, "err");
     }
   });
@@ -1331,9 +1695,14 @@ async function pollLive(id) {
 function onLive(p) {
   const f = S.flow; if (!f) return;
   f.live = Object.assign({}, f.live || {}, p);
+  if (!f.tv) f.tv = newLive("transfer");
+  if (p.events) liveAddEvents(f.tv, p.events);
+  else if (p.recent_event && !p.seq) liveAddEvents(f.tv, [Object.assign({ seq: f.tv.seq + 1 }, p.recent_event)]);
+  f.tv.snap = f.live;
   if (p.recent_event) { f.log.unshift(p.recent_event); f.log = f.log.slice(0, 80); }
   if (TERMINAL.includes(p.status) && !f.finished) {
     f.finished = true;
+    if (f.tv) f.tv.running = false;
     if (f.ws) { try { f.ws.close(1000); } catch { /* closed */ } }
     rerenderFlow();
     return;
@@ -1345,34 +1714,20 @@ function liveNumbers(p) {
   const pct = p.status === "completed" ? 100 : total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   return { total, done, pct };
 }
-function counters(p) {
-  const c = [];
-  if (p.clean_files) c.push(stateChip("ok", L(`${num(p.clean_files)} سالم`, `${p.clean_files} clean`)));
-  if (p.blocked_policy_files) c.push(stateChip("warn", L(`${num(p.blocked_policy_files)} غیرمجاز`, `${p.blocked_policy_files} not allowed`)));
-  if (p.infected_files) c.push(stateChip("err", L(`${num(p.infected_files)} آلوده یا جعلی`, `${p.infected_files} infected or disguised`)));
-  if (p.skipped_junk_files) c.push(stateChip("", L(`${num(p.skipped_junk_files)} فایل سیستمی`, `${p.skipped_junk_files} system files`)));
-  return c.join("");
-}
 function stepRun() {
   const f = S.flow; const p = f.live || {};
   if (f.finished) return resultView(p);
-  const { total, done, pct } = liveNumbers(p);
-  const queued = ["pending", "queued"].includes(p.status);
+  const { pct } = liveNumbers(p);
+  if (!f.tv) f.tv = newLive("transfer");
   return {
-    html: `<div class="live-card" id="live">
-        ${orb(queued ? "breathing" : "searching", 96, L("در حال اسکن", "Scanning"))}
-        <div class="lc-title" id="live-title">${queued ? L("در صف شروع…", "Waiting to start…") : L("در حال اسکن و انتقال", "Scanning and transferring")}</div>
-        <div class="progress" aria-hidden="true"><span id="live-bar" style="width:${pct}%"></span></div>
-        <div class="lc-line" id="live-line">${liveLine(p, total, done)}</div>
-        <div class="counters" id="live-counters">${counters(p)}</div>
-        <p class="muted small" style="max-width:520px">${L("هر فایل با همه آنتی‌ویروس‌ها بررسی و بعد بدون هیچ تغییری در مقصد ذخیره می‌شود، و کیوسک مطمئن می‌شود نسخه ذخیره‌شده دقیقاً همان فایل اصلی است. تا پایان کار حافظه را بیرون نکشید.", "Every file is checked by every antivirus engine, then copied bit for bit and verified with SHA-256. Do not remove the drive.")}</p>
-      </div>
+    html: `${stepHead(L("در حال اسکن و انتقال", "Scanning and transferring"), L("هر فایل جدا کپی، بررسی و با همهٔ آنتی‌ویروس‌ها اسکن می‌شود و فقط اگر سالم بود، بدون هیچ تغییری در مقصد ذخیره می‌شود. تا پایان کار حافظه را بیرون نکشید.", "Each file is copied, checked and scanned by every antivirus engine, and only a clean file is saved, bit for bit. Do not remove the drive."))}
+      <div id="live-slot"></div>
       <details class="fold" style="margin-top:16px"><summary><span class="item-icon neutral">${ic("activity", "ic-sm")}</span><span class="grow item-title">${L("جزئیات فنی", "Technical details")}</span>${ic("chev-down", "chev")}</summary>
         <div class="fold-body" style="padding:12px 16px"><div class="small muted">${L("شماره انتقال", "Transfer ID")}: <span class="mono">${esc(f.txId)}</span></div>
-          <div class="small muted" id="live-msg" style="margin-top:4px">${esc(p.message || "")}</div>
-          <div class="pre" id="live-log" style="margin-top:8px">${logText(f.log)}</div></div></details>`,
+          <div class="small muted" id="live-msg" style="margin-top:4px">${esc(p.message || "")}</div></div></details>`,
     bar: { info: `<span class="num">${L(`${num(pct)}٪`, `${pct}%`)}</span>`, extra: `<button type="button" class="btn btn-danger-text" id="cancel-btn">${ic("x")}<span>${L("لغو انتقال", "Cancel transfer")}</span></button>` },
-    bind() {
+    bind(root) {
+      liveMount(f.tv, $("#live-slot", root));
       $("#cancel-btn").addEventListener("click", async (e) => {
         const ok = await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی هم که تا الان به مقصد رسیده‌اند پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
         if (!ok) return;
@@ -1383,27 +1738,11 @@ function stepRun() {
     },
   };
 }
-function liveLine(p, total, done) {
-  const parts = [];
-  if (total) parts.push(L(`${num(done)} از ${num(total)} فایل`, `${done} of ${total} files`));
-  if (p.speed_mbps) parts.push(L(`${num(p.speed_mbps, { maximumFractionDigits: 1 })} مگابایت بر ثانیه`, `${p.speed_mbps} MB/s`));
-  if (p.eta_seconds) parts.push(L(`حدود ${duration(p.eta_seconds)} مانده`, `about ${duration(p.eta_seconds)} left`));
-  return parts.join(" · ") || L("در حال آماده‌سازی…", "Getting ready…");
-}
-function logText(log) {
-  return esc(log.map((e) => `${(e.status || "").toUpperCase().padEnd(14)} ${e.path}`).join("\n")) || L("هنوز اتفاقی ثبت نشده", "No events yet");
-}
 function updateLive() {
   const f = S.flow; const p = f.live || {};
-  const { total, done, pct } = liveNumbers(p);
-  const bar = $("#live-bar"); if (!bar) return;
-  bar.style.width = pct + "%";
-  $("#live-line").textContent = liveLine(p, total, done);
-  $("#live-counters").innerHTML = counters(p);
-  const queued = ["pending", "queued"].includes(p.status);
-  $("#live-title").textContent = queued ? L("در صف شروع…", "Waiting to start…") : L("در حال اسکن و انتقال", "Scanning and transferring");
+  if (f.tv) liveRender(f.tv);
   const msg = $("#live-msg"); if (msg) msg.textContent = p.message || "";
-  const log = $("#live-log"); if (log) log.innerHTML = logText(f.log);
+  const { pct } = liveNumbers(p);
   const info = $(".ab-info .num"); if (info) info.textContent = L(`${num(pct)}٪`, `${pct}%`);
 }
 

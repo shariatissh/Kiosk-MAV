@@ -31,8 +31,9 @@ from backend.app.pipeline.engine import (
     request_cancel_transfer,
     start_transfer_async,
 )
-from backend.app.pipeline.preflight import evaluate_preflight
-from backend.app.roles import apply_role_to_policy
+from backend.app.pipeline.preflight import PREFLIGHT_WORKERS, evaluate_preflight
+from backend.app.pipeline.review import get_review, reusable_review
+from backend.app.roles import apply_role_to_policy, check_session_quotas
 from backend.app.usb.monitor import DriveLockedError, collect_selected_files, find_usb_device, mount_usb_readonly
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
@@ -45,6 +46,10 @@ class StartTransferRequest(BaseModel):
     destination_id: int | None = None
     project_name: str = Field(..., min_length=1, max_length=200)
     selected_paths: list[str] = Field(default_factory=list, max_length=10000)
+    # 2.8: the live review this start follows. With it the files are "every file the review allowed, minus
+    # ``excluded``" (no 10 000-file limit) and the start does not read every file a second time.
+    review_id: str | None = Field(default=None, max_length=64)
+    excluded: list[str] = Field(default_factory=list, max_length=200000)
 
 
 def owns(user: CurrentUser, row: TransferSession) -> bool:
@@ -132,6 +137,27 @@ def api_start_transfer(
             and not user.is_admin):
         raise HTTPException(status_code=403, detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.")
 
+    if payload.review_id:
+        found = get_review(payload.review_id, user.username)
+        if found is not None and found.phase == "done" and found.device_id == payload.device_id:
+            skip = set(payload.excluded)
+            payload.selected_paths = [p for p in found.valid_paths if p not in skip]
+        review = reusable_review(payload.review_id, user.username, payload.device_id, payload.selected_paths)
+        if review is None:
+            # never fall back to "the whole drive": the screen runs the review again
+            raise HTTPException(status_code=409, detail={
+                "code": "REVIEW_EXPIRED",
+                "message": "نتیجهٔ بررسی قدیمی شده است یا فایلی انتخاب نشده؛ فایل‌ها یک بار دیگر بررسی می‌شوند."})
+        # The live review already read these files a moment ago and allowed every one of them; the transfer
+        # worker checks every file again before copying, so nothing is skipped by not reading them here.
+        sizes = [review.valid_paths[p] for p in payload.selected_paths]
+        violations = check_session_quotas(len(sizes), sum(sizes), role_pol)
+        if violations:
+            raise HTTPException(status_code=400, detail={
+                "code": "PREFLIGHT_QUOTA", "message": " | ".join(violations), "blocked_files": [], "spoofed_files": [],
+            })
+        return _queue_transfer(payload, user, dest_id, len(sizes), sum(sizes))
+
     try:
         mp = mount_usb_readonly(payload.device_id)
         files = collect_selected_files(mp, payload.selected_paths or None,
@@ -144,7 +170,7 @@ def api_start_transfer(
     if not files:
         raise HTTPException(status_code=400, detail="در پوشه انتخاب‌شده روی حافظه هیچ فایلی پیدا نشد.")
 
-    pf = evaluate_preflight(files, policy, role_pol)
+    pf = evaluate_preflight(files, policy, role_pol, workers=PREFLIGHT_WORKERS)
     spoofed = [i.to_dict() for i in pf.spoofed]
     blocked = [i.to_dict() for i in pf.blocked]
 
@@ -171,6 +197,10 @@ def api_start_transfer(
     if not pf.valid:
         raise HTTPException(status_code=400, detail="هیچ فایل مجازی برای انتقال نیست؛ نقش شما اجازه هیچ‌کدام از فایل‌های انتخاب‌شده را نمی‌دهد.")
 
+    return _queue_transfer(payload, user, dest_id, len(pf.valid), pf.valid_bytes)
+
+
+def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: int, n_valid: int, valid_bytes: int):
     with _start_lock:  # check + insert must be atomic, otherwise two clicks start two transfers (I9)
         sf = get_session_factory()()
         try:
@@ -194,8 +224,8 @@ def api_start_transfer(
             user_role=user.role,
         )
     record_audit(action="transfer.queued", actor=user.username, resource_type="transfer_session", resource_id=row.id,
-                 details={"device_id": payload.device_id, "destination_id": dest_id, "valid_files": len(pf.valid),
-                          "valid_bytes": pf.valid_bytes})
+                 details={"device_id": payload.device_id, "destination_id": dest_id, "valid_files": n_valid,
+                          "valid_bytes": valid_bytes, "review_reused": bool(payload.review_id)})
     return _serialize_session(row)
 
 
