@@ -1,4 +1,4 @@
-# Installing Kiosk-MAV (2.5.3)
+# Installing Kiosk-MAV (2.6.0)
 
 One package, three install roles. The command line does the base system and asks a single question (the role);
 everything else is done step by step in the browser **first-run setup**.
@@ -10,11 +10,12 @@ everything else is done step by step in the browser **first-run setup**.
 
 | | |
 | :--- | :--- |
-| Operating system | Ubuntu Server/Desktop **22.04 or 24.04 LTS** (Debian 12+ also works). A fresh machine. |
-| Python | 3.11 or newer. On 22.04 (Python 3.10) the installer adds `python3.11` from the Ubuntu archive. |
+| Operating system | Ubuntu Server/Desktop **24.04 or 26.04 LTS**. A fresh machine. Since 2.6 the installer refuses 22.04 (it lacks Podman 4.9 with Quadlet, which the separated antivirus engines need); `--allow-unsupported-os` installs anyway, for tests only. Other distributions get a warning and are not tested. |
+| Python | 3.11 or newer (24.04 has 3.12). |
+| Memory (kiosk) | 4 GB works with ClamAV and one more local engine; 8 GB for three or more local engines. The engines page shows the memory budget ([ENGINE-PACKS.md](ENGINE-PACKS.md#memory-4-gb-and-8-gb-kiosks)). |
 | Network | A fixed IP address, set while installing Ubuntu. The admin's computer must reach TCP 443. |
 | Package sources | Access to an Ubuntu apt mirror (internal or public) for the system packages, and to a PyPI mirror for the Python packages **unless** the package was built with wheels (`scripts/build-release.sh --with-wheels`, then the installer uses `./wheels` with `--no-index`). |
-| Disk (kiosk) | A fast scratch disk (NVMe recommended) for `/var/lib/kiosk-mav/scratch`; files are copied there one by one, so it does not need the size of the whole source drive. |
+| Disk (kiosk) | A fast scratch disk (NVMe recommended) for `/var/lib/kiosk-mav/scratch`; files are copied there one by one, so it does not need the size of the whole source drive. ClamAV keeps two copies of its database since 2.6 (about 700 MB). |
 | Kiosk screen (optional) | A monitor (touch works) on the kiosk itself. |
 
 ## 2. Choose the role

@@ -478,7 +478,7 @@ def _validated_role_extensions(raw: list[str]) -> list[str]:
     if outside:
         raise HTTPException(
             status_code=400,
-            detail=f"این فرمت‌ها قابل بررسی محتوا نیستند و نمی‌توانند مجاز شوند: {', '.join(outside)}",
+            detail=f"کیوسک محتوای این فرمت‌ها را نمی‌تواند بررسی کند، پس نمی‌شود آن‌ها را مجاز کرد:  {', '.join(outside)}",
         )
     if not exts:
         raise HTTPException(status_code=400, detail="برای نقش حداقل یک فرمت مجاز انتخاب کنید.")
@@ -538,11 +538,11 @@ def api_create_custom_format(payload: CustomFormatIn, admin: CurrentUser = Depen
 
     ext = payload.ext.strip().lower().lstrip(".")
     if not re.fullmatch(_EXT_RE, ext):
-        raise HTTPException(status_code=400, detail="پسوند فقط حروف کوچک انگلیسی، عدد، - و _ (حداکثر ۳۱ حرف).")
+        raise HTTPException(status_code=400, detail="پسوند فقط می‌تواند حروف کوچک انگلیسی، عدد، - و _ داشته باشد (حداکثر ۳۱ حرف).")
     if ext in FORBIDDEN_CUSTOM_EXTS:
-        raise HTTPException(status_code=400, detail=f"«.{ext}» فایل اجرایی، اسکریپت یا نصب‌کننده است و هرگز مجاز نمی‌شود.")
+        raise HTTPException(status_code=400, detail=f"«.{ext}» برنامه اجرایی، اسکریپت یا فایل نصب است و هرگز نمی‌شود آن را مجاز کرد.")
     if ext in builtin_extensions():
-        raise HTTPException(status_code=409, detail=f"«.{ext}» از قبل در فهرست هست و اعتبارسنج کامل دارد.")
+        raise HTTPException(status_code=409, detail=f"«.{ext}» از قبل در فهرست هست و کیوسک آن را کامل بررسی می‌کند؛ فقط در نقش علامتش بزنید.")
     if db.query(CustomFormat).filter(CustomFormat.ext == ext).first():
         raise HTTPException(status_code=409, detail=f"«.{ext}» از قبل تعریف شده است.")
     sigs = []
@@ -550,12 +550,12 @@ def api_create_custom_format(payload: CustomFormatIn, admin: CurrentUser = Depen
         for sig in payload.signatures:
             h = re.sub(r"[\s:]", "", sig.hex).lower()
             if not re.fullmatch(r"(?:[0-9a-f]{2}){2,32}", h):
-                raise HTTPException(status_code=400, detail="امضا باید دست‌کم ۲ بایت هگز باشد، مثلاً 89 50 4E 47.")
+                raise HTTPException(status_code=400, detail="بایت‌های شناسایی باید دست‌کم ۲ بایت هگز باشند، مثلاً 89 50 4E 47.")
             if sig.offset + len(h) // 2 > 1024:
-                raise HTTPException(status_code=400, detail="امضا باید در ۱۰۲۴ بایت اول فایل باشد.")
+                raise HTTPException(status_code=400, detail="بایت‌های شناسایی باید در ۱۰۲۴ بایت اول فایل باشند.")
             sigs.append({"offset": sig.offset, "hex": h})
         if not sigs:
-            raise HTTPException(status_code=400, detail="دست‌کم یک امضا (بایت‌های اول فایل) لازم است.")
+            raise HTTPException(status_code=400, detail="دست‌کم یک ردیف بایت‌های شناسایی (بایت‌های اول فایل) لازم است.")
     row = CustomFormat(ext=ext, label=payload.label.strip(), kind=payload.kind, signatures_json=json.dumps(sigs),
                        max_size_mb=payload.max_size_mb, created_by=admin.username)
     db.add(row)
@@ -709,10 +709,10 @@ def api_delete_role(
     if not row:
         raise HTTPException(status_code=404, detail="Role not found")
     if row.is_system:
-        raise HTTPException(status_code=400, detail="نقش‌های سیستمی (admin / user) قابل حذف نیستند")
+        raise HTTPException(status_code=400, detail="نقش‌های اصلی سیستم (admin و user) را نمی‌شود حذف کرد")
     used = db.query(User).filter(User.role == row.name).count()
     if used > 0:
-        raise HTTPException(status_code=400, detail=f"این نقش به {used} کاربر اختصاص دارد؛ ابتدا نقش آن‌ها را تغییر دهید.")
+        raise HTTPException(status_code=400, detail=f"این نقش به {used} کاربر داده شده؛ اول نقش آن‌ها را عوض کنید.")
     rname = row.name
     db.delete(row)
     db.commit()

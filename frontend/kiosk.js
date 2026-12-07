@@ -20,7 +20,7 @@
       overlay.setAttribute("role", "alert");
       const mark = window.KMOrb ? window.KMOrb.html("breathing", 72, "") : "";
       overlay.innerHTML = '<div class="outage-box">' + mark +
-        '<h2>سرویس در حال راه‌اندازی مجدد است…</h2><p>Service is restarting — please wait.</p></div>';
+        '<h2>برنامه دارد دوباره راه می‌افتد؛ چند لحظه صبر کنید…</h2><p>Service is restarting — please wait.</p></div>';
       document.body.appendChild(overlay);
       if (window.KMOrb) window.KMOrb.scan(overlay);
     }

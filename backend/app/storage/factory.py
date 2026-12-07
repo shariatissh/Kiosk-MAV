@@ -16,7 +16,7 @@ SUPPORTED_DRIVERS = {
     "local": {
         "driver": "local",
         "label": "Local Staging Directory",
-        "label_fa": "مسیر موقت محلی (Local Staging)",
+        "label_fa": "پوشه‌ای روی همین دستگاه (محلی)",
         "fields": [
             {"key": "base_path", "label": "Staging Directory Path", "type": "text", "default": "/var/lib/kiosk-mav/staging"},
         ],
@@ -24,7 +24,7 @@ SUPPORTED_DRIVERS = {
     "smb": {
         "driver": "smb",
         "label": "Windows Server / NAS (SMBv3)",
-        "label_fa": "ویندوز سرور / NAS با پروتکل SMBv3",
+        "label_fa": "پوشه اشتراکی ویندوز یا NAS (SMBv3)",
         "fields": [
             {"key": "host", "label": "Server Host / IP", "type": "text", "default": ""},
             {"key": "share", "label": "Share Name", "type": "text", "default": "ArchiveStaging"},
@@ -39,7 +39,7 @@ SUPPORTED_DRIVERS = {
     "sftp": {
         "driver": "sftp",
         "label": "Linux NAS / Archive Server (SFTP / SSH)",
-        "label_fa": "سرور لینوکس / NAS با پروتکل SFTP",
+        "label_fa": "سرور لینوکس یا NAS (SFTP)",
         "fields": [
             {"key": "host", "label": "Server Host / IP", "type": "text", "default": ""},
             {"key": "port", "label": "SSH Port", "type": "number", "default": 22},
@@ -53,7 +53,7 @@ SUPPORTED_DRIVERS = {
     "nfs": {
         "driver": "nfs",
         "label": "NAS / SAN Mount (NFSv4)",
-        "label_fa": "مسیر مانت‌شده NFSv4",
+        "label_fa": "پوشه اشتراکی NFSv4",
         "fields": [
             {"key": "mount_point", "label": "Local NFS Mountpoint", "type": "text", "default": "/mnt/archive-staging"},
             {"key": "nfs_export", "label": "NFS Export (e.g. 10.0.0.5:/export/staging)", "type": "text", "default": ""},

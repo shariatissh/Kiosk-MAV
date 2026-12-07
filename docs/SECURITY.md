@@ -71,6 +71,28 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   instead of 0. A company-mirror run that meets the cool-down deletes `freshclam.dat` once (it holds only the
   cool-down and a random UUID) and retries; vendor runs never clear it, so the CDN's rate limit is respected.
 
+## Engine Packs and engine isolation (2.6)
+
+- A pack is used only if its manifest is signed (Ed25519, purpose `kiosk-mav-enginepack-v1`, domain-separated from
+  update packages and fleet policies) by a key in `fleet.trusted_public_keys` or the pinned central-console key, its
+  serial is newer than the installed one (anti-rollback), and it allows the chosen runtime.
+- A container pack is pinned to the signed image digest (`Image=<ref>@<digest>` in the Quadlet unit) and the shim
+  must report the same digest, otherwise the engine is an error.
+- The file is streamed to the shim over a `0660` Unix socket under `/run/kiosk-mav-engines` (group `kiosk-mav`); it
+  is never mounted into the container. The container gets `Network=none`, a read-only root, `DropCapability=all`,
+  `NoNewPrivileges`, a `noexec` tmpfs, memory = memory+swap limit, a CPU and a PID limit.
+- Fail-closed end to end: a crashed or stopped shim, a cut-off stream, a malformed or unknown answer, a timeout or
+  an over-size file is `ERROR`, never `CLEAN`. An `infected` answer without a threat name still counts as infected.
+- PackScanner refuses any socket outside the engine socket folder.
+
+## ClamAV database switch (2.6)
+
+- Updates are written into the inactive slot, checked with `sigtool --info`, switched with an atomic symlink rename
+  and tested live through clamd (new daily version loaded, EICAR caught, clean file passes); any failure switches
+  back at once (exit 40). A damaged download can never become the active database.
+- The web service may only request `--rollback` (`MODE_RULES` in `kiosk-mav-helperd`); slot set-up and undo are
+  root-only. One database change at a time (`flock`).
+
 ## Secure org storage (2.2)
 - An org drive is the only device the kiosk ever mounts writable. The root helper's `mount-rw` accepts only
   vfat/exfat/ntfs/ext4, mounts with `nosuid,nodev,noexec,nosymfollow` under the kiosk mount root, and the

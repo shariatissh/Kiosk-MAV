@@ -161,7 +161,7 @@ def agent_enroll(payload: EnrollIn, request: Request, db: Session = Depends(get_
         record_audit(action="central.connect_refused", actor="anonymous", severity="WARNING", resource_type="central_device",
                      source_ip=ip, details={"reason": "unknown" if row is None else ("expired" if exp and exp < _now() else row.status)})
         raise HTTPException(status_code=403, detail={"code": "CODE_REFUSED", "message":
-                            "کد اتصال نادرست، منقضی یا قبلاً استفاده‌شده است. در کنسول مرکزی کد تازه بسازید."})
+                            "کد اتصال اشتباه است، مهلتش تمام شده یا قبلاً استفاده شده. در کنسول مرکزی کد تازه بسازید."})
     facts = {k: payload.facts.get(k) for k in ("hostname", "role", "name", "version") if isinstance(payload.facts.get(k), str)}
     device_id = "kmav-" + secrets.token_hex(8)
     try:

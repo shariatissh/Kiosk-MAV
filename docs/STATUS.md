@@ -1,10 +1,10 @@
-# Status and known limitations (2.5.3) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.6.0) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
 ## What is verified / چه چیزی آزموده شده
 
-- **Automated tests**: about 250 pytest tests (API, pipeline, policy, roles, guide split, setup, central console,
+- **Automated tests**: about 310 pytest tests (API, pipeline, policy, roles, guide split, setup, central console,
   MAV, installer scripts, security regressions) run on every change in GitHub Actions. They use simulated drives,
   a simulated antivirus engine and no systemd, so they prove the logic, not the hardware integration.
 - **On a real kiosk**: the base kiosk of 2.2–2.3 has run on real hardware; issues found there were fixed
@@ -22,6 +22,8 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Network change with automatic rollback, power actions, admin terminal | 2.3 | depend on NetworkManager/netplan and systemd on the target |
 | Encrypted drives (BitLocker, FileVault/APFS, LUKS), Thunderbolt NVMe, optical discs | 2.2 | depend on dislocker, apfs-fuse, cryptsetup and the exact hardware |
 | Remote support (noVNC in the browser, VNC with TLS) | 2.2 | depends on wayvnc/x11vnc and nftables |
+| ClamAV database A/B switch, live test and automatic rollback | 2.6.0 | the helper is tested with fake clamd/freshclam/sigtool; the real clamd reload timing, AppArmor with the `current` symlink and the 4 GB `ConcurrentDatabaseReload no` behaviour need a real 24.04 kiosk |
+| Engine Packs | 2.6.0 | contract, shim and adapter are tested with a fake pack; no real pack ships yet and containers are not started until 2.6.1 (Podman, rootless) |
 | Kaspersky KESL, Microsoft Defender, ESET, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |
 
 Recommendation: before a production roll-out, run `sudo kiosk-mav-ctl selftest` on the target hardware, try one
@@ -38,7 +40,7 @@ That is **planned, not done yet** (it was phase 4 of the 2.5 plan and was moved 
   `KIOSK_MAV_NO_APT=1` skips the optional ones on install and upgrade (their features are then off).
 - Python packages come from PyPI unless the release was built with `scripts/build-release.sh --with-wheels`
   (hash-locked wheels in `wheels/`, installed with `--no-index`). Published releases do not include wheels yet.
-- On Ubuntu 22.04 the installer adds Python 3.11 from the Ubuntu archive.
+- Since 2.6 Ubuntu 24.04 or 26.04 is required for a fresh install (22.04 only for upgrades, with a warning).
 - ClamAV needs a first signature database: from a company mirror, or upload the official `.cvd` files
   ([AV-UPDATES.md](AV-UPDATES.md)); the ClamAV CDN refuses Iran.
 - A git checkout is not an install source for customers; use a release tarball.
@@ -56,4 +58,6 @@ That is **planned, not done yet** (it was phase 4 of the 2.5 plan and was moved 
 
 - Offline bundle: wheels, a signed local apt repository for the supported Ubuntu releases, initial signature
   databases, and no network calls from the installer.
-- 2.6: the MAV service and API on top of the 2.5 `mav` role.
+- 2.6.1: Podman runtime for Engine Packs (helper operations, Quadlet, seccomp/AppArmor, rootless), official ClamAV
+  and YARA packs, tests on real 24.04 / 26.04. 2.6.2: image build pipeline on the central console. 2.6.3: Kaspersky
+  pack ([ENGINE-PACKS.md](ENGINE-PACKS.md)).

@@ -112,7 +112,7 @@ def test_update_settings_api_per_engine(env_ctx, helper_calls):
 
     assert client.put(f"/api/scanners/{kesl}/update-settings", headers=hdr, json={"source": "offline"}).status_code == 200
     r = client.post(f"/api/scanners/{kesl}/update-db", headers=hdr).json()
-    assert r["ok"] is False and "بارگذاری بسته" in r["message"]
+    assert r["ok"] is False and "بارگذاری و نصب بسته" in r["message"]
 
     assert client.put(f"/api/scanners/{kesl}/update-settings", headers=hdr, json={"source": "vendor"}).status_code == 200
     client.post(f"/api/scanners/{kesl}/update-db", headers=hdr)
@@ -176,7 +176,7 @@ def test_tampered_foreign_or_unsafe_packs_are_refused(env_ctx, tmp_path):
     with pytest.raises(updates.PackRejected, match="اثرانگشت|اندازه"):
         updates.verify_pack(bad_file, "clamav", None)
     extra = _tamper(pack, tmp_path / "t2.kmavpack", add={"files/evil.sh": b"#!/bin/sh"})
-    with pytest.raises(updates.PackRejected, match="نمی‌خوانند"):
+    with pytest.raises(updates.PackRejected, match="جور نیستند"):
         updates.verify_pack(extra, "clamav", None)
     with pytest.raises(updates.PackRejected, match="برای «clamav»"):
         updates.verify_pack(pack, "kesl", None)
@@ -212,7 +212,7 @@ def test_central_source_pulls_the_signed_pack_and_schedules_itself(env_ctx, help
     n = len(helper_calls)
     r = client.post(f"/api/scanners/{clam}/update-db", headers=hdr).json()
     assert len(helper_calls) == n  # same package: nothing applied again
-    assert "هم‌سان" in r["output"]
+    assert "همان آخرین بسته" in r["output"]
 
     sched = updates.AvUpdateScheduler()
     assert sched.run_once() == [clam]

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -48,6 +49,11 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 # The administrators' part of the in-app guide. Deliberately outside FRONTEND_DIR so /static never serves it:
 # only GET /api/guide/admin.js does, behind require_admin (a user must not learn which setting to change).
 ADMIN_GUIDE = Path(__file__).resolve().parent / "admin_guide.js"
+# 2.6: screenshots in the guide. Users' pictures are public (frontend/guide-img, /static/guide-img/); pictures of
+# admin screens live here and are served only by GET /api/guide/img/<name>, behind require_admin, for the same
+# reason as admin_guide.js. Names: admin-<page>-<fa|en>.webp (docs/GUIDE.md).
+ADMIN_GUIDE_IMG = Path(__file__).resolve().parent / "guide_img"
+_ADMIN_IMG_NAME = re.compile(r"^admin-[a-z0-9-]{1,60}-(fa|en)\.webp$")
 _STARTED = time.time()
 
 CSP = (
@@ -319,6 +325,13 @@ def create_app() -> FastAPI:
         # no-store/private: a shared kiosk's browser must not keep it for the next (non-admin) user
         return Response(ADMIN_GUIDE.read_bytes(), media_type="text/javascript; charset=utf-8",
                         headers={"Cache-Control": "no-store, private", "Vary": "Cookie"})
+
+    @app.get("/api/guide/img/{name}")
+    def admin_guide_img(name: str, _admin: CurrentUser = Depends(require_admin)):
+        f = ADMIN_GUIDE_IMG / name
+        if not _ADMIN_IMG_NAME.match(name) or not f.is_file():
+            raise HTTPException(status_code=404, detail="Not found")
+        return Response(f.read_bytes(), media_type="image/webp", headers={"Cache-Control": "no-store, private", "Vary": "Cookie"})
 
     @app.get("/metrics")
     def metrics(request: Request):

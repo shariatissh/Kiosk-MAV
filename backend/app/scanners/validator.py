@@ -143,7 +143,7 @@ def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, m
     problem = documents.check_document_structure(ext, path, getattr(policy, "reject_trailing_data", True))
     if problem:
         return ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=mime,
-                                reason=f"ساختار سند نامعتبر/مشکوک: {problem}")
+                                reason=f"ساختار سند خراب یا مشکوک است:  {problem}")
     findings = documents.find_active_content(ext, path)
     if findings and getattr(policy, "active_content_action", "block") != "allow":
         return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=mime, active_content=findings,
@@ -212,7 +212,7 @@ def fast_preflight_validate_file(
     if name_problem:
         return ValidationResult(
             status=ValidationStatus.BLOCKED_POLICY,
-            reason=f"نام فایل ناامن: {name_problem}",
+            reason=f"نام فایل خطرناک است:  {name_problem}",
         )
 
     ext = file_path.suffix.lstrip(".").lower()
@@ -239,7 +239,7 @@ def fast_preflight_validate_file(
             return ValidationResult(
                 status=ValidationStatus.SPOOFED,
                 detected_mime=detected_mime,
-                reason=f"فایل تغییرنام‌یافته/جعلی! پسوند '.{ext}' اما محتوای واقعی: {danger_sig}",
+                reason=f"فایل جعلی: پسوندش «.{ext}» است ولی در واقع {danger_sig} است",
             )
 
     if len(head) == 0:
@@ -255,13 +255,13 @@ def fast_preflight_validate_file(
         return ValidationResult(
             status=ValidationStatus.BLOCKED_POLICY,
             detected_mime=detected_mime,
-            reason=f"فرمت '.{ext}' اعتبارسنج محتوا ندارد و پذیرفته نمی‌شود (fail-closed)",
+            reason=f"کیوسک نمی‌تواند محتوای فرمت «.{ext}» را بررسی کند، پس آن را قبول نمی‌کند",
         )
     if not magic_ok:
         return ValidationResult(
             status=ValidationStatus.SPOOFED,
             detected_mime=detected_mime,
-            reason=f"فایل تغییرنام‌یافته/نامعتبر! پسوند '.{ext}' با هدر واقعی فایل ({detected_mime}) مطابقت ندارد ({expected_hint})",
+            reason=f"فایل جعلی یا خراب: پسوند «.{ext}» با محتوای واقعی فایل ({detected_mime}) جور نیست ({expected_hint})",
         )
 
     if ext in documents.ALL_EXTS:
@@ -367,7 +367,7 @@ def validate_media_file(
         return ValidationResult(
             status=ValidationStatus.SPOOFED,
             detected_mime=pre.detected_mime,
-            reason=f"ساختار فایل نامعتبر/مشکوک: {problem}",
+            reason=f"ساختار فایل خراب یا مشکوک است:  {problem}",
         )
 
     media_info = None

@@ -12,6 +12,8 @@ guide: short sections written for people who are not technical, each tied to the
 | Loading, merging and dropping the admin part | `loadAdminGuide`, `GD`, `dropAdminGuide` in `frontend/app.js` |
 | Guide view, "?" button, "Go to this screen", "Back to the guide" | `renderGuide`, `guideContext`, `guideGo`, `renderGuideBack` in `frontend/app.js` |
 | Admin search (pages, settings, records, guide) | `openSearch`, `SEARCH_INDEX`, `searchAll` in `frontend/app.js` |
+| Screenshots of user screens (2.6) | `frontend/guide-img/<img>-<fa\|en>.webp` (static, `/static/guide-img/`) |
+| Screenshots of admin screens (2.6) | `backend/app/guide_img/admin-<page>-<fa\|en>.webp`, served only by `GET /api/guide/img/<name>` |
 | Styles | "guide" and "admin search" blocks in `frontend/styles.css` |
 
 ## Model
@@ -36,6 +38,10 @@ guide: short sections written for people who are not technical, each tied to the
     step that holds that page. The public setup steps (welcome, admin) are explained in `frontend/guide.js`
     (`setup-start`, no commands); everything else about setup is in `backend/app/admin_guide.js` (`admin-setup`).
   - `who: "admin"`: marks every admin chapter and section (second line of defence in the client filter).
+  - `shots` (2.6, optional): `[{ img: "kiosk-1", cap: T("…", "…") }]`, pictures of the screen the section talks
+    about, shown under the summary (two side by side when there are two; tap to enlarge). The app picks
+    `<img>-fa.webp` or `<img>-en.webp` by the reader's language. A name starting with `admin-` is an admin screen and
+    comes from `GET /api/guide/img/` (admins only); every other name is a public file in `frontend/guide-img/`.
   - `admin` (filled in by the app from `notes` in `admin_guide.js`): the **For administrators** box under a public
     section.
 - `[[section-id]]` in any text becomes a link to that section.
@@ -78,3 +84,13 @@ example "ask the admin to turn on X under Settings"). So the guide is split on t
    (`guideFits` in `frontend/app.js`), and `SEARCH_INDEX` entries are filtered the same way.
 6. The guide and `docs/` describe the same product. When a guide text changes a fact that `docs/` also states
    (commands, ports, defaults, menu names, what the installer asks), change both; `docs/README.md` lists the files.
+7. Screenshots (2.6): a section about a screen gets a picture of it where that helps (`shots`). Pictures of admin
+   screens are named `admin-…`, live in `backend/app/guide_img/` and are only used in `admin_guide.js`; pictures in
+   `frontend/guide-img/` must show nothing a user should not see. Every picture exists in Persian and English, as
+   WebP, 1280×800, under 150 KB (`cwebp -q 80` or Pillow `quality=80`), with invented people and data (Sara
+   Ahmadi, "News archive"), no real host names, paths or keys. A change that alters a pictured screen retakes its
+   picture in both languages in the same PR. `tests/test_v26_guide_shots.py` checks that every picture exists, that
+   none is unused and that admin pictures are not static files.
+8. Persian is written from the meaning, for a non-technical operator, with one word per concept. Follow
+   [FA-STYLE.md](FA-STYLE.md) (rule and glossary). When a Persian label changes, keep the old word in the section's
+   `keywords` and add it to `OLD_WORDS` in `frontend/app.js`, so searches by habit still find it.

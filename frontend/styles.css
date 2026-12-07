@@ -618,6 +618,15 @@ html.kiosk-display .btn:active:not(:disabled), html.kiosk-display .group > butto
 .g-tips { display: grid; gap: 8px; margin-top: 16px; }
 .g-tip { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-tile); background: var(--tint-5, var(--tint-10)); line-height: 1.6; font-size: 15px; }
 .g-tip .ic { color: var(--tint-text); flex: none; margin-top: 3px; }
+/* 2.6: screenshots in the guide (tap to enlarge) */
+.g-shots { display: grid; gap: 12px; margin-top: 16px; }
+.g-shots.two { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.g-shot { margin: 0; }
+.g-shot-btn { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: var(--r-tile); overflow: hidden; background: var(--surface); cursor: zoom-in; }
+.g-shot-btn img { display: block; width: 100%; height: auto; }
+.g-shot-btn:focus-visible { outline: 3px solid var(--tint); outline-offset: 2px; }
+.g-shot figcaption { margin-top: 6px; font-size: 13px; color: var(--label-2); line-height: 1.6; }
+.g-shot-big { display: block; width: 100%; height: auto; border-radius: 8px; }
 .g-example { margin-top: 16px; padding: 16px; border-radius: var(--r-tile); border: 1.5px dashed var(--line); background: var(--surface); }
 .g-ex-label { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 700; color: var(--label-2); margin-bottom: 6px; }
 .g-example p { margin: 0; line-height: 1.7; font-size: 15px; }

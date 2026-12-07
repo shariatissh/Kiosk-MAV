@@ -11,7 +11,7 @@ sudo apt-get install -y ffmpeg             # ffprobe, for the deep media validat
 ## Run the test suite
 
 ```bash
-.venv/bin/pytest -q                        # about 250 tests, a few minutes; simulated drives and engines
+.venv/bin/pytest -q                        # about 310 tests, a few minutes; simulated drives and engines
 .venv/bin/ruff check .
 .venv/bin/mypy backend
 shellcheck -S warning install.sh upgrade.sh system/deploy/*.sh system/kiosk/*.sh system/bin/kiosk-mav-ctl scripts/*.sh
@@ -29,6 +29,7 @@ Tests that guard project rules (run them after every change to the guide or the 
 | `tests/test_guide_roles.py` | the public guide names no admin screen, setting, command or section; both guide files fit together |
 | `tests/test_v25_roles_mav.py` | role-based menus, setup steps, health; the centred Transfer/Admin switch; the 2.5.1 menu groups |
 | `tests/test_security_regressions.py` | the v2 security fixes (C1–C10, I-items) stay fixed |
+| `tests/test_v26_engine_packs.py`, `tests/test_v26_clamav_slots.py` | Engine Pack contract and fail-closed shim, digest pinning, RAM budget; ClamAV A/B switch and automatic rollback (fake clamd via `_run_helper` in `test_v233_clamav_updates.py`) |
 | `tests/test_installer_scripts.py` | fresh-install regressions found on a real kiosk (install.sh, self-test) |
 
 ## Run the app locally (dev mode)

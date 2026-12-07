@@ -90,9 +90,9 @@ MAV_SKIP = {"usbguard", "smbclient", "cifs-utils", "nfs-common", "rsync"}
 
 ROLES = {
     "kiosk": ("Kiosk", "کیوسک", "USB import kiosk: users bring a drive, files are scanned and delivered."),
-    "central": ("Central management console", "پنل مدیریت مرکزی",
+    "central": ("Central management console", "کنسول مدیریت مرکزی",
                 "Manages kiosks and MAV servers: profiles, monitoring, alerts and antivirus updates. Scans nothing."),
-    "mav": ("Web MAV", "MAV تحت وب", "Web multi-antivirus scan service: users upload a file in the browser."),
+    "mav": ("Web MAV", "سرور بررسی فایل تحت وب (MAV)", "Web multi-antivirus scan service: users upload a file in the browser."),
 }
 
 
@@ -690,7 +690,11 @@ def base_clamav_prep() -> None:
     run_cmd(["usermod", "-aG", "kiosk-mav", "clamav"], quiet=True)
     run_cmd(["systemctl", "enable", "--now", "clamav-freshclam"], quiet=True)
     run_cmd(["systemctl", "enable", "--now", "clamav-daemon"], quiet=True)
-    console.print("[green]✓[/green] ClamAV prepared (2 GB file limit, service account access).")
+    # 2.6: database A/B slots (atomic switch with automatic rollback); on < 6 GB RAM clamd reloads with one copy
+    av_update = APP_ROOT / "system" / "bin" / "kiosk-mav-av-update"
+    if Path("/var/lib/clamav").is_dir():
+        run_cmd([str(av_update), "clamav", "--init-slots"], quiet=True)
+    console.print("[green]✓[/green] ClamAV prepared (2 GB file limit, service account access, database A/B slots).")
 
 
 def base_open_setup(db) -> str | None:

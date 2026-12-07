@@ -1,5 +1,61 @@
 # Changelog
 
+## 2.6.0
+
+**Engine separation foundation** (Saeed approved the 2.6 plan on 2026-12-06: 2.6.0 engine separation, Pack contract
+and PackScanner; Podman in 2.6.1, build pipeline in 2.6.2, Kaspersky pack in 2.6.3)
+- **Engine Pack contract** (`backend/app/enginepack/`): a signed manifest `kiosk-mav-enginepack/1` (Ed25519, purpose
+  `kiosk-mav-enginepack-v1`, same trusted keys as updates; a downgrade is refused) and the shim protocol
+  `kmav-shim/1` over a local Unix socket (one JSON line, the file in length-prefixed chunks, one JSON reply). Every
+  problem is reported as an error, never as clean. A reference shim wraps clamd or a command-line engine.
+- **PackScanner** (engine type `pack`): talks to a shim socket under `/run/kiosk-mav-engines/`; it only appears in
+  the "add engine" list when a verified pack is installed. No pack ships with 2.6.0.
+- **Runtime abstraction**: each engine reports where it runs (host package, Engine Pack on the host, or container),
+  its engine version (dpkg) and the digest of its binary or image. A Quadlet unit template (no network, read-only,
+  all capabilities dropped, image pinned by digest, memory limit) is ready for 2.6.1.
+- **RAM budget** for 4 GB and 8 GB kiosks: 1.5 GB reserved for the system, at most 2 engines in parallel per file
+  on 4 GB and 3 on 8 GB; a pack whose memory does not fit is refused. `GET /api/scanners/resources`.
+- **Atomic ClamAV database switch with rollback**: signatures live in `/var/lib/clamav/slot-a` and `slot-b` behind a
+  `current` link. An update is written to the inactive slot, checked with `sigtool`, switched atomically, reloaded
+  and tested live (new version loaded, EICAR detected, a clean file passes); on failure the previous slot is
+  restored automatically (`rolled_back`). Administrators can also return to the previous database from the Engines
+  page ("Use the previous database"). Machines under 6 GB RAM reload without a second copy in memory.
+- **Engines page**: source, engine version, short digest, the A/B slot in use and a memory note; the central
+  console's device page shows the same facts.
+- **Supported OS**: Ubuntu 24.04 and 26.04. `install.sh` refuses older releases (override with
+  `--allow-unsupported-os`); `upgrade.sh` only warns on 22.04.
+- **Upgrade without reinstall**: `upgrade.sh` moves the existing ClamAV database into slot A; a rollback to an older
+  version undoes the slots first. No database schema migration.
+- **Pictures in the guide** (Saeed: use pictures in the guide): sections about a screen show screenshots of it in the
+  reader's language (Persian or English), tap to enlarge. User screens (sign-in, the five transfer steps, the
+  file-by-file report, a disguised file, My transfers, the guide) are public files in `frontend/guide-img/`;
+  pictures of admin screens (overview, engines, quarantine, transfers, events, roles, users, destinations, policy,
+  settings, system) are sent only to administrators by `GET /api/guide/img/<name>`, like the admin guide text.
+  `docs/GUIDE.md` rule 7 says how to add and retake them.
+- Guide (users and administrators, Persian and English), `docs/ENGINE-PACKS.md` (new), `AV-UPDATES.md`,
+  `INSTALL.md`, `UPGRADE.md`, `ADMIN-GUIDE.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATUS.md` and tests updated.
+- Not yet tested on real hardware.
+
+**Plain Persian everywhere** (Saeed: titles, descriptions and the guides read like literal translations and
+sometimes miss the meaning)
+- Every Persian text was rewritten from the meaning for a non-technical operator: all screens, messages and
+  confirmations in `frontend/app.js`, both in-app guides (user and admin), backend messages and the group-setting
+  labels the central console sends, the installer role names, `README.md` and `docs/USER-GUIDE.md`. Behaviour,
+  keys and the English text are unchanged.
+- One word per concept (`docs/FA-STYLE.md`): «آنتی‌ویروس» instead of «موتور», «بانک ویروس» instead of «دیتابیس»,
+  «تنظیمات بررسی» instead of «سیاست»، «تنظیمات گروه» instead of «پروفایل»، «ارتباط» instead of «تماس»،
+  «ایمن‌سازی» instead of «هاردنینگ»، «قدیمی» instead of «کهنه»، «قطع» instead of «بی‌ارتباط», and jargon
+  explained the first time (gateway, digest, fail-closed, manifest). Users see «طبق قوانین سازمان» where a scan
+  policy stopped a transfer.
+- Renamed Persian labels (English unchanged), for example «بررسی دست‌نخوردگی سوابق» (Verify chain), «سرور
+  به‌روزرسانی داخلی سازمان (آینه)» (Company mirror), «بارگذاری و نصب بسته», «بازنشسته کردن حافظه», «خارج کردن
+  کاربر از همه جا», «خروج خودکار اگر کاری انجام نشود», «همین حالا به کنسول وصل شو». Every bold button name in both
+  guides was checked against the screen.
+- Old words still find things: guide keywords keep them, and the admin search maps them (`OLD_WORDS`).
+- The admin guide section about the older signed-policy method described a settings tab that no longer exists; it
+  now describes the collapsed «تنظیمات امضاشده روش قدیمی» box in Settings › Central console (both languages).
+- New rule 8 in `docs/GUIDE.md`; new `docs/FA-STYLE.md` (rule and glossary).
+
 ## 2.5.3
 
 **The kernel USB check was wrong on Ubuntu; fixed** (Saeed: "kernel 7.0.0-44-generic is not patched" was the only

@@ -157,7 +157,7 @@ def check_file_size_quota(size_bytes: int, role_pol: EffectiveRolePolicy) -> tup
         actual_mb = size_bytes / (1024 * 1024)
         return (
             False,
-            f"حجم فایل ({actual_mb:.1f} MB) از سقف مجاز نقش «{role_pol.display_name}» ({role_pol.max_file_size_mb} MB) بیشتر است",
+            f"حجم فایل ({actual_mb:.1f} MB) از حداکثر مجاز نقش «{role_pol.display_name}» ({role_pol.max_file_size_mb} MB) بیشتر است",
         )
     return True, ""
 
@@ -166,11 +166,11 @@ def check_session_quotas(file_count: int, total_bytes: int, role_pol: EffectiveR
     violations: list[str] = []
     if role_pol.max_files_per_session > 0 and file_count > role_pol.max_files_per_session:
         violations.append(
-            f"تعداد فایل‌های انتخاب‌شده ({file_count}) از سقف مجاز نقش «{role_pol.display_name}» ({role_pol.max_files_per_session} فایل) بیشتر است."
+            f"تعداد فایل‌های انتخاب‌شده ({file_count}) از حداکثر مجاز نقش «{role_pol.display_name}» ({role_pol.max_files_per_session} فایل) بیشتر است."
         )
     if role_pol.max_session_size_mb > 0 and total_bytes > role_pol.max_session_size_mb * 1024 * 1024:
         actual_mb = total_bytes / (1024 * 1024)
         violations.append(
-            f"حجم کل فایل‌های انتخاب‌شده ({actual_mb:.1f} MB) از سقف مجاز نقش «{role_pol.display_name}» ({role_pol.max_session_size_mb} MB) بیشتر است."
+            f"حجم کل فایل‌های انتخاب‌شده ({actual_mb:.1f} MB) از حداکثر مجاز نقش «{role_pol.display_name}» ({role_pol.max_session_size_mb} MB) بیشتر است."
         )
     return violations

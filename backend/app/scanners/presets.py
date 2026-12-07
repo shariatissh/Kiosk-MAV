@@ -30,7 +30,7 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
     "clamav": {
         "engine_type": "clamav",
         "label": "ClamAV Daemon (clamd / clamdscan)",
-        "label_fa": "کلم‌ای‌وی (ClamAV)",
+        "label_fa": "ClamAV (رایگان و متن‌باز)",
         "category": "native",
         "description": "Open-source multi-threaded AV daemon. Recommended max file size 2048 MB (ClamAV internal limit); larger videos are scanned by KESL + ffprobe.",
         "defaults": {
@@ -60,7 +60,7 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
     "yara": {
         "engine_type": "yara",
         "label": "YARA Custom Rules Engine",
-        "label_fa": "موتور قوانین اختصاصی YARA",
+        "label_fa": "YARA (قانون‌های شناسایی اختصاصی سازمان)",
         "category": "native",
         "description": "Scans files (or head+tail chunks on giant videos) against all .yar/.yara rules in a configured directory.",
         "defaults": {
@@ -110,7 +110,7 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
     "rest": {
         "engine_type": "rest",
         "label": "REST API / Sandbox Scanner",
-        "label_fa": "اسکنر API تحت شبکه (REST)",
+        "label_fa": "آنتی‌ویروس تحت شبکه با API (REST)",
         "category": "network",
         "description": "Uploads file via HTTP multipart POST to an internal AV gateway (MetaDefender Core, ClamAV-REST, custom sandbox).",
         "defaults": {
@@ -169,7 +169,7 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
     "eset": {
         "engine_type": "eset",
         "label": "ESET Server Security for Linux",
-        "label_fa": "ایست سرور سکیوریتی لینوکس (ESET)",
+        "label_fa": "ESET Server Security لینوکس",
         "category": "preset_cli",
         "description": "ESET Server Security on-demand CLI scanner (odscan).",
         "defaults": {
@@ -274,5 +274,42 @@ ENGINE_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+ENGINE_PRESETS["pack"] = {
+    "engine_type": "pack",
+    "label": "Engine Pack (signed engine + database, host or container)",
+    "label_fa": "بسته آنتی‌ویروس (آنتی‌ویروس و بانک ویروس امضاشده، روی همین دستگاه یا در کانتینر)",
+    "category": "pack",
+    "description": "An antivirus engine delivered as a signed Engine Pack (2.6). It runs separated from the kiosk "
+                   "application and is reached only through its socket; a crashed or unsigned pack is an error.",
+    "defaults": {
+        "max_file_size_mb": 0,
+        "oversize_policy": "skip_with_log",
+        "timeout_seconds": 300,
+        "max_db_age_hours": 72,
+        "required": True,
+        "config": {"pack_id": "", "runtime": "container"},
+    },
+    "fields": [
+        {"key": "pack_id", "label": "Engine Pack", "type": "select", "options": [], "default": ""},
+        {"key": "runtime", "label": "Runtime", "type": "select", "options": ["container", "host"], "default": "container"},
+    ],
+}
+
+
 def list_presets() -> list[dict[str, Any]]:
-    return list(ENGINE_PRESETS.values())
+    """2.6: the Engine Pack choice is offered only when a signed pack is installed on this kiosk, with the
+    installed packs as its options (a pack cannot be typed in by hand)."""
+    from backend.app.enginepack.contract import list_installed
+
+    out = []
+    for p in ENGINE_PRESETS.values():
+        if p["engine_type"] == "pack":
+            try:
+                ids = [x.pack_id for x in list_installed() if x.verified]
+            except Exception:
+                ids = []
+            if not ids:
+                continue
+            p = {**p, "fields": [{**f, "options": ids, "default": ids[0]} if f["key"] == "pack_id" else f for f in p["fields"]]}
+        out.append(p)
+    return out

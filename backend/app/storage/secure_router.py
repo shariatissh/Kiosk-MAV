@@ -89,13 +89,13 @@ def api_register_drive(payload: RegisterDrive, admin: CurrentUser = Depends(requ
 
     dev = find_usb_device(payload.device_id)
     if dev is None or dev.status != "ready":
-        raise HTTPException(status_code=404, detail="این حافظه وصل نیست یا آماده نیست؛ اگر قفل است ابتدا قفلش را باز کنید.")
+        raise HTTPException(status_code=404, detail="این حافظه وصل یا آماده نیست؛ اگر قفل است، اول قفلش را باز کنید.")
     if not dev.serial:
         raise HTTPException(status_code=400, detail="این حافظه شماره سریال ندارد و نمی‌تواند حافظه سازمانی باشد.")
     if not dev.is_mock and (dev.filesystem or "").lower() not in secure.WRITABLE_FS:
         raise HTTPException(status_code=400, detail=(
             f"فرمت «{dev.filesystem_label or dev.filesystem}» برای حافظه سازمانی پشتیبانی نمی‌شود. "
-            "حافظه را با exFAT، FAT32، NTFS یا ext4 فرمت کنید."))
+            "حافظه را با exFAT، FAT32، NTFS یا ext4 قالب‌بندی کنید."))
     from backend.app.pipeline.engine import ACTIVE_STATUSES
     from backend.app.db import TransferSession
 
@@ -130,7 +130,7 @@ def api_register_drive(payload: RegisterDrive, admin: CurrentUser = Depends(requ
             secure.unmount(dev)
     except (SecureStorageError, OSError) as exc:
         db.rollback()
-        raise HTTPException(status_code=400, detail=f"نوشتن نشانه ثبت روی حافظه ممکن نشد: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"فایل شناسایی روی حافظه نوشته نشد:  {exc}") from exc
     db.commit()
     db.refresh(drive)
     record_audit(action="admin.org_drive_registered", actor=admin.username, resource_type="org_drive",

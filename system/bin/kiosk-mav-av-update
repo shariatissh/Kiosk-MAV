@@ -15,6 +15,21 @@
 # (plus "KMAV-COOLDOWN-UNTIL <time>" when freshclam names one) and exits 30. The cool-down is kept in
 # freshclam.dat in the database folder and applies to every server, also a company mirror, so a mirror run
 # that hits it clears freshclam.dat once and retries (the mirror is not the CDN that set it).
+#
+# 2.6: atomic ClamAV database switch with automatic rollback (A/B slots). The databases live in two folders,
+# /var/lib/clamav/slot-a and slot-b; /var/lib/clamav/current is a symlink to the active one and is what clamd
+# and freshclam read (DatabaseDirectory). Every update (vendor, mirror, offline/central package, .cvd upload)
+# is written into a copy of the active database in the OTHER slot, the files are checked (sigtool), the
+# symlink is switched in one step, clamd reloads, and a live test runs through clamd (the EICAR test file must
+# be caught, a clean file must pass). If any of that fails the symlink goes straight back, clamd reloads the
+# old database and the helper prints "KMAV-ROLLED-BACK <reason>" and exits 40. The previous database stays in
+# the other slot, so an administrator can go back to it later (--rollback). The background freshclam service
+# (vendor source only) keeps updating the active slot directly; freshclam tests what it downloads itself.
+#   kiosk-mav-av-update clamav --init-slots     move an existing database into slot-a (idempotent; installer)
+#   kiosk-mav-av-update clamav --undo-slots     back to the flat layout (upgrade rollback to a version < 2.6)
+#   kiosk-mav-av-update clamav --rollback       switch to the previous database in the other slot
+# On a kiosk with less than 6 GB of RAM clamd is set to "ConcurrentDatabaseReload no": during a reload it holds
+# one database in memory instead of two (about 1 GB less); scans wait a few seconds instead of failing.
 set -uo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
@@ -24,6 +39,11 @@ MODE="${2:---vendor}"
 VALUE="${3:-}"
 PACK_ROOT="${KIOSK_MAV_AVPACK_ROOT:-/var/lib/kiosk-mav/av-packs}"
 CLAM_DB="${KIOSK_MAV_CLAMAV_DB:-/var/lib/clamav}"
+CLAM_CONF="${KIOSK_MAV_CLAMAV_CONF:-/etc/clamav}"
+MEMINFO="${KIOSK_MAV_MEMINFO:-/proc/meminfo}"
+VERIFY_WAIT="${KIOSK_MAV_VERIFY_WAIT:-180}"
+EICAR='X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+[[ -n "$CLAM_DB" && "$CLAM_DB" == /* && "$CLAM_DB" != / ]] || { echo "kiosk-mav-av-update: invalid database folder" >&2; exit 2; }
 
 die() { echo "kiosk-mav-av-update: $1" >&2; exit "${2:-1}"; }
 
@@ -71,16 +91,192 @@ report_blocked() {
 
 clamd_reload() {
   if ! clamdscan --reload >/dev/null 2>&1; then
-    systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon || die "clamd reload failed" 20
+    systemctl reload clamav-daemon 2>/dev/null || systemctl restart clamav-daemon || return 1
   fi
+  return 0
+}
+
+# ------------------------------------------------------------------------------------- 2.6: A/B slots
+SLOT_A="$CLAM_DB/slot-a"
+SLOT_B="$CLAM_DB/slot-b"
+slots_ready() { [[ -L "$CLAM_DB/current" && -d "$SLOT_A" && -d "$SLOT_B" ]]; }
+active_slot() { local a; a="$(readlink -- "$CLAM_DB/current")"; [[ "$a" == slot-b ]] && echo slot-b || echo slot-a; }
+other_slot() { [[ "$(active_slot)" == slot-a ]] && echo slot-b || echo slot-a; }
+slot_path() { [[ "$1" == slot-b ]] && printf '%s' "$SLOT_B" || printf '%s' "$SLOT_A"; }
+
+# set_conf FILE KEY VALUE: one "KEY VALUE" line, replacing any earlier one (commented-out lines are kept)
+set_conf() {
+  local f="$1" k="$2" v="$3" tmp
+  [[ -f "$f" ]] || return 0
+  tmp="$(mktemp "$f.kmav.XXXXXX")" || return 1
+  grep -vE "^[[:space:]]*${k}[[:space:]]" "$f" > "$tmp" || true
+  echo "$k $v" >> "$tmp"
+  chmod --reference="$f" "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$f"
+}
+
+db_files() { find "$1" -maxdepth 1 -type f \( -name '*.cvd' -o -name '*.cld' -o -name '*.cud' -o -name '*.dat' \) 2>/dev/null; }
+
+# empties one slot folder (only database files and the folder itself; never anything outside $CLAM_DB)
+clear_slot() {
+  local d="$1"
+  [[ "$d" == "$SLOT_A" || "$d" == "$SLOT_B" ]] || die "refusing to clear $d" 3
+  find "$d" -mindepth 1 -maxdepth 1 -delete 2>/dev/null
+  install -d -m 0755 "$d"
+}
+
+restart_if_active() { systemctl is-active --quiet "$1" 2>/dev/null && systemctl restart "$1" 2>/dev/null; return 0; }
+
+tune_memory() {
+  local kb
+  kb="$(awk '/^MemTotal:/ {print $2}' "$MEMINFO" 2>/dev/null)"
+  if [[ -n "$kb" && "$kb" -lt 6291456 ]]; then
+    if ! grep -qE "^[[:space:]]*ConcurrentDatabaseReload[[:space:]]+no" "$CLAM_CONF/clamd.conf" 2>/dev/null; then
+      set_conf "$CLAM_CONF/clamd.conf" ConcurrentDatabaseReload no
+      echo "kiosk-mav-av-update: $((kb / 1024)) MB RAM: clamd reloads with one database in memory (ConcurrentDatabaseReload no)"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+init_slots() {
+  [[ -d "$CLAM_DB" ]] || die "ClamAV database folder $CLAM_DB not found (is ClamAV installed?)" 2
+  local f c changed=0
+  if ! slots_ready; then
+    [[ -e "$CLAM_DB/current" && ! -L "$CLAM_DB/current" ]] && die "$CLAM_DB/current exists and is not a symlink" 3
+    install -d -m 0755 "$SLOT_A" "$SLOT_B" || die "cannot create the database slots" 3
+    while IFS= read -r f; do mv -f -- "$f" "$SLOT_A/" || die "cannot move $(basename "$f") into slot-a" 3; done < <(db_files "$CLAM_DB")
+    chown -R clamav:clamav "$SLOT_A" "$SLOT_B" 2>/dev/null || true
+    ln -sfn slot-a "$CLAM_DB/current"
+    echo "kiosk-mav-av-update: ClamAV databases moved to $SLOT_A (A/B slots, current -> slot-a)"
+  fi
+  for c in clamd.conf freshclam.conf; do
+    if [[ -f "$CLAM_CONF/$c" ]] && ! grep -qE "^[[:space:]]*DatabaseDirectory[[:space:]]+$CLAM_DB/current[[:space:]]*$" "$CLAM_CONF/$c"; then
+      set_conf "$CLAM_CONF/$c" DatabaseDirectory "$CLAM_DB/current" && changed=1
+    fi
+  done
+  tune_memory || changed=1
+  if [[ $changed = 1 ]]; then
+    restart_if_active clamav-daemon
+    restart_if_active clamav-freshclam
+  fi
+  return 0
+}
+
+undo_slots() {
+  slots_ready || { echo "kiosk-mav-av-update: no database slots, nothing to undo"; return 0; }
+  local act f c
+  act="$(slot_path "$(active_slot)")"
+  while IFS= read -r f; do mv -f -- "$f" "$CLAM_DB/" || die "cannot move $(basename "$f") back" 3; done < <(db_files "$act")
+  for c in clamd.conf freshclam.conf; do set_conf "$CLAM_CONF/$c" DatabaseDirectory "$CLAM_DB"; done
+  unlink "$CLAM_DB/current"
+  clear_slot "$SLOT_A"; clear_slot "$SLOT_B"
+  rmdir "$SLOT_A" "$SLOT_B" 2>/dev/null || true
+  restart_if_active clamav-daemon
+  restart_if_active clamav-freshclam
+  echo "kiosk-mav-av-update: ClamAV databases moved back to $CLAM_DB (flat layout)"
+}
+
+# Copies the active database into the other slot and prints that slot's path.
+prepare_other() {
+  local other need free
+  other="$(slot_path "$(other_slot)")"
+  clear_slot "$other"
+  need="$(du -sk "$CLAM_DB/current/" 2>/dev/null | awk '{print $1}')"
+  free="$(df -Pk "$CLAM_DB" 2>/dev/null | awk 'NR==2 {print $4}')"
+  if [[ -n "$need" && -n "$free" && "$free" -lt $((need + 102400)) ]]; then
+    die "not enough disk space for a second copy of the ClamAV database (${need} KB needed + 100 MB, ${free} KB free)" 9
+  fi
+  cp -a --reflink=auto "$CLAM_DB/current/." "$other/" 2>/dev/null || cp -a "$CLAM_DB/current/." "$other/" \
+    || die "cannot copy the active database into $(basename "$other")" 3
+  chown -R clamav:clamav "$other" 2>/dev/null || true
+  printf '%s' "$other"
+}
+
+switch_to() { ln -sfn "$1" "$CLAM_DB/.current.new" && mv -Tf "$CLAM_DB/.current.new" "$CLAM_DB/current"; }
+
+daily_version() {  # version number in the header of the daily database of a slot ("" if none)
+  local f
+  for f in "$1/daily.cld" "$1/daily.cvd"; do
+    if [[ -f "$f" ]]; then head -c 512 "$f" | tr -d '\0' | awk -F: '$1=="ClamAV-VDB" {print $3; exit}'; return 0; fi
+  done
+}
+
+# Live test through clamd after a switch: clamd must have loaded the expected daily version, catch the EICAR
+# test file and pass a clean one.
+verify_live() {
+  local expect="$1" waited=0 out
+  clamd_reload || { echo "clamd reload failed"; return 1; }
+  while :; do
+    out="$(clamdscan --version 2>&1)"
+    if [[ "$out" == ClamAV* ]] && { [[ -z "$expect" ]] || [[ "$out" == *"/$expect/"* ]]; }; then break; fi
+    (( waited >= VERIFY_WAIT )) && { echo "clamd did not load the new database within ${VERIFY_WAIT}s (${out:0:120})"; return 1; }
+    sleep 2; waited=$((waited + 2))
+  done
+  out="$(printf '%s' "$EICAR" | clamdscan --no-summary - 2>&1)"
+  [[ "$out" == *FOUND* ]] || { echo "the EICAR test file was not caught (${out:0:120})"; return 1; }
+  out="$(printf 'Kiosk-MAV clean self-test payload.\n' | clamdscan --no-summary - 2>&1)"
+  [[ "$out" == *": OK"* ]] || { echo "a clean test file did not pass (${out:0:120})"; return 1; }
+  return 0
+}
+
+# Switches to the prepared slot and tests it; on any failure switches back. Exits.
+commit_slot() {
+  local dir="$1" new prev f why expect
+  new="$(basename "$dir")"; prev="$(active_slot)"
+  [[ "$new" != "$prev" ]] || die "internal error: the new database is the active one" 3
+  shopt -s nullglob
+  for f in "$dir"/*.cvd "$dir"/*.cld; do
+    if ! sigtool --info "$f" >/dev/null 2>&1; then
+      echo "KMAV-ROLLED-BACK $(basename "$f") is damaged (sigtool); the active database was not touched"
+      exit 40
+    fi
+  done
+  shopt -u nullglob
+  expect="$(daily_version "$dir")"
+  switch_to "$new" || die "could not switch the database symlink" 6
+  if why="$(verify_live "$expect")"; then
+    echo "KMAV-DB-SLOT $new (previous database kept in $prev)"
+    exit 0
+  fi
+  switch_to "$prev"
+  clamd_reload || systemctl restart clamav-daemon 2>/dev/null || true
+  echo "KMAV-ROLLED-BACK $why"
+  echo "kiosk-mav-av-update: the new database failed its test; clamd is back on the previous database ($prev)" >&2
+  exit 40
+}
+
+# A freshclam configuration that writes into the given folder and does not notify clamd itself.
+fc_conf() {
+  local dir="$1" mirror="${2:-}" conf
+  conf="$(mktemp /run/kiosk-mav-freshclam.XXXXXX.conf)" || die "mktemp failed" 3
+  if [[ -n "$mirror" ]]; then
+    grep -vE '^[[:space:]]*(DatabaseMirror|PrivateMirror|DatabaseCustomURL|ScriptedUpdates|NotifyClamd|DatabaseDirectory)[[:space:]]' \
+      "$CLAM_CONF/freshclam.conf" > "$conf" 2>/dev/null || true
+    { echo "PrivateMirror $mirror"; echo "ScriptedUpdates no"; } >> "$conf"
+  else
+    grep -vE '^[[:space:]]*(NotifyClamd|DatabaseDirectory)[[:space:]]' "$CLAM_CONF/freshclam.conf" > "$conf" 2>/dev/null || true
+  fi
+  echo "DatabaseDirectory $dir" >> "$conf"
+  printf '%s' "$conf"
 }
 
 case "$ENGINE" in
   clamav)
+    # one database change at a time (a scheduled update and a manual rollback must not interleave)
+    if { exec 9>/run/kiosk-mav-av-update.lock; } 2>/dev/null; then flock -w 1200 9 2>/dev/null || true; fi
+    case "$MODE" in
+      --init-slots) init_slots; exit 0 ;;
+      --undo-slots) undo_slots; exit 0 ;;
+    esac
+    init_slots >&2
     case "$MODE" in
       --vendor)
         systemctl stop clamav-freshclam 2>/dev/null
-        run_freshclam
+        dir="$(prepare_other)" || exit $?
+        conf="$(fc_conf "$dir")"; trap 'rm -f -- "$conf"' EXIT
+        run_freshclam --config-file="$conf"
         rc=$?
         # the freshclam daemon keeps updating from the vendor between manual runs (it checks at most
         # once an hour and honours the CDN's cool-down by itself)
@@ -89,51 +285,55 @@ case "$ENGINE" in
         fc_blocked && report_blocked vendor
         # freshclam: 0 = updated, 1 = already up to date; anything else is a failure.
         if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam failed with exit code $rc" "$rc"; fi
-        clamd_reload
+        [[ $rc -eq 1 ]] && { echo "kiosk-mav-av-update: the database is already up to date"; exit 0; }
+        commit_slot "$dir"
         ;;
       --mirror)
         valid_url "$VALUE" || die "invalid mirror URL" 2
         # the vendor daemon must not overwrite the mirror's databases between runs
         systemctl disable --now clamav-freshclam 2>/dev/null
-        conf="$(mktemp /run/kiosk-mav-freshclam.XXXXXX.conf)" || die "mktemp failed" 3
-        trap 'rm -f "$conf"' EXIT
-        grep -vE '^[[:space:]]*(DatabaseMirror|PrivateMirror|DatabaseCustomURL|ScriptedUpdates|NotifyClamd)[[:space:]]' \
-          /etc/clamav/freshclam.conf > "$conf" 2>/dev/null || true
-        { echo "PrivateMirror $VALUE"; echo "ScriptedUpdates no"; } >> "$conf"
+        dir="$(prepare_other)" || exit $?
+        conf="$(fc_conf "$dir" "$VALUE")"; trap 'rm -f -- "$conf"' EXIT
         run_freshclam --config-file="$conf"
         rc=$?
         if grep -qiE "still on cool-down" <<<"$FC_OUT"; then
           # the cool-down was set by the vendor CDN earlier; it must not stop the company mirror
           echo "kiosk-mav-av-update: clearing the ClamAV CDN cool-down (freshclam.dat) for the company mirror"
-          rm -f -- "$CLAM_DB/freshclam.dat"
+          unlink "$dir/freshclam.dat" 2>/dev/null
           run_freshclam --config-file="$conf"
           rc=$?
         fi
         fc_blocked && report_blocked mirror
         if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam (mirror $VALUE) failed with exit code $rc" "$rc"; fi
-        clamd_reload
+        [[ $rc -eq 1 ]] && { echo "kiosk-mav-av-update: the database is already up to date"; exit 0; }
+        commit_slot "$dir"
         ;;
       --from-dir)
-        dir="$(valid_pack_dir "$VALUE")" || die "package folder is not under $PACK_ROOT/clamav" 2
+        src="$(valid_pack_dir "$VALUE")" || die "package folder is not under $PACK_ROOT/clamav" 2
         systemctl disable --now clamav-freshclam 2>/dev/null
         shopt -s nullglob
-        files=("$dir"/*.cvd "$dir"/*.cld "$dir"/*.cud)
+        files=("$src"/*.cvd "$src"/*.cld "$src"/*.cud)
+        shopt -u nullglob
         (( ${#files[@]} )) || die "no ClamAV database files in the package" 4
-        stage="$(mktemp -d "$CLAM_DB/.kmav-stage.XXXXXX")" || die "mktemp failed" 3
-        trap 'rm -rf "$stage"' EXIT
         for f in "${files[@]}"; do
           # ClamAV's own digital signature on every database file (Cisco Talos), on top of the package signature
           sigtool --info "$f" >/dev/null 2>&1 || die "ClamAV signature check failed for $(basename "$f")" 5
-          install -m 0644 "$f" "$stage/$(basename "$f")" || die "copy failed" 6
         done
-        chown -R clamav:clamav "$stage" 2>/dev/null || true
-        for f in "$stage"/*; do
+        dir="$(prepare_other)" || exit $?
+        for f in "${files[@]}"; do
           b="$(basename "$f")"
           # a .cld replaces the .cvd of the same database and vice versa
-          rm -f "$CLAM_DB/${b%.*}.cvd" "$CLAM_DB/${b%.*}.cld" "$CLAM_DB/${b%.*}.cud"
-          mv -f "$f" "$CLAM_DB/$b" || die "install failed for $b" 6
+          find "$dir" -maxdepth 1 -type f \( -name "${b%.*}.cvd" -o -name "${b%.*}.cld" -o -name "${b%.*}.cud" \) -delete
+          install -m 0644 "$f" "$dir/$b" || die "copy failed for $b" 6
         done
-        clamd_reload
+        chown -R clamav:clamav "$dir" 2>/dev/null || true
+        commit_slot "$dir"
+        ;;
+      --rollback)
+        prev="$(slot_path "$(other_slot)")"
+        compgen -G "$prev/daily.c[lv]d" >/dev/null || compgen -G "$prev/main.c[lv]d" >/dev/null \
+          || die "there is no previous database to go back to" 8
+        commit_slot "$prev"
         ;;
       *) die "unknown mode $MODE for clamav" 1 ;;
     esac
@@ -169,7 +369,7 @@ case "$ENGINE" in
     exit $?
     ;;
   *)
-    echo "Usage: $0 <clamav|kesl> [--vendor | --mirror URL | --console | --from-dir DIR]" >&2
+    echo "Usage: $0 <clamav|kesl> [--vendor | --mirror URL | --console | --from-dir DIR] | $0 clamav [--rollback | --init-slots | --undo-slots]" >&2
     exit 1
     ;;
 esac

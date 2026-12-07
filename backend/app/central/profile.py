@@ -15,29 +15,29 @@ import re
 from typing import Any
 
 POLICY_ACTIONS = [
-    ("strict_abort_rollback", "توقف کل انتقال و برگرداندن همه فایل‌ها", "Stop the whole transfer and roll back"),
-    ("per_file_quarantine", "فقط همان فایل به قرنطینه", "Quarantine only that file"),
+    ("strict_abort_rollback", "کل انتقال متوقف شود (همه فایل‌ها برگردانده می‌شوند)", "Stop the whole transfer and roll back"),
+    ("per_file_quarantine", "فقط همان فایل قرنطینه شود", "Quarantine only that file"),
 ]
 
 FIELDS: list[dict[str, Any]] = [
     # ------------------------------------------------------------------ scan policy
     {"section": "policy", "key": "malware_action", "type": "choice", "choices": POLICY_ACTIONS,
-     "fa": "با فایل آلوده چه شود", "en": "When a file is infected"},
+     "fa": "وقتی بدافزار پیدا شد", "en": "When a file is infected"},
     {"section": "policy", "key": "spoof_action", "type": "choice", "choices": POLICY_ACTIONS,
-     "fa": "با فایل جعلی (پسوند دروغ) چه شود", "en": "When a file is disguised (false extension)"},
+     "fa": "وقتی فایل جعلی پیدا شد (پسوندش با محتوایش جور نیست)", "en": "When a file is disguised (false extension)"},
     {"section": "policy", "key": "unsupported_action", "type": "choice", "choices": [
-        ("block_preflight", "پیش از شروع متوقف شود", "Stop before the transfer starts"),
-        ("skip_and_log", "فایل کنار گذاشته و ثبت شود", "Skip the file and log it"),
-        ("strict_abort_rollback", "توقف کل انتقال", "Stop the whole transfer")],
-     "fa": "فرمت مجاز نبود", "en": "When a format is not allowed"},
+        ("block_preflight", "پیش از اسکن کنار گذاشته شوند", "Stop before the transfer starts"),
+        ("skip_and_log", "بدون پیام کنار گذاشته شوند (فقط در گزارش ثبت شود)", "Skip the file and log it"),
+        ("strict_abort_rollback", "کل انتقال متوقف شود", "Stop the whole transfer")],
+     "fa": "فایل‌هایی که نقش کاربر اجازه نمی‌دهد", "en": "When a format is not allowed"},
     {"section": "policy", "key": "min_required_engines", "type": "int", "min": 1, "max": 10,
-     "fa": "حداقل آنتی‌ویروس سالم", "en": "Minimum healthy engines"},
+     "fa": "کمترین تعداد آنتی‌ویروس آماده", "en": "Minimum healthy engines"},
     {"section": "policy", "key": "min_clean_verdicts_per_file", "type": "int", "min": 1, "max": 10,
-     "fa": "حداقل حکم «پاک» برای هر فایل", "en": "Minimum “clean” verdicts per file"},
+     "fa": "چند آنتی‌ویروس باید فایل را سالم بدانند", "en": "Minimum “clean” verdicts per file"},
     {"section": "policy", "key": "max_concurrent_workers", "type": "int", "min": 1, "max": 16,
-     "fa": "انتقال هم‌زمان", "en": "Concurrent transfers"},
+     "fa": "چند انتقال هم‌زمان", "en": "Concurrent transfers"},
     {"section": "policy", "key": "cdr_images", "type": "bool",
-     "fa": "بازسازی عکس‌ها (حذف متادیتا)", "en": "Rebuild photos (strip metadata)"},
+     "fa": "بازسازی عکس‌ها (CDR، پاک کردن اطلاعات همراه عکس)", "en": "Rebuild photos (strip metadata)"},
     {"section": "policy", "key": "quarantine_retention_days", "type": "int", "min": 1, "max": 3650,
      "fa": "نگه‌داری قرنطینه (روز)", "en": "Keep quarantine (days)"},
     {"section": "policy", "key": "transfer_retention_days", "type": "int", "min": 7, "max": 36500,
@@ -48,18 +48,18 @@ FIELDS: list[dict[str, Any]] = [
     {"section": "auth", "key": "require_totp_for_admins", "type": "bool",
      "fa": "ورود دومرحله‌ای برای همه مدیران اجباری", "en": "Two-step sign-in required for all administrators"},
     {"section": "auth", "key": "session_ttl_minutes", "type": "int", "min": 5, "max": 1440,
-     "fa": "بیشترین طول ورود (دقیقه)", "en": "Longest session (minutes)"},
+     "fa": "حداکثر مدت ماندن در حساب (دقیقه)", "en": "Longest session (minutes)"},
     {"section": "auth", "key": "idle_timeout_minutes", "type": "int", "min": 1, "max": 240,
-     "fa": "خروج خودکار پس از بی‌کاری (دقیقه)", "en": "Sign out after inactivity (minutes)"},
+     "fa": "خروج خودکار اگر کاری انجام نشود (دقیقه)", "en": "Sign out after inactivity (minutes)"},
     {"section": "auth", "key": "max_failed_logins", "type": "int", "min": 3, "max": 50,
-     "fa": "تلاش ناموفق تا قفل شدن", "en": "Failed sign-ins before lock-out"},
+     "fa": "چند رمز اشتباه تا قفل شدن حساب", "en": "Failed sign-ins before lock-out"},
     {"section": "auth", "key": "lockout_minutes", "type": "int", "min": 1, "max": 1440,
-     "fa": "مدت قفل (دقیقه)", "en": "Lock-out (minutes)"},
+     "fa": "مدت قفل ماندن حساب (دقیقه)", "en": "Lock-out (minutes)"},
     {"section": "auth", "key": "password_min_length", "type": "int", "min": 8, "max": 128,
-     "fa": "کمترین طول رمز", "en": "Shortest password"},
+     "fa": "کمترین تعداد حروف رمز", "en": "Shortest password"},
     {"section": "auth", "key": "admin_allowed_networks", "type": "networks",
-     "fa": "شبکه‌های مجاز برای پنل مدیریت", "en": "Networks allowed to open the admin panel",
-     "hint_fa": "صفحه خود دستگاه همیشه مجاز می‌ماند. شبکه کنسول مرکزی را هم بگذارید.",
+     "fa": "شبکه‌های مدیریت (اجازه باز کردن پنل مدیریت)", "en": "Networks allowed to open the admin panel",
+     "hint_fa": "صفحه خود دستگاه همیشه اجازه دارد. شبکه کنسول مرکزی را هم در فهرست بگذارید.",
      "hint_en": "The device's own screen always stays allowed. Include the central console's network."},
     # ------------------------------------------------------------------ event forwarding
     {"section": "siem", "key": "enabled", "type": "bool", "fa": "ارسال رویدادها به SIEM", "en": "Send events to the SIEM"},
@@ -78,11 +78,11 @@ FIELDS: list[dict[str, Any]] = [
      "fa": "زیرعنوان صفحه ورود", "en": "Sign-in screen tagline"},
     # ------------------------------------------------------------------ support and system
     {"section": "remote_support", "key": "max_minutes", "type": "int", "min": 5, "max": 120,
-     "fa": "بیشترین مدت پشتیبانی از راه دور (دقیقه)", "en": "Longest remote support session (minutes)"},
+     "fa": "حداکثر مدت جلسه پشتیبانی از راه دور (دقیقه)", "en": "Longest remote support session (minutes)"},
     {"section": "system_console", "key": "allow_power_actions", "type": "bool",
      "fa": "راه‌اندازی مجدد و خاموش کردن از پنل", "en": "Restart and shut down from the panel"},
     {"section": "system_console", "key": "network_rollback_seconds", "type": "int", "min": 30, "max": 600,
-     "fa": "بازگشت خودکار تغییر شبکه (ثانیه)", "en": "Automatic network rollback (seconds)"},
+     "fa": "فرصت تأیید تغییر شبکه (ثانیه)", "en": "Automatic network rollback (seconds)"},
 ]
 
 SECTIONS = sorted({f["section"] for f in FIELDS})
