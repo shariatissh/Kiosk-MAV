@@ -489,9 +489,20 @@ def _validated_role_extensions(raw: list[str]) -> list[str]:
 def api_format_catalog(_admin: CurrentUser = Depends(require_admin)):
     """Formats a role may allow, grouped for the role editor."""
     from backend.app.roles import default_role_extensions
-    from backend.app.scanners.formats import format_catalog
+    from backend.app.scanners.formats import format_catalog, role_presets
 
-    return {"formats": format_catalog(), "defaults": default_role_extensions()}
+    return {"formats": format_catalog(), "defaults": default_role_extensions(), "presets": role_presets()}
+
+
+def _audit_high_risk(db: Session, admin: CurrentUser, row: RoleProfile, before: list[str]) -> None:
+    """2.7: giving a role a high-risk format (macro documents, Access databases, key bundles…) is its own
+    WARNING event, so it stands out in the events and the SIEM."""
+    from backend.app.scanners.formats import high_risk
+
+    added = high_risk(set(json.loads(row.allowed_extensions_json or "[]")) - set(before))
+    if added:
+        record_audit(action="admin.role_high_risk_formats", actor=admin.username, severity="WARNING",
+                     resource_type="role_profile", resource_id=row.name, details={"added": added}, db=db)
 
 
 # ---- 2.2: custom formats (customer-specific file types) ----
@@ -519,11 +530,16 @@ def _serialize_custom(r: CustomFormat) -> dict[str, Any]:
 
 @router.get("/custom-formats")
 def api_list_custom_formats(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.scanners.formats import builtin_extensions
+
+    builtin = builtin_extensions()
     roles = db.query(RoleProfile).all()
     out = []
     for r in db.query(CustomFormat).order_by(CustomFormat.ext.asc()).all():
         item = _serialize_custom(r)
         item["roles"] = [x.display_name or x.name for x in roles if r.ext in json.loads(x.allowed_extensions_json or "[]")]
+        # 2.7: a custom format whose extension is now built in is ignored; the built-in, fuller check applies.
+        item["now_builtin"] = r.ext in builtin
         out.append(item)
     return out
 
@@ -651,6 +667,7 @@ def api_create_role(
         details=_serialize_role(row),
         db=db,
     )
+    _audit_high_risk(db, admin, row, [])
     return _serialize_role(row)
 
 
@@ -664,6 +681,7 @@ def api_update_role(
     row = db.query(RoleProfile).filter(RoleProfile.id == role_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Role not found")
+    before_exts = json.loads(row.allowed_extensions_json or "[]")
     if payload.display_name is not None:
         row.display_name = payload.display_name.strip()
     if payload.description is not None:
@@ -696,6 +714,7 @@ def api_update_role(
         details=_serialize_role(row),
         db=db,
     )
+    _audit_high_risk(db, admin, row, before_exts)
     return _serialize_role(row)
 
 

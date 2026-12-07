@@ -2463,13 +2463,28 @@ PAGES.policy = async (box) => {
 
 /* ---------------------------------------------------------------- roles & formats (the only format whitelist) */
 const FMT_GROUPS = () => ({
-  photo: [L("عکس", "Photos"), "image"], raw: [L("خام دوربین (RAW)", "Camera RAW"), "image"], video: [L("ویدیو", "Video"), "video"],
-  cinema: [L("دوربین سینمایی", "Cinema cameras"), "video"], audio: [L("صدا", "Audio"), "music"], sidecar: [L("فایل‌های همراه (زیرنویس، XMP، LUT…)", "Sidecar files (subtitles, XMP, LUT…)"), "file-text"],
+  photo: [L("عکس و تصویر", "Photos and images"), "image"], raw: [L("خام دوربین (RAW)", "Camera RAW"), "image"], video: [L("ویدیو", "Video"), "video"],
+  cinema: [L("دوربین سینمایی و اسکن فیلم", "Cinema cameras and film scans"), "video"], audio: [L("صدا", "Audio"), "music"], sidecar: [L("فایل‌های همراه فیلم و عکس (زیرنویس، XMP، LUT…)", "Sidecar files (subtitles, XMP, LUT…)"), "file-text"],
   camera: [L("فایل‌های فهرست کارت دوربین (AVCHD، پیش‌نمایش)", "Camera card index files (AVCHD, proxies)"), "camera"],
-  document: [L("سند (PDF، RTF)", "Documents (PDF, RTF)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، ODF)", "Office (Word, Excel, PowerPoint, ODF)"), "file-text"],
-  text: [L("متن ساده", "Plain text"), "file-text"], data: [L("داده (CSV، JSON)", "Data (CSV, JSON)"), "file-text"],
+  document: [L("سند و کتاب (PDF، RTF، EPUB)", "Documents and e-books (PDF, RTF, EPUB)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، Visio، LibreOffice)", "Office (Word, Excel, PowerPoint, Visio, LibreOffice)"), "file-text"],
+  email: [L("ایمیل، تقویم و مخاطب", "E-mail, calendar and contacts"), "send"],
+  text: [L("متن ساده و تنظیمات", "Plain text and settings"), "file-text"], data: [L("داده (CSV، JSON، Parquet)", "Data (CSV, JSON, Parquet)"), "file-text"],
+  design: [L("طراحی و صفحه‌آرایی (فتوشاپ، ایلاستریتور، قلم)", "Design and layout (Photoshop, Illustrator, fonts)"), "image"],
+  cad: [L("مهندسی و نقشه‌کشی (اتوکد، مدل سه‌بعدی، برد مدار)", "Engineering and CAD (AutoCAD, 3D models, PCB)"), "file-type"],
+  gis: [L("نقشه و جی‌آی‌اس (Shapefile، KML، GPX)", "Maps and GIS (Shapefile, KML, GPX)"), "globe"],
+  science: [L("داده‌های علمی (HDF5، NetCDF، MATLAB)", "Scientific data (HDF5, NetCDF, MATLAB)"), "flask"],
+  medical: [L("تصویر پزشکی (DICOM)", "Medical images (DICOM)"), "activity"],
+  certs: [L("گواهی دیجیتال و کلید", "Certificates and keys"), "key"],
+  it: [L("فناوری اطلاعات (ترافیک شبکه، رویداد ویندوز، SQL)", "IT (network captures, Windows events, SQL)"), "terminal"],
+  database: [L("پایگاه داده (SQLite، Access)", "Databases (SQLite, Access)"), "server"],
   custom: [L("فرمت‌های سفارشی (فقط چند بایت اول فایل بررسی می‌شود)", "Custom formats (signature check only)"), "sliders"],
   other: [L("سایر", "Other"), "file"],
+});
+// 2.7: every format carries a risk level. Medium/high are marked on the chip; high asks for a confirmation.
+const RISK_TEXT = () => ({
+  low: L("کم‌خطر", "Low risk"),
+  medium: L("خطر متوسط: فایل سالم هم ممکن است محتوای فعال یا اطلاعات حساس داشته باشد؛ کیوسک آن را بررسی می‌کند", "Medium risk: even a genuine file can carry active content or sensitive data; the kiosk inspects it"),
+  high: L("پرخطر: این نوع فایل می‌تواند کد اجرایی یا کلید خصوصی داشته باشد؛ فقط برای نقشی که واقعاً لازم دارد", "High risk: this kind of file can carry runnable code or private keys; only for a role that really needs it"),
 });
 function mbText(mb) { return mb ? bytes(mb * 1024 * 1024) : L("بدون سقف", "no limit"); }
 PAGES.roles = async (box) => {
@@ -2519,7 +2534,11 @@ function roleSheet(existing) {
   const groups = {};
   const meta = {};
   cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
-  const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
+  const RT = RISK_TEXT();
+  const fmtName = (e) => (meta[e] ? (meta[e].label || (S.lang === "fa" && meta[e].name_fa ? `${meta[e].name} · ${meta[e].name_fa}` : meta[e].name) || "") : "");
+  const chipTitle = (e) => [fmtName(e), meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") : "",
+    meta[e] && meta[e].risk !== "low" ? RT[meta[e].risk] : ""].filter(Boolean).join(" · ");
+  const presets = cat.presets || [];
   const act = existing?.active_content_action || "block";
   const arc = existing?.archive_action || "extract";
   const s = sheet({
@@ -2534,7 +2553,9 @@ function roleSheet(existing) {
       <div>
         <div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="section-title" style="margin:0">${L("فرمت‌های مجاز", "Allowed formats")}</div><span class="muted small" id="fmt-count"></span></div>
         <p class="muted small" style="margin:0 0 10px">${L("فقط فرمت‌هایی در این فهرست هستند که کیوسک می‌تواند محتوای واقعی‌شان را بررسی کند. هر فایل دیگری پیش از اسکن کنار گذاشته می‌شود.", "Only formats whose real content the kiosk can verify are listed. Every other file is left out before the scan.")}</p>
-        <div class="fmt-search">${searchField("fmt-q", L("جستجوی فرمت، مثلاً mp4، raw یا صدا", "Search formats, e.g. mp4, raw or audio"))}
+        ${presets.length ? `<div class="fmt-presets"><span class="muted small">${L("شروع از یک الگو:", "Start from a template:")}</span>${presets.map((p) => `<button type="button" class="btn btn-plain btn-sm" data-preset="${esc(p.id)}">${esc(L(p.fa, p.en))}</button>`).join("")}</div>
+          <p class="muted small" style="margin:0 0 10px">${L("الگو فقط فرمت‌های رایج آن کار را علامت می‌زند و فرمت‌های پرخطر را هیچ‌وقت. بعد از آن هر فرمتی را می‌توانید اضافه یا کم کنید.", "A template ticks the usual formats for that work, never a high-risk one. You can still add or remove any format.")}</p>` : ""}
+        <div class="fmt-search">${searchField("fmt-q", L("جستجوی فرمت یا برنامه، مثلاً pdf، اتوکد، اکسل یا نقشه", "Search a format or program, e.g. pdf, AutoCAD, Excel or maps"))}
           <div class="seg" role="group" id="fmt-show" aria-label="${L("نمایش", "Show")}"><button type="button" data-show="all" aria-pressed="true">${L("همه", "All")}</button><button type="button" data-show="on" aria-pressed="false">${L("انتخاب‌شده", "Ticked")}</button></div></div>
         <div class="fmt-match hidden" id="fmt-match"><span class="muted small grow" id="fmt-match-n"></span>
           <button type="button" class="btn btn-plain btn-sm" id="fmt-pick-m">${L("انتخاب همه نتیجه‌ها", "Tick all matches")}</button>
@@ -2544,7 +2565,8 @@ function roleSheet(existing) {
           <div class="fmt-group" data-group="${g}"><div class="fmt-head"><span class="item-icon neutral" style="width:30px;height:30px">${ic((G[g] || G.other)[1], "ic-sm")}</span>
             <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>
             <button type="button" class="btn btn-plain btn-sm" data-gall="${g}">${L("همه", "All")}</button><button type="button" class="btn btn-plain btn-sm" data-gnone="${g}">${L("هیچ", "None")}</button></div>
-            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}</button>`).join("")}</div></div>`).join("")}</div>
+            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip${meta[e]?.risk === "high" ? " risk-high" : meta[e]?.risk === "medium" ? " risk-med" : ""}" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}${meta[e]?.risk === "high" ? `<span class="sr-only"> (${esc(L("پرخطر", "high risk"))})</span>` : ""}</button>`).join("")}</div></div>`).join("")}</div>
+        <div class="fmt-legend muted small"><span class="fmt-chip risk-med" aria-hidden="true">.ext</span> ${L("خطر متوسط", "medium risk")} <span class="fmt-chip risk-high" aria-hidden="true">.ext</span> ${L("پرخطر (موقع ذخیره تأیید می‌خواهد)", "high risk (asks you to confirm on save)")} · ${L("نشانگر را روی هر فرمت نگه دارید تا نام و توضیحش را ببینید.", "Hover a format to see its name and notes.")}</div>
       </div>
       <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
         <div class="choices" role="radiogroup" id="role-active">
@@ -2583,7 +2605,9 @@ function roleSheet(existing) {
       const g = box.dataset.group; const gName = fold((G[g] || G.other)[0]) + " " + g;
       let n = 0;
       $$("[data-ext]", box).forEach((c) => {
-        const ok = (!fq || c.dataset.ext.includes(fq) || gName.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
+        const m = meta[c.dataset.ext] || {};
+        const words = fold(`${m.name || ""} ${m.name_fa || ""} ${m.label || ""}`);
+        const ok = (!fq || c.dataset.ext.includes(fq) || gName.includes(fq) || words.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
         c.hidden = !ok; if (ok) n++;
       });
       box.hidden = n === 0; total += n;
@@ -2602,12 +2626,26 @@ function roleSheet(existing) {
   $$("[data-gall]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gall).forEach((e) => picked.add(e)); paint(); }));
   $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gnone).forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); }));
   count();
+  $$("[data-preset]", s.el).forEach((b) => b.addEventListener("click", () => {
+    const p = presets.find((x) => x.id === b.dataset.preset);
+    if (!p) return;
+    picked.clear(); p.formats.forEach((e) => picked.add(e)); paint(); filter();
+    toast(L(`الگوی «${p.fa}» گذاشته شد: ${num(p.formats.length)} فرمت. هنوز ذخیره نشده است.`, `Template “${p.en}” applied: ${p.formats.length} formats. Not saved yet.`), "ok");
+  }));
   $$("[data-act]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-act]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $$("[data-arc]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-arc]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
     const show = (m) => { err.textContent = m; err.classList.remove("hidden"); };
     if (!picked.size) return show(L("دست‌کم یک فرمت انتخاب کنید؛ کاربرانِ نقشی که فرمت ندارد هیچ فایلی نمی‌توانند منتقل کنند.", "Pick at least one format: a role without formats transfers nothing."));
+    const before = new Set(existing ? existing.allowed_extensions : []);
+    const risky = Array.from(picked).filter((e) => meta[e]?.risk === "high" && !before.has(e)).sort();
+    if (risky.length && !(await confirmSheet({
+      title: L("فرمت پرخطر به این نقش داده شود؟", "Give this role high-risk formats?"),
+      text: L(`این فرمت‌ها می‌توانند کد اجرایی یا کلید خصوصی داشته باشند: ${risky.map((e) => "." + e).join("، ")}. تا وقتی بخش «ماکرو و محتوای فعال در اسناد» روی «مسدود شود» است، فایلی که واقعاً چنین محتوایی دارد باز هم منتقل نمی‌شود. این تغییر در رویدادها با هشدار ثبت می‌شود.`,
+        `These formats can carry runnable code or private keys: ${risky.map((e) => "." + e).join(", ")}. While “Macros and active content in documents” stays on “Block it”, a file that really carries such content is still not transferred. The change is logged as a warning.`),
+      confirm: L("بله، اضافه شود", "Yes, add them"),
+    }))) return;
     const body = {
       display_name: val("role-display").trim(), description: val("role-desc").trim(), is_admin: checked("role-admin"),
       max_file_size_mb: intVal("role-file"), max_session_size_mb: intVal("role-sess"), max_files_per_session: intVal("role-count"),
@@ -2639,11 +2677,12 @@ async function drawCustomFormats(box, tabsHtml) {
     ${list.length ? `<div class="group">${list.map((f) => `<div class="item">
       <span class="item-icon neutral">${ic("sliders", "ic-sm")}</span>
       <div class="grow" style="min-width:0"><div class="row wrap"><span class="item-title mono">.${esc(f.ext)}</span>${f.label ? `<span class="muted">${esc(f.label)}</span>` : ""}
-        ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}</div>
+        ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}${f.now_builtin ? stateChip("ok", L("حالا در فهرست اصلی هست", "Now built in")) : ""}</div>
+        ${f.now_builtin ? `<div class="item-sub">${L("کیوسک این فرمت را حالا خودش کامل بررسی می‌کند و این تعریف دیگر به کار نمی‌رود. نقش‌ها علامت این فرمت را نگه می‌دارند. اگر این تعریف را حذف کنید، علامتش از نقش‌ها هم برداشته می‌شود.", "The kiosk now checks this format fully itself, so this definition is no longer used. Roles keep their tick. Deleting this definition also unticks the format in the roles.")}</div>` : ""}
         <div class="item-sub mono ltr">${f.kind === "text" ? L("فقط متن ساده (بدون داده باینری)", "plain text, no binary data") : esc(f.signatures.map((x) => `@${x.offset}: ${x.hex.match(/../g).join(" ").toUpperCase()}`).join(" | "))}${f.max_size_mb ? " · ≤ " + esc(mbText(f.max_size_mb)) : ""}</div>
         <div class="item-sub">${f.roles.length ? L("مجاز در: ", "Allowed in: ") + esc(f.roles.join(L("، ", ", "))) : L("هنوز برای هیچ نقشی انتخاب نشده", "Not ticked in any role yet")}</div></div>
       <span class="item-end"><button type="button" class="btn btn-plain btn-sm" data-cdel="${f.id}">${ic("trash", "ic-sm")}<span>${L("حذف", "Delete")}</span></button></span></div>`).join("")}</div>`
-      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، متن و داده) از قبل در فهرست نقش‌ها هستند و کامل بررسی می‌شوند.", "Common formats (media, Office, PDF, text and data) are already in the role list with full checks."))}`;
+      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، نقشه‌کشی، جی‌آی‌اس، داده‌های علمی، پزشکی، ایمیل، گواهی و فناوری اطلاعات) از قبل در فهرست نقش‌ها هستند و کیوسک خودش بررسی‌شان می‌کند.", "Common formats (media, Office, PDF, CAD, GIS, science, medical, e-mail, certificates and IT) are already in the role list and checked by the kiosk itself."))}`;
   bindTabs(box, "roles");
   $("#add-cfmt").addEventListener("click", customFormatSheet);
   $$("[data-cdel]", box).forEach((b) => b.addEventListener("click", async () => {

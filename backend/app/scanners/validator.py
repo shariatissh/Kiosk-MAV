@@ -72,13 +72,14 @@ VIDEO_CONTAINER_EXTENSIONS = FFPROBE_EXTS
 # (an Office file IS a ZIP, a .doc IS an OLE2 file). Only these pairs are exempt; the deep structure check then
 # proves the container really holds that format (a JAR renamed to .docx has no word/document.xml).
 LEGIT_CONTAINER: dict[str, set[str]] = {}
-for _e in documents.ZIP_CONTAINER_EXTS | {"drp"}:
+for _e in documents.ZIP_CONTAINER_EXTS | {"drp", "3mf", "kmz", "epub", "dwf"}:
     LEGIT_CONTAINER.setdefault(_e, set()).add("ZIP/DOCX/JAR archive")
 for _e in documents.OLE_EXTS:
     LEGIT_CONTAINER.setdefault(_e, set()).add("Microsoft Office OLE/MSI document")
 LEGIT_CONTAINER.setdefault("pdf", set()).add("PDF document")
+LEGIT_CONTAINER.setdefault("ai", set()).add("PDF document")  # 2.7: Illustrator files are PDF-compatible
 LEGIT_CONTAINER.setdefault("rtf", set()).add("RTF document")
-LEGIT_MIME_PREFIX = {"pdf": "application/pdf"}
+LEGIT_MIME_PREFIX = {"pdf": "application/pdf", "ai": "application/pdf"}
 
 # Documents up to this size are inspected already in the review (structure + active content), so a macro
 # document is shown as blocked before the transfer starts. Bigger ones are inspected on the scratch copy.
