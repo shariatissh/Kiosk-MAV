@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.app import __version__
+from backend.app import __version__, software_gate
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -498,6 +498,27 @@ def run_transfer_pipeline(
                     db.commit()
                     raise RuntimeError(f"Fail-Closed on '{rel_path}': {decision.reason}")
 
+                # 2.7: software (programs, scripts, disk images, firmware) needs every antivirus clean AND an
+                # exact SHA-256 approved by two administrators; otherwise it is left out and a request recorded.
+                software_approval: dict[str, Any] | None = None
+                if software_gate.is_software(rel_path):
+                    released, why, software_approval = software_gate.check(
+                        db, rel_path, file_sha256, size_bytes, username, scan_results, len(active_scanners))
+                    if not released:
+                        c.blocked += 1
+                        c.processed += 1
+                        db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                            sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
+                                            reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                        db.commit()
+                        record_audit(action="transfer.software_held", actor=username, severity="WARNING",
+                                     resource_type="transfer_session", resource_id=session_id,
+                                     details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial,
+                                              "reason": why})
+                        manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
+                                               "status": "blocked_policy", "reason": why})
+                        continue
+
                 # Optional CDR for still images (Phase 4)
                 upload_path, upload_sha = scratch_file, file_sha256
                 cdr_info: dict[str, Any] | None = None
@@ -531,6 +552,11 @@ def run_transfer_pipeline(
                 }
                 if cdr_info:
                     entry["cdr"] = cdr_info
+                if software_approval:
+                    entry["software_approval"] = software_approval
+                    record_audit(action="transfer.software_released", actor=username, severity="WARNING",
+                                 resource_type="transfer_session", resource_id=session_id,
+                                 details={"file": rel_path, **software_approval})
                 if val.active_content:
                     entry["active_content_allowed"] = val.active_content
                     record_audit(action="transfer.active_content_allowed", actor=username, severity="WARNING",
@@ -581,6 +607,7 @@ def run_transfer_pipeline(
                 "unsupported_action": policy.unsupported_action,
                 "min_clean_verdicts_per_file": policy.min_clean_verdicts_per_file, "cdr_images": policy.cdr_images,
                 "active_content_action": policy.active_content_action,
+                "software_action": getattr(policy, "software_action", "block"),
             },
             "usb_device": {"device": usb_dev.device_path, "vendor": usb_dev.vendor, "model": usb_dev.model,
                            "serial": usb_dev.serial, "filesystem": usb_dev.filesystem},

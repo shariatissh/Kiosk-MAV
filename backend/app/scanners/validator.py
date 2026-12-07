@@ -13,6 +13,7 @@ from pathlib import Path
 
 from backend.app.config import SecurityPolicyConfig
 from backend.app.scanners import documents
+from backend.app.scanners.software import SOFTWARE_EXTS
 from backend.app.scanners.formats import FFPROBE_EXTS, HEAD_BYTES, check_header, check_structure
 
 try:
@@ -231,6 +232,11 @@ def fast_preflight_validate_file(
             detected_mime=detected_mime,
             reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست",
         )
+
+    # 2.7: an allowed software format IS a program, so a program signature is expected; it is released only
+    # when its exact SHA-256 was approved by two administrators (pipeline/engine.py), whatever its header says.
+    if ext in SOFTWARE_EXTS:
+        danger_sig = None
 
     # Check dangerous/non-media signatures masquerading under an allowed extension!
     if danger_sig:

@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 from collections.abc import Callable
 
-from backend.app.scanners import catalog, documents, enterprise
+from backend.app.scanners import catalog, documents, enterprise, software
 
 HEAD_BYTES = 1024
 MAX_SIDECAR_BYTES = 16 * 1024 * 1024
@@ -43,7 +43,7 @@ FFPROBE_EXTS = {
 DEEP_CHECKED_EXTS = (
     {"jpg", "jpeg", "png", "gif", "wav", "avi", "webp", "aif", "aiff"} | ISO_BMFF_EXTS | TEXT_SIDECAR_EXTS
     | XML_SIDECAR_EXTS | PROJECT_ARCHIVE_EXTS | FFPROBE_EXTS | (documents.ALL_EXTS - documents.ENTERPRISE_EXTS)
-    | enterprise.DEEP_EXTS
+    | enterprise.DEEP_EXTS | {"iso", "vhd", "hex"}
 )
 
 ISO_TOP_LEVEL_BOXES = {
@@ -144,6 +144,7 @@ _reg(PROJECT_ARCHIVE_EXTS, lambda e, h: (h.startswith(b"PK\x03\x04"), "Expected 
 
 
 _reg(documents.ALL_EXTS, documents.header_ok)
+_reg(software.SOFTWARE_EXTS, software.header_ok)  # 2.7: only reachable for a role with approved software on
 
 # Camera card metadata (AVCHD/Blu-ray structure written by Sony/Panasonic cameras). Without these a normal
 # camera card was blocked by the strict policy just because of its index files.
@@ -580,6 +581,8 @@ def check_structure(ext: str, path: Path, reject_trailing_data: bool = True) -> 
         if custom.kind == "text":
             return documents.check_document_structure("txt", path, reject_trailing_data)
         return None
+    if ext in software.SOFTWARE_EXTS:
+        return software.check_structure(ext, path)
     if ext in documents.ALL_EXTS:
         return documents.check_document_structure(ext, path, reject_trailing_data)
     try:

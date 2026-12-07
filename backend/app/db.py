@@ -52,6 +52,8 @@ class RoleProfile(Base):
     # "block" (default) or "allow" (released, and the findings are written to the log and the manifest).
     active_content_action: Mapped[str] = mapped_column(String(16), default="block", server_default="block")
     archive_action: Mapped[str] = mapped_column(String(16), default="extract", server_default="extract")
+    # 2.7: block | approved (software formats count only for approved SHA-256s; scanners/software.py)
+    software_action: Mapped[str] = mapped_column(String(16), default="block", server_default="block")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -123,6 +125,33 @@ class CustomFormat(Base):
     max_size_mb: Mapped[int] = mapped_column(Integer, default=0)
     created_by: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ApprovedSoftware(Base):
+    """2.7: one exact file (by SHA-256) that two administrators agreed may be transferred as software.
+
+    status: requested (a user brought it; nobody agreed yet) -> pending (one admin agreed) -> approved (a
+    second, different admin confirmed). rejected / revoked end it. Only ``approved`` releases the file."""
+
+    __tablename__ = "approved_software"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sha256: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(16), default="requested", index=True)
+    requested_by: Mapped[str] = mapped_column(String(128), default="")
+    request_count: Mapped[int] = mapped_column(Integer, default=0)
+    scan_json: Mapped[str] = mapped_column(Text, default="[]")
+    proposed_by: Mapped[str] = mapped_column(String(128), default="")
+    proposed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(128), default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str] = mapped_column(String(128), default="")
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class User(Base):

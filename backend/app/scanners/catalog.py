@@ -38,9 +38,14 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "certs": ("pem", "crt", "cer", "der", "csr", "crl", "p7b", "p7c", "p12", "pfx"),
     "it": ("pcap", "pcapng", "evtx", "sql"),
     "database": ("sqlite", "sqlite3", "mdb", "accdb"),
+    # 2.7: high-risk software (only for a role with "software: approved files only"; see scanners/software.py)
+    "software": ("exe", "dll", "sys", "ocx", "efi", "msi", "msp", "msix", "appx", "cab", "ps1", "psm1", "bat", "cmd",
+                 "vbs", "sh", "py", "deb", "rpm", "appimage", "jar", "apk", "iso", "img", "vhd", "vhdx", "vmdk",
+                 "qcow2", "ova", "bin", "hex", "fw", "rom", "cap"),
 }
 
-HIGH_RISK = {"docm", "xlsm", "pptm", "mdb", "accdb", "p12", "pfx"}
+SOFTWARE = set(GROUPS["software"])
+HIGH_RISK = {"docm", "xlsm", "pptm", "mdb", "accdb", "p12", "pfx"} | SOFTWARE
 MEDIUM_RISK = (
     set(GROUPS["document"]) | set(GROUPS["office"]) | set(GROUPS["email"]) | {"sql", "sqlite", "sqlite3", "gpkg",
                                                                                 "mbtiles", "npy", "psd", "psb", "ai",
@@ -115,6 +120,22 @@ NAMES: dict[str, tuple[str, str]] = {
     "evtx": ("Windows event log", "رویداد ویندوز لاگ"), "sql": ("SQL script / dump", "پایگاه داده"),
     "sqlite": ("SQLite database", "پایگاه داده"), "sqlite3": ("SQLite database", "پایگاه داده"),
     "mdb": ("Microsoft Access", "اکسس پایگاه داده"), "accdb": ("Microsoft Access", "اکسس پایگاه داده"),
+    "exe": ("Windows program / installer", "برنامه نصب ویندوز"), "dll": ("Windows library", "کتابخانه ویندوز"),
+    "sys": ("Windows driver", "درایور ویندوز"), "ocx": ("ActiveX control", "کنترل ویندوز"),
+    "efi": ("UEFI program", "یو‌ای‌اف‌آی"), "msi": ("Windows Installer", "نصب ویندوز"),
+    "msp": ("Windows Installer patch", "وصله ویندوز"), "msix": ("Windows app package", "بسته نرم‌افزار ویندوز"),
+    "appx": ("Windows app package", "بسته نرم‌افزار ویندوز"), "cab": ("Windows cabinet / update", "به‌روزرسانی ویندوز"),
+    "ps1": ("PowerShell script", "پاورشل اسکریپت"), "psm1": ("PowerShell module", "پاورشل"),
+    "bat": ("Batch script", "اسکریپت ویندوز"), "cmd": ("Batch script", "اسکریپت ویندوز"),
+    "vbs": ("VBScript", "اسکریپت"), "sh": ("Shell script", "اسکریپت لینوکس"), "py": ("Python script", "پایتون اسکریپت"),
+    "deb": ("Debian/Ubuntu package", "بسته لینوکس اوبونتو"), "rpm": ("Red Hat package", "بسته لینوکس"),
+    "appimage": ("Linux AppImage", "برنامه لینوکس"), "jar": ("Java program", "جاوا برنامه"),
+    "apk": ("Android app", "برنامه اندروید"), "iso": ("Disc image", "ایمیج دیسک"),
+    "img": ("Raw disk image", "ایمیج دیسک"), "vhd": ("Virtual disk (Hyper-V)", "دیسک مجازی"),
+    "vhdx": ("Virtual disk (Hyper-V)", "دیسک مجازی"), "vmdk": ("Virtual disk (VMware)", "دیسک مجازی وی‌ام‌ور"),
+    "qcow2": ("Virtual disk (QEMU/KVM)", "دیسک مجازی"), "ova": ("Virtual appliance", "ماشین مجازی"),
+    "bin": ("Firmware / binary image", "فرم‌ور سفت‌افزار"), "hex": ("Firmware (Intel HEX)", "فرم‌ور"),
+    "fw": ("Firmware", "فرم‌ور سفت‌افزار"), "rom": ("Firmware ROM", "فرم‌ور"), "cap": ("UEFI capsule update", "به‌روزرسانی بایوس"),
 }
 
 _BASIC_IMAGES = ("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff")

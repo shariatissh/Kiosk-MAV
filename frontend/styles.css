@@ -748,3 +748,4 @@ html.kiosk-display .gs-hint { display: none; }
 .fmt-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .fmt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .fmt-legend .fmt-chip { min-height: 24px; padding: 0 8px; font-size: 12px; cursor: default; }
+.fmt-chip:disabled { opacity: 0.45; cursor: not-allowed; }
