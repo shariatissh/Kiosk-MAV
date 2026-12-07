@@ -111,6 +111,8 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   back at once (exit 40). A damaged download can never become the active database.
 - The web service may only request `--rollback` (`MODE_RULES` in `kiosk-mav-helperd`); slot set-up and undo are
   root-only. One database change at a time (`flock`).
+- 2.8.1: freshclam stays inside Ubuntu's AppArmor profile. Its temporary config is written to `/var/lib/clamav`
+  (which the profile allows) instead of widening the profile to `/run`; the profile is not changed by Kiosk-MAV.
 
 ## Secure org storage (2.2)
 - An org drive is the only device the kiosk ever mounts writable. The root helper's `mount-rw` accepts only

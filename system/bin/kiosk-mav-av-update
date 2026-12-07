@@ -248,9 +248,19 @@ commit_slot() {
 }
 
 # A freshclam configuration that writes into the given folder and does not notify clamd itself.
+# 2.8.1: the file lives in the ClamAV database folder ($CLAM_DB, /var/lib/clamav), not in /run. Ubuntu's
+# AppArmor profile for freshclam (/etc/apparmor.d/usr.bin.freshclam, enforced) only lets it read
+# /etc/clamav/*.conf and read/write /var/lib/clamav/**, so a config in /run could not be opened ("Can't
+# open/parse the config file /run/kiosk-mav-freshclam.XXXXXX.conf", exit 2) and every vendor and mirror
+# update from the admin panel failed since 2.6. The background freshclam service was not affected.
+# clamd never reads this folder itself (its DatabaseDirectory is $CLAM_DB/current), and --init-slots and
+# --undo-slots only move database files, so the short-lived .conf next to the slots is harmless.
+FC_CONF_GLOB="kiosk-mav-freshclam.*.conf"
 fc_conf() {
   local dir="$1" mirror="${2:-}" conf
-  conf="$(mktemp /run/kiosk-mav-freshclam.XXXXXX.conf)" || die "mktemp failed" 3
+  # leftovers of an interrupted run (the EXIT trap removes the file normally)
+  find "$CLAM_DB" -maxdepth 1 -type f -name "$FC_CONF_GLOB" -mmin +60 -delete 2>/dev/null
+  conf="$(mktemp "$CLAM_DB/kiosk-mav-freshclam.XXXXXX.conf")" || die "cannot create a temporary freshclam configuration in $CLAM_DB" 3
   if [[ -n "$mirror" ]]; then
     grep -vE '^[[:space:]]*(DatabaseMirror|PrivateMirror|DatabaseCustomURL|ScriptedUpdates|NotifyClamd|DatabaseDirectory)[[:space:]]' \
       "$CLAM_CONF/freshclam.conf" > "$conf" 2>/dev/null || true
@@ -259,7 +269,42 @@ fc_conf() {
     grep -vE '^[[:space:]]*(NotifyClamd|DatabaseDirectory)[[:space:]]' "$CLAM_CONF/freshclam.conf" > "$conf" 2>/dev/null || true
   fi
   echo "DatabaseDirectory $dir" >> "$conf"
+  chmod 0644 "$conf" 2>/dev/null || true
   printf '%s' "$conf"
+}
+
+# Why freshclam could not read a configuration file: its own parse error line if it printed one, else an
+# AppArmor denial from the kernel log, else a plain permission problem.
+fc_conf_reason() {
+  local conf="$1" out="$2" line
+  line="$(grep -m1 -E "Parse error at|Unknown option|Incorrect argument|Missing argument" <<<"$out")"
+  if [[ -n "$line" ]]; then printf '%s' "${line#ERROR: }"; return; fi
+  if { journalctl -k -q --no-pager -n 300 2>/dev/null || dmesg 2>/dev/null; } \
+       | grep -F 'apparmor="DENIED"' | grep -F "name=\"$conf\"" | grep -qF freshclam; then
+    printf 'AppArmor blocked freshclam from reading %s' "$conf"; return
+  fi
+  if [[ ! -r "$conf" ]]; then printf '%s is missing or not readable' "$conf"; return; fi
+  printf 'freshclam could not open %s (AppArmor or file permissions)' "$conf"
+}
+
+# Dry check of a configuration before an update: "freshclam --config-file=X --version" parses the file and
+# exits without touching the network. On failure prints "KMAV-FC-CONFIG <reason>" and exits 31.
+check_fc_conf() {
+  local conf="$1" out
+  out="$(freshclam --config-file="$conf" --version 2>&1)"
+  if grep -qE "Can't open/parse the config file|Parse error at" <<<"$out"; then
+    printf '%s\n' "$out"
+    echo "KMAV-FC-CONFIG $(fc_conf_reason "$conf" "$out")"
+    return 1
+  fi
+  return 0
+}
+
+# After a freshclam run: a configuration it could not read is reported the same way (exit 31).
+fc_conf_failed() {
+  grep -qE "Can't open/parse the config file|Parse error at" <<<"$FC_OUT" || return 1
+  echo "KMAV-FC-CONFIG $(fc_conf_reason "$1" "$FC_OUT")"
+  return 0
 }
 
 case "$ENGINE" in
@@ -276,6 +321,10 @@ case "$ENGINE" in
         systemctl stop clamav-freshclam 2>/dev/null
         dir="$(prepare_other)" || exit $?
         conf="$(fc_conf "$dir")"; trap 'rm -f -- "$conf"' EXIT
+        if ! check_fc_conf "$conf"; then
+          systemctl enable --now clamav-freshclam 2>/dev/null
+          die "freshclam cannot read its configuration; nothing was downloaded" 31
+        fi
         run_freshclam --config-file="$conf"
         rc=$?
         # the freshclam daemon keeps updating from the vendor between manual runs (it checks at most
@@ -283,6 +332,7 @@ case "$ENGINE" in
         systemctl enable --now clamav-freshclam 2>/dev/null
         # 0 also while on cool-down: the output tells
         fc_blocked && report_blocked vendor
+        fc_conf_failed "$conf" && die "freshclam cannot read its configuration; nothing was downloaded" 31
         # freshclam: 0 = updated, 1 = already up to date; anything else is a failure.
         if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam failed with exit code $rc" "$rc"; fi
         [[ $rc -eq 1 ]] && { echo "kiosk-mav-av-update: the database is already up to date"; exit 0; }
@@ -294,6 +344,7 @@ case "$ENGINE" in
         systemctl disable --now clamav-freshclam 2>/dev/null
         dir="$(prepare_other)" || exit $?
         conf="$(fc_conf "$dir" "$VALUE")"; trap 'rm -f -- "$conf"' EXIT
+        check_fc_conf "$conf" || die "freshclam cannot read its configuration; nothing was downloaded" 31
         run_freshclam --config-file="$conf"
         rc=$?
         if grep -qiE "still on cool-down" <<<"$FC_OUT"; then
@@ -304,6 +355,7 @@ case "$ENGINE" in
           rc=$?
         fi
         fc_blocked && report_blocked mirror
+        fc_conf_failed "$conf" && die "freshclam cannot read its configuration; nothing was downloaded" 31
         if [[ $rc -ne 0 && $rc -ne 1 ]]; then die "freshclam (mirror $VALUE) failed with exit code $rc" "$rc"; fi
         [[ $rc -eq 1 ]] && { echo "kiosk-mav-av-update: the database is already up to date"; exit 0; }
         commit_slot "$dir"

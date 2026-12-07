@@ -82,7 +82,9 @@ mirror, `.kmavpack`, `.cvd` upload, central), runs the same way in `kiosk-mav-av
 1. the active database is copied into the other slot (`cp --reflink=auto`; at least the database size + 100 MB must
    be free, otherwise the update stops before anything changes);
 2. freshclam writes into that copy (a temporary config with `DatabaseDirectory <other slot>` and no `NotifyClamd`),
-   or the package files are installed into it; freshclam's "already up to date" switches nothing;
+   or the package files are installed into it; freshclam's "already up to date" switches nothing. Since 2.8.1 the
+   temporary config is `/var/lib/clamav/kiosk-mav-freshclam.XXXXXX.conf` (see "The temporary freshclam config"
+   below) and is checked with `freshclam --config-file=… --version` (parses it, no network) before the download;
 3. every `.cvd`/`.cld` in the new slot is checked with `sigtool --info`; a damaged file stops here and the active
    database is not touched;
 4. the symlink is switched in one step (`ln -sfn` + `mv -T`), clamd reloads;
@@ -104,6 +106,30 @@ the same live test. The engines page shows the active and previous slot with the
   it downloads itself (`TestDatabases`).
 * Disk: about twice the database (roughly 700 MB for ClamAV).
 
+## The temporary freshclam config (2.8.1)
+
+Ubuntu enforces an AppArmor profile for freshclam (`/etc/apparmor.d/usr.bin.freshclam`): it may read
+`/etc/clamav/*.conf` and read/write `/var/lib/clamav/**`, nothing else of the system. In 2.6.0 to 2.8.0 the helper
+wrote its temporary config to `/run/kiosk-mav-freshclam.XXXXXX.conf`, which freshclam was not allowed to open, so
+**every vendor or mirror update started from the panel failed** with
+`ERROR: Can't open/parse the config file /run/kiosk-mav-freshclam.XXXXXX.conf` and `freshclam failed with exit code 2`.
+The `clamav-freshclam` service, which uses `/etc/clamav/freshclam.conf`, kept the database fresh, which is why the
+version still looked current. Offline packages and `.cvd` uploads were not affected (they do not run freshclam).
+
+Since 2.8.1:
+
+* the config is created in the database folder, next to the slots (clamd reads only `current/`, and
+  `--init-slots`/`--undo-slots` move database files only); leftovers older than an hour are removed;
+* before the download it is parsed with `freshclam --config-file=… --version`; a config freshclam cannot read stops
+  the update before anything is downloaded, the helper prints `KMAV-FC-CONFIG <reason>` and exits **31**;
+* the reason is freshclam's own `Parse error at <file>:<line>: …` line, else `AppArmor blocked freshclam from reading
+  <file>` when the kernel log has the denial, else `… is missing or not readable` / `(AppArmor or file permissions)`;
+* the panel shows **"The update did not start: freshclam could not read its settings file"** with that reason (code
+  `config_error`), and the guide's problem entry *p-fc-config* explains each case.
+
+Check by hand on a kiosk: `sudo kiosk-mav-av-update clamav` (look for `KMAV-FC-CONFIG`) and
+`sudo journalctl -k -n 50 | grep -i 'apparmor.*freshclam'`.
+
 ## Database version and age
 
 clamd may answer `COMMAND UNAVAILABLE` to `VERSION` (`EnableVersionCommand no`); the kiosk then reads the version from
@@ -123,6 +149,7 @@ fresh. The Overview shows a yellow banner for every engine held back only by an 
 | … is older than the installed database | bring a newer file |
 | HTTP 413 when uploading from another computer | the kiosk's nginx configuration is older than 2.3.3; upgrade |
 | The new database was refused; the previous one stays (`KMAV-ROLLED-BACK`) | read the reason: damaged file (refresh the source), clamd did not load it (RAM/disk, ClamAV version), EICAR not caught (bad database); scanning continues on the previous database |
+| The update did not start: freshclam could not read its settings file (`KMAV-FC-CONFIG`, exit 31; before 2.8.1 `Can't open/parse the config file /run/kiosk-mav-freshclam….conf`, exit code 2) | before 2.8.1: upgrade. Otherwise read the reason: `Parse error at …:<line>` = fix that line in `/etc/clamav/freshclam.conf`; `AppArmor blocked …` = check `/etc/apparmor.d/local/usr.bin.freshclam`; permissions = `ls -ld /var/lib/clamav`. Offline packages and `.cvd` uploads still work meanwhile |
 | not enough disk space for a second copy of the ClamAV database | free disk space on the kiosk (quarantine, old reports) and update again |
 | there is no previous database to go back to | the other slot is empty (no update since 2.6 yet) |
 

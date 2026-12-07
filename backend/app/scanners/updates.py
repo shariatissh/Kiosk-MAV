@@ -485,6 +485,14 @@ def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
     if engine_type != "clamav" or ok and "KMAV-CDN-BLOCKED" not in out:
         return {}
     text = out or ""
+    # 2.8.1: freshclam could not read the configuration the helper gave it (before 2.8.1 the file was in /run,
+    # where Ubuntu's AppArmor profile for freshclam does not let it read); nothing was downloaded
+    fc = re.search(r"KMAV-FC-CONFIG (.*)", text)
+    if fc:
+        return {"code": "config_error", "until": "",
+                "message": "به‌روزرسانی شروع نشد، چون برنامه دانلود بانک ویروس (freshclam) نتوانست فایل تنظیماتی را که "
+                           "Kiosk-MAV برایش ساخته بود بخواند؛ چیزی دانلود نشد و بانک ویروس فعلی سر جایش است. "
+                           f"علت: {fc.group(1).strip()[:300]}"}
     # 2.6: the new database failed its test (damaged file, clamd did not load it, EICAR not caught) and clamd
     # was switched straight back to the previous one
     rb = re.search(r"KMAV-ROLLED-BACK (.*)", text)

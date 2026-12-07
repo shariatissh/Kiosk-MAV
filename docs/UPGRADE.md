@@ -15,6 +15,16 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.1
+
+- Fixes **Update database** for ClamAV from the vendor servers or a company mirror, which failed in 2.6.0 to 2.8.0
+  with `Can't open/parse the config file /run/kiosk-mav-freshclam….conf` (exit code 2) because AppArmor does not let
+  freshclam read `/run` ([AV-UPDATES.md](AV-UPDATES.md), "The temporary freshclam config").
+- Only the root helper `kiosk-mav-av-update`, the panel and the guide change. No database migration, no new setting,
+  no AppArmor change; nothing is downloaded. Reload an open admin page once after the upgrade.
+- After the upgrade, tap **Update database** once on the ClamAV engine to confirm it says "Database updated" (or
+  "already up to date").
+
 # Upgrading to 2.8.0
 
 - No database migration, no new setting, no new system package; nothing is downloaded.

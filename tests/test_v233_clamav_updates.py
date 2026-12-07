@@ -213,7 +213,28 @@ def test_overview_lists_engines_held_back_by_an_old_database(env_ctx):
 
 
 # ------------------------------------------------------------------------------------------ helper
+# 2.8.1: the fake freshclam is confined like the real one on Ubuntu (AppArmor profile usr.bin.freshclam, enforced):
+# it may read a config only under /etc/clamav (here $KIOSK_MAV_CLAMAV_CONF) or the database folder
+# (/var/lib/clamav/**, here $KIOSK_MAV_CLAMAV_DB). A config anywhere else (2.6-2.8.0 used /run) fails exactly as
+# on a real kiosk: "ERROR: Can't open/parse the config file ..." and exit 2. "--version" only parses the config.
+# With REAL_FRESHCLAM set, the real freshclam also parses every config the helper hands over.
 FAKE_PRELUDE = r'''for a in "$@"; do case $a in --config-file=*) CONF=${a#--config-file=};; esac; done
+if [[ -n "${CONF:-}" ]]; then
+  case "$CONF" in
+    "$KIOSK_MAV_CLAMAV_CONF"/*.conf|"$KIOSK_MAV_CLAMAV_DB"/*) ;;
+    *) echo "ERROR: Can't open/parse the config file $CONF"; exit 2 ;;
+  esac
+  [[ -r "$CONF" ]] || { echo "ERROR: Can't open/parse the config file $CONF"; exit 2; }
+  n=0; while IFS= read -r line || [[ -n "$line" ]]; do n=$((n+1))
+    [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" =~ ^[A-Za-z]+[[:space:]]+[^[:space:]] ]] || { echo "ERROR: Parse error at $CONF:$n: Unknown option ${line%% *}"; echo "ERROR: Can't open/parse the config file $CONF"; exit 2; }
+  done < "$CONF"
+  if [[ -n "${REAL_FRESHCLAM:-}" ]]; then
+    out=$("$REAL_FRESHCLAM" --config-file="$CONF" --version 2>&1)
+    grep -q "Can't open/parse" <<<"$out" && { echo "$out"; exit 2; }
+  fi
+fi
+for a in "$@"; do [[ "$a" == --version ]] && { echo "ClamAV 1.5.4"; exit 0; }; done
 DBDIR=$(sed -n 's/^DatabaseDirectory //p' "${CONF:-/dev/null}" | tail -1)
 '''
 # 2.6: a fake clamd behind clamdscan: it "loads" whatever database current/ points at (its daily version is in the
@@ -234,7 +255,8 @@ def cvd(version: int, extra: bytes = b"") -> bytes:
     return head + b"\0" * (512 - len(head)) + extra
 
 
-def _run_helper(tmp: Path, freshclam_script: str, *args: str, mem_kb: int = 16_000_000) -> tuple[int, str, Path]:
+def _run_helper(tmp: Path, freshclam_script: str, *args: str, mem_kb: int = 16_000_000,
+                extra_env: dict[str, str] | None = None) -> tuple[int, str, Path]:
     """Runs a copy of kiosk-mav-av-update with fake freshclam/systemctl/clamdscan/sigtool first in PATH."""
     bin_dir = tmp / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -254,12 +276,13 @@ def _run_helper(tmp: Path, freshclam_script: str, *args: str, mem_kb: int = 16_0
     (tmp / "meminfo").write_text(f"MemTotal:       {mem_kb} kB\n")
     src = (ROOT / "system/bin/kiosk-mav-av-update").read_text()
     src = src.replace("export PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"export PATH={bin_dir}:/usr/sbin:/usr/bin:/sbin:/bin")
-    src = src.replace("/run/kiosk-mav-freshclam.", f"{tmp}/fc.").replace("/run/kiosk-mav-av-update.lock", f"{tmp}/lock")
+    # 2.8.1: the freshclam config path is NOT rewritten any more (that hid the /run bug); only the lock is
+    src = src.replace("/run/kiosk-mav-av-update.lock", f"{tmp}/lock")
     script = tmp / "av-update"
     script.write_text(src)
     script.chmod(0o755)
     env = dict(os.environ, KIOSK_MAV_CLAMAV_DB=str(db), KIOSK_MAV_CLAMAV_CONF=str(etc), KIOSK_MAV_MEMINFO=str(tmp / "meminfo"),
-               KIOSK_MAV_VERIFY_WAIT="4", KIOSK_MAV_AVPACK_ROOT=str(tmp / "av-packs"))
+               KIOSK_MAV_VERIFY_WAIT="4", KIOSK_MAV_AVPACK_ROOT=str(tmp / "av-packs"), **(extra_env or {}))
     p = subprocess.run([str(script), *args], capture_output=True, text=True, env=env, timeout=60)
     return p.returncode, p.stdout + p.stderr, db
 
