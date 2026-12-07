@@ -102,7 +102,7 @@ def _asn1_len(head: bytes) -> tuple[int, int] | None:
 # ---------------------------------------------------------------------------------------------
 # Header checks (first 1 KiB): (ok, hint)
 # ---------------------------------------------------------------------------------------------
-def header_ok(ext: str, head: bytes) -> tuple[bool, str]:  # noqa: C901 - one table of formats
+def header_ok(ext: str, head: bytes) -> tuple[bool, str]:
     line = _first_line(head)
     body = _strip_bom(head).lstrip()
     if ext in PLAIN_TEXT and not _is_text(head):
@@ -123,7 +123,7 @@ def header_ok(ext: str, head: bytes) -> tuple[bool, str]:  # noqa: C901 - one ta
     if ext in ("drl", "xln"):
         return b"M48" in head[:256] or body.startswith((b";", b"%")), "Expected Excellon drill file (M48)"
     if ext == "dwf":
-        return head.startswith(b"(DWF V") or head.startswith(b"PK\x03\x04"), "Expected Autodesk DWF header"
+        return head.startswith((b"(DWF V", b"PK\x03\x04")), "Expected Autodesk DWF header"
     if ext == "stl":
         if head.startswith(b"solid") and _is_text(head):
             return True, ""
@@ -137,7 +137,7 @@ def header_ok(ext: str, head: bytes) -> tuple[bool, str]:  # noqa: C901 - one ta
     if ext == "fbx":
         return head.startswith(b"Kaydara FBX Binary  \x00") or body.startswith((b"; FBX", b"FBXHeaderExtension")), "Expected Autodesk FBX header"
     if ext == "ply":
-        return head.startswith(b"ply\n") or head.startswith(b"ply\r\n"), "Expected PLY header ('ply')"
+        return head.startswith((b"ply\n", b"ply\r\n")), "Expected PLY header ('ply')"
     if ext == "kml":
         return body.startswith(b"<") and b"<kml" in head, "Expected KML (XML with a <kml> root)"
     if ext == "gpx":
@@ -161,7 +161,7 @@ def header_ok(ext: str, head: bytes) -> tuple[bool, str]:  # noqa: C901 - one ta
     if ext in ("fits", "fit", "fts"):
         return head.startswith(b"SIMPLE  ="), "Expected FITS header (SIMPLE  =)"
     if ext == "mat":
-        return head.startswith(b"MATLAB 5.0 MAT-file") or head.startswith(b"MATLAB 7.3 MAT-file"), "Expected MATLAB MAT-file header"
+        return head.startswith((b"MATLAB 5.0 MAT-file", b"MATLAB 7.3 MAT-file")), "Expected MATLAB MAT-file header"
     if ext == "npy":
         return head.startswith(b"\x93NUMPY"), "Expected NumPy .npy header"
     if ext == "parquet":
@@ -270,7 +270,7 @@ def _json_problem(path: Path, size: int, lines: bool) -> str | None:
         return "Not valid text"
     try:
         if lines:
-            for n, ln in enumerate(text.splitlines(), 1):
+            for _n, ln in enumerate(text.splitlines(), 1):
                 if ln.strip():
                     json.loads(ln)
             return None

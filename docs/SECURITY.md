@@ -53,6 +53,25 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
   argument inside the kiosk service; they are never logged or stored.
 
+## Enterprise formats and software (2.7)
+
+- Every format still needs a positive content validator (`backend/app/scanners/formats.py`, `documents.py`,
+  `enterprise.py`, `software.py`); an extension without one is never accepted. Display groups, risk levels, names
+  and role templates live in `scanners/catalog.py` (display only).
+- Length-declaring formats must tile the file exactly (Shapefile, dBASE, STL, SQLite, Parquet, glTF, WOFF, DER,
+  pcap/pcapng, evtx), so appended payloads are refused. ZIP-based formats (3mf, kmz, epub) are walked with the same
+  bomb limits as Office files and refused when a member is a program or another archive. A DICOM preamble that
+  starts with a program signature is treated as a polyglot (disguised).
+- Risky but genuine contents (private keys, PKCS#12, Access/VBA, NumPy pickles, dangerous e-mail attachments,
+  scripts in EPUB, remote glTF URIs, SQL that runs commands) are *active content*: blocked unless the role allows it.
+- Software (programs, installers, scripts, disk images, firmware) is never selectable by default and never part of a
+  template. With "Software: only approved files" on a role, a software file is released only when every enabled
+  engine returned CLEAN (errors and size skips count as not clean) **and** its SHA-256 has status `approved` in
+  `approved_software`, which needs two different administrator accounts (`proposed_by` ≠ `approved_by`, neither the
+  requester). Revoking takes effect immediately. Every step is audited and the manifest records both approvers.
+- For formats without a fixed signature (img, bin, fw, rom, cap) the approved SHA-256 is the only identity proof.
+  Authenticode/GPG signature verification is a possible later addition.
+
 ## Antivirus update packages (2.2)
 - Offline and central packages must be signed by a key in `fleet.trusted_public_keys` (set only in
   config.yaml on the appliance, never from the web UI), carry exactly the files listed in the signed

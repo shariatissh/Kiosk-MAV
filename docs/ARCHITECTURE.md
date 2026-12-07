@@ -76,7 +76,8 @@
 4. **Per file**, streamed one at a time: copy to scratch with SHA-256 → structure validation (ffprobe for media,
    trailing data) → optional image CDR → scan by every enabled engine in parallel → coverage decision (enough clean
    verdicts, no detection, no engine error) → upload into the destination's hidden `.inflight` folder → read back and
-   compare SHA-256.
+   compare SHA-256. A software file (2.7) is released only if every engine said clean and its SHA-256 is approved
+   by two administrators (`backend/app/software_gate.py`); otherwise it is held and a request recorded.
 5. **Finish**: `_SCAN_MANIFEST.json` (hash of every file, drive serial, engine database versions) with a detached
    Ed25519 signature, then an atomic promote. On malware or a disguised file in strict mode the whole session is
    rolled back (`.inflight` deleted), evidence goes to quarantine and an alert to the SIEM.
@@ -102,7 +103,7 @@ when the console asks; the console's minute timer checks inventories against the
 
 ## Database tables
 
-Roles (`RoleProfile`, `CustomFormat`), users and sessions (`User`, `AuthSession`, `LoginThrottle`, `OidcState`),
+Roles (`RoleProfile`, `CustomFormat`, `ApprovedSoftware`), users and sessions (`User`, `AuthSession`, `LoginThrottle`, `OidcState`),
 engines and destinations (`ScannerEngine`, `StorageDestination`), transfers (`TransferSession`, `TransferFile`,
 `QuarantineRecord`), secure storage (`OrgDrive`, `SecureStorageAssignment`), support (`SupportRequest`), audit
 (`AuditLog`, hash-chained), central (`CentralGroup`, `CentralDevice`, `CentralConnectCode`, `CentralAlert`,

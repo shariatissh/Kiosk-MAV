@@ -46,7 +46,7 @@ def _is_text(head: bytes) -> bool:
     return b"\x00" not in head
 
 
-def header_ok(ext: str, head: bytes) -> tuple[bool, str]:  # noqa: C901 - one table of formats
+def header_ok(ext: str, head: bytes) -> tuple[bool, str]:
     if ext in WINDOWS_PE:
         if not head.startswith(b"MZ") or len(head) < 64:
             return False, "Expected a Windows program (MZ header)"
