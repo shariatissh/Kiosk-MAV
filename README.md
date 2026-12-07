@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.6.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.7.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -22,6 +22,8 @@
 3. **قوانین امنیتی چندلایه و برگرداندن کامل انتقال در صورت خطر (Atomic Rollback):**
    * کنار گذاشتن خودکار فایل‌های سیستمی بی‌ارزش (`.DS_Store`, `Thumbs.db`).
    * مسدود کردن فایل‌هایی که فرمتشان برای **نقش کاربر** مجاز نیست (فرمت‌های مجاز فقط در «نقش‌ها و فرمت‌ها» و برای هر نقش جداگانه تعیین می‌شوند؛ فهرست سراسری از نسخه ۲.۱ حذف شده است).
+   * (۲.۷) **بیش از ۲۰۰ فرمت برای همه نوع سازمان، نه فقط رسانه**، دسته‌بندی‌شده بر اساس کاربرد: اسناد و آفیس، ایمیل و تقویم، داده، طراحی، **مهندسی و نقشه‌کشی** (اتوکد، STEP، IFC، STL و برد مدار)، **نقشه و جی‌آی‌اس** (Shapefile، KML، GPX)، **داده‌های علمی** (HDF5، NetCDF)، **تصویر پزشکی DICOM**، **گواهی دیجیتال**، **فناوری اطلاعات** (pcap، evtx، SQL) و پایگاه داده؛ هر کدام با بررسی محتوای خودش. **سطح خطر** برای هر فرمت، **الگوهای آماده نقش** (رسانه، اداری، مهندسی، جی‌آی‌اس، فناوری اطلاعات، پژوهش، پزشکی) و جستجو با نام برنامه.
+   * (۲.۷) **نرم‌افزار فقط با محافظ‌های سخت**: برنامه، فایل نصب، اسکریپت، ایمیج دیسک و فرم‌ور فقط برای نقشی که مدیر اجازه داده، فقط وقتی همه آنتی‌ویروس‌ها سالم بدانند و فقط اگر **دو مدیر مختلف** دقیقاً همان فایل (کد SHA-256) را تأیید کرده باشند.
    * پیدا کردن بدافزار یا برنامه اجرایی‌ای که نامش را `.mp4`/`.jpg` گذاشته‌اند (از روی بایت‌های اول فایل و `ffprobe`) ← **توقف کل انتقال، پاک کردن همه فایل‌های نیمه‌کاره `.inflight`، نگه‌داری فایل در قرنطینه رمزنگاری‌شده و فرستادن هشدار به SIEM**.
 4. **انواع مقصد برای فایل‌ها:**
    * چند مقصد هم‌زمان: **Windows Server / NAS (SMBv3 با رمزنگاری)**، **Linux NAS (SFTP/SSH)**، **NFSv4** و پوشه‌ای روی خود دستگاه.
@@ -51,7 +53,7 @@
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-tar -xzf kiosk-mav-2.6.0.tar.gz && cd kiosk-mav-2.6.0
+tar -xzf kiosk-mav-2.7.0.tar.gz && cd kiosk-mav-2.7.0
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -128,6 +130,11 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 24.04/26.04) with three install rol
   from the application (isolated containers follow in 2.6.1), engine source/version/digest on the Engines page, a
   RAM-based limit on parallel engines, and an A/B ClamAV database that is tested (EICAR + clean file) after every
   update and rolled back automatically if it does not work.
+- **Formats for every organisation** (2.7): over 200 content-checked formats grouped by use (documents and Office,
+  e-mail, data, design, engineering/CAD, GIS, scientific data, DICOM, certificates, IT logs and captures,
+  databases, media), a risk level per format, role templates per kind of work, and software (installers, scripts,
+  disk images, firmware) only for an allowed role, only when every engine says clean and only when two different
+  administrators approved the exact SHA-256.
 
 Installation asks one question (the role); the rest is a step-by-step browser setup with a one-time code and
 mandatory two-step sign-in (QR) for the first administrator. Administrators also get a system & network console

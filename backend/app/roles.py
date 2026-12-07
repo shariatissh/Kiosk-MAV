@@ -19,6 +19,7 @@ class EffectiveTransferPolicy(SecurityPolicyConfig):
     allowed_extensions: list[str] = []
     active_content_action: str = "block"
     archive_action: str = "extract"
+    software_action: str = "block"
 
 
 @dataclass
@@ -33,6 +34,7 @@ class EffectiveRolePolicy:
     allowed_destination_ids: list[int]  # empty = all enabled destinations
     active_content_action: str = "block"  # 2.2: block | allow (documents with macros, JavaScript, ...)
     archive_action: str = "extract"  # 2.2: extract (zip/7z/rar/tar open as folders) | block (archive is a file)
+    software_action: str = "block"  # 2.7: block | approved (programs, scripts, disk images: approved SHA-256 only)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +48,7 @@ class EffectiveRolePolicy:
             "allowed_destination_ids": self.allowed_destination_ids,
             "active_content_action": self.active_content_action,
             "archive_action": self.archive_action,
+            "software_action": self.software_action,
         }
 
 
@@ -119,6 +122,12 @@ def get_effective_role_policy(
         except Exception:
             dest_ids = []
 
+        software_on = (getattr(row, "software_action", "block") or "block") == "approved"
+        exts = _verifiable(normalize_extensions(role_exts))
+        if not software_on:  # 2.7: software formats count only while the role's approved-software switch is on
+            from backend.app.scanners.software import SOFTWARE_EXTS
+
+            exts = [e for e in exts if e not in SOFTWARE_EXTS]
         return EffectiveRolePolicy(
             name=row.name,
             display_name=row.display_name or row.name,
@@ -128,10 +137,11 @@ def get_effective_role_policy(
             max_files_per_session=max(0, int(row.max_files_per_session or 0)),
             # 2.1: the role is the only source of allowed formats (no global whitelist); an empty list allows
             # nothing, and only formats the validator can verify count.
-            allowed_extensions=_verifiable(normalize_extensions(role_exts)),
+            allowed_extensions=exts,
             allowed_destination_ids=dest_ids,
             active_content_action="allow" if (row.active_content_action or "block") == "allow" else "block",
             archive_action="block" if (row.archive_action or "extract") == "block" else "extract",
+            software_action="approved" if software_on else "block",
         )
     finally:
         if own:
@@ -148,7 +158,8 @@ def apply_role_to_policy(
     role_pol = get_effective_role_policy(role_name, db=db)
     effective = EffectiveTransferPolicy(**gp.model_dump(), allowed_extensions=list(role_pol.allowed_extensions),
                                         active_content_action=role_pol.active_content_action,
-                                        archive_action=role_pol.archive_action)
+                                        archive_action=role_pol.archive_action,
+                                        software_action=role_pol.software_action)
     return effective, role_pol
 
 

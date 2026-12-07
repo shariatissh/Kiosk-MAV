@@ -21,6 +21,8 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from backend.app.scanners import enterprise
+
 # ---------------------------------------------------------------------------------------------
 # Families
 # ---------------------------------------------------------------------------------------------
@@ -30,6 +32,8 @@ OOXML_MAIN_PART = {
     "xlsx": "xl/workbook.xml", "xlsm": "xl/workbook.xml", "xltx": "xl/workbook.xml",
     "pptx": "ppt/presentation.xml", "pptm": "ppt/presentation.xml", "ppsx": "ppt/presentation.xml",
     "vsdx": "visio/document.xml",
+    # 2.7: templates and the binary workbook (same containers, same checks)
+    "potx": "ppt/presentation.xml", "xlsb": "xl/workbook.bin",
 }
 OOXML_EXTS = set(OOXML_MAIN_PART)
 OOXML_MACRO_EXTS = {"docm", "xlsm", "pptm"}
@@ -38,10 +42,17 @@ ODF_MIMES = {
     "ods": "application/vnd.oasis.opendocument.spreadsheet",
     "odp": "application/vnd.oasis.opendocument.presentation",
     "odg": "application/vnd.oasis.opendocument.graphics",
+    # 2.7: OpenDocument templates
+    "ott": "application/vnd.oasis.opendocument.text-template",
+    "ots": "application/vnd.oasis.opendocument.spreadsheet-template",
+    "otp": "application/vnd.oasis.opendocument.presentation-template",
 }
 ODF_EXTS = set(ODF_MIMES)
 OLE_REQUIRED_STREAM = {"doc": ("worddocument",), "xls": ("workbook", "book"), "ppt": ("powerpoint document",),
-                       "msg": ("__properties_version1.0",), "vsd": ("visiodocument",)}
+                       "msg": ("__properties_version1.0",), "vsd": ("visiodocument",),
+                       # 2.7: legacy templates/shows (same OLE2 streams as their documents)
+                       "dot": ("worddocument",), "xlt": ("workbook", "book"), "pot": ("powerpoint document",),
+                       "pps": ("powerpoint document",)}
 OLE_EXTS = set(OLE_REQUIRED_STREAM)
 RTF_EXTS = {"rtf"}
 PLAIN_TEXT_EXTS = {"txt", "log", "md", "ini", "cfg", "conf", "yaml", "yml", "tex", "nfo"}
@@ -49,7 +60,10 @@ CSV_EXTS = {"csv", "tsv"}
 JSON_EXTS = {"json", "geojson"}
 DOCUMENT_EXTS = PDF_EXTS | OOXML_EXTS | ODF_EXTS | OLE_EXTS | RTF_EXTS
 TEXT_DATA_EXTS = PLAIN_TEXT_EXTS | CSV_EXTS | JSON_EXTS
-ALL_EXTS = DOCUMENT_EXTS | TEXT_DATA_EXTS
+# 2.7: the enterprise families (CAD, GIS, science, DICOM, mail, certificates, IT, databases, …) share the
+# document entry points below, so their risky findings follow the role's "active content" rule too.
+ENTERPRISE_EXTS = enterprise.ALL_EXTS
+ALL_EXTS = DOCUMENT_EXTS | TEXT_DATA_EXTS | ENTERPRISE_EXTS
 ZIP_CONTAINER_EXTS = OOXML_EXTS | ODF_EXTS
 
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024 * 1024
@@ -64,6 +78,8 @@ MAX_PDF_STREAMS = 50000
 
 def header_ok(ext: str, head: bytes) -> tuple[bool, str]:
     """Positive magic-byte check (first 1 KiB) for the document/text families."""
+    if ext in ENTERPRISE_EXTS:
+        return enterprise.header_ok(ext, head)
     if ext in PDF_EXTS:
         return head.startswith(b"%PDF-"), "Expected PDF header (%PDF-)"
     if ext in ZIP_CONTAINER_EXTS:
@@ -562,6 +578,8 @@ def _text_active(ext: str, path: Path) -> list[str]:
 # Entry points
 # ---------------------------------------------------------------------------------------------
 def check_document_structure(ext: str, path: Path, reject_trailing_data: bool = True) -> str | None:
+    if ext in ENTERPRISE_EXTS:
+        return enterprise.check_structure(ext, path, reject_trailing_data)
     size = path.stat().st_size
     if size == 0:
         return "Empty file"
@@ -586,6 +604,8 @@ def check_document_structure(ext: str, path: Path, reject_trailing_data: bool = 
 
 
 def find_active_content(ext: str, path: Path) -> list[str]:
+    if ext in ENTERPRISE_EXTS:
+        return enterprise.find_active_content(ext, path)
     size = path.stat().st_size
     try:
         if ext in PDF_EXTS:

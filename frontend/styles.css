@@ -741,3 +741,11 @@ html.kiosk-display .gs-hint { display: none; }
 .pf-row .item-end { max-width: 50%; }
 .pf-row .item-end .input, .pf-row .item-end .select { min-width: 160px; }
 .pf-row .input:disabled, .pf-row .select:disabled, .pf-row .switch input:disabled + .track { opacity: .45; }
+/* 2.7: format risk marks and role templates */
+.fmt-chip.risk-med { border-style: dashed; border-color: var(--warn-line); }
+.fmt-chip.risk-high { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+.fmt-chip.risk-high[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #fff; }
+.fmt-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.fmt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.fmt-legend .fmt-chip { min-height: 24px; padding: 0 8px; font-size: 12px; cursor: default; }
+.fmt-chip:disabled { opacity: 0.45; cursor: not-allowed; }

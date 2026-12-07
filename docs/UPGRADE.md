@@ -15,6 +15,20 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.7.0
+
+- Database migration `0007_v27`: a new column `role_profiles.software_action` (every existing role gets `block`) and
+  a new table `approved_software`. It runs with the upgrade; rollback downgrades it.
+- **Every role keeps exactly the formats it had.** The 62 new formats (CAD, GIS, science, DICOM, e-mail, certificates,
+  IT, databases, design, templates) start unticked; tick them per role or use a role template.
+- A custom format whose extension is now built in (for example a `dwg` you defined yourself) is marked
+  "Now built in": the built-in check applies and roles keep their tick. Delete the custom definition only if you then
+  tick the format again in the roles (deleting it unticks it).
+- Software (programs, installers, scripts, disk images, firmware) stays impossible until you turn on "Software: only
+  approved files" for a role; see the guide section *Approved software*. Make sure at least two administrator
+  accounts exist before you rely on it.
+- Nothing is downloaded; no new system packages.
+
 # Upgrading to 2.6.0
 
 No reinstall and no database migration. During the upgrade `install-system.sh` runs

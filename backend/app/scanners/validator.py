@@ -13,6 +13,7 @@ from pathlib import Path
 
 from backend.app.config import SecurityPolicyConfig
 from backend.app.scanners import documents
+from backend.app.scanners.software import SOFTWARE_EXTS
 from backend.app.scanners.formats import FFPROBE_EXTS, HEAD_BYTES, check_header, check_structure
 
 try:
@@ -72,13 +73,14 @@ VIDEO_CONTAINER_EXTENSIONS = FFPROBE_EXTS
 # (an Office file IS a ZIP, a .doc IS an OLE2 file). Only these pairs are exempt; the deep structure check then
 # proves the container really holds that format (a JAR renamed to .docx has no word/document.xml).
 LEGIT_CONTAINER: dict[str, set[str]] = {}
-for _e in documents.ZIP_CONTAINER_EXTS | {"drp"}:
+for _e in documents.ZIP_CONTAINER_EXTS | {"drp", "3mf", "kmz", "epub", "dwf"}:
     LEGIT_CONTAINER.setdefault(_e, set()).add("ZIP/DOCX/JAR archive")
 for _e in documents.OLE_EXTS:
     LEGIT_CONTAINER.setdefault(_e, set()).add("Microsoft Office OLE/MSI document")
 LEGIT_CONTAINER.setdefault("pdf", set()).add("PDF document")
+LEGIT_CONTAINER.setdefault("ai", set()).add("PDF document")  # 2.7: Illustrator files are PDF-compatible
 LEGIT_CONTAINER.setdefault("rtf", set()).add("RTF document")
-LEGIT_MIME_PREFIX = {"pdf": "application/pdf"}
+LEGIT_MIME_PREFIX = {"pdf": "application/pdf", "ai": "application/pdf"}
 
 # Documents up to this size are inspected already in the review (structure + active content), so a macro
 # document is shown as blocked before the transfer starts. Bigger ones are inspected on the scratch copy.
@@ -230,6 +232,11 @@ def fast_preflight_validate_file(
             detected_mime=detected_mime,
             reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست",
         )
+
+    # 2.7: an allowed software format IS a program, so a program signature is expected; it is released only
+    # when its exact SHA-256 was approved by two administrators (pipeline/engine.py), whatever its header says.
+    if ext in SOFTWARE_EXTS:
+        danger_sig = None
 
     # Check dangerous/non-media signatures masquerading under an allowed extension!
     if danger_sig:

@@ -1887,7 +1887,7 @@ const NAV = () => (isCentral() ? CENTRAL_NAV() : isMav() ? MAV_NAV() : KIOSK_NAV
    The first group has no title (daily look); every page id is unchanged, so guide links and search still work. */
 const KIOSK_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("نرم‌افزارهای تأییدشده", "Approved software")]] },
   { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
   { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
@@ -1986,6 +1986,7 @@ PAGES.overview = async (box) => {
         <div class="b-text">${esc(hk.failed_ids.map((x) => HARDENING_NAMES()[x] || x).join(L("، ", ", ")))}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" id="ov-harden-show">${L("دیدن ایرادها و راه حلشان", "See the problems and fixes")}</button></div></div></div>` : ""}
       ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک ویروس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} قدیمی است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("آنتی‌ویروس الزامی که بانک ویروسش قدیمی است آماده حساب نمی‌شود، و تا به‌روز نشود انتقال‌ها متوقف می‌مانند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("تا این آنتی‌ویروس به‌روز نشود، نتیجه‌اش در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
       ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی از روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
+      ${o.software_waiting ? `<div class="banner warn" id="ov-software">${ic("package")}<div class="b-body"><div class="b-title">${L(`${num(o.software_waiting)} نرم‌افزار منتظر تأیید است`, `${o.software_waiting} software file(s) waiting for approval`)}</div><div class="b-text">${L("کاربری برنامه یا فایل نصب آورده و برای انتقال آن تأیید دو مدیر لازم است.", "Someone brought a program or installer; two administrators must approve it before it can be transferred.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="software">${L("دیدن نرم‌افزارها", "See software")}</button></div></div></div>` : ""}
       <div class="kpis">
         <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس آماده", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
         <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد برای بررسی", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
@@ -2463,13 +2464,29 @@ PAGES.policy = async (box) => {
 
 /* ---------------------------------------------------------------- roles & formats (the only format whitelist) */
 const FMT_GROUPS = () => ({
-  photo: [L("عکس", "Photos"), "image"], raw: [L("خام دوربین (RAW)", "Camera RAW"), "image"], video: [L("ویدیو", "Video"), "video"],
-  cinema: [L("دوربین سینمایی", "Cinema cameras"), "video"], audio: [L("صدا", "Audio"), "music"], sidecar: [L("فایل‌های همراه (زیرنویس، XMP، LUT…)", "Sidecar files (subtitles, XMP, LUT…)"), "file-text"],
+  photo: [L("عکس و تصویر", "Photos and images"), "image"], raw: [L("خام دوربین (RAW)", "Camera RAW"), "image"], video: [L("ویدیو", "Video"), "video"],
+  cinema: [L("دوربین سینمایی و اسکن فیلم", "Cinema cameras and film scans"), "video"], audio: [L("صدا", "Audio"), "music"], sidecar: [L("فایل‌های همراه فیلم و عکس (زیرنویس، XMP، LUT…)", "Sidecar files (subtitles, XMP, LUT…)"), "file-text"],
   camera: [L("فایل‌های فهرست کارت دوربین (AVCHD، پیش‌نمایش)", "Camera card index files (AVCHD, proxies)"), "camera"],
-  document: [L("سند (PDF، RTF)", "Documents (PDF, RTF)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، ODF)", "Office (Word, Excel, PowerPoint, ODF)"), "file-text"],
-  text: [L("متن ساده", "Plain text"), "file-text"], data: [L("داده (CSV، JSON)", "Data (CSV, JSON)"), "file-text"],
+  document: [L("سند و کتاب (PDF، RTF، EPUB)", "Documents and e-books (PDF, RTF, EPUB)"), "file-text"], office: [L("آفیس (Word، Excel، PowerPoint، Visio، LibreOffice)", "Office (Word, Excel, PowerPoint, Visio, LibreOffice)"), "file-text"],
+  email: [L("ایمیل، تقویم و مخاطب", "E-mail, calendar and contacts"), "send"],
+  text: [L("متن ساده و تنظیمات", "Plain text and settings"), "file-text"], data: [L("داده (CSV، JSON، Parquet)", "Data (CSV, JSON, Parquet)"), "file-text"],
+  design: [L("طراحی و صفحه‌آرایی (فتوشاپ، ایلاستریتور، قلم)", "Design and layout (Photoshop, Illustrator, fonts)"), "image"],
+  cad: [L("مهندسی و نقشه‌کشی (اتوکد، مدل سه‌بعدی، برد مدار)", "Engineering and CAD (AutoCAD, 3D models, PCB)"), "file-type"],
+  gis: [L("نقشه و جی‌آی‌اس (Shapefile، KML، GPX)", "Maps and GIS (Shapefile, KML, GPX)"), "globe"],
+  science: [L("داده‌های علمی (HDF5، NetCDF، MATLAB)", "Scientific data (HDF5, NetCDF, MATLAB)"), "flask"],
+  medical: [L("تصویر پزشکی (DICOM)", "Medical images (DICOM)"), "activity"],
+  certs: [L("گواهی دیجیتال و کلید", "Certificates and keys"), "key"],
+  it: [L("فناوری اطلاعات (ترافیک شبکه، رویداد ویندوز، SQL)", "IT (network captures, Windows events, SQL)"), "terminal"],
+  database: [L("پایگاه داده (SQLite، Access)", "Databases (SQLite, Access)"), "server"],
+  software: [L("نرم‌افزار و فایل اجرایی (فقط فایل‌هایی که دو مدیر تأیید کرده‌اند)", "Software (only files two administrators approved)"), "package"],
   custom: [L("فرمت‌های سفارشی (فقط چند بایت اول فایل بررسی می‌شود)", "Custom formats (signature check only)"), "sliders"],
   other: [L("سایر", "Other"), "file"],
+});
+// 2.7: every format carries a risk level. Medium/high are marked on the chip; high asks for a confirmation.
+const RISK_TEXT = () => ({
+  low: L("کم‌خطر", "Low risk"),
+  medium: L("خطر متوسط: فایل سالم هم ممکن است محتوای فعال یا اطلاعات حساس داشته باشد؛ کیوسک آن را بررسی می‌کند", "Medium risk: even a genuine file can carry active content or sensitive data; the kiosk inspects it"),
+  high: L("پرخطر: این نوع فایل می‌تواند کد اجرایی یا کلید خصوصی داشته باشد؛ فقط برای نقشی که واقعاً لازم دارد", "High risk: this kind of file can carry runnable code or private keys; only for a role that really needs it"),
 });
 function mbText(mb) { return mb ? bytes(mb * 1024 * 1024) : L("بدون سقف", "no limit"); }
 PAGES.roles = async (box) => {
@@ -2488,7 +2505,7 @@ PAGES.roles = async (box) => {
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
             ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
-            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}</div>
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", L("نرم‌افزار تأییدشده مجاز", "Approved software allowed")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی ندارد؛ کاربران این نقش هیچ فایلی منتقل نمی‌کنند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -2519,9 +2536,14 @@ function roleSheet(existing) {
   const groups = {};
   const meta = {};
   cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
-  const chipTitle = (e) => (meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") + (meta[e].label ? " · " + meta[e].label : "") : "");
+  const RT = RISK_TEXT();
+  const fmtName = (e) => (meta[e] ? (meta[e].label || (S.lang === "fa" && meta[e].name_fa ? `${meta[e].name} · ${meta[e].name_fa}` : meta[e].name) || "") : "");
+  const chipTitle = (e) => [fmtName(e), meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") : "",
+    meta[e] && meta[e].risk !== "low" ? RT[meta[e].risk] : ""].filter(Boolean).join(" · ");
+  const presets = cat.presets || [];
   const act = existing?.active_content_action || "block";
   const arc = existing?.archive_action || "extract";
+  let soft = existing?.software_action || "block";
   const s = sheet({
     title: existing ? L(`نقش «${existing.display_name}»`, `Role “${existing.display_name}”`) : L("نقش تازه", "New role"),
     wide: true,
@@ -2534,7 +2556,9 @@ function roleSheet(existing) {
       <div>
         <div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="section-title" style="margin:0">${L("فرمت‌های مجاز", "Allowed formats")}</div><span class="muted small" id="fmt-count"></span></div>
         <p class="muted small" style="margin:0 0 10px">${L("فقط فرمت‌هایی در این فهرست هستند که کیوسک می‌تواند محتوای واقعی‌شان را بررسی کند. هر فایل دیگری پیش از اسکن کنار گذاشته می‌شود.", "Only formats whose real content the kiosk can verify are listed. Every other file is left out before the scan.")}</p>
-        <div class="fmt-search">${searchField("fmt-q", L("جستجوی فرمت، مثلاً mp4، raw یا صدا", "Search formats, e.g. mp4, raw or audio"))}
+        ${presets.length ? `<div class="fmt-presets"><span class="muted small">${L("شروع از یک الگو:", "Start from a template:")}</span>${presets.map((p) => `<button type="button" class="btn btn-plain btn-sm" data-preset="${esc(p.id)}">${esc(L(p.fa, p.en))}</button>`).join("")}</div>
+          <p class="muted small" style="margin:0 0 10px">${L("الگو فقط فرمت‌های رایج آن کار را علامت می‌زند و فرمت‌های پرخطر را هیچ‌وقت. بعد از آن هر فرمتی را می‌توانید اضافه یا کم کنید.", "A template ticks the usual formats for that work, never a high-risk one. You can still add or remove any format.")}</p>` : ""}
+        <div class="fmt-search">${searchField("fmt-q", L("جستجوی فرمت یا برنامه، مثلاً pdf، اتوکد، اکسل یا نقشه", "Search a format or program, e.g. pdf, AutoCAD, Excel or maps"))}
           <div class="seg" role="group" id="fmt-show" aria-label="${L("نمایش", "Show")}"><button type="button" data-show="all" aria-pressed="true">${L("همه", "All")}</button><button type="button" data-show="on" aria-pressed="false">${L("انتخاب‌شده", "Ticked")}</button></div></div>
         <div class="fmt-match hidden" id="fmt-match"><span class="muted small grow" id="fmt-match-n"></span>
           <button type="button" class="btn btn-plain btn-sm" id="fmt-pick-m">${L("انتخاب همه نتیجه‌ها", "Tick all matches")}</button>
@@ -2542,9 +2566,10 @@ function roleSheet(existing) {
         <div class="muted small hidden" id="fmt-none" style="padding:12px 4px">${L("هیچ فرمتی با این جستجو پیدا نشد. فقط فرمت‌هایی که کیوسک می‌تواند بررسی کند در فهرست هستند.", "No format matches. Only formats the kiosk can verify are in the list.")}</div>
         <div class="stack" style="gap:10px">${Object.entries(groups).map(([g, exts]) => `
           <div class="fmt-group" data-group="${g}"><div class="fmt-head"><span class="item-icon neutral" style="width:30px;height:30px">${ic((G[g] || G.other)[1], "ic-sm")}</span>
-            <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>
+            <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>${g === "software" ? `<span class="muted small" data-soft-note>${L("اول بخش «نرم‌افزار و فایل‌های اجرایی» پایین همین صفحه را روی «فقط فایل‌های تأییدشده» بگذارید.", "First set “Software and programs” below to “Only approved files”.")}</span>` : ""}
             <button type="button" class="btn btn-plain btn-sm" data-gall="${g}">${L("همه", "All")}</button><button type="button" class="btn btn-plain btn-sm" data-gnone="${g}">${L("هیچ", "None")}</button></div>
-            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}</button>`).join("")}</div></div>`).join("")}</div>
+            <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip${meta[e]?.risk === "high" ? " risk-high" : meta[e]?.risk === "medium" ? " risk-med" : ""}" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}${meta[e]?.risk === "high" ? `<span class="sr-only"> (${esc(L("پرخطر", "high risk"))})</span>` : ""}</button>`).join("")}</div></div>`).join("")}</div>
+        <div class="fmt-legend muted small"><span class="fmt-chip risk-med" aria-hidden="true">.ext</span> ${L("خطر متوسط", "medium risk")} <span class="fmt-chip risk-high" aria-hidden="true">.ext</span> ${L("پرخطر (موقع ذخیره تأیید می‌خواهد)", "high risk (asks you to confirm on save)")} · ${L("نشانگر را روی هر فرمت نگه دارید تا نام و توضیحش را ببینید.", "Hover a format to see its name and notes.")}</div>
       </div>
       <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
         <div class="choices" role="radiogroup" id="role-active">
@@ -2555,6 +2580,11 @@ function roleSheet(existing) {
         <div class="choices" role="radiogroup" id="role-archive">
           <button type="button" class="choice" role="radio" data-arc="extract" aria-checked="${arc === "extract"}"><span class="c-icon">${ic("package")}</span><span><span class="c-title">${L("مثل پوشه باز شوند (پیشنهادی)", "Open them like folders (recommended)")}</span><span class="c-text" style="display:block">${L("کیوسک فایل فشرده را در فضای امن خودش باز می‌کند و کنارش یک پوشه تازه نشان می‌دهد. هر فایل داخل آن مثل بقیه بررسی و اسکن می‌شود و فقط فرمت‌هایی منتقل می‌شوند که برای همین نقش مجاز است.", "The kiosk opens the archive in its own safe area and shows a new folder next to it. Every file inside is checked and scanned like any other, and only this role's allowed formats are transferred.")}</span></span></button>
           <button type="button" class="choice" role="radio" data-arc="block" aria-checked="${arc === "block"}"><span class="c-icon">${ic("archive-x")}</span><span><span class="c-title">${L("باز نشوند", "Don't open them")}</span><span class="c-text" style="display:block">${L("فایل فشرده مثل یک فایل معمولی است و باز نمی‌شود؛ اگر فرمتش برای این نقش مجاز نباشد، منتقل نمی‌شود.", "An archive is just a file; if its format is not allowed for the role, it is not transferred.")}</span></span></button>
+        </div></div>
+      <div><div class="section-title">${L("نرم‌افزار و فایل‌های اجرایی (برنامه، فایل نصب، اسکریپت، ایمیج دیسک، فرم‌ور)", "Software and programs (programs, installers, scripts, disk images, firmware)")}</div>
+        <div class="choices" role="radiogroup" id="role-software">
+          <button type="button" class="choice" role="radio" data-soft="block" aria-checked="${soft === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("هرگز منتقل نشوند (پیشنهادی)", "Never transfer them (recommended)")}</span><span class="c-text" style="display:block">${L("برای بیشتر نقش‌ها همین درست است. فرمت‌های گروه نرم‌افزار برای این نقش قابل انتخاب نیستند.", "Right for most roles. The software formats cannot be ticked for this role.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-soft="approved" aria-checked="${soft === "approved"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("فقط فایل‌های تأییدشده", "Only approved files")}</span><span class="c-text" style="display:block">${L("برای واحدی مثل فناوری اطلاعات که باید به‌روزرسانی، فایل نصب یا فرم‌ور بیاورد. فایلی منتقل می‌شود که همه آنتی‌ویروس‌ها سالم بدانند و دو مدیر مختلف دقیقاً همان فایل را در صفحه «نرم‌افزارهای تأییدشده» تأیید کرده باشند. بعد فرمت‌های لازم را در گروه نرم‌افزار بالا علامت بزنید.", "For a team such as IT that must bring updates, installers or firmware. A file is transferred only when every antivirus says clean and two different administrators approved that exact file on the “Approved software” page. Then tick the formats you need in the software group above.")}</span></span></button>
         </div></div>
       <div><div class="section-title">${L("سقف‌ها", "Limits")}</div>
         <div class="form-grid">
@@ -2579,11 +2609,15 @@ function roleSheet(existing) {
   const shown = (g) => $$(`[data-group="${g}"] [data-ext]`, s.el).filter((c) => !c.hidden).map((c) => c.dataset.ext);
   const filter = () => {
     const fq = fold(q); let total = 0;
+    // 2.7: a format matches by its extension, or by a word of its name that starts with the query ("AutoCAD"
+    // finds dwg/dxf/dwf, "raw" does not find "drawing"); a family matches by its title without the examples in
+    // brackets, so "AutoCAD" does not list every engineering format.
+    const own = (e) => { const m = meta[e] || {}; return e.includes(fq) || fold(`${m.name || ""} ${m.name_fa || ""} ${m.label || ""}`).split(/[\s/()·,،-]+/).some((w) => w.startsWith(fq)); };
     $$("[data-group]", s.el).forEach((box) => {
-      const g = box.dataset.group; const gName = fold((G[g] || G.other)[0]) + " " + g;
+      const g = box.dataset.group; const gName = fold((G[g] || G.other)[0].split("(")[0]) + " " + g;
       let n = 0;
       $$("[data-ext]", box).forEach((c) => {
-        const ok = (!fq || c.dataset.ext.includes(fq) || gName.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
+        const ok = (!fq || own(c.dataset.ext) || gName.includes(fq)) && (show === "all" || picked.has(c.dataset.ext));
         c.hidden = !ok; if (ok) n++;
       });
       box.hidden = n === 0; total += n;
@@ -2596,24 +2630,52 @@ function roleSheet(existing) {
   $$("[data-show]", s.el).forEach((b) => b.addEventListener("click", () => {
     show = b.dataset.show; $$("[data-show]", s.el).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); filter();
   }));
-  const visibleAll = () => $$("[data-ext]", s.el).filter((c) => !c.hidden).map((c) => c.dataset.ext);
+  const visibleAll = () => $$("[data-ext]", s.el).filter((c) => !c.hidden && !c.disabled).map((c) => c.dataset.ext);
   $("#fmt-pick-m", s.el).addEventListener("click", () => { visibleAll().forEach((e) => picked.add(e)); paint(); });
   $("#fmt-drop-m", s.el).addEventListener("click", () => { visibleAll().forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); });
   $$("[data-gall]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gall).forEach((e) => picked.add(e)); paint(); }));
   $$("[data-gnone]", s.el).forEach((b) => b.addEventListener("click", () => { shown(b.dataset.gnone).forEach((e) => picked.delete(e)); paint(); if (show === "on") filter(); }));
   count();
+  $$("[data-preset]", s.el).forEach((b) => b.addEventListener("click", () => {
+    const p = presets.find((x) => x.id === b.dataset.preset);
+    if (!p) return;
+    picked.clear(); p.formats.forEach((e) => picked.add(e)); paint(); filter();
+    toast(L(`الگوی «${p.fa}» گذاشته شد: ${num(p.formats.length)} فرمت. هنوز ذخیره نشده است.`, `Template “${p.en}” applied: ${p.formats.length} formats. Not saved yet.`), "ok");
+  }));
+  const softExts = new Set((groups.software || []));
+  const paintSoft = () => {
+    $$('[data-group="software"] [data-ext]', s.el).forEach((c) => { c.disabled = soft !== "approved"; });
+    const note = $("[data-soft-note]", s.el); if (note) note.hidden = soft === "approved";
+    $$('[data-gall="software"], [data-gnone="software"]', s.el).forEach((b) => { b.disabled = soft !== "approved"; });
+  };
+  $$("[data-soft]", s.el).forEach((b) => b.addEventListener("click", () => {
+    soft = b.dataset.soft;
+    $$("[data-soft]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+    if (soft !== "approved") { softExts.forEach((e) => picked.delete(e)); paint(); }
+    paintSoft();
+  }));
+  paintSoft();
   $$("[data-act]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-act]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $$("[data-arc]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-arc]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $("#role-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const err = $("#role-err", s.el);
     const show = (m) => { err.textContent = m; err.classList.remove("hidden"); };
     if (!picked.size) return show(L("دست‌کم یک فرمت انتخاب کنید؛ کاربرانِ نقشی که فرمت ندارد هیچ فایلی نمی‌توانند منتقل کنند.", "Pick at least one format: a role without formats transfers nothing."));
+    const before = new Set(existing ? existing.allowed_extensions : []);
+    const risky = Array.from(picked).filter((e) => meta[e]?.risk === "high" && !before.has(e)).sort();
+    if (risky.length && !(await confirmSheet({
+      title: L("فرمت پرخطر به این نقش داده شود؟", "Give this role high-risk formats?"),
+      text: L(`این فرمت‌ها می‌توانند کد اجرایی یا کلید خصوصی داشته باشند: ${risky.map((e) => "." + e).join("، ")}. تا وقتی بخش «ماکرو و محتوای فعال در اسناد» روی «مسدود شود» است، فایلی که واقعاً چنین محتوایی دارد باز هم منتقل نمی‌شود. این تغییر در رویدادها با هشدار ثبت می‌شود.`,
+        `These formats can carry runnable code or private keys: ${risky.map((e) => "." + e).join(", ")}. While “Macros and active content in documents” stays on “Block it”, a file that really carries such content is still not transferred. The change is logged as a warning.`),
+      confirm: L("بله، اضافه شود", "Yes, add them"),
+    }))) return;
     const body = {
       display_name: val("role-display").trim(), description: val("role-desc").trim(), is_admin: checked("role-admin"),
       max_file_size_mb: intVal("role-file"), max_session_size_mb: intVal("role-sess"), max_files_per_session: intVal("role-count"),
       allowed_extensions: Array.from(picked), allowed_destination_ids: $$("[data-dest]", s.el).filter((x) => x.checked).map((x) => Number(x.dataset.dest)),
       active_content_action: ($$("[data-act]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.act || "block",
       archive_action: ($$("[data-arc]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.arc || "extract",
+      software_action: soft,
     };
     try {
       if (existing) await api(`/api/admin/roles/${existing.id}`, { method: "PUT", json: body });
@@ -2639,11 +2701,12 @@ async function drawCustomFormats(box, tabsHtml) {
     ${list.length ? `<div class="group">${list.map((f) => `<div class="item">
       <span class="item-icon neutral">${ic("sliders", "ic-sm")}</span>
       <div class="grow" style="min-width:0"><div class="row wrap"><span class="item-title mono">.${esc(f.ext)}</span>${f.label ? `<span class="muted">${esc(f.label)}</span>` : ""}
-        ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}</div>
+        ${stateChip("", f.kind === "text" ? L("متن", "Text") : L("امضا", "Signature"))}${f.now_builtin ? stateChip("ok", L("حالا در فهرست اصلی هست", "Now built in")) : ""}</div>
+        ${f.now_builtin ? `<div class="item-sub">${L("کیوسک این فرمت را حالا خودش کامل بررسی می‌کند و این تعریف دیگر به کار نمی‌رود. نقش‌ها علامت این فرمت را نگه می‌دارند. اگر این تعریف را حذف کنید، علامتش از نقش‌ها هم برداشته می‌شود.", "The kiosk now checks this format fully itself, so this definition is no longer used. Roles keep their tick. Deleting this definition also unticks the format in the roles.")}</div>` : ""}
         <div class="item-sub mono ltr">${f.kind === "text" ? L("فقط متن ساده (بدون داده باینری)", "plain text, no binary data") : esc(f.signatures.map((x) => `@${x.offset}: ${x.hex.match(/../g).join(" ").toUpperCase()}`).join(" | "))}${f.max_size_mb ? " · ≤ " + esc(mbText(f.max_size_mb)) : ""}</div>
         <div class="item-sub">${f.roles.length ? L("مجاز در: ", "Allowed in: ") + esc(f.roles.join(L("، ", ", "))) : L("هنوز برای هیچ نقشی انتخاب نشده", "Not ticked in any role yet")}</div></div>
       <span class="item-end"><button type="button" class="btn btn-plain btn-sm" data-cdel="${f.id}">${ic("trash", "ic-sm")}<span>${L("حذف", "Delete")}</span></button></span></div>`).join("")}</div>`
-      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، متن و داده) از قبل در فهرست نقش‌ها هستند و کامل بررسی می‌شوند.", "Common formats (media, Office, PDF, text and data) are already in the role list with full checks."))}`;
+      : emptyState("sliders", L("هنوز فرمت سفارشی تعریف نشده", "No custom format yet"), L("فرمت‌های رایج (رسانه، آفیس، PDF، نقشه‌کشی، جی‌آی‌اس، داده‌های علمی، پزشکی، ایمیل، گواهی و فناوری اطلاعات) از قبل در فهرست نقش‌ها هستند و کیوسک خودش بررسی‌شان می‌کند.", "Common formats (media, Office, PDF, CAD, GIS, science, medical, e-mail, certificates and IT) are already in the role list and checked by the kiosk itself."))}`;
   bindTabs(box, "roles");
   $("#add-cfmt").addEventListener("click", customFormatSheet);
   $$("[data-cdel]", box).forEach((b) => b.addEventListener("click", async () => {
@@ -3363,6 +3426,80 @@ PAGES.quarantine = async (box) => {
     try { await api(`/api/admin/quarantine/${r.id}`, { method: "DELETE" }); toast(L("فایل پاک شد.", "File deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 };
+
+/* ---------------------------------------------------------------- approved software (2.7)
+ * Programs, installers, scripts, disk images and firmware are released only when every antivirus says clean
+ * and two different administrators approved that exact file (SHA-256). Requests appear here by themselves. */
+const SOFT_STATUS = () => ({
+  requested: ["warn", L("درخواست تازه", "New request")], pending: ["tint", L("یک تأیید از دو", "1 of 2 approvals")],
+  approved: ["ok", L("تأییدشده", "Approved")], rejected: ["", L("ردشده", "Turned down")], revoked: ["", L("لغوشده", "Revoked")],
+});
+PAGES.software = async (box) => {
+  const data = await api("/api/admin/software");
+  const me = S.user?.username || "";
+  const ST = SOFT_STATUS();
+  const scanText = (sc) => (sc || []).map((x) => `<bdi>${esc(x.engine)}</bdi>: ${esc(x.verdict === "clean" ? L("سالم", "clean") : x.verdict)}`).join(L("، ", ", "));
+  box.innerHTML = `${pageHead(L("نرم‌افزارهای تأییدشده", "Approved software"), L("برنامه، فایل نصب، اسکریپت، ایمیج دیسک و فرم‌ور فقط وقتی منتقل می‌شوند که همه آنتی‌ویروس‌ها سالم بدانند و دو مدیر مختلف دقیقاً همان فایل را تأیید کرده باشند. وقتی کاربری چنین فایلی بیاورد، درخواستش خودکار همین‌جا می‌آید.", "Programs, installers, scripts, disk images and firmware are transferred only when every antivirus says clean and two different administrators approved that exact file. When a user brings one, the request appears here by itself."),
+    `<button type="button" class="btn btn-primary" id="add-soft">${ic("plus")}<span>${L("افزودن با کد فایل", "Add by file code")}</span></button>`)}
+    ${data.roles_with_software.length ? `<div class="banner" style="margin-bottom:14px">${ic("info")}<div>${L("نقش‌هایی که نرم‌افزار تأییدشده برایشان روشن است: ", "Roles with approved software on: ")}${esc(data.roles_with_software.join(L("، ", ", ")))}</div></div>`
+      : `<div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("هنوز هیچ نقشی نرم‌افزار تأییدشده ندارد، پس تأیید این‌جا هنوز اثری ندارد. در «نقش‌ها و فرمت‌ها» بخش «نرم‌افزار و فایل‌های اجرایی» را برای نقش لازم روی «فقط فایل‌های تأییدشده» بگذارید.", "No role has approved software on yet, so an approval here has no effect. In “Roles & formats” set “Software and programs” to “Only approved files” for the role that needs it.")}</div></div>`}
+    ${data.items.length ? `<div class="group">${data.items.map((r) => {
+      const [kind, label] = ST[r.status] || ["", r.status];
+      const mine = r.proposed_by === me;
+      const canApprove = r.status !== "approved" && !(r.status === "pending" && mine) && r.requested_by !== me;
+      return `<div class="item">
+      <span class="item-icon ${r.status === "approved" ? "ok" : r.status === "requested" || r.status === "pending" ? "warn" : "neutral"}">${ic("package", "ic-sm")}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title truncate">${esc(r.file_name || L("(بی‌نام)", "(no name)"))}</span>${stateChip(kind, label)}${r.size_bytes ? `<span class="muted small">${esc(bytes(r.size_bytes))}</span>` : ""}</div>
+        <div class="item-sub mono small ltr" style="overflow-wrap:anywhere">SHA-256 ${esc(r.sha256)}</div>
+        ${r.requested_by ? `<div class="item-sub">${L("آورده شده توسط", "Brought by")} <bdi>${esc(r.requested_by)}</bdi> · ${L(`${num(r.request_count)} بار`, `${r.request_count} time(s)`)}${r.last_seen_at ? " · " + esc(when(r.last_seen_at)) : ""}</div>` : ""}
+        ${r.scan && r.scan.length ? `<div class="item-sub">${L("آنتی‌ویروس‌ها: ", "Antivirus: ")}${scanText(r.scan)}</div>` : ""}
+        ${r.proposed_by ? `<div class="item-sub">${L("تأیید اول: ", "First approval: ")}<bdi>${esc(r.proposed_by)}</bdi>${r.approved_by ? ` · ${L("تأیید دوم: ", "Second approval: ")}<bdi>${esc(r.approved_by)}</bdi>` : ""}</div>` : ""}
+        ${r.note ? `<div class="item-sub">${esc(r.note)}</div>` : ""}
+        ${r.status === "pending" && mine ? `<div class="item-sub" style="color:var(--warn)">${L("تأیید دوم باید با حساب یک مدیر دیگر انجام شود.", "The second approval must come from another administrator's account.")}</div>` : ""}
+      </div>
+      <span class="item-end row" style="gap:6px">${canApprove ? `<button type="button" class="btn btn-secondary btn-sm" data-sapprove="${r.id}">${ic("check", "ic-sm")}<span>${r.status === "pending" ? L("تأیید دوم", "Second approval") : L("تأیید", "Approve")}</span></button>` : ""}
+        ${r.status === "rejected" || r.status === "revoked" ? "" : `<button type="button" class="btn btn-danger-text btn-sm" data-sreject="${r.id}">${ic("x", "ic-sm")}<span>${r.status === "approved" ? L("لغو تأیید", "Revoke") : L("رد", "Turn down")}</span></button>`}</span></div>`;
+    }).join("")}</div>`
+    : `<div class="card">${emptyState("package", L("هنوز درخواستی نیامده", "No request yet"), L("وقتی کاربری با نقش مجاز برنامه یا فایل نصبی بیاورد، درخواستش این‌جا نشان داده می‌شود. می‌توانید با «افزودن با کد فایل» هم از قبل فایلی را پیشنهاد دهید.", "When a user with an allowed role brings a program or installer, the request shows here. You can also propose a file in advance with “Add by file code”."))}</div>`}`;
+  $("#add-soft").addEventListener("click", softwareSheet);
+  $$("[data-sapprove]", box).forEach((b) => b.addEventListener("click", async () => {
+    const r = data.items.find((x) => x.id === Number(b.dataset.sapprove));
+    const second = r.status === "pending";
+    if (!(await confirmSheet({
+      title: second ? L("تأیید دوم این نرم‌افزار؟", "Give the second approval?") : L("این نرم‌افزار تأیید شود؟", "Approve this software?"),
+      text: second ? L("بعد از تأیید شما، دقیقاً همین فایل (با همین کد) برای نقش‌هایی که نرم‌افزار تأییدشده دارند منتقل می‌شود، به شرط این‌که همه آنتی‌ویروس‌ها سالم بدانند.", "After your approval, this exact file (this code) can be transferred by roles with approved software, as long as every antivirus says clean.")
+        : L("این تأیید اول است. فایل وقتی منتقل می‌شود که یک مدیر دیگر هم آن را تأیید کند. پیش از تأیید مطمئن شوید فایل از منبع درست آمده است، مثلاً کد آن را با کدی که سازنده منتشر کرده مقایسه کنید.", "This is the first approval. The file is transferred only after another administrator approves it too. Before approving, make sure it comes from the right source, e.g. compare its code with the one the vendor published."),
+      details: esc(`${r.file_name}  ${r.sha256}`), confirm: second ? L("تأیید دوم", "Second approval") : L("تأیید", "Approve"),
+    }))) return;
+    try { await api(`/api/admin/software/${r.id}/approve`, { method: "POST", json: {} }); toast(L("ثبت شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+  $$("[data-sreject]", box).forEach((b) => b.addEventListener("click", async () => {
+    const r = data.items.find((x) => x.id === Number(b.dataset.sreject));
+    const revoke = r.status === "approved";
+    if (!(await confirmSheet({ title: revoke ? L("تأیید این نرم‌افزار لغو شود؟", "Revoke this approval?") : L("این درخواست رد شود؟", "Turn this request down?"),
+      text: revoke ? L("از همین حالا این فایل دیگر منتقل نمی‌شود.", "From now on this file is no longer transferred.") : L("فایل منتقل نمی‌شود و درخواست بسته می‌شود. بعداً هم می‌توانید دوباره تأییدش کنید.", "The file is not transferred and the request is closed. You can still approve it later."),
+      details: esc(r.file_name), confirm: revoke ? L("لغو تأیید", "Revoke") : L("رد", "Turn down"), danger: true }))) return;
+    try { await api(`/api/admin/software/${r.id}/reject`, { method: "POST", json: {} }); toast(L("ثبت شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+};
+function softwareSheet() {
+  const s = sheet({
+    title: L("افزودن نرم‌افزار با کد فایل", "Add software by file code"),
+    body: `${field(L("کد فایل (SHA-256)", "File code (SHA-256)"), `<input class="input ltr mono" id="sw-sha" placeholder="e3b0c44298fc1c149afbf4c8996fb924…" />`, L("۶۴ نویسه. سازنده‌های نرم‌افزار معمولاً این کد را کنار لینک دانلود منتشر می‌کنند. در ویندوز با دستور Get-FileHash و در لینوکس با sha256sum هم به دست می‌آید.", "64 characters. Vendors usually publish it next to the download. On Windows Get-FileHash, on Linux sha256sum gives it too."))}
+      ${field(L("نام فایل", "File name"), `<input class="input ltr" id="sw-name" placeholder="firmware-2.4.1.bin" />`)}
+      ${field(L("یادداشت (برای مدیر دوم)", "Note (for the second administrator)"), `<input class="input" id="sw-note" placeholder="${L("مثلاً: به‌روزرسانی فرم‌ور سوییچ، از سایت سازنده", "e.g. switch firmware update, from the vendor site")}" />`)}
+      <div class="hint">${L("این کار فقط تأیید اول است؛ یک مدیر دیگر باید آن را در همین صفحه تأیید کند.", "This is only the first approval; another administrator must approve it on this page.")}</div>
+      <div class="missing-line hidden" id="sw-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="sw-save">${L("ثبت تأیید اول", "Save first approval")}</button>`,
+  });
+  $("#sw-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try {
+      await api("/api/admin/software", { method: "POST", json: { sha256: val("sw-sha").trim(), file_name: val("sw-name").trim(), note: val("sw-note").trim() } });
+      s.close(); toast(L("ثبت شد. حالا یک مدیر دیگر باید آن را تأیید کند.", "Saved. Another administrator must now approve it."), "ok"); drawPage();
+    } catch (ex) { const el = $("#sw-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
+  }));
+}
 
 /* ---------------------------------------------------------------- settings */
 /* ---------------------------------------------------------------- system & network (2.3)
@@ -5353,6 +5490,11 @@ const SEARCH_INDEX = () => {
     set(L("محل اجرا، نسخه و اثر انگشت (digest) آنتی‌ویروس‌ها", "Engine runtime, version and digest"), "engines", null, null, "#add-engine", "runtime container podman host engine pack digest sha256 version memory ram کانتینر بسته موتور رم حافظه نسخه"),
     set(L("منبع به‌روزرسانی آنتی‌ویروس", "Antivirus update source"), "engines", null, null, "[data-eng]", "update source mirror offline package ksc central kmavpack cvd main.cvd daily.cvd cvdupdate 403 429 cdn blocked آپدیت به روزرسانی آینه بسته آفلاین کنسول فایل رسمی مسدود دیتابیس کهنه"),
     set(L("نقش تازه", "New role"), "roles", "roles", null, "#add-role", "new role create"),
+    set(L("الگوی آماده نقش (رسانه، اداری، مهندسی، جی‌آی‌اس…)", "Role templates (media, office, engineering, GIS…)"), "roles", "roles", null, "#add-role", "template preset office engineering cad gis it medical research الگو اداری مهندسی نقشه پزشکی پژوهش"),
+    set(L("فرمت‌های مهندسی، نقشه، علمی، پزشکی، ایمیل و گواهی", "CAD, GIS, science, medical, e-mail and certificate formats"), "roles", "roles", null, "#add-role", "dwg dxf step stl ifc shp kml gpx dicom dcm hdf5 netcdf eml ics pem crt pcap evtx sqlite autocad اتوکد نقشه جی آی اس تصویر پزشکی گواهی"),
+    set(L("سطح خطر فرمت‌ها", "Format risk levels"), "roles", "roles", null, "#add-role", "risk high medium dangerous macro پرخطر خطر متوسط"),
+    set(L("نرم‌افزار و فایل‌های اجرایی در نقش", "Software and programs in a role"), "roles", "roles", null, "#add-role", "software exe msi iso firmware script installer نرم افزار برنامه نصب فرم ور اسکریپت ایمیج"),
+    set(L("افزودن نرم‌افزار با کد فایل (SHA-256)", "Add software by file code (SHA-256)"), "software", null, null, "#add-soft", "approve software hash sha256 exe msi iso firmware two admins تأیید نرم افزار هش دو مدیر"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
     set(L("ثبت حافظه سازمانی", "Register an org drive"), "securestore", null, null, "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),

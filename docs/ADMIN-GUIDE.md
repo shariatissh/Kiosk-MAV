@@ -32,7 +32,7 @@ and bookmarks keep working.
 | Group | Pages |
 | :--- | :--- |
 | (daily, no title) | Overview · Support requests |
-| File protection | Antivirus engines · Scan policy · Quarantine |
+| File protection | Antivirus engines · Scan policy · Quarantine · Approved software |
 | Transfer | Roles & formats · Destinations · Secure org storage |
 | Reports | Transfers · File checks · System events |
 | Administration | Users · Sign-in methods · System & network · Settings |
@@ -77,7 +77,15 @@ Tabs worth knowing:
 ## Rules that decide what passes
 
 - **Allowed formats live on roles only** (Roles & formats). There is no global list since 2.1; each role also has
-  size limits, destinations, and what to do with active content (macros, scripts) and archives.
+  size limits, destinations, and what to do with active content (macros, scripts), archives and software.
+- **Format families (2.7)**: over 200 formats grouped by use (media, documents and Office, e-mail, text and data,
+  design, engineering and CAD, maps and GIS, scientific data, DICOM, certificates, IT, databases, software). Each
+  carries a risk level (low / medium / high); high asks for confirmation and is audited. **Role templates** (Media,
+  Office work, Engineering and CAD, Maps and GIS, IT and operations, Research and science, Medical) tick the usual
+  formats for a kind of work and never a high-risk one. The format search also finds program names (AutoCAD, Excel).
+- **Software (2.7)**: programs, installers, scripts, disk images and firmware only for a role with "Software: only
+  approved files"; released only when every antivirus says clean and two different administrators approved the
+  exact SHA-256 on *File protection › Approved software*. Unapproved files are held and appear there as requests.
 - **Scan policy**: action on malware and on disguised files (stop the whole session and roll back, or quarantine the
   file), fail-closed on engine errors and on stale databases, minimum healthy engines, minimum clean verdicts per
   file, deep media validation (ffprobe), trailing data.

@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 from collections.abc import Callable
 
-from backend.app.scanners import documents
+from backend.app.scanners import catalog, documents, enterprise, software
 
 HEAD_BYTES = 1024
 MAX_SIDECAR_BYTES = 16 * 1024 * 1024
@@ -28,7 +28,7 @@ MAX_PROJECT_ARCHIVE_BYTES = 512 * 1024 * 1024
 # ---------------------------------------------------------------------------------------------
 # Format families
 # ---------------------------------------------------------------------------------------------
-ISO_BMFF_EXTS = {"mp4", "mov", "m4a", "heic", "heif", "cr3", "braw", "crm", "m4v", "3gp", "lrv"}
+ISO_BMFF_EXTS = {"mp4", "mov", "m4a", "heic", "heif", "avif", "cr3", "braw", "crm", "m4v", "3gp", "lrv"}
 TIFF_EXTS = {"tif", "tiff", "dng", "cr2", "nef", "nrw", "arw", "srf", "sr2", "pef", "iiq"}
 TEXT_SIDECAR_EXTS = {"srt", "ass", "ssa", "vtt", "sub", "edl", "cube", "3dl", "lut", "ale"}
 XML_SIDECAR_EXTS = {"xmp", "xml", "fcpxml", "cdl"}
@@ -42,7 +42,8 @@ FFPROBE_EXTS = {
 # Formats whose whole structure is walked on the scratch copy (not only the first bytes).
 DEEP_CHECKED_EXTS = (
     {"jpg", "jpeg", "png", "gif", "wav", "avi", "webp", "aif", "aiff"} | ISO_BMFF_EXTS | TEXT_SIDECAR_EXTS
-    | XML_SIDECAR_EXTS | PROJECT_ARCHIVE_EXTS | FFPROBE_EXTS | documents.ALL_EXTS
+    | XML_SIDECAR_EXTS | PROJECT_ARCHIVE_EXTS | FFPROBE_EXTS | (documents.ALL_EXTS - documents.ENTERPRISE_EXTS)
+    | enterprise.DEEP_EXTS | {"iso", "vhd", "hex"}
 )
 
 ISO_TOP_LEVEL_BOXES = {
@@ -67,7 +68,7 @@ def _iso_header(ext: str, head: bytes) -> tuple[bool, str]:
         return False, "Expected ISO-BMFF/QuickTime box structure (ftyp/moov/mdat/wide)"
     if head[4:8] == b"ftyp":
         brand = head[8:12]
-        if ext in ("heic", "heif") and brand not in HEIF_BRANDS:
+        if ext in ("heic", "heif", "avif") and brand not in HEIF_BRANDS:
             return False, f"ftyp brand {brand!r} is not HEIF"
         if ext == "cr3" and brand != b"crx ":
             return False, f"ftyp brand {brand!r} is not Canon CR3"
@@ -143,6 +144,7 @@ _reg(PROJECT_ARCHIVE_EXTS, lambda e, h: (h.startswith(b"PK\x03\x04"), "Expected 
 
 
 _reg(documents.ALL_EXTS, documents.header_ok)
+_reg(software.SOFTWARE_EXTS, software.header_ok)  # 2.7: only reachable for a role with approved software on
 
 # Camera card metadata (AVCHD/Blu-ray structure written by Sony/Panasonic cameras). Without these a normal
 # camera card was blocked by the strict policy just because of its index files.
@@ -212,38 +214,40 @@ def supported_extensions() -> set[str]:
     return set(_HEADER_CHECKS) | set(_CUSTOM)
 
 
-# How the admin panel groups formats when an admin picks a role's allowed formats (display only).
-FORMAT_GROUPS: dict[str, tuple[str, ...]] = {
-    "photo": ("jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "webp", "bmp", "gif", "psd", "psb"),
-    "raw": ("dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "iiq"),
-    "video": ("mp4", "mov", "m4v", "3gp", "mxf", "mkv", "avi", "mts", "m2ts", "ts", "webm", "wmv", "mpg", "mpeg",
-              "vob", "dv"),
-    "cinema": ("r3d", "braw", "ari", "crm", "cine", "prores", "icpf"),
-    "audio": ("wav", "aif", "aiff", "mp3", "flac", "aac", "m4a", "ogg"),
-    "sidecar": ("srt", "ass", "ssa", "vtt", "sub", "xmp", "xml", "edl", "fcpxml", "cdl", "ale", "cube", "3dl", "lut",
-                "drp"),
-    "camera": ("bdm", "mpl", "cpi", "lrv"),
-    "document": ("pdf", "rtf"),
-    "office": ("docx", "dotx", "xlsx", "xltx", "pptx", "ppsx", "vsdx", "doc", "xls", "ppt", "vsd", "msg",
-               "odt", "ods", "odp", "odg", "docm", "xlsm", "pptm"),
-    "text": ("txt", "log", "md", "ini", "cfg", "conf", "yaml", "yml", "tex", "nfo"),
-    "data": ("csv", "tsv", "json", "geojson"),
-}
+# How the admin panel groups formats when an admin picks a role's allowed formats (display only, 2.7: by use).
+FORMAT_GROUPS: dict[str, tuple[str, ...]] = catalog.GROUPS
 
 
 def format_catalog() -> list[dict[str, str]]:
-    """Every format a role may allow (the validator can verify it), with its display group."""
+    """Every format a role may allow (the validator can verify it), with its display group, risk and names."""
     group_of = {ext: g for g, exts in FORMAT_GROUPS.items() for ext in exts}
     order = {g: i for i, g in enumerate(FORMAT_GROUPS)}
     items = []
     for e in supported_extensions():
         c = _CUSTOM.get(e)
         item = {"ext": e, "group": "custom" if c else group_of.get(e, "other"),
-                "check": "signature" if c else ("deep" if e in DEEP_CHECKED_EXTS else "header")}
+                "check": "signature" if c else ("deep" if e in DEEP_CHECKED_EXTS else "header"),
+                "risk": catalog.risk_of(e, custom=bool(c))}
         if c:
             item["label"] = c.label
+        elif e in catalog.NAMES:
+            item["name"], item["name_fa"] = catalog.NAMES[e]
         items.append(item)
     return sorted(items, key=lambda i: (order.get(i["group"], 98 if i["group"] == "custom" else 99), i["ext"]))
+
+
+def role_presets() -> list[dict]:
+    """2.7: role templates per kind of work (only formats this kiosk can verify; never a high-risk one)."""
+    ok = supported_extensions()
+    out = []
+    for pid, (fa, en, exts) in catalog.PRESETS.items():
+        picked = sorted({e for e in exts if e in ok and catalog.risk_of(e) != "high"})
+        out.append({"id": pid, "fa": fa, "en": en, "formats": picked})
+    return out
+
+
+def high_risk(exts: list[str] | set[str]) -> list[str]:
+    return sorted(e for e in exts if catalog.risk_of(e, custom=e in _CUSTOM) == "high")
 
 
 def check_header(ext: str, head: bytes) -> tuple[bool, str]:
@@ -577,6 +581,8 @@ def check_structure(ext: str, path: Path, reject_trailing_data: bool = True) -> 
         if custom.kind == "text":
             return documents.check_document_structure("txt", path, reject_trailing_data)
         return None
+    if ext in software.SOFTWARE_EXTS:
+        return software.check_structure(ext, path)
     if ext in documents.ALL_EXTS:
         return documents.check_document_structure(ext, path, reject_trailing_data)
     try:

@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.7.0
+
+**Formats for every kind of organisation, not only media** (Saeed, 2026-12-07: the formats a role can pick were
+media-centric; the kiosk is a general enterprise file-import kiosk)
+- **Over 200 formats, grouped by use**: 62 new formats with their own content checks, in new families
+  Engineering and CAD (dwg, dxf, dwf, step/stp/p21, iges/igs, ifc, stl, obj, 3mf, ply, fbx, glb, gltf, Gerber,
+  Excellon), Maps and GIS (shp, shx, dbf, prj, cpg, kml, kmz, gpx, gpkg, mbtiles; geojson moved here), Scientific
+  data (HDF5, NetCDF, FITS, MATLAB, NumPy), Medical images (DICOM), E-mail, calendar and contacts (eml, mbox, ics,
+  vcf; msg moved here), Certificates and keys (pem, crt, cer, der, csr, crl, p7b/p7c, p12/pfx), IT (pcap, pcapng,
+  evtx, sql), Databases (SQLite, Access), Design and layout (Illustrator, InDesign, ttf/otf/woff/woff2; psd/psb moved
+  here), plus EPUB, JSON Lines, Parquet, Avro, AVIF, JPEG 2000, JPEG XL, ICO, OpenEXR, DPX and the Office/LibreOffice
+  templates (dot, xlt, pot, pps, potx, xlsb, ott, ots, otp). Declared lengths must match the file (Shapefile, dBASE,
+  STL, SQLite, Parquet, glTF, WOFF, DER, pcap/pcapng, evtx), containers (3mf, kmz, epub) are walked and refused
+  when they hold a program, and a DICOM file whose preamble is a program (PE/ELF polyglot) is disguised.
+- **Risky contents follow the role's "active content" rule**: a private key in a PEM file, a PKCS#12 bundle, an
+  Access database (VBA), Python objects (pickle) in a NumPy file, a dangerous e-mail attachment or script, scripts in
+  an EPUB, a glTF that loads from the internet, SQL that runs OS commands or reads/writes server files.
+- **Risk level per format** (low / medium / high), shown on each format chip; adding a high-risk format to a role asks
+  for confirmation and logs `admin.role_high_risk_formats` (WARNING).
+- **Role templates**: Media, Office work, Engineering and CAD, Maps and GIS, IT and operations, Research and science,
+  Medical. A template only ticks formats (never a high-risk one).
+- **Format search by program name** in English and Persian (AutoCAD / اتوکد, Excel / اکسل, Wireshark…); hover a format
+  for its full name and risk.
+- **Software only with strict guards** (Saeed chose this on 2026-12-07): programs, installers, scripts, disk images
+  and firmware (exe, dll, sys, msi, msix, cab, ps1, bat, sh, py, deb, rpm, jar, apk, iso, img, vhd/vhdx, vmdk, qcow2,
+  ova, bin, hex, fw, rom, cap…) can be ticked only for a role with "Software: only approved files". Such a file is
+  released only when **every** enabled antivirus says clean and its exact SHA-256 is on the **approved software**
+  list, which needs two different administrators (one proposes, another confirms; neither may be the person who
+  brought it). An unapproved file is held and an approval request is recorded automatically with its name, size,
+  code and antivirus results. New page *File protection › Approved software*, an overview banner for waiting
+  requests, audit events `admin.software_*`, `transfer.software_held`, `transfer.software_released`, and both
+  approvers in the signed manifest.
+- **Custom formats that are now built in** are marked "Now built in" (the built-in, fuller check applies).
+- **Migration** `0007_v27`: `role_profiles.software_action` (default `block`) and table `approved_software`.
+  Existing roles keep exactly their formats; every new format starts unticked.
+- In-app guide (Persian and English): new sections *Format families and role templates*, *Format risk levels* and
+  *Approved software*; the roles, custom formats and "my file was left out" sections, glossary and search updated.
+
 ## 2.6.0
 
 **Engine separation foundation** (Saeed approved the 2.6 plan on 2026-12-06: 2.6.0 engine separation, Pack contract

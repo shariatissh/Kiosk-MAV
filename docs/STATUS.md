@@ -1,10 +1,10 @@
-# Status and known limitations (2.6.0) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.7.0) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
 ## What is verified / چه چیزی آزموده شده
 
-- **Automated tests**: about 310 pytest tests (API, pipeline, policy, roles, guide split, setup, central console,
+- **Automated tests**: about 340 pytest tests (API, pipeline, policy, roles, guide split, setup, central console,
   MAV, installer scripts, security regressions) run on every change in GitHub Actions. They use simulated drives,
   a simulated antivirus engine and no systemd, so they prove the logic, not the hardware integration.
 - **On a real kiosk**: the base kiosk of 2.2–2.3 has run on real hardware; issues found there were fixed
@@ -24,6 +24,7 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Remote support (noVNC in the browser, VNC with TLS) | 2.2 | depends on wayvnc/x11vnc and nftables |
 | ClamAV database A/B switch, live test and automatic rollback | 2.6.0 | the helper is tested with fake clamd/freshclam/sigtool; the real clamd reload timing, AppArmor with the `current` symlink and the 4 GB `ConcurrentDatabaseReload no` behaviour need a real 24.04 kiosk |
 | Engine Packs | 2.6.0 | contract, shim and adapter are tested with a fake pack; no real pack ships yet and containers are not started until 2.6.1 (Podman, rootless) |
+| Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
 | Kaspersky KESL, Microsoft Defender, ESET, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |
 
 Recommendation: before a production roll-out, run `sudo kiosk-mav-ctl selftest` on the target hardware, try one
