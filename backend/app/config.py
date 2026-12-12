@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # 2.8.3: ports the central console's device port must never use: SSH, the web panel (80/443) and the
 # service's own loopback port behind nginx (8440)
@@ -311,9 +311,23 @@ class CentralConfig(BaseModel):
     vuln_feed_max_age_days: int = Field(default=14, ge=1, le=365)
     # a device alert is raised for fixable findings of at least this severity
     vuln_alert_min_severity: Literal["medium", "high", "critical"] = "high"
-    # offline first: the database is uploaded by an administrator. Online refresh fetches these OSV files when the
-    # console has internet access (off by default; storage.googleapis.com is often unreachable where kiosks run)
-    vuln_online_refresh: bool = False
+    # offline first: the database is uploaded by an administrator. 2.8.4: when the console has internet access
+    # (storage.googleapis.com is often unreachable where kiosks run) the OSV files below can be kept up to date:
+    #   off    - nothing automatic; "Download now" still works
+    #   notify - check every ``vuln_check_hours`` whether a newer file is published, raise an alert, download on a click
+    #   auto   - check, download and load newer files by itself (in the background, with progress on the page)
+    # Before 2.8.4 this was the boolean ``vuln_online_refresh`` (true = auto); old config files are migrated.
+    vuln_update_mode: Literal["off", "notify", "auto"] = "off"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_online_refresh(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "vuln_online_refresh" in data:
+            data = dict(data)
+            old = data.pop("vuln_online_refresh")
+            data.setdefault("vuln_update_mode", "auto" if old is True or str(old).lower() == "true" else "off")
+        return data
+
     vuln_feed_urls: list[str] = Field(default_factory=lambda: [
         "https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/all.zip",
         "https://storage.googleapis.com/osv-vulnerabilities/Debian/all.zip",

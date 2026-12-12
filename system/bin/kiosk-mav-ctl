@@ -215,6 +215,7 @@ PYEOF
     manage central-connect "${1:?connect code from the central console}" && systemctl restart kiosk-mav.service
     ;;
   central-status) need_root; manage central-status ;;
+  vuln-import) need_root; manage vuln-import "$@" ;;  # 2.8.4: OSV files copied onto the console (scp/USB)
   central-leave)
     # 2.5: back to fully local whatever the lockdown (root on the device always wins, like the ESXi DCUI)
     need_root
@@ -271,6 +272,7 @@ Usage: kiosk-mav-ctl <command>
   role                   this installation's role: kiosk | central | mav (set by the installer)
   central-init [--force] central console: make its certificate authority and device-port certificate
   central-port [N]       central console: show / change the device port (default 8443; see docs/CENTRAL.md)
+  vuln-import FILE...    central console: load OSV vulnerability files (all.zip) copied onto this server
   central-connect CODE   connect this kiosk / MAV server to a central console (code: Devices › Add device)
   central-status         this device's connection to the central console
   central-leave          disconnect from the central console, whatever the lockdown (audited)

@@ -100,7 +100,7 @@ Written by the installer and the setup API: `completed` (default **true**, so up
 | `vuln_check_hours` | 24 | re-check every device against the vulnerability database (1–168; also on every change) — **Device security › Vulnerability database** (2.5.3) |
 | `vuln_feed_max_age_days` | 14 | the database counts as old (console alert) after this many days |
 | `vuln_alert_min_severity` | high | `medium` · `high` · `critical`: lowest severity of a fixable finding that raises a device alert |
-| `vuln_online_refresh` | false | fetch `vuln_feed_urls` every `vuln_check_hours` (needs internet or a mirror) |
+| `vuln_update_mode` | off | 2.8.4: `off` · `notify` (check every `vuln_check_hours`, alert `vuln_feed_update`, download on a click) · `auto` (download and load newer files in the background). Needs internet or a mirror. Replaces `vuln_online_refresh` (`true` is migrated to `auto`, `false` to `off`) |
 | `vuln_feed_urls` | OSV Ubuntu, Debian, PyPI `all.zip` | https only, up to 10 |
 | `vuln_include_ubuntu_pro` | false | count Ubuntu Pro (ESM) fixes as available |
 

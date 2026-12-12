@@ -15,6 +15,17 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.4
+
+- Central console only. The upgrade re-renders nginx, so uploads of large OSV files (Ubuntu `all.zip` is ~1 GB) no
+  longer fail with **HTTP 413**. Without upgrading, `sudo kiosk-mav-ctl vuln-import FILE` loads a file copied onto
+  the server.
+- `central.vuln_online_refresh` becomes `central.vuln_update_mode` (`true` → `auto`, `false` → `off`). The
+  configuration is migrated when it is read and saved in the new form at the next change; nothing to do by hand.
+  Scripts that send `vuln_online_refresh` to `PUT /api/central/security/settings` keep working.
+- `POST /api/central/security/refresh` now starts a background download and answers 202 with the job; poll
+  `GET /api/central/security/refresh`. No database migration.
+
 # Upgrading to 2.8.3
 
 - Central console only: the device port (8443 by default) can now be changed, with `sudo ./install.sh --role central

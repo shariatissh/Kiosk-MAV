@@ -86,7 +86,9 @@ action and hours with the device's secret, so it works with no network. Issuing 
 One open alert per device and kind. Critical: `offline`, `not_ready`, `profile_rejected`. Warning: `stale_db`,
 `engine_problem`, `not_compliant`, `emergency_open`, `cert_expiring`, `kernel_usb`, `support_waiting`, and since
 2.5.3 `hardening` and `vulnerable` (critical when a critical item is involved), `release_needed`, and the console-level
-`vuln_feed` (no vulnerability database, or an old one).
+`vuln_feed` (no vulnerability database, or an old one). 2.8.4 console-level: `console_disk` (warning below 10 % or
+2 GB free on the data disk, critical below 3 % or 512 MB: SQLite fails with "disk I/O error" when it is full) and
+`vuln_feed_update` (info, `notify` mode: a newer vulnerability database is published).
 Info events (closed with "Seen"): `threats_blocked`, `drift_corrected`, `device_left`. Every alert is an audit
 record, so it reaches the SIEM when forwarding is on.
 
@@ -116,8 +118,12 @@ on the console).
 2. The administrator uploads OSV files (**Vulnerability database** tab, `POST /api/central/security/feeds`, ≤ 2 GB):
    `https://storage.googleapis.com/osv-vulnerabilities/{Ubuntu,Debian,PyPI}/all.zip`, or a JSON/zip with Kiosk-MAV's own
    advisories (ecosystem `Kiosk-MAV`, package `kiosk-mav`). Files stay in `<data_dir>/vulnfeed/`; a new file for the
-   same ecosystems replaces the old one. Online refresh (`central.vuln_online_refresh`, off by default) fetches
-   `central.vuln_feed_urls` every `vuln_check_hours`; **Fetch from the internet** does it once.
+   same ecosystems replaces the old one. 2.8.4: the page sends the file as the raw request body
+   (`application/octet-stream`, name in `X-File-Name`) with a progress bar; it is streamed straight into
+   `vulnfeed/` (no multipart copy in `/tmp`) after the free space is checked from `Content-Length`. nginx gives this
+   path the same 3 GB body limit as the antivirus package uploads (before 2.8.4 it had the 2 MB default: **HTTP 413**).
+   A multipart form with a `file` field still works. Files copied onto the server: `sudo kiosk-mav-ctl vuln-import FILE…`.
+   See *Online updates of the vulnerability database* below for the download modes.
 3. The console builds an index of only the (ecosystem, release, package) pairs its devices have and matches each
    device: Debian version ordering (`dpkg --compare-versions` rules), PEP 440 for PyPI, semver for npm/Kiosk-MAV; OSV
    `ECOSYSTEM`/`SEMVER` ranges (`introduced`/`fixed`/`last_affected`). Ubuntu Pro (ESM) ranges count only with
@@ -132,6 +138,31 @@ on the console).
    loaded while devices report, or the newest change in it is older than `vuln_feed_max_age_days` (14).
 
 Only Ubuntu and Debian are matched for the operating system; on any other OS only the bundled libraries are.
+
+### Online updates of the vulnerability database (2.8.4)
+
+`central.vuln_update_mode` (the **Updates from the internet** card) replaces the old boolean `vuln_online_refresh`
+(`true` → `auto`, `false` → `off`, migrated when the configuration is read):
+
+| Mode | What the console does every `vuln_check_hours` |
+|---|---|
+| `off` (default) | nothing; **Download now** and uploads still work |
+| `notify` | `HEAD` on each of `vuln_feed_urls`; a newer file raises the info alert `vuln_feed_update`; downloading waits for a click (like Windows Update) |
+| `auto` | downloads and loads newer files by itself, then re-checks the devices |
+
+* A download is one background job at a time (`vulnscan.start_download`), so a 1 GB file never holds a request or the
+  monitor's minute timer. Stages: `queued` → `checking_space` → `connecting` → `downloading` (bytes, size, speed) →
+  `reading` (the OSV file is checked and loaded) → `indexing` (the index is rebuilt and devices re-checked) →
+  `done` / `failed` / `cancelled`. API: `POST /api/central/security/refresh` (`{urls?, force?}`, 202; 409 while one runs),
+  `GET /api/central/security/refresh` (job + per-address state + free disk), `POST /api/central/security/refresh/cancel`,
+  `POST /api/central/security/check` (no download).
+* Per address the console keeps in `<data_dir>/vulnfeed/online.json` what the server published (ETag,
+  Last-Modified, size), what was downloaded from it, the last check and the last error, with a readable reason
+  (no route/DNS/firewall, timeout, HTTP status, disk). The time of the last check survives restarts.
+* A file counts as an update when nothing is loaded for that source, or when it is not the file downloaded last time
+  and is at least 12 hours newer than the loaded one (OSV rebuilds its files many times a day). An unchanged source is
+  skipped by **Download now** and by `auto`; the row's **Download** button forces it.
+* Free space: the file's size plus 512 MB must be free before a download or upload starts (HTTP 507 for an upload).
 
 ## Antivirus packages from the console
 
@@ -156,6 +187,7 @@ sudo kiosk-mav-ctl role                      # kiosk | central | mav
 sudo kiosk-mav-ctl central-init [--force]    # console: CA + agent-port certificate (--force: all devices re-enrol)
 sudo kiosk-mav-ctl central-connect 'kmav://…'  # device: connect
 sudo kiosk-mav-ctl central-status            # device: connection, group, lockdown, compliance (JSON)
+sudo kiosk-mav-ctl vuln-import FILE…         # console: load OSV all.zip/JSON files copied onto the server (2.8.4)
 sudo kiosk-mav-ctl central-leave             # device: back to fully local, whatever the lockdown (CRITICAL event)
 kiosk-mav-ctl host-check [--json]            # any role: hardening baseline + kernel USB CVE state (2.5.3)
 sudo kiosk-mav-ctl harden                    # any role: put back the installer's hardening (2.5.3)

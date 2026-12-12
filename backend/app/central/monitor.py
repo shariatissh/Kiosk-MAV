@@ -30,7 +30,12 @@ SEVERITY = {
     # critical check fails / a critical fix is waiting
     "hardening": "warning", "vulnerable": "warning", "release_needed": "warning", "vuln_feed": "warning",
     "drift_corrected": "info", "threats_blocked": "info", "device_left": "info",
+    # 2.8.4: console-level: a newer vulnerability database is published ("notify" mode), and the console's own disk
+    "vuln_feed_update": "info", "console_disk": "warning",
 }
+# 2.8.4: the console's data disk (database, vulnerability files, antivirus packages). Below these it alerts.
+DISK_WARN_FREE = (0.10, 2 * 1024 ** 3)   # 10 % or 2 GB free, whichever is larger
+DISK_CRIT_FREE = (0.03, 512 * 1024 ** 2)  # 3 % or 512 MB free: SQLite is about to fail ("disk I/O error")
 # kinds that describe something that happened (not a state): they stay open until acknowledged
 EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left"}
 AUDIT_SEVERITY = {"critical": "CRITICAL", "warning": "WARNING", "info": "INFO"}
@@ -187,6 +192,32 @@ def device_state(dev: CentralDevice, now: datetime | None = None) -> str:
     return "online" if (now or _now()) - seen <= timedelta(minutes=limit) else "offline"
 
 
+def console_disk() -> dict[str, Any]:
+    import shutil
+
+    path = get_config_manager().config.paths.data_dir
+    u = shutil.disk_usage(path)
+    level = "ok"
+    if u.free < max(u.total * DISK_CRIT_FREE[0], DISK_CRIT_FREE[1]):
+        level = "critical"
+    elif u.free < max(u.total * DISK_WARN_FREE[0], DISK_WARN_FREE[1]):
+        level = "warning"
+    return {"path": str(path), "free": int(u.free), "total": int(u.total), "level": level,
+            "free_percent": round(100 * u.free / u.total, 1) if u.total else 0}
+
+
+def check_console_disk(db: Session) -> dict[str, Any]:
+    try:
+        d = console_disk()
+    except OSError:
+        return {}
+    if d["level"] == "ok":
+        resolve_console(db, {"console_disk"})
+    else:
+        open_alert(db, None, "console_disk", {k: d[k] for k in ("path", "free", "total", "free_percent")}, severity=d["level"])
+    return d
+
+
 def sweep(db: Session) -> dict[str, int]:
     """The minute timer: offline devices, expired connect codes, old check-in history."""
     cfg = get_config_manager().config.central
@@ -202,6 +233,7 @@ def sweep(db: Session) -> dict[str, int]:
     for code in db.query(CentralConnectCode).filter(CentralConnectCode.status == "open").all():
         if _aware(code.expires_at) and _aware(code.expires_at) < now:  # type: ignore[operator]
             code.status = "expired"
+    check_console_disk(db)
     db.query(CentralCheckin).filter(CentralCheckin.at < now - timedelta(days=cfg.history_days)).delete()
     db.query(CentralAlert).filter(CentralAlert.status == "resolved",
                                   CentralAlert.resolved_at < now - timedelta(days=max(cfg.history_days, 90))).delete()

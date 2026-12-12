@@ -16,6 +16,7 @@
     python -m backend.app.manage central-init       # 2.5: central console CA + agent-port certificate (once)
     python -m backend.app.manage central-connect CODE  # 2.5: connect this kiosk / MAV server to a central console
     python -m backend.app.manage central-port [N|--check N]  # 2.8.3: show / set / validate the device port (8443)
+    python -m backend.app.manage vuln-import FILE...  # 2.8.4: load OSV files copied onto a central console
     python -m backend.app.manage central-status     # 2.5: connection to the central console (JSON)
     python -m backend.app.manage central-leave      # 2.5: root-only way back to fully local (any lockdown)
 
@@ -164,6 +165,65 @@ def _agent_cmd(cm, cmd: str, args: list[str]) -> int:
     return 0
 
 
+def _vuln_import(cm, args: list[str]) -> int:
+    """2.8.4: loads OSV files copied onto a central console (scp/USB) without going through the browser. The file is
+    copied (the original stays), checked like an upload, and owned by the service user like the folder it goes to."""
+    import shutil
+    import secrets as _s
+    from pathlib import Path
+
+    if cm.config.deployment.role != "central":
+        print("vuln-import works only on a central console (role central)", file=sys.stderr)
+        return 1
+    if not args:
+        print("usage: kiosk-mav-ctl vuln-import FILE [FILE...]   (OSV all.zip or JSON)", file=sys.stderr)
+        return 2
+    from backend.app.audit import record_audit
+    from backend.app.central import vulnscan
+    from backend.app.db import get_session_factory
+
+    folder = vulnscan.feed_dir()
+    st = folder.stat()
+    rc = 0
+    for name in args:
+        src = Path(name)
+        if not src.is_file():
+            print(f"{name}: not a file", file=sys.stderr)
+            rc = 1
+            continue
+        try:
+            vulnscan._check_space(src.stat().st_size)
+        except vulnscan.FeedError as exc:
+            print(f"{name}: {exc}", file=sys.stderr)
+            rc = 1
+            continue
+        tmp = folder / f".upload-{_s.token_hex(6)}"
+        shutil.copyfile(src, tmp)
+        db = get_session_factory()()
+        try:
+            row = vulnscan.import_feed(db, tmp, src.name, "root (kiosk-mav-ctl)")
+            db.commit()
+            try:
+                os.chown(row.path, st.st_uid, st.st_gid)
+            except OSError:
+                pass
+            print(f"{src.name}: {row.records} records ({', '.join(sorted(json.loads(row.families_json)))}), newest change "
+                  f"{row.newest_modified or '-'}")
+            record_audit(action="central.vuln_feed_imported", actor="root", severity="WARNING",
+                         resource_type="central_vuln_feed", resource_id=str(row.id),
+                         details={"name": row.name, "records": row.records, "sha256": row.sha256[:16], "via": "cli"})
+        except vulnscan.FeedError as exc:
+            db.rollback()
+            print(f"{name}: {exc}", file=sys.stderr)
+            rc = 1
+        finally:
+            db.close()
+            tmp.unlink(missing_ok=True)
+    if rc == 0:
+        print("Devices are checked against the new database within a minute.")
+    return rc
+
+
 def main(argv: list[str]) -> int:
     _defaults()
     if not argv:
@@ -223,6 +283,8 @@ def main(argv: list[str]) -> int:
         return _agent_cmd(cm, cmd, argv[1:])
 
     init_db(cm.config.paths.database_url)
+    if cmd == "vuln-import":
+        return _vuln_import(cm, argv[1:])
     if cmd == "active-transfers":
         from backend.app.db import TransferSession, get_session_factory
 

@@ -127,32 +127,342 @@ def feed_age_days(db: Session) -> float | None:
     return round(max(ages), 1)
 
 
-def fetch_online(db: Session, by: str = "central") -> list[dict[str, Any]]:
-    """Downloads every configured OSV URL (only when the administrator turned online refresh on, or presses it)."""
+# ------------------------------------------------------------------------------------------------ online (2.8.4)
+# Downloads run in a background thread (one at a time) so a 1 GB file never holds a request or the monitor's minute
+# timer. The page polls ``job_view()`` for the stage, bytes and speed. What each address last published and what was
+# last downloaded from it is kept in ``vulnfeed/online.json`` (ETag / Last-Modified / size of the remote file), so
+# "check for updates" is a cheap HEAD request and an unchanged file is never downloaded twice.
+DISK_MARGIN_BYTES = 512 * 1024 * 1024  # left free after a download, for the index and the database
+STAGES = ("queued", "checking_space", "connecting", "downloading", "reading", "indexing", "done", "failed", "cancelled")
+_job_lock = threading.Lock()
+_job: dict[str, Any] = {"state": "idle"}
+
+
+def feed_label(url: str) -> str:
+    parts = url.rstrip("/").rsplit("/", 2)
+    return parts[-2] if len(parts) >= 2 else url
+
+
+def _online_path() -> Path:
+    return feed_dir() / "online.json"
+
+
+def load_online() -> dict[str, Any]:
+    try:
+        doc = json.loads(_online_path().read_text())
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_online(doc: dict[str, Any]) -> None:
+    tmp = _online_path().with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1))
+    tmp.replace(_online_path())
+
+
+def _update_url_state(url: str, **values: Any) -> None:
+    with _job_lock:
+        doc = load_online()
+        doc.setdefault("urls", {}).setdefault(url, {}).update(values)
+        _save_online(doc)
+
+
+def _remote_meta(headers: Any) -> dict[str, Any]:
+    size = headers.get("content-length")
+    return {"etag": (headers.get("etag") or "").strip('"'), "last_modified": headers.get("last-modified") or "",
+            "size": int(size) if size and str(size).isdigit() else None}
+
+
+def _same_file(remote: dict[str, Any], have: dict[str, Any]) -> bool:
+    """True when the remote file is the one downloaded last time (by ETag, else Last-Modified + size)."""
+    if not have.get("downloaded_at"):
+        return False
+    if remote.get("etag") and have.get("etag"):
+        return remote["etag"] == have["etag"]
+    if remote.get("last_modified") and have.get("last_modified"):
+        return remote["last_modified"] == have["last_modified"] and remote.get("size") == have.get("size")
+    return False
+
+
+UPDATE_MIN_NEWER_HOURS = 12  # OSV rebuilds its files many times a day: only a file this much newer counts as an update
+
+
+def _http_date(s: str) -> datetime | None:
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return _aware(parsedate_to_datetime(s)) if s else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _local_feed(db: Session, url: str) -> CentralVulnFeed | None:
+    """The loaded file for this address: downloaded from it, or uploaded for the same ecosystem (Ubuntu/all.zip...)."""
+    rows = feeds(db)
+    for r in rows:
+        if r.url == url:
+            return r
+    fam = feed_label(url).lower()
+    for r in rows:
+        if fam in json.loads(r.families_json or "{}"):
+            return r
+    return None
+
+
+def is_update(db: Session, url: str, remote: dict[str, Any], have: dict[str, Any]) -> bool:
+    """True when the address publishes a file worth downloading: nothing is loaded for it, or the remote file is
+    not the one downloaded last time and is at least UPDATE_MIN_NEWER_HOURS newer than what is loaded."""
+    local = _local_feed(db, url)
+    if local is None:
+        return True
+    if _same_file(remote, have):
+        return False
+    rlm = _http_date(remote.get("last_modified") or "")
+    if rlm is None:
+        return True
+    refs = [_http_date(have.get("last_modified") or "") if have.get("downloaded_at") else None]
+    try:
+        refs.append(_aware(datetime.fromisoformat(local.newest_modified.replace("Z", "+00:00"))) if local.newest_modified else None)
+    except ValueError:
+        pass
+    refs.append(_aware(local.imported_at) if local.source == "upload" else None)
+    ref = max([r for r in refs if r is not None], default=None)
+    return ref is None or rlm - ref > timedelta(hours=UPDATE_MIN_NEWER_HOURS)
+
+
+def disk_free() -> dict[str, int]:
+    u = shutil.disk_usage(feed_dir())
+    return {"free": int(u.free), "total": int(u.total)}
+
+
+def _check_space(size: int | None) -> None:
+    need = (size or 0) + DISK_MARGIN_BYTES
+    free = disk_free()["free"]
+    if free < need:
+        mb = lambda n: f"{n / 1024 / 1024:,.0f} MB"  # noqa: E731
+        raise FeedError(f"فضای دیسک کنسول کافی نیست: {mb(need)} لازم است و {mb(free)} آزاد است. / Not enough disk space on "
+                        f"the console: {mb(need)} needed, {mb(free)} free.")
+
+
+def _friendly(exc: Exception) -> str:
     import httpx
 
+    if isinstance(exc, FeedError):
+        return str(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"سرور پاسخ {exc.response.status_code} داد. / The server answered HTTP {exc.response.status_code}."
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return ("کنسول به این نشانی دسترسی ندارد (اینترنت، DNS یا فایروال). / The console cannot reach this address "
+                f"(internet, DNS or firewall): {exc.__class__.__name__}")
+    if isinstance(exc, httpx.TimeoutException):
+        return f"ارتباط بیش از حد کند بود و قطع شد. / The connection timed out: {exc.__class__.__name__}"
+    if isinstance(exc, OSError):
+        return f"خطای دیسک روی کنسول. / Disk error on the console: {exc.__class__.__name__}: {str(exc)[:160]}"
+    return f"{exc.__class__.__name__}: {str(exc)[:200]}"
+
+
+def check_online(db: Session, by: str = "central") -> dict[str, Any]:
+    """Asks every configured address (HEAD) whether it publishes a file newer than the one loaded. Cheap: no download.
+    In "notify" mode a console alert says that an update is ready to download."""
+    import httpx
+
+    from backend.app.central import monitor
+
     cfg = get_config_manager().config.central
-    out = []
+    now = _now().isoformat()
+    have = load_online().get("urls", {})
+    available = []
     for url in cfg.vuln_feed_urls:
-        tmp = feed_dir() / f".download-{hashlib.sha256(url.encode()).hexdigest()[:12]}"
         try:
-            size = 0
-            with httpx.stream("GET", url, timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True) as r:
-                r.raise_for_status()
-                with open(tmp, "wb") as fh:
-                    for chunk in r.iter_bytes(1024 * 1024):
-                        size += len(chunk)
-                        if size > MAX_FEED_BYTES:
-                            raise FeedError("too large")
-                        fh.write(chunk)
-            row = import_feed(db, tmp, url.rsplit("/", 2)[-2] + " (online)", by, source="online", url=url)
-            db.commit()
-            out.append({"url": url, "ok": True, "records": row.records})
+            r = httpx.head(url, timeout=httpx.Timeout(20.0), follow_redirects=True)
+            r.raise_for_status()
+            remote = _remote_meta(r.headers)
+            newer = is_update(db, url, remote, have.get(url, {}))
+            _update_url_state(url, checked_at=now, check_error="", remote=remote, available=newer)
+            if newer:
+                available.append(feed_label(url))
         except Exception as exc:
-            db.rollback()
-            tmp.unlink(missing_ok=True)
-            out.append({"url": url, "ok": False, "error": f"{exc.__class__.__name__}: {str(exc)[:200]}"})
-    return out
+            _update_url_state(url, checked_at=now, check_error=_friendly(exc))
+    with _job_lock:
+        doc = load_online()
+        doc["last_check_at"] = now
+        _save_online(doc)
+    if available and cfg.vuln_update_mode == "notify":
+        monitor.open_alert(db, None, "vuln_feed_update", {"feeds": available})
+    else:
+        monitor.resolve_console(db, {"vuln_feed_update"})
+    monitor.commit(db)
+    return online_view()
+
+
+def job_view() -> dict[str, Any]:
+    with _job_lock:
+        j = {k: v for k, v in _job.items() if not k.startswith("_")}
+    return j
+
+
+def job_running() -> bool:
+    with _job_lock:
+        return _job.get("state") == "running"
+
+
+def _set_job(**values: Any) -> None:
+    with _job_lock:
+        _job.update(values)
+
+
+def cancel_download() -> bool:
+    with _job_lock:
+        if _job.get("state") != "running":
+            return False
+        _job["_cancel"] = True
+        return True
+
+
+def start_download(by: str, urls: list[str] | None = None, *, force: bool = False, reason: str = "manual") -> dict[str, Any]:
+    """Starts the background download of ``urls`` (default: every configured address). Raises FeedError if one runs."""
+    cfg = get_config_manager().config.central
+    todo = [u for u in (urls or cfg.vuln_feed_urls) if u in cfg.vuln_feed_urls]
+    if not todo:
+        raise FeedError("هیچ نشانی‌ای برای دریافت تنظیم نشده است. / No download address is configured.")
+    with _job_lock:
+        if _job.get("state") == "running":
+            raise FeedError("یک دریافت در حال انجام است؛ صبر کنید تا تمام شود. / A download is already running.")
+        _job.clear()
+        _job.update(state="running", stage="queued", reason=reason, by=by, started_at=_now().isoformat(), finished_at="",
+                    total_files=len(todo), index=0, url="", name="", bytes=0, size=None, speed=0, error="",
+                    results=[], _cancel=False)
+    t = threading.Thread(target=_run_download, args=(by, todo, force), name="vuln-feed-download", daemon=True)
+    t.start()
+    return job_view()
+
+
+def _download_one(db: Session, url: str, by: str, force: bool) -> dict[str, Any]:
+    import time
+
+    import httpx
+
+    have = load_online().get("urls", {}).get(url, {})
+    tmp = feed_dir() / f".download-{hashlib.sha256(url.encode()).hexdigest()[:12]}"
+    _set_job(url=url, name=feed_label(url), stage="connecting", bytes=0, size=None, speed=0)
+    try:
+        with httpx.stream("GET", url, timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True) as r:
+            r.raise_for_status()
+            remote = _remote_meta(r.headers)
+            if not force and not is_update(db, url, remote, have):
+                _update_url_state(url, checked_at=_now().isoformat(), remote=remote, available=False, check_error="")
+                return {"url": url, "name": feed_label(url), "ok": True, "unchanged": True}
+            if remote["size"] and remote["size"] > MAX_FEED_BYTES:
+                raise FeedError("فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
+            _set_job(stage="checking_space", size=remote["size"])
+            _check_space(remote["size"])
+            _set_job(stage="downloading")
+            got, t0, last_t, last_b = 0, time.monotonic(), time.monotonic(), 0
+            with open(tmp, "wb") as fh:
+                for chunk in r.iter_bytes(1024 * 1024):
+                    if _job.get("_cancel"):
+                        raise _Cancelled()
+                    got += len(chunk)
+                    if got > MAX_FEED_BYTES:
+                        raise FeedError("فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
+                    fh.write(chunk)
+                    now_t = time.monotonic()
+                    if now_t - last_t >= 1.0:
+                        _set_job(bytes=got, speed=int((got - last_b) / (now_t - last_t)))
+                        last_t, last_b = now_t, got
+            _set_job(bytes=got, speed=int(got / max(time.monotonic() - t0, 0.001)))
+        _set_job(stage="reading")
+        row = import_feed(db, tmp, feed_label(url) + " (online)", by, source="online", url=url)
+        db.commit()
+        _update_url_state(url, downloaded_at=_now().isoformat(), etag=remote["etag"], last_modified=remote["last_modified"],
+                          size=got, records=row.records, newest=row.newest_modified, remote=remote, available=False,
+                          check_error="", last_error="")
+        return {"url": url, "name": feed_label(url), "ok": True, "records": row.records, "bytes": got}
+    except _Cancelled:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        msg = _friendly(exc)
+        _update_url_state(url, last_error=msg, last_error_at=_now().isoformat())
+        log.warning("vulnerability database download failed for %s: %s", url, msg)
+        return {"url": url, "name": feed_label(url), "ok": False, "error": msg}
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _run_download(by: str, urls: list[str], force: bool) -> None:
+    from backend.app.audit import record_audit
+    from backend.app.central import monitor
+    from backend.app.db import get_session_factory
+
+    db = get_session_factory()()
+    results: list[dict[str, Any]] = []
+    try:
+        for i, url in enumerate(urls):
+            _set_job(index=i + 1)
+            results.append(_download_one(db, url, by, force))
+            _set_job(results=list(results))
+        if any(r["ok"] and not r.get("unchanged") for r in results):
+            _set_job(stage="indexing", url="", name="")
+            evaluate_all(db)
+        failed = [r for r in results if not r["ok"]]
+        _set_job(state="done" if not failed else "failed", stage="done" if not failed else "failed",
+                 error=failed[0]["error"] if failed else "", finished_at=_now().isoformat())
+        if not failed:
+            monitor.resolve_console(db, {"vuln_feed_update"})
+            monitor.commit(db)
+    except _Cancelled:
+        _set_job(state="cancelled", stage="cancelled", finished_at=_now().isoformat(), results=results)
+    except Exception as exc:  # never leave the job "running"
+        log.exception("vulnerability database download failed")
+        _set_job(state="failed", stage="failed", error=_friendly(exc), finished_at=_now().isoformat())
+        db.rollback()
+    finally:
+        db.close()
+        _set_job(_cancel=False)
+    j = job_view()
+    try:
+        record_audit(action="central.vuln_feed_refreshed", actor=by, severity="INFO" if j["state"] == "done" else "WARNING",
+                     resource_type="central_vuln_feed",
+                     details={"state": j["state"], "reason": j.get("reason"),
+                              "ok": [r["name"] for r in results if r["ok"] and not r.get("unchanged")],
+                              "unchanged": [r["name"] for r in results if r.get("unchanged")],
+                              "failed": [r["name"] for r in results if not r["ok"]]})
+    except Exception:
+        log.exception("could not record the download")
+
+
+def online_view() -> dict[str, Any]:
+    cfg = get_config_manager().config.central
+    doc = load_online()
+    st = doc.get("urls", {})
+    return {
+        "mode": cfg.vuln_update_mode, "last_check_at": doc.get("last_check_at", ""),
+        "next_check_at": max(_next_check(doc), _now()).isoformat() if cfg.vuln_update_mode != "off" else "",
+        "urls": [{"url": u, "name": feed_label(u), **{k: v for k, v in st.get(u, {}).items()}} for u in cfg.vuln_feed_urls],
+        "job": job_view(), "disk": disk_free(),
+    }
+
+
+def _next_check(doc: dict[str, Any]) -> datetime:
+    cfg = get_config_manager().config.central
+    try:
+        last = _aware(datetime.fromisoformat(doc["last_check_at"]))
+    except (KeyError, ValueError, TypeError):
+        last = None
+    return (last + timedelta(hours=cfg.vuln_check_hours)) if last else datetime.min.replace(tzinfo=timezone.utc)
+
+
+def fetch_online(db: Session, by: str = "central") -> list[dict[str, Any]]:
+    """Kept for callers before 2.8.4: downloads every configured address now, in this thread."""
+    cfg = get_config_manager().config.central
+    return [_download_one(db, u, by, True) for u in cfg.vuln_feed_urls]
 
 
 # ------------------------------------------------------------------------------------------------ index
@@ -357,19 +667,27 @@ def evaluate_all(db: Session, force: bool = False) -> dict[str, int]:
         return {"evaluated": done}
 
 
-_last_online: dict[str, datetime] = {}
-
-
 def tick(db: Session) -> None:
-    """The console's minute timer: online refresh when due (if on), then the devices that are due."""
+    """The console's minute timer: the online update check when due (2.8.4 modes), then the devices that are due.
+    The time of the last check is kept on disk, so a restart does not check (or download) again."""
     cfg = get_config_manager().config.central
-    if cfg.vuln_online_refresh:
-        last = _last_online.get("at")
-        if last is None or _now() - last > timedelta(hours=cfg.vuln_check_hours):
-            _last_online["at"] = _now()
-            res = fetch_online(db)
-            log.info("vulnerability database online refresh: %s", res)
-    evaluate_all(db)
+    if cfg.vuln_update_mode != "off" and not job_running() and _now() >= _next_check(load_online()):
+        if cfg.vuln_update_mode == "auto":
+            with _job_lock:
+                doc = load_online()
+                doc["last_check_at"] = _now().isoformat()
+                _save_online(doc)
+            try:
+                start_download("central", reason="auto")  # an unchanged file is not downloaded again
+            except FeedError as exc:
+                log.info("automatic vulnerability database update not started: %s", exc)
+        else:
+            check_online(db)
+    if cfg.vuln_update_mode != "notify":  # the "update ready" alert belongs to the notify mode only
+        from backend.app.central import monitor
+
+        monitor.resolve_console(db, {"vuln_feed_update"})
+    evaluate_all(db)  # commits
 
 
 # ------------------------------------------------------------------------------------------------ views
@@ -417,9 +735,9 @@ def fleet_view(db: Session) -> dict[str, Any]:
         "feeds": [{"id": f.id, "name": f.name, "size": f.size, "records": f.records, "families": json.loads(f.families_json or "{}"),
                    "newest": f.newest_modified, "source": f.source, "url": f.url, "imported_at": f.imported_at.isoformat(),
                    "by": f.imported_by} for f in fl],
-        "feed_age_days": feed_age_days(db),
+        "feed_age_days": feed_age_days(db), "online": online_view(),
         "settings": {"vuln_check_hours": cfg.vuln_check_hours, "vuln_feed_max_age_days": cfg.vuln_feed_max_age_days,
-                     "vuln_alert_min_severity": cfg.vuln_alert_min_severity, "vuln_online_refresh": cfg.vuln_online_refresh,
+                     "vuln_alert_min_severity": cfg.vuln_alert_min_severity, "vuln_update_mode": cfg.vuln_update_mode,
                      "vuln_feed_urls": cfg.vuln_feed_urls, "vuln_include_ubuntu_pro": cfg.vuln_include_ubuntu_pro},
     }
 
