@@ -138,6 +138,9 @@ def test_ctl_and_install_scripts():
     ctl = (ROOT / "system" / "bin" / "kiosk-mav-ctl").read_text(encoding="utf-8")
     assert "central-port)" in ctl and "central-port [N]" in ctl
     assert "--only-nginx" in ctl and "going back to" in ctl and "manage central-port --check" in ctl
+    assert "set -o pipefail" not in ctl or "grep -q ." not in ctl.split("central-port)")[1].split("central-connect)")[0]
+    sysinst = (ROOT / "system" / "deploy" / "install-system.sh").read_text(encoding="utf-8")
+    assert "is NOT served by nginx" in sysinst        # a busy port is reported instead of failing quietly
     inst = (ROOT / "install.sh").read_text(encoding="utf-8")
     assert "--agent-port" in inst
     if shutil.which("bash"):

@@ -191,7 +191,14 @@ PYEOF
       [ "${ans,,}" = "y" ] || { echo "Nothing changed."; exit 1; }
     fi
     manage central-port "$new" >/dev/null
-    if bash "$APP_DIR/system/deploy/install-system.sh" "$APP_DIR" --only-nginx >/dev/null 2>&1 && ss -H -ltn "sport = :$new" 2>/dev/null | grep -q .; then
+    ok=0
+    if bash "$APP_DIR/system/deploy/install-system.sh" "$APP_DIR" --only-nginx >/dev/null 2>&1; then
+      for _ in 1 2 3 4 5 6 7 8 9 10; do   # nginx binds the new port within a moment of the reload
+        [ -n "$(ss -H -ltn "sport = :$new" 2>/dev/null)" ] && { ok=1; break; }
+        sleep 1
+      done
+    fi
+    if [ "$ok" = 1 ]; then
       systemctl restart kiosk-mav.service 2>/dev/null || true
       echo "Done: this console now listens for devices on TCP $new (mutual TLS)."
       command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active' && echo "ufw is active: sudo ufw allow $new/tcp"
