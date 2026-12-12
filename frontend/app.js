@@ -2382,12 +2382,24 @@ function dynFields(fields, values = {}, prefix = "cfg") {
     const label = esc(f.label_fa ? L(f.label_fa, f.label) : f.label);
     const hint = f.hint || f.hint_fa ? esc(L(f.hint_fa || f.hint || "", f.hint || f.hint_fa || "")) : "";
     const optName = (o) => (f.option_labels && f.option_labels[o] ? L(f.option_labels[o][0], f.option_labels[o][1]) : o);
-    if (f.type === "boolean") return `<div class="group">${toggleRow(id, label, hint, Boolean(v))}</div>`;
-    if (f.type === "select") return field(label, `<select class="select" id="${id}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(optName(o))}</option>`).join("")}</select>`, hint);
+    // 2.8.5: every field is wrapped so "show_if" (docs/ENGINE-SETTINGS.md) can hide one that does not apply
+    const wrap = (html) => `<div data-fkey="${esc(f.key)}"${f.show_if ? ` data-show-if='${esc(JSON.stringify(f.show_if))}'` : ""}>${html}</div>`;
+    if (f.type === "boolean") return wrap(`<div class="group">${toggleRow(id, label, hint, Boolean(v))}</div>`);
+    if (f.type === "select") return wrap(field(label, `<select class="select" id="${id}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(optName(o))}</option>`).join("")}</select>`, hint));
     const shown = Array.isArray(v) ? v.join(", ") : v ?? "";
     const type = f.type === "password" ? "password" : f.type === "number" ? "number" : "text";
-    return field(label, `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی بگذارید تا عوض نشود", "empty = keep")}" autocomplete="new-password"` : ""} />`, hint);
+    return wrap(field(label, `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی بگذارید تا عوض نشود", "empty = keep")}" autocomplete="new-password"` : ""} />`, hint));
   }).join("");
+}
+/* 2.8.5: hides the fields whose "show_if" condition is not met; re-run on every change inside root */
+function bindShowIf(root, fields, prefix = "cfg") {
+  const cur = (k) => { const f = (fields || []).find((x) => x.key === k); const el = $(`#${prefix}-${k}`, root); if (!f || !el) return undefined; return f.type === "boolean" ? el.checked : f.type === "number" ? Number(el.value) : el.value; };
+  const apply = () => $$("[data-show-if]", root).forEach((w) => {
+    let cond = {}; try { cond = JSON.parse(w.dataset.showIf); } catch { cond = {}; }
+    w.classList.toggle("hidden", !Object.entries(cond).every(([k, vals]) => vals.includes(cur(k))));
+  });
+  root.addEventListener("change", apply);
+  apply();
 }
 function readDynFields(fields, prefix = "cfg") {
   const out = {};
@@ -2522,7 +2534,7 @@ PAGES.engines = async (box) => {
           ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی بانک ویروس", "Update database")}</span></button></div>` : ""}
           ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES()[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
         </div>
-        <span class="item-end">${manageBtn(`data-eng="${e.id}"`)}</span>
+        <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-eng-edit="${e.id}">${ic("sliders", "ic-sm")}<span>${L("تنظیمات", "Settings")}</span></button>${manageBtn(`data-eng="${e.id}"`)}</span>
       </div>`).join("")}</div>`
     : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("تا آنتی‌ویروسی اضافه نشود، هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}`;
   $("#add-engine").addEventListener("click", () => engineSheet());
@@ -2530,6 +2542,7 @@ PAGES.engines = async (box) => {
   $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", () => updateSourceSheet(engines.find((x) => x.id === Number(b.dataset.engSrc)))));
   $$("[data-eset-ex]", box).forEach((b) => b.addEventListener("click", () => esetExclusions(engines.find((x) => x.id === Number(b.dataset.esetEx)))));
   $$("[data-eng-upd]", box).forEach((b) => b.addEventListener("click", () => engineAction(engines.find((x) => x.id === Number(b.dataset.engUpd)), "update-db")));
+  $$("[data-eng-edit]", box).forEach((b) => b.addEventListener("click", () => engineSheet(engines.find((x) => x.id === Number(b.dataset.engEdit)))));
   $$("[data-eng]", box).forEach((b) => b.addEventListener("click", () => {
     const e = engines.find((x) => x.id === Number(b.dataset.eng));
     menu(b, [
@@ -2539,7 +2552,7 @@ PAGES.engines = async (box) => {
       ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به بانک ویروس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : []),
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
       ...(e.engine_type === "eset" ? [{ label: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection"), icon: "shield", run: () => esetExclusions(e) }] : []),
-      { label: L("ویرایش", "Edit"), icon: "sliders", run: () => engineSheet(e) },
+      { label: L("تنظیمات", "Settings"), icon: "sliders", run: () => engineSheet(e) },
       { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
         try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/scanners/${e.id}`, { method: "PUT", json: { enabled: !e.enabled } })); toast(e.enabled ? L("آنتی‌ویروس خاموش شد.", "Engine turned off.") : L("آنتی‌ویروس روشن شد.", "Engine turned on."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
@@ -2701,38 +2714,70 @@ function engineSheet(existing = null) {
   const presets = S.cache.presets || [];
   let type = existing ? existing.engine_type : (presets[0] || {}).engine_type;
   const s = sheet({
-    title: existing ? L(`ویرایش «${existing.name}»`, `Edit “${existing.name}”`) : L("افزودن آنتی‌ویروس", "Add an engine"),
+    title: existing ? L(`تنظیمات «${existing.name}»`, `“${existing.name}” settings`) : L("افزودن آنتی‌ویروس", "Add an engine"),
     wide: true,
     body: `
       ${existing ? "" : `<div class="field"><label>${L("نوع آنتی‌ویروس", "Engine type")}</label><div class="choices" id="eng-types">${presets.map((p) => `
         <button type="button" class="choice" data-type="${esc(p.engine_type)}" aria-pressed="${p.engine_type === type}" style="min-height:72px;padding:14px">
           <span class="c-icon" style="width:36px;height:36px">${ic("bug", "ic-sm")}</span><span><span class="c-title" style="font-size:15px">${esc(S.lang === "fa" ? p.label_fa || p.label : p.label)}</span></span></button>`).join("")}</div>
         <div class="hint" id="eng-desc"></div></div>`}
-      <div class="form-grid">
-        ${field(L("نام نمایشی", "Display name"), `<input class="input" id="eng-name" value="${esc(existing?.name || "")}" />`)}
-        ${field(L("مهلت بررسی هر فایل", "Time limit per file"), `<div class="input-row"><input class="input ltr" type="number" min="5" id="eng-timeout" value="${existing?.timeout_seconds ?? 300}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`)}
-        ${field(L("بزرگ‌ترین فایل قابل بررسی", "Largest file it checks"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-max" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون محدودیت. فایل بزرگ‌تر از این را فقط آنتی‌ویروس‌های دیگر بررسی می‌کنند.", "0 means no limit. Bigger files are left to the other engines."))}
-        ${field(L("حداکثر قدمت مجاز بانک ویروس", "Oldest database allowed"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-age" value="${existing?.max_db_age_hours ?? 72}" /><span class="input-suffix">${L("ساعت", "h")}</span></div>`, L("صفر یعنی قدمت بانک ویروس بررسی نشود.", "0 means not checked."))}
+      <div class="seg" role="group" id="eng-tabs" style="margin-bottom:12px">
+        <button type="button" data-etab="base" aria-pressed="true">${L("تنظیمات پایه", "Base settings")}</button>
+        <button type="button" data-etab="vendor" aria-pressed="false" id="eng-vendor-tab"></button></div>
+      <div data-etpane="base" class="stack">
+        <div class="small muted">${L("این بخش برای همه آنتی‌ویروس‌ها یکسان است.", "This part is the same for every antivirus.")}</div>
+        <div class="form-grid">
+          ${field(L("نام نمایشی", "Display name"), `<input class="input" id="eng-name" value="${esc(existing?.name || "")}" />`)}
+          <div class="group" style="align-self:end">${toggleRow("eng-enabled", L("روشن باشد", "Turned on"), L("آنتی‌ویروس خاموش هیچ فایلی را بررسی نمی‌کند.", "An engine that is off checks no file."), existing ? existing.enabled : true)}</div>
+        </div>
+        <div class="field"><label>${L("نقش در تصمیم‌گیری", "Role in the decision")}</label><div class="choices" role="radiogroup" id="eng-role">
+          <button type="button" class="choice" role="radio" data-role="required" aria-checked="${existing ? existing.required : true}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("الزامی", "Required")}</span>
+            <span class="c-text" style="display:block">${L("اگر این آنتی‌ویروس آماده نباشد یا نتواند فایلی را بررسی کند، انتقال انجام نمی‌شود.", "If this engine is not healthy or cannot check a file, the transfer does not run.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-role="advisory" aria-checked="${existing ? !existing.required : false}"><span class="c-icon">${ic("info")}</span><span><span class="c-title">${L("مشورتی", "Advisory")}</span>
+            <span class="c-text" style="display:block">${L("خرابی یا خطای آن انتقال را متوقف نمی‌کند؛ ولی اگر فایلی را آلوده بداند، فایل باز هم منتقل نمی‌شود.", "Its failure or error does not stop transfers, but a file it finds infected is still not transferred.")}</span></span></button></div></div>
+        <div class="form-grid">
+          ${field(L("مهلت بررسی هر فایل", "Time limit per file"), `<div class="input-row"><input class="input ltr" type="number" min="5" id="eng-timeout" value="${existing?.timeout_seconds ?? 300}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`, L("اگر بررسی یک فایل بیشتر طول بکشد، «خطای بررسی» حساب می‌شود.", "A file that takes longer counts as a scan error."))}
+          ${field(L("حداکثر قدمت مجاز بانک ویروس", "Oldest database allowed"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-age" value="${existing?.max_db_age_hours ?? 72}" /><span class="input-suffix">${L("ساعت", "h")}</span></div>`, L("بانک قدیمی‌تر از این، آنتی‌ویروس را «آماده نیست» می‌کند. صفر یعنی بررسی نشود.", "An older database makes the engine “not healthy”. 0 means not checked."))}
+          ${field(L("بزرگ‌ترین فایل قابل بررسی", "Largest file it checks"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-max" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون محدودیت.", "0 means no limit."))}
+          ${field(L("فایل بزرگ‌تر از این حد", "A bigger file"), `<select class="select" id="eng-oversize"><option value="skip_with_log" ${(existing?.oversize_policy || "skip_with_log") === "skip_with_log" ? "selected" : ""}>${L("به آنتی‌ویروس‌های دیگر سپرده شود (ثبت در گزارش)", "Left to the other engines (logged)")}</option><option value="block" ${existing?.oversize_policy === "block" ? "selected" : ""}>${L("خطای بررسی حساب شود (اگر این آنتی‌ویروس الزامی است، فایل منتقل نمی‌شود)", "Counted as a scan error (a required engine then stops the file)")}</option></select>`, L("اگر هیچ آنتی‌ویروس دیگری فایل را بررسی نکند، فایل در هر حال منتقل نمی‌شود.", "If no other engine checks the file, it is not transferred anyway."))}
+        </div>
+        ${existing && (existing.update?.sources || []).length > 1 ? `<div class="group"><div class="item"><span class="item-icon neutral">${ic("download", "ic-sm")}</span><div class="grow"><div class="item-title">${L("منبع به‌روزرسانی بانک ویروس", "Database update source")}</div><div class="item-sub">${esc((UPDATE_SOURCES()[existing.update.source] || [existing.update.source])[0])}</div></div><span class="item-end"><button type="button" class="btn btn-secondary btn-sm" id="eng-src">${L("تغییر…", "Change…")}</button></span></div></div>` : ""}
       </div>
-      <div class="group">
-        ${toggleRow("eng-enabled", L("روشن باشد", "Turned on"), "", existing ? existing.enabled : true)}
-        ${toggleRow("eng-required", L("الزامی", "Required"), L("اگر این آنتی‌ویروس آماده نباشد، انتقال‌ها متوقف می‌شوند.", "If this engine is not healthy, transfers stop."), existing ? existing.required : true)}
+      <div data-etpane="vendor" class="stack hidden">
+        <div class="stack" id="eng-fields"></div>
+        <details class="adv-box" id="eng-adv-box"><summary id="eng-adv-sum"></summary><div class="stack" id="eng-adv" style="margin-top:12px"></div></details>
       </div>
-      <div class="section-title" style="margin:8px 0 0">${L("اتصال", "Connection")}</div>
-      <div class="stack" id="eng-fields"></div>
       <div class="missing-line hidden" id="eng-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="eng-save">${existing ? L("ذخیره تغییرات", "Save changes") : L("افزودن", "Add")}</button>`,
   });
+  const setRole = (req) => $$("[data-role]", s.el).forEach((x) => x.setAttribute("aria-checked", String((x.dataset.role === "required") === req)));
+  $$("[data-role]", s.el).forEach((b) => b.addEventListener("click", () => setRole(b.dataset.role === "required")));
+  $$("[data-etab]", s.el).forEach((b) => b.addEventListener("click", () => {
+    $$("[data-etab]", s.el).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    $$("[data-etpane]", s.el).forEach((p) => p.classList.toggle("hidden", p.dataset.etpane !== b.dataset.etab));
+  }));
+  const srcBtn = $("#eng-src", s.el);
+  if (srcBtn) srcBtn.addEventListener("click", () => { s.close(); updateSourceSheet(existing); });
   const drawFields = () => {
     const p = presets.find((x) => x.engine_type === type) || { fields: [], defaults: {} };
-    $("#eng-fields", s.el).innerHTML = dynFields(p.fields, existing?.config || {}, "cfg");
+    const basic = (p.fields || []).filter((f) => !f.advanced);
+    const adv = (p.fields || []).filter((f) => f.advanced);
+    const short = String(S.lang === "fa" ? p.label_fa || p.label || "" : p.label || "").split("(")[0].trim();
+    $("#eng-vendor-tab", s.el).textContent = L(`تنظیمات اختصاصی ${short}`, `${short} settings`);
+    $("#eng-fields", s.el).innerHTML = basic.length ? dynFields(basic, existing?.config || {}, "cfg")
+      : `<div class="small muted">${L("این آنتی‌ویروس تنظیم اختصاصی لازم ندارد؛ مقدارهای پیش‌فرض برای نصب معمولی درست‌اند.", "This engine needs no settings of its own; the defaults fit a standard installation.")}</div>`;
+    $("#eng-adv", s.el).innerHTML = dynFields(adv, existing?.config || {}, "cfg");
+    $("#eng-adv-sum", s.el).textContent = L(`تنظیمات پیشرفته (${num(adv.length)})`, `Advanced settings (${adv.length})`);
+    $("#eng-adv-box", s.el).classList.toggle("hidden", !adv.length);
+    bindShowIf($("[data-etpane=vendor]", s.el), p.fields, "cfg");
     const d = $("#eng-desc", s.el); if (d) d.textContent = (p.description_fa ? L(p.description_fa, p.description) : p.description) || "";
     if (!existing) {
       $("#eng-name", s.el).value = (p.label || "").split("(")[0].trim();
       $("#eng-max", s.el).value = p.defaults?.max_file_size_mb ?? 0;
       $("#eng-timeout", s.el).value = p.defaults?.timeout_seconds ?? 300;
       $("#eng-age", s.el).value = p.defaults?.max_db_age_hours ?? 72;
-      $("#eng-required", s.el).checked = p.defaults?.required !== false;
+      $("#eng-oversize", s.el).value = p.defaults?.oversize_policy || "skip_with_log";
+      setRole(p.defaults?.required !== false);
     }
   };
   $$("[data-type]", s.el).forEach((b) => b.addEventListener("click", () => {
@@ -2744,8 +2789,10 @@ function engineSheet(existing = null) {
   $("#eng-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const p = presets.find((x) => x.engine_type === type) || { fields: [] };
     const body = {
-      name: val("eng-name").trim(), enabled: checked("eng-enabled"), required: checked("eng-required"),
+      name: val("eng-name").trim(), enabled: checked("eng-enabled"),
+      required: ($("[data-role=required]", s.el).getAttribute("aria-checked") === "true"),
       max_file_size_mb: intVal("eng-max"), timeout_seconds: intVal("eng-timeout"), max_db_age_hours: intVal("eng-age"),
+      oversize_policy: val("eng-oversize"),
       config: Object.assign({}, existing?.config || {}, readDynFields(p.fields, "cfg")),
     };
     const err = $("#eng-err", s.el);

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.8.5
+
+**Kiosk: one settings layout for every antivirus** (Saeed, 2026-12-12: the base settings should be the same for every
+engine, for example whether it is required, which he could not find for ESET; the rest in a separate tab or a folded
+`Advanced settings`, and the standard documented)
+- **Base settings tab**, the same for every engine: name, on/off, **Role in the decision** (Required / Advisory, two
+  explained choices instead of a switch), time limit, oldest database allowed, largest file and, new in the panel,
+  **what happens to a bigger file** (`oversize_policy`, which the API had but the panel never showed), and the update
+  source for ClamAV and KESL.
+- **Engine tab** (e.g. `ESET settings`): the settings an administrator decides on top, the rest under a folded
+  **Advanced settings** with a count; options that do not apply are hidden (`show_if`: the clamd port only in TCP mode,
+  ESET archive depth only when archives are scanned). Every field of every preset now has a Persian label.
+- A **Settings** button next to each engine (it was only in the Manage menu as `Edit`).
+- **The standard** is [docs/ENGINE-SETTINGS.md](docs/ENGINE-SETTINGS.md); `presets.check_standard()` enforces it and
+  `tests/test_v285_engine_settings.py` runs it on every preset and changes the base settings of ESET, KESL, ClamAV and
+  ICAP the same way.
+- In-app guide (fa + en): the engines topic, the ESET topic and the glossary describe the two tabs; the glossary entry
+  for Advisory is corrected (an advisory engine's `infected` still keeps the file out).
+
 ## 2.8.4
 
 **Central console: the vulnerability database downloads and uploads are usable with real files** (Saeed, 2026-12-12:

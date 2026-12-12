@@ -400,6 +400,9 @@ details.fold > summary::-webkit-details-marker { display: none; }
 details.fold > summary .chev { transition: transform 0.2s ease; margin-inline-start: auto; color: var(--label-3); }
 details.fold[open] > summary .chev { transform: rotate(180deg); }
 details.fold .fold-body { border-top: 0.5px solid var(--line); }
+/* 2.8.5: "Advanced settings" of an antivirus engine (docs/ENGINE-SETTINGS.md) */
+details.adv-box { border: 0.5px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+details.adv-box > summary { cursor: pointer; font-weight: 600; color: var(--tint-text, var(--tint)); min-height: 32px; display: flex; align-items: center; }
 .file-row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; min-height: 52px; border-bottom: 0.5px solid var(--line); }
 .file-row:last-child { border-bottom: 0; }
 .file-row .fr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

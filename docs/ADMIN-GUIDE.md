@@ -110,6 +110,11 @@ Shell equivalents: `sudo kiosk-mav-ctl network status|undo|keep`, `sudo kiosk-ma
 
 ## Antivirus engines
 
+Every engine's **Settings** (2.8.5) has the same two tabs: **Base settings**, identical for every engine (name, on/off,
+**Required** or **Advisory**, time limit per file, oldest database allowed, largest file and what happens to a bigger
+one, update source), and the engine's own tab, with the rarely changed options under a folded **Advanced settings**.
+The standard every engine type follows: [ENGINE-SETTINGS.md](ENGINE-SETTINGS.md).
+
 Built in: ClamAV (daemon), YARA rules, Kaspersky KESL, ESET (2.8.2: ESET Server Security `efs` and ESET Endpoint
 Antivirus `eea`, scanned with `cls`, 17 settings, licence/module age in the health line and a one-click
 **Exclude the kiosk work area from ESET real-time protection** so ESET does not delete files before Kiosk-MAV
