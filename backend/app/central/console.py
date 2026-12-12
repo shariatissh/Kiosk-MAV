@@ -239,7 +239,9 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
             # 2.5.3: ask for the software inventory when the device's differs from the one the console has
             "inventory_wanted": bool(inv_hash) and inv_hash != vulnscan.stored_hash(db, dev),
             # 2.8.8: how much the device reports about finished transfers (central/reports.py)
-            "transfer_reports": cfg.transfer_reports if dev.role == "kiosk" else "off"}
+            "transfer_reports": cfg.transfer_reports if dev.role == "kiosk" else "off",
+            # 2.8.9: the device also pushes its support requests (and does so at once when one is made)
+            "support_wanted": True}
 
 
 class EventsIn(BaseModel):
@@ -1511,3 +1513,286 @@ def api_put_settings(payload: CentralSettingsIn, admin: CurrentUser = Depends(ce
 
 def valid_device_id(value: str) -> bool:
     return bool(_DEVICE_ID_RE.match(value))
+
+
+# ================================================================================================ 2.8.9: support and commands
+COMMAND_KINDS = ("checkin", "remote.start", "remote.stop")
+_waiters: dict[int, Any] = {}  # device pk -> asyncio.Event of the device's open long poll
+_loop_ref: dict[str, Any] = {}
+
+
+def _wake(device_pk: int) -> None:
+    ev, loop = _waiters.get(device_pk), _loop_ref.get("loop")
+    if ev is not None and loop is not None:
+        try:
+            loop.call_soon_threadsafe(ev.set)
+        except RuntimeError:
+            pass
+
+
+def queue_command(db: Session, dev: CentralDevice, kind: str, args: dict[str, Any], by: str) -> Any:
+    from backend.app.db import CentralCommand
+
+    row = CentralCommand(device_pk=dev.id, kind=kind, args_json=json.dumps(args, ensure_ascii=False), status="queued",
+                         created_by=by, created_at=_now())
+    db.add(row)
+    db.commit()
+    _wake(dev.id)
+    return row
+
+
+class SupportIn(BaseModel):
+    requests: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
+    remote: dict[str, Any] = Field(default_factory=dict)
+
+
+@agent_router.post("/support")
+def agent_support(payload: SupportIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    """The device's support requests (open ones and those that changed lately). New ones raise the alert at once."""
+    from backend.app.db import CentralSupport
+
+    dev = db.merge(dev)
+    seen: set[int] = set()
+    for r in payload.requests:
+        try:
+            uid = int(r.get("uid") or 0)
+        except (TypeError, ValueError):
+            continue
+        status = str(r.get("status") or "")
+        if uid <= 0 or uid in seen or status not in ("open", "handled", "cancelled"):
+            continue
+        seen.add(uid)
+        row = db.query(CentralSupport).filter(CentralSupport.device_pk == dev.id, CentralSupport.uid == uid).first()
+        raw_ctx = r.get("context")
+        ctx: dict[str, Any] = raw_ctx if isinstance(raw_ctx, dict) else {}
+        if row is None:
+            row = CentralSupport(device_pk=dev.id, uid=uid, created_at=_parse_ts(r.get("created_at")) or _now())
+            db.add(row)
+            if status == "open":
+                monitor._later(db, dict(action="central.support_requested", actor="device", severity="WARNING",
+                                        resource_type="central_device", resource_id=dev.device_id,
+                                        details={"device": dev.name, "user": str(r.get("user") or "")[:128],
+                                                 "message": str(r.get("message") or "")[:300]}))
+        if row.status == "handled" and status == "open":
+            status = "handled"  # handled on the console; the device has not heard it yet
+        row.status = status
+        row.username = str(r.get("user") or "")[:128]
+        row.display_name = str(r.get("display_name") or "")[:255]
+        row.address = str(r.get("address") or "")[:64]
+        row.message = str(r.get("message") or "")[:500]
+        row.context_json = json.dumps({k: str(v)[:300] for k, v in list(ctx.items())[:10]}, ensure_ascii=False)
+        if r.get("handled_by") and not row.handled_by:
+            row.handled_by = str(r["handled_by"])[:128]
+            row.handled_at = _parse_ts(r.get("handled_at"))
+        row.updated_at = _now()
+    db.flush()
+    facts = json.loads(dev.facts_json or "{}")
+    if isinstance(payload.remote, dict):
+        facts["remote_support"] = {k: payload.remote.get(k) for k in ("enabled", "session", "session_until", "session_by")}
+    n_open = db.query(CentralSupport).filter(CentralSupport.device_pk == dev.id, CentralSupport.status == "open").count()
+    facts["support_open"] = n_open
+    dev.facts_json = json.dumps(facts, ensure_ascii=False)
+    if n_open:
+        monitor.open_alert(db, dev, "support_waiting", monitor.support_detail(db, dev))
+    else:
+        monitor.resolve(db, dev, {"support_waiting"})
+    monitor.commit(db)
+    return {"ok": True, "open": n_open}
+
+
+def _take_commands(device_pk: int) -> list[dict[str, Any]]:
+    from backend.app.db import CentralCommand, get_session_factory
+
+    db = get_session_factory()()
+    try:
+        monitor.expire_commands(db)
+        rows = (db.query(CentralCommand).filter(CentralCommand.device_pk == device_pk, CentralCommand.status == "queued")
+                .order_by(CentralCommand.id).limit(5).all())
+        out = []
+        for c in rows:
+            c.status, c.sent_at = "sent", _now()
+            out.append({"id": c.id, "kind": c.kind, "args": json.loads(c.args_json or "{}"), "by": c.created_by})
+        db.commit()
+        return out
+    finally:
+        db.close()
+
+
+def _auth_device_pk(request: Request) -> int:
+    """agent_device with its own short session: a long poll must not hold a database connection while it waits."""
+    from backend.app.db import get_session_factory
+
+    db = get_session_factory()()
+    try:
+        return int(agent_device(request, db).id)
+    finally:
+        db.close()
+
+
+@agent_router.get("/commands")
+async def agent_commands(request: Request, wait: int = 25):
+    """Long poll: answers as soon as a command is queued for this device, or empty after ``wait`` seconds."""
+    import asyncio
+
+    from starlette.concurrency import run_in_threadpool
+
+    pk = await run_in_threadpool(_auth_device_pk, request)
+    _loop_ref["loop"] = asyncio.get_running_loop()
+    end = time.monotonic() + max(0, min(int(wait), 50))
+    while True:
+        cmds = await run_in_threadpool(_take_commands, pk)
+        if cmds or time.monotonic() >= end:
+            return {"commands": cmds}
+        ev = _waiters.get(pk)
+        if ev is None:
+            ev = _waiters[pk] = asyncio.Event()
+        ev.clear()
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=min(10.0, max(0.1, end - time.monotonic())))
+        except TimeoutError:
+            pass
+
+
+class CommandResultIn(BaseModel):
+    ok: bool = False
+    result: dict[str, Any] = Field(default_factory=dict)
+    error: str = Field(default="", max_length=500)
+
+
+@agent_router.post("/commands/{cid}")
+def agent_command_result(cid: int, payload: CommandResultIn, dev: CentralDevice = Depends(agent_device),
+                         db: Session = Depends(get_db)):
+    from backend.app.db import CentralCommand
+
+    c = db.get(CentralCommand, cid)
+    if c is None or c.device_pk != dev.id:
+        raise HTTPException(status_code=404, detail="no such command")
+    if c.status in ("sent", "queued"):
+        c.status = "done" if payload.ok else "failed"
+        c.done_at = _now()
+        res = json.loads(json.dumps(payload.result, default=str)[:20000] or "{}") if payload.result else {}
+        c.result_json = json.dumps(res, ensure_ascii=False)
+        c.error = payload.error[:500]
+        db.commit()
+        record_audit(action="central.command_done", actor="device", severity="INFO" if payload.ok else "WARNING",
+                     resource_type="central_device", resource_id=dev.device_id,
+                     details={"command": c.id, "kind": c.kind, "ok": payload.ok, "error": c.error[:200]})
+    return {"ok": True}
+
+
+class CommandIn(BaseModel):
+    kind: Literal["checkin", "remote.start", "remote.stop"]
+    minutes: int = Field(default=15, ge=1, le=120)
+    view_only: bool = True
+    viewer: Literal["web", "app"] = "web"
+    request_id: int | None = None
+
+
+@router.post("/devices/{dev_id}/commands")
+def api_device_command(dev_id: int, payload: CommandIn, request: Request, admin: CurrentUser = Depends(central_admin),
+                       db: Session = Depends(get_db)):
+    """Asks one device to do something now. A remote session opens only for this administrator's computer."""
+    import ipaddress
+
+    dev = _get_device(db, dev_id)
+    if dev.status != "active":
+        raise HTTPException(status_code=409, detail={"code": "REMOVED", "message": "This device was removed from the console"})
+    args: dict[str, Any] = {}
+    if payload.kind == "remote.start":
+        ip = client_ip(request)
+        try:
+            loop = ipaddress.ip_address(ip).is_loopback
+        except ValueError:
+            loop = True
+        if loop:
+            raise HTTPException(status_code=400, detail={"code": "LOCAL_BROWSER", "message":
+                                "Open the console from your own computer: the session opens for the computer that asks"})
+        args = {"minutes": payload.minutes, "view_only": payload.view_only, "viewer": payload.viewer, "admin_ip": ip,
+                "request_id": payload.request_id}
+    row = queue_command(db, dev, payload.kind, args, admin.username)
+    record_audit(action="central.command", actor=admin.username, severity="WARNING" if payload.kind.startswith("remote") else "INFO",
+                 resource_type="central_device", resource_id=dev.device_id, source_ip=client_ip(request),
+                 details={"kind": payload.kind, "command": row.id, "device": dev.name,
+                          **({k: v for k, v in args.items() if k != "request_id"} if args else {})})
+    return {"id": row.id, "status": row.status}
+
+
+@router.get("/commands/{cid}")
+def api_command(cid: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """A command's progress. The one-time VNC password is shown once, and only to the administrator who asked."""
+    from backend.app.db import CentralCommand
+
+    c = db.get(CentralCommand, cid)
+    if c is None:
+        raise HTTPException(status_code=404, detail="no such command")
+    monitor.expire_commands(db)
+    db.commit()
+    res = json.loads(c.result_json or "{}")
+    if res.get("password"):
+        if c.created_by == admin.username:
+            stored = dict(res)
+            stored["password"] = ""
+            stored["password_shown"] = True
+            c.result_json = json.dumps(stored)
+            db.commit()
+        else:
+            res["password"] = ""
+    dev = db.get(CentralDevice, c.device_pk)
+    return {"id": c.id, "kind": c.kind, "status": c.status, "created_by": c.created_by, "created_at": _iso(c.created_at),
+            "sent_at": _iso(c.sent_at), "done_at": _iso(c.done_at), "result": res, "error": c.error,
+            "device": {"id": dev.id, "name": dev.name, "address": dev.last_ip, "hostname": json.loads(dev.facts_json or "{}").get("hostname", "")} if dev else None}
+
+
+def _support_view(r: Any, devs: dict[int, CentralDevice]) -> dict[str, Any]:
+    d = devs.get(r.device_pk)
+    facts = json.loads(d.facts_json or "{}") if d else {}
+    return {"id": r.id, "uid": r.uid, "status": r.status, "user": r.username, "display_name": r.display_name,
+            "address": r.address, "message": r.message, "context": json.loads(r.context_json or "{}"),
+            "created_at": _iso(r.created_at), "handled_by": r.handled_by, "handled_at": _iso(r.handled_at),
+            "device_id": r.device_pk, "device": d.name if d else "", "device_state": monitor.device_state(d) if d else "gone",
+            "device_address": d.last_ip if d else "", "hostname": facts.get("hostname", ""),
+            "remote": facts.get("remote_support") or {}}
+
+
+@router.get("/support")
+def api_support(scope: str = "open", device: int | None = None, _admin: CurrentUser = Depends(central_admin),
+                db: Session = Depends(get_db)):
+    from backend.app.db import CentralSupport
+
+    q = db.query(CentralSupport)
+    if device:
+        q = q.filter(CentralSupport.device_pk == device)
+    q = q.filter(CentralSupport.status == "open") if scope == "open" else q.filter(CentralSupport.status != "open") if scope == "history" else q
+    rows = q.order_by(CentralSupport.created_at.desc()).limit(300).all()
+    devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({r.device_pk for r in rows} or {-1})).all()}
+    return [_support_view(r, devs) for r in rows]
+
+
+@router.post("/support/{sid}/handle")
+def api_support_handle(sid: int, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    from backend.app.db import CentralSupport
+
+    r = db.get(CentralSupport, sid)
+    if r is None:
+        raise HTTPException(status_code=404, detail="no such request")
+    dev = db.get(CentralDevice, r.device_pk)
+    if r.status == "open":
+        r.status, r.handled_by, r.handled_at = "handled", admin.username, _now()
+        db.commit()
+        if dev is not None and dev.status == "active":
+            queue_command_handle(db, dev, r.uid, admin.username)
+            if not db.query(CentralSupport).filter(CentralSupport.device_pk == dev.id, CentralSupport.status == "open").count():
+                monitor.resolve(db, dev, {"support_waiting"})
+                monitor.commit(db)
+        record_audit(action="central.support_handled", actor=admin.username, resource_type="central_device",
+                     resource_id=dev.device_id if dev else "", details={"request": r.uid, "user": r.username})
+    return {"ok": True}
+
+
+def queue_command_handle(db: Session, dev: CentralDevice, uid: int, by: str) -> None:
+    from backend.app.db import CentralCommand
+
+    db.add(CentralCommand(device_pk=dev.id, kind="support.handle", args_json=json.dumps({"id": uid}), status="queued",
+                          created_by=by, created_at=_now()))
+    db.commit()
+    _wake(dev.id)

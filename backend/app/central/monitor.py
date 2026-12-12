@@ -161,8 +161,11 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
         active["cert_expiring"] = {"not_after": facts.get("cert_not_after")}
     if facts.get("kernel_usb_cves_ok") is False:
         active["kernel_usb"] = {}
-    if int(facts.get("support_open") or 0) > 0:
-        active["support_waiting"] = {"count": int(facts["support_open"])}
+    sup = support_detail(db, dev)
+    if sup:
+        active["support_waiting"] = sup
+    elif int(facts.get("support_open") or 0) > 0 and not _support_synced(db, dev):
+        active["support_waiting"] = {"count": int(facts["support_open"])}  # a device older than 2.8.9
     # 2.5.3: hardening baseline (hardening.py): failed baseline checks of warning/critical level raise an alert;
     # "recommended" (info) items only show on the Security page
     hfail = [h for h in facts.get("hardening") or [] if isinstance(h, dict) and h.get("state") == "fail"
@@ -193,6 +196,25 @@ def power(dev: CentralDevice) -> dict[str, Any]:
     except ValueError:
         return {}
     return doc if isinstance(doc, dict) else {}
+
+
+def _support_synced(db: Session, dev: CentralDevice) -> bool:
+    from backend.app.db import CentralSupport
+
+    return db.query(CentralSupport.id).filter(CentralSupport.device_pk == dev.id).first() is not None
+
+
+def support_detail(db: Session, dev: CentralDevice) -> dict[str, Any]:
+    """2.8.9: the waiting support requests of a device as it reported them (who, what, when), for the alert."""
+    from backend.app.db import CentralSupport
+
+    rows = (db.query(CentralSupport).filter(CentralSupport.device_pk == dev.id, CentralSupport.status == "open")
+            .order_by(CentralSupport.created_at.desc()).all())
+    if not rows:
+        return {}
+    r = rows[0]
+    return {"count": len(rows), "user": r.display_name or r.username, "message": (r.message or "")[:200],
+            "at": r.created_at.isoformat() if r.created_at else "", "request": r.id}
 
 
 def device_state(dev: CentralDevice, now: datetime | None = None) -> str:
@@ -293,6 +315,7 @@ def sweep(db: Session) -> dict[str, int]:
     check_console_disk(db)
     db.query(CentralCheckin).filter(CentralCheckin.at < now - timedelta(days=cfg.history_days)).delete()
     db.query(CentralEvent).filter(CentralEvent.at < now - timedelta(days=cfg.report_days)).delete()
+    expire_commands(db, now)
     db.query(CentralTransfer).filter(CentralTransfer.received_at < now - timedelta(days=cfg.report_days)).delete()
     db.query(CentralAlert).filter(CentralAlert.status == "resolved",
                                   CentralAlert.resolved_at < now - timedelta(days=max(cfg.history_days, 90))).delete()
@@ -335,3 +358,19 @@ class Monitor:
 
 
 monitor = Monitor()
+
+
+def expire_commands(db: Session, now: datetime | None = None) -> int:
+    """2.8.9: a command no device picked up within 2 minutes, or answered within 3, is given up."""
+    from backend.app.db import CentralCommand
+
+    now = now or _now()
+    n = 0
+    for c in db.query(CentralCommand).filter(CentralCommand.status.in_(["queued", "sent"])).all():
+        since = _aware(c.sent_at if c.status == "sent" else c.created_at)
+        if since and now - since > timedelta(minutes=3 if c.status == "sent" else 2):
+            c.error = "the device did not answer" if c.status == "sent" else "the device did not pick it up (is it online?)"
+            c.status = "expired"
+            c.done_at = now
+            n += 1
+    return n

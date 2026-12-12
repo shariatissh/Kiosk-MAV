@@ -579,6 +579,8 @@ function signedIn(me) {
   startIdleWatch();
   loadAdminGuide();
   S.view = setupOpen() && isAdmin() ? "setup" : isCentral() && isAdmin() ? "admin" : "kiosk";
+  // 2.8.9: the central console opens a device's panel at …/#support
+  if (location.hash === "#support" && isAdmin() && !isCentral() && S.view !== "setup") { S.view = "admin"; S.admin = "support"; history.replaceState(null, "", location.pathname); }
   S.flow = null;
   render();
   if (me.must_change_password) setTimeout(() => openPasswordChange(true), 150);
@@ -3238,7 +3240,7 @@ PAGES.support = async (box) => {
   let remoteCard;
   if (sess) {
     remoteCard = `<div class="banner warn" id="rs-active">${ic("monitor")}<div class="b-body"><div class="b-title">${L("جلسه از راه دور در حال اجراست", "A remote session is running")}</div>
-      <div class="b-text">${L(`${esc(sess.admin)} از نشانی ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی صفحه کیوسک نوار هشدار دیده می‌شود و کاربر هر وقت بخواهد می‌تواند جلسه را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}</div>
+      <div class="b-text">${L(`${esc(sess.admin)} از نشانی ${esc(sess.admin_ip)}، ${sess.view_only ? "فقط مشاهده" : "با کنترل"}، تا ${when(sess.expires_at)}. روی صفحه کیوسک نوار هشدار دیده می‌شود و کاربر هر وقت بخواهد می‌تواند جلسه را تمام کند.`, `${esc(sess.admin)} from ${esc(sess.admin_ip)}, ${sess.view_only ? "view only" : "with control"}, until ${when(sess.expires_at)}. The kiosk shows a warning bar and the user can end it.`)}${sess.by_console ? ` ${L("این جلسه از کنسول مرکزی شروع شده است؛ نمایشگر فقط برای مدیری باز می‌شود که از همان رایانه‌ای که در کنسول درخواست داد وارد این پنل شده باشد.", "This session was started from the central console; the viewer opens only for an administrator signed in to this panel from the same computer that asked on the console.")}` : ""}</div>
       <div class="row wrap" style="margin-top:10px">${sess.viewer === "web" && sess.mine ? `<button type="button" class="btn btn-primary btn-sm" id="rs-open">${ic("monitor", "ic-sm")}<span>${L("باز کردن نمایشگر در مرورگر", "Open the viewer in the browser")}</span></button>` : ""}<button type="button" class="btn btn-secondary btn-sm" id="rs-stop">${ic("x", "ic-sm")}<span>${L("پایان جلسه", "End session")}</span></button></div></div></div>`;
   } else if (!r.enabled) {
     remoteCard = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("پشتیبانی از راه دور خاموش است", "Remote support is off")}</div>
@@ -4565,7 +4567,7 @@ function isCentral() { return appRole() === "central"; }
 function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
-  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
   { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
@@ -4618,7 +4620,7 @@ function alertText(a) {
     vuln_feed: [d.reason === "stale" ? L("بانک آسیب‌پذیری قدیمی است", "The vulnerability database is old") : L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded"), d.age_days ? L(`${num(Math.round(d.age_days))} روز`, `${Math.round(d.age_days)} days`) : ""],
     vuln_feed_update: [L("نسخه تازه بانک آسیب‌پذیری آماده دانلود است", "A newer vulnerability database is ready to download"), [list(d.feeds), L("امنیت دستگاه‌ها › بانک آسیب‌پذیری › دریافت الان", "Device security › Vulnerability database › Download now")].filter(Boolean).join(" · ")],
     console_disk: [L("فضای دیسک خود کنسول رو به اتمام است", "The console's own disk is almost full"), d.total ? L(`${bytes(d.free)} آزاد از ${bytes(d.total)} (${num(d.free_percent)}٪) در ${d.path}`, `${bytes(d.free)} free of ${bytes(d.total)} (${d.free_percent}%) on ${d.path}`) : ""],
-    support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), d.count ? num(d.count) : ""],
+    support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), [d.user || "", d.message ? `«${d.message}»` : "", d.count > 1 ? L(`${num(d.count)} درخواست`, `${d.count} requests`) : "", d.at ? when(d.at) : ""].filter(Boolean).join(" · ")],
     drift_corrected: [L("تغییری که روی خود دستگاه داده شده بود به تنظیمات گروه برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
     threats_blocked: [L("فایل خطرناک پیدا و جلویش گرفته شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
     device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : d.reason || ""],
@@ -4805,7 +4807,146 @@ async function eventsBlock(box, dev) {
     },
   };
 }
-PAGES.monitoring = async (box) => {
+/* ---------------------------------------------------------------- 2.8.9: support requests and commands (console) */
+function supportCtxText(c) {
+  c = c || {};
+  return [c.view === "login" ? L("صفحه ورود", "Sign-in screen") : c.view === "admin" ? L("پنل مدیریت", "Admin panel") : c.view === "history" ? L("انتقال‌های من", "My transfers") : c.step_name ? L(`قدم ${num(Number(c.step) || 0)}: ${c.step_name}`, `Step ${c.step}: ${c.step_name}`) : "", c.device ? L(`حافظه ${c.device}`, `drive ${c.device}`) : ""].filter(Boolean).join(" · ");
+}
+function devicePanelUrl(addr, hash = "") { return addr ? `https://${addr.includes(":") && !addr.startsWith("[") ? `[${addr}]` : addr}/${hash}` : ""; }
+const CMD_ERRORS = () => ({
+  REMOTE_OFF: L("پشتیبانی از راه دور روی این دستگاه خاموش است. فقط کسی که روی خود دستگاه دسترسی root دارد می‌تواند روشنش کند: sudo kiosk-mav-ctl remote-support on", "Remote support is off on this device. Only someone with root on the device can turn it on: sudo kiosk-mav-ctl remote-support on"),
+  SESSION_RUNNING: L("روی این دستگاه همین حالا یک جلسه از راه دور باز است؛ اول آن را تمام کنید.", "A remote session is already running on this device; end it first."),
+  REMOTE_TOOLS_MISSING: L("ابزار جلسه از راه دور (wayvnc یا x11vnc و nftables) روی این دستگاه نصب نیست.", "The remote session tools (wayvnc or x11vnc, and nftables) are not installed on this device."),
+});
+/* Sends a command and waits (up to ~45 s) for the device's answer over its open connection. */
+async function runDeviceCommand(devId, payload, label) {
+  const c = await api(`/api/central/devices/${devId}/commands`, { method: "POST", json: payload });
+  return withPending(label, async () => {
+    const end = Date.now() + 45000;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const s = await api(`/api/central/commands/${c.id}`);
+      if (s.status === "done") return s;
+      if (s.status === "failed" || s.status === "expired") {
+        const e = new Error(CMD_ERRORS()[s.error] || (s.status === "expired" ? L("دستگاه جواب نداد. اگر خاموش یا قطع است، یا نسخه‌اش قدیمی‌تر از ۲.۸.۹ است، فرمان به آن نمی‌رسد.", "The device did not answer. A device that is off, offline or older than 2.8.9 does not get commands.") : s.error));
+        throw e;
+      }
+    }
+    throw new Error(L("دستگاه هنوز جواب نداده است؛ کمی بعد وضعیت را ببینید.", "No answer from the device yet; check again in a moment."));
+  });
+}
+function consoleRemoteSheet(dev, requestId) {
+  const s = sheet({
+    title: L(`جلسه از راه دور با «${dev.name}»`, `Remote session with “${dev.name}”`),
+    body: `${field(L("روش اتصال", "Connection"), `<div class="seg" role="radiogroup" id="crs-viewer"><button type="button" role="radio" data-rv="web" aria-checked="true">${L("در مرورگر", "In the browser")}</button><button type="button" role="radio" data-rv="app" aria-checked="false">${L("برنامه VNC", "VNC app")}</button></div>`, L("«در مرورگر»: پنل خود دستگاه باز می‌شود و صفحه‌اش را همان‌جا می‌بینید (با حساب مدیر همان دستگاه وارد شوید). «برنامه VNC»: نشانی و رمز یک‌بارمصرف همین‌جا نشان داده می‌شود.", "In the browser: the device's own panel opens and you watch its screen there (sign in with an administrator account of that device). VNC app: the address and a one-time password are shown here."))}
+      ${field(L("نوع دسترسی", "Access"), `<div class="seg" role="radiogroup" id="crs-mode"><button type="button" role="radio" data-vo="1" aria-checked="true">${L("فقط مشاهده", "View only")}</button><button type="button" role="radio" data-vo="0" aria-checked="false">${L("مشاهده و کنترل", "View and control")}</button></div>`)}
+      ${field(L("مدت", "Duration"), `<select class="select" id="crs-min">${[5, 15, 30, 60, 120].map((m) => `<option value="${m}" ${m === 15 ? "selected" : ""}>${L(`${num(m)} دقیقه`, `${m} minutes`)}</option>`).join("")}</select>`, L("اگر بیشتر از سقف خود دستگاه باشد، دستگاه آن را به سقف خودش کم می‌کند.", "If it is more than the device's own limit, the device shortens it."))}
+      <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("کنسول هیچ‌وقت به دستگاه وصل نمی‌شود: فرمان از راه ارتباط همیشگی خود دستگاه با کنسول (همان درگاه امن ۸۴۴۳) می‌رسد. جلسه فقط برای نشانی همین رایانه شما باز می‌شود، روی صفحه دستگاه نوار هشدار دیده می‌شود و کاربر هر وقت بخواهد می‌تواند آن را ببندد.", "The console never connects to the device: the command travels over the device's own connection to the console (the same secure port 8443). The session opens for this computer's address only, the device shows a warning bar and its user can end it at any time.")}</div></div></div>
+      <div class="missing-line hidden" id="crs-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="crs-go">${ic("monitor")}<span>${L("شروع", "Start")}</span></button>`,
+  });
+  const seg = (attr) => $$(`[${attr}]`, s.el).forEach((b) => b.addEventListener("click", () => $$(`[${attr}]`, s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
+  seg("data-vo"); seg("data-rv");
+  $("#crs-go", s.el).addEventListener("click", async (ev) => {
+    const viewOnly = ($$("[data-vo]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.vo !== "0";
+    const viewer = ($$("[data-rv]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.rv === "app" ? "app" : "web";
+    ev.currentTarget.disabled = true;
+    try {
+      const r = await runDeviceCommand(dev.id, { kind: "remote.start", minutes: Number(val("crs-min")), view_only: viewOnly, viewer, request_id: requestId || null }, L("در حال شروع جلسه روی دستگاه…", "Starting the session on the device…"));
+      s.close();
+      const res = r.result || {};
+      const addr = dev.address || r.device?.address || "";
+      if (viewer === "app") remoteDetailsSheet({ ...res, host: addr });
+      else remoteOpenedSheet(dev, addr, res);
+      drawPage();
+    } catch (err) { const el = $("#crs-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); ev.currentTarget.disabled = false; }
+  });
+}
+function remoteOpenedSheet(dev, addr, res) {
+  const url = devicePanelUrl(addr, "#support");
+  const s = sheet({
+    title: L("جلسه روی دستگاه شروع شد", "The session started on the device"),
+    body: `<p>${L("پنل خود دستگاه را باز کنید، با حساب مدیر همان دستگاه وارد شوید و در صفحه «پشتیبانی» دکمه «باز کردن نمایشگر در مرورگر» را بزنید.", "Open the device's own panel, sign in with an administrator account of that device, and on its Support page press “Open the viewer in the browser”.")}</p>
+      <dl class="kv" style="margin-top:12px"><dt>${L("دستگاه", "Device")}</dt><dd>${esc(dev.name)}</dd><dt>${L("پنل دستگاه", "Device panel")}</dt><dd class="mono ltr">${esc(url || "—")}</dd>
+      <dt>${L("دسترسی", "Access")}</dt><dd>${res.view_only ? L("فقط مشاهده", "View only") : L("مشاهده و کنترل", "View and control")}</dd><dt>${L("پایان", "Ends")}</dt><dd>${esc(when(res.expires_at))}</dd></dl>
+      <p class="muted small" style="margin-top:12px">${L("نمایشگر فقط از همین رایانه باز می‌شود. اگر بین شما و دستگاه NAT یا پراکسی هست و دستگاه نشانی دیگری از شما می‌بیند، جلسه را با «برنامه VNC» از رایانه‌ای در همان شبکه شروع کنید.", "The viewer opens only from this computer. If NAT or a proxy between you and the device makes it see a different address for you, start the session with a VNC app from a computer on the same network.")}</p>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button>${url ? `<a class="btn btn-primary" href="${esc(url)}" target="_blank" rel="noopener">${ic("link")}<span>${L("باز کردن پنل دستگاه", "Open the device panel")}</span></a>` : ""}`,
+  });
+  return s;
+}
+async function stopRemoteOn(devId) {
+  try { await runDeviceCommand(devId, { kind: "remote.stop" }, L("در حال پایان دادن…", "Ending…")); toast(L("جلسه روی دستگاه تمام شد.", "The session on the device ended."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+}
+async function checkinNow(devId) {
+  try { await runDeviceCommand(devId, { kind: "checkin" }, L("دستگاه در حال ارتباط با کنسول…", "The device is checking in…")); toast(L("دستگاه همین حالا با کنسول ارتباط گرفت و تنظیمات تازه را گرفت.", "The device checked in and took the latest settings."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+}
+function supportRows(list, showDevice) {
+  return `<div class="group">${list.map((q) => {
+    const rem = q.remote || {};
+    return `<div class="item">
+      <span class="item-icon ${q.status === "open" ? "warn" : "neutral"}">${ic("lifebuoy", "ic-sm")}</span>
+      <div class="grow" style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(q.display_name || q.user || L("بدون نام (صفحه ورود)", "No name (sign-in screen)"))}</span>${q.user ? `<span class="mono faint small">${esc(q.user)}</span>` : ""}
+          ${q.status === "open" ? stateChip("warn", L("منتظر", "Waiting")) : q.status === "handled" ? stateChip("ok", L("رسیدگی شد", "Handled")) : stateChip("off", L("لغو شد", "Cancelled"))}
+          ${showDevice ? `<button type="button" class="btn btn-quiet btn-sm" data-dev="${q.device_id}">${ic("monitor", "ic-sm")}<span>${esc(q.device)}</span></button> ${deviceStateChip(q.device_state)}` : ""}</div>
+        <div class="item-sub">${esc(when(q.created_at))} · <span class="mono">${esc(q.address || q.device_address)}</span>${q.hostname ? ` · <span class="mono">${esc(q.hostname)}</span>` : ""}</div>
+        ${supportCtxText(q.context) ? `<div class="item-sub">${ic("dashboard", "ic-sm")} ${esc(supportCtxText(q.context))}</div>` : ""}
+        ${q.context?.error ? `<div class="item-sub" style="color:var(--warn)">${esc(q.context.error)}</div>` : ""}
+        ${q.message ? `<div class="item-sub">«${esc(q.message)}»</div>` : ""}
+        ${q.handled_by ? `<div class="item-sub faint">${L("رسیدگی:", "Handled by")} ${esc(q.handled_by)} · ${esc(when(q.handled_at))}</div>` : ""}
+      </div>
+      ${q.status === "open" ? `<span class="item-end row wrap">
+        ${q.device_address ? `<a class="btn btn-secondary btn-sm" href="${esc(devicePanelUrl(q.device_address, "#support"))}" target="_blank" rel="noopener">${ic("link", "ic-sm")}<span>${L("پنل کیوسک", "Kiosk panel")}</span></a>` : ""}
+        ${rem.enabled && !rem.session && q.device_state === "online" ? `<button type="button" class="btn btn-secondary btn-sm" data-sremote="${q.id}">${ic("monitor", "ic-sm")}<span>${L("جلسه از راه دور", "Remote session")}</span></button>` : ""}
+        <button type="button" class="btn btn-quiet btn-sm" data-shandle="${q.id}">${ic("check", "ic-sm")}<span>${L("رسیدگی شد", "Done")}</span></button></span>` : ""}</div>`;
+  }).join("")}</div>`;
+}
+function bindSupportRows(box, list) {
+  $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
+  $$("[data-shandle]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/central/support/${b.dataset.shandle}/handle`, { method: "POST" }); toast(L("رسیدگی‌شده ثبت شد؛ روی خود کیوسک هم بسته می‌شود.", "Marked handled; it closes on the kiosk too."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  })));
+  $$("[data-sremote]", box).forEach((b) => b.addEventListener("click", () => {
+    const q = list.find((x) => x.id === Number(b.dataset.sremote));
+    consoleRemoteSheet({ id: q.device_id, name: q.device, address: q.device_address }, q.uid);
+  }));
+}
+PAGES.csupport = async (box) => {
+  const t = tabs("csupport", [["open", L("منتظر", "Waiting")], ["history", L("سابقه", "History")]]);
+  const list = await api(`/api/central/support?scope=${t.cur === "history" ? "history" : "open"}`);
+  box.innerHTML = `${pageHead(L("درخواست‌های پشتیبانی", "Support requests"), L("وقتی کسی روی یکی از کیوسک‌ها «درخواست پشتیبانی» را بزند، چند ثانیه بعد اینجا و در هشدارها دیده می‌شود.", "When someone taps “Request support” on a kiosk, it shows up here and in the alerts within seconds."))}
+    ${t.html}
+    ${list.length ? supportRows(list, true) : `<div class="card">${emptyState("lifebuoy", t.cur === "history" ? L("سابقه‌ای نیست", "No history") : L("درخواستی منتظر نیست", "Nobody is waiting"), L("کیوسک‌هایی که نسخه‌شان ۲.۸.۹ یا تازه‌تر است درخواست‌هایشان را همان لحظه می‌فرستند.", "Kiosks on 2.8.9 or later send their requests right away."))}</div>`}`;
+  bindTabs(box, "csupport");
+  bindSupportRows(box, list);
+};
+async function deviceSupportBlock(box, d) {
+  const list = await api(`/api/central/support?scope=all&device=${d.id}`);
+  const rem = (d.facts || {}).remote_support || {};
+  const on = d.state === "online";
+  const card = `<div class="card"><div class="section-title" style="margin-top:0">${L("کمک به این دستگاه", "Help this device")}</div>
+    <dl class="kv">
+      <dt>${L("پشتیبانی از راه دور", "Remote support")}</dt><dd>${rem.enabled === undefined ? stateChip("", L("گزارش نشده (نسخه قدیمی‌تر)", "Not reported (older version)")) : rem.enabled ? stateChip("ok", L("روشن", "On")) : stateChip("off", L("خاموش (روی خود دستگاه: sudo kiosk-mav-ctl remote-support on)", "Off (on the device: sudo kiosk-mav-ctl remote-support on)"))}</dd>
+      ${rem.session ? `<dt>${L("جلسه در حال اجرا", "Running session")}</dt><dd>${esc(rem.session_by || "")} · ${L(`تا ${when(rem.session_until)}`, `until ${when(rem.session_until)}`)}</dd>` : ""}
+      <dt>${L("پنل دستگاه", "Device panel")}</dt><dd class="mono ltr">${esc(devicePanelUrl(d.last_ip) || "—")}</dd>
+    </dl>
+    <div class="row wrap" style="margin-top:10px">
+      ${d.last_ip ? `<a class="btn btn-secondary btn-sm" href="${esc(devicePanelUrl(d.last_ip, "#support"))}" target="_blank" rel="noopener">${ic("link", "ic-sm")}<span>${L("باز کردن پنل دستگاه", "Open the device panel")}</span></a>` : ""}
+      <button type="button" class="btn btn-secondary btn-sm" id="dsp-checkin" ${on ? "" : "disabled"}>${ic("refresh", "ic-sm")}<span>${L("ارتباط همین حالا", "Check in now")}</span></button>
+      ${rem.session ? `<button type="button" class="btn btn-danger btn-sm" id="dsp-stop" ${on ? "" : "disabled"}>${ic("x", "ic-sm")}<span>${L("پایان جلسه از راه دور", "End the remote session")}</span></button>`
+        : `<button type="button" class="btn btn-primary btn-sm" id="dsp-remote" ${on && rem.enabled ? "" : "disabled"}>${ic("monitor", "ic-sm")}<span>${L("شروع جلسه از راه دور", "Start a remote session")}</span></button>`}
+    </div>
+    ${on ? "" : `<p class="muted small" style="margin-top:8px">${L("دستگاه الان به کنسول وصل نیست؛ فرمان‌ها فقط به دستگاه آنلاین می‌رسند.", "The device is not connected now; commands reach online devices only.")}</p>`}</div>`;
+  return {
+    html: `${card}<h2 class="section-title">${L("درخواست‌های پشتیبانی این دستگاه", "This device's support requests")}</h2>${list.length ? supportRows(list, false) : `<div class="card">${emptyState("lifebuoy", L("درخواستی ثبت نشده است", "No requests"))}</div>`}`,
+    bind: () => {
+      bindSupportRows(box, list);
+      if ($("#dsp-checkin", box)) $("#dsp-checkin", box).addEventListener("click", () => checkinNow(d.id));
+      if ($("#dsp-stop", box)) $("#dsp-stop", box).addEventListener("click", () => stopRemoteOn(d.id));
+      if ($("#dsp-remote", box)) $("#dsp-remote", box).addEventListener("click", () => consoleRemoteSheet({ id: d.id, name: d.name, address: d.last_ip }, null));
+    },
+  };
+}PAGES.monitoring = async (box) => {
   const t = tabs("monitoring", [["dashboard", L("داشبورد", "Dashboard")], ["events", L("رویدادها", "Events")], ["transfers", L("گزارش انتقال‌ها", "Transfer reports")]]);
   const head = pageHead(L("پایش", "Monitoring"), L("روشن و خاموش شدن، قطع برق، قطع ارتباط و انتقال‌های همه دستگاه‌ها در یک جا", "Power, outages, contact and transfers of every device in one place"));
   if (t.cur === "events" || t.cur === "transfers") {
@@ -4991,7 +5132,7 @@ PAGES.device = async (box) => {
   const engines = f.engines || [];
   const SRC = { central: L("از کنسول", "from the console"), mirror: L("آینه سازمان", "company mirror"), internet: L("اینترنت", "internet"), offline: L("دستی", "manual") };
   const back = S.cache.deviceFrom && S.cache.deviceFrom !== "device" ? S.cache.deviceFrom : "devices";
-  const t = tabs("device", [["summary", L("خلاصه", "Summary")], ["settings", L(`تنظیمات${d.overrides ? ` (${num(d.overrides)} مخصوص)` : ""}`, `Settings${d.overrides ? ` (${d.overrides} own)` : ""}`)], ["engines", L("آنتی‌ویروس‌ها", "Antivirus")], ["alerts", L(`هشدارها${d.alerts ? ` (${num(d.alerts)})` : ""}`, `Alerts${d.alerts ? ` (${d.alerts})` : ""}`)], ["events", L("رویدادها", "Events")], ...(d.role === "kiosk" ? [["transfers", L("انتقال‌ها", "Transfers")]] : [])]);
+  const t = tabs("device", [["summary", L("خلاصه", "Summary")], ["settings", L(`تنظیمات${d.overrides ? ` (${num(d.overrides)} مخصوص)` : ""}`, `Settings${d.overrides ? ` (${d.overrides} own)` : ""}`)], ["engines", L("آنتی‌ویروس‌ها", "Antivirus")], ["alerts", L(`هشدارها${d.alerts ? ` (${num(d.alerts)})` : ""}`, `Alerts${d.alerts ? ` (${d.alerts})` : ""}`)], ["events", L("رویدادها", "Events")], ...(d.role === "kiosk" ? [["transfers", L("انتقال‌ها", "Transfers")]] : []), ...(active ? [["support", L(`پشتیبانی${(d.facts || {}).support_open ? ` (${num(d.facts.support_open)})` : ""}`, `Support${(d.facts || {}).support_open ? ` (${d.facts.support_open})` : ""}`)]] : [])]);
   const head = `<div style="margin-bottom:8px"><button type="button" class="btn btn-quiet btn-sm" id="dp-back">${ic("chev-right", "ic-sm flip")}<span>${L("بازگشت", "Back")}</span></button></div>
     ${pageHead(`${esc(d.name)}`, `${deviceStateChip(d.state)} ${lockdownChip(d.lockdown)} <span class="muted small">${esc([ROLE_NAMES()[d.role] || d.role, d.group ? L(`گروه «${d.group}»`, `group “${d.group}”`) : L("بدون گروه", "no group"), d.hostname, d.last_ip].filter(Boolean).join(" · "))}</span>`,
       active ? `<button type="button" class="btn btn-secondary" id="dp-sec">${ic("shield-alert")}<span>${L("ایمن‌سازی و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button><button type="button" class="btn btn-secondary" id="dp-more">${L("کارهای بیشتر", "More")}${ic("chev-down", "ic-sm")}</button>`
@@ -5029,8 +5170,8 @@ PAGES.device = async (box) => {
       </div>`;
   } else if (t.cur === "settings") {
     body = await deviceSettingsHtml(d);
-  } else if (t.cur === "events" || t.cur === "transfers") {
-    extra = t.cur === "events" ? await eventsBlock(box, id) : await transfersBlock(box, id);
+  } else if (t.cur === "events" || t.cur === "transfers" || t.cur === "support") {
+    extra = t.cur === "events" ? await eventsBlock(box, id) : t.cur === "support" ? await deviceSupportBlock(box, d) : await transfersBlock(box, id);
     body = extra.html;
   } else if (t.cur === "engines") {
     body = engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
@@ -5063,6 +5204,10 @@ PAGES.device = async (box) => {
   if (t.cur === "settings") bindDeviceSettings(box, d);
   if (extra) extra.bind();
   if ($("#dp-more", box)) $("#dp-more", box).addEventListener("click", (e) => menu(e.currentTarget, [
+    { label: L("ارتباط همین حالا", "Check in now"), icon: "refresh", run: () => checkinNow(id) },
+    { label: L("شروع جلسه از راه دور…", "Start a remote session…"), icon: "monitor", run: () => consoleRemoteSheet({ id, name: d.name, address: d.last_ip }, null) },
+    d.last_ip ? { label: L("باز کردن پنل دستگاه", "Open the device panel"), icon: "link", run: () => window.open(devicePanelUrl(d.last_ip, "#support"), "_blank", "noopener") } : null,
+    "-",
     { label: L("اعمال دوباره تنظیمات کنسول", "Apply the console's settings again"), icon: "refresh", run: () => reapply(null) },
     { label: L("کد اضطراری برای این دستگاه", "Emergency code for this device"), icon: "unlock", run: () => emergencySheet(d) },
     "-",

@@ -554,6 +554,46 @@ class CentralTransfer(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CentralSupport(Base):
+    """2.8.9: a support request made on a device ("Request support"), as the device last reported it."""
+
+    __tablename__ = "central_support"
+    __table_args__ = (UniqueConstraint("device_pk", "uid", name="uq_central_support_device_uid"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"), index=True)
+    uid: Mapped[int] = mapped_column(Integer, default=0)  # the request's id on the device
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open | handled | cancelled
+    username: Mapped[str] = mapped_column(String(128), default="")
+    display_name: Mapped[str] = mapped_column(String(255), default="")
+    address: Mapped[str] = mapped_column(String(64), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    context_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    handled_by: Mapped[str] = mapped_column(String(128), default="")
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CentralCommand(Base):
+    """2.8.9: something an administrator asked one device to do now (central/commands.py on the device)."""
+
+    __tablename__ = "central_commands"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="")
+    args_json: Mapped[str] = mapped_column(Text, default="{}")
+    # queued | sent | done | failed | expired
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    created_by: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
 class MavScan(Base):
     """2.5 (web MAV): one uploaded file and every engine's verdict. The file itself is not kept."""
 

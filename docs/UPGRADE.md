@@ -15,6 +15,17 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.9
+
+- Central console: migration `0011_v289` adds the tables `central_support` and `central_commands`. It runs by itself
+  when the service starts. Nothing changes in nginx: the long poll uses the existing agent port and its timeout.
+- Upgrade the console first. A 2.8.9 device with an older console finds no command channel and asks again only every
+  10 minutes; a device older than 2.8.9 gets no commands (the console says "The device did not answer") and its
+  support alert has no details.
+- Each connected device now keeps one HTTPS request open to the console's agent port; the console runs one service
+  process, so plan for one open connection per device (nginx and the service handle thousands).
+- Remote sessions started from the console still need root on each device to allow them
+  (`sudo kiosk-mav-ctl remote-support on`); nothing turns that on for you.
 # Upgrading to 2.8.8
 
 - Central console: migration `0010_v288` adds the tables `central_events` and `central_transfers` and the column

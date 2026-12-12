@@ -239,11 +239,12 @@ class Transport:
         return ctx
 
     def call(self, base: str, ca_pem: str, method: str, path: str, body: dict[str, Any] | None = None,
-             with_cert: bool = True, stream_to: Path | None = None, max_bytes: int = 0) -> tuple[int, Any]:
+             with_cert: bool = True, stream_to: Path | None = None, max_bytes: int = 0,
+             timeout: float | None = None) -> tuple[int, Any]:
         import httpx
 
         ext = {"sni_hostname": AGENT_SERVER_NAME}
-        with httpx.Client(verify=self._ctx(ca_pem, with_cert), timeout=self.timeout) as c:
+        with httpx.Client(verify=self._ctx(ca_pem, with_cert), timeout=timeout or self.timeout) as c:
             if stream_to is not None:
                 with c.stream(method, base + path, extensions=ext) as r:
                     if r.status_code != 200:
@@ -344,8 +345,18 @@ def collect_facts() -> dict[str, Any]:
         "applied_serial": int(s.get("applied_serial", 0)), "compliance": compliance(),
         "lockdown": s.get("lockdown", "off"), "override_until": s.get("override_until", ""),
         "cert_not_after": s.get("cert_not_after", ""), "last_error": s.get("last_error", ""),
-        "last_drift": s.get("last_drift") or {}, "time": _iso(_now()),
+        "last_drift": s.get("last_drift") or {}, "time": _iso(_now()), "remote_support": _remote_facts(),
     }
+
+
+def _remote_facts() -> dict[str, Any]:
+    """2.8.9: whether a remote session can be started on this device (root's switch) and whether one runs."""
+    try:
+        from backend.app.central.commands import remote_facts
+
+        return remote_facts()
+    except Exception:
+        return {}
 
 
 _INV_CACHE: dict[str, Any] = {}
@@ -697,6 +708,10 @@ def run_once() -> dict[str, Any]:
             result["events_sent"] = power.flush()
         except Exception as exc:
             log.warning("events not sent: %s", exc.__class__.__name__)
+        if body.get("support_wanted"):  # 2.8.9: support requests (a console older than 2.8.9 does not ask)
+            from backend.app.central import commands
+
+            result["support_sent"] = commands.push_support()
         level = body.get("transfer_reports")
         if level in ("full", "anonymous"):
             try:
@@ -816,10 +831,16 @@ class AgentLoop:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="central-agent", daemon=True)
         self._thread.start()
+        from backend.app.central.commands import command_loop  # 2.8.9: the fast command channel
+
+        command_loop.start()
 
     def stop(self) -> None:
         running = bool(self._thread and self._thread.is_alive())
         self._stop.set()
+        from backend.app.central.commands import command_loop
+
+        command_loop.stop()
         if running and is_enrolled():
             try:  # 2.8.8: reboot / power off / service stop, told to the console right away
                 from backend.app.central import power
