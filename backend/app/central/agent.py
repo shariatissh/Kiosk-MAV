@@ -634,7 +634,24 @@ def run_once() -> dict[str, Any]:
             raise
         except Exception as exc:
             _set_error(f"console unreachable ({exc.__class__.__name__})")
+            # 2.8.8: how long the console could not be reached is reported once it can be again
+            s = load_state()
+            s.setdefault("unreachable_since", _iso(_now()))
+            s["unreachable_tries"] = int(s.get("unreachable_tries", 0)) + 1
+            s["unreachable_reason"] = exc.__class__.__name__
+            save_state(s)
             return {"status": "unreachable", "reason": exc.__class__.__name__}
+        if code == 200 and s.get("unreachable_since"):
+            from backend.app.central import power
+
+            since = _parse(s.get("unreachable_since"))
+            power.queue("console_unreachable", since=s.get("unreachable_since"), until=_iso(_now()),
+                        seconds=int((_now() - since).total_seconds()) if since else None,
+                        tries=int(s.get("unreachable_tries", 0)), reason=str(s.get("unreachable_reason", ""))[:64])
+            s = load_state()
+            for k in ("unreachable_since", "unreachable_tries", "unreachable_reason"):
+                s.pop(k, None)
+            save_state(s)
         if code in (401, 403) and isinstance(body, dict) and (body.get("detail") or {}).get("code") == "DEVICE_REMOVED":
             _release("removed_by_console", "central")
             return {"status": "removed"}
@@ -673,6 +690,26 @@ def run_once() -> dict[str, Any]:
                 result["renewed"] = True
         except Exception as exc:
             log.warning("certificate renewal failed: %s", exc.__class__.__name__)
+        # 2.8.8: power/availability events and transfer reports (a console older than 2.8.8 asks for neither)
+        try:
+            from backend.app.central import power
+
+            result["events_sent"] = power.flush()
+        except Exception as exc:
+            log.warning("events not sent: %s", exc.__class__.__name__)
+        level = body.get("transfer_reports")
+        if level in ("full", "anonymous"):
+            try:
+                from backend.app.central import reports
+
+                result["transfers_sent"] = reports.send(level)
+            except Exception as exc:
+                log.warning("transfer reports not sent: %s", exc.__class__.__name__)
+        elif level == "off":
+            s = load_state()
+            if s.get("transfer_reports") != "off":  # nothing is kept for later: reports start again from now
+                s.update(transfer_reports="off", transfer_cursor=_iso(_now()))
+                save_state(s)
         s = load_state()
         s["last_checkin"] = _iso(_now())
         if result["status"] != "rejected":
@@ -770,21 +807,40 @@ class AgentLoop:
             return
         if self._thread and self._thread.is_alive():
             return
+        try:  # 2.8.8: how the previous run ended (power cut, reboot, crash...), for the console
+            from backend.app.central import power
+
+            power.on_startup()
+        except Exception:
+            log.exception("start-up event not recorded")
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="central-agent", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        running = bool(self._thread and self._thread.is_alive())
         self._stop.set()
+        if running and is_enrolled():
+            try:  # 2.8.8: reboot / power off / service stop, told to the console right away
+                from backend.app.central import power
+
+                power.on_shutdown()
+            except Exception:
+                log.exception("shutdown event not recorded")
 
     def _loop(self) -> None:
-        delay = 15.0
-        while not self._stop.wait(delay):
+        from backend.app.central import power
+
+        due = time.monotonic() + 15.0
+        while not self._stop.wait(60.0 if time.monotonic() + 60.0 < due else max(1.0, due - time.monotonic())):
             cfg = get_config_manager().config.agent
-            # a little jitter so a fleet that rebooted together does not check in at the same second
-            delay = cfg.checkin_minutes * 60.0 + secrets.randbelow(20)
             if not cfg.enrolled:
                 continue
+            power.heartbeat()  # 2.8.8: every minute, so the down time after a power cut is known to the minute
+            if time.monotonic() < due:
+                continue
+            # a little jitter so a fleet that rebooted together does not check in at the same second
+            due = time.monotonic() + cfg.checkin_minutes * 60.0 + secrets.randbelow(20)
             try:
                 self.last = run_once()
                 self.last["at"] = time.time()
@@ -816,6 +872,9 @@ def _status_view() -> dict[str, Any]:
         "applied_serial": s.get("applied_serial", 0), "applied_at": s.get("applied_at", ""),
         "last_checkin": s.get("last_checkin", ""), "last_error": s.get("last_error", ""),
         "last_drift": s.get("last_drift"), "cert_not_after": s.get("cert_not_after", ""),
+        # 2.8.8: what this device reports to the console besides its state
+        "transfer_reports": s.get("transfer_reports", ""), "transfers_reported_at": s.get("transfers_reported_at", ""),
+        "pending_events": len(s.get("pending_events") or []),
         "connected_at": s.get("connected_at", ""), "override_until": s.get("override_until", "")
         if override_active(s) else "", "checkin_minutes": cfg.agent.checkin_minutes,
         "emergency_request": (s.get("emergency_request") or {}).get("code", "")

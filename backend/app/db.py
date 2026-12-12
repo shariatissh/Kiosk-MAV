@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
 )
@@ -410,6 +411,8 @@ class CentralDevice(Base):
     notes: Mapped[str] = mapped_column(String(512), default="")
     # 2.8.7: this device's own settings on top of its group profile (central/inherit.py)
     overrides_json: Mapped[str] = mapped_column(Text, default="{}")
+    # 2.8.8: the last power event ({"how": "poweroff"|"reboot"|..., "at": ...}) until the device is back
+    power_json: Mapped[str] = mapped_column(Text, default="{}")
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by: Mapped[str] = mapped_column(String(128), default="")
 
@@ -504,6 +507,51 @@ class CentralCheckin(Base):
     status: Mapped[str] = mapped_column(String(16), default="ok")
     threats: Mapped[int] = mapped_column(Integer, default=0)
     transfers: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CentralEvent(Base):
+    """2.8.8: what happened to a device: start-up after a power cut, reboot, shutdown, lost contact, back online."""
+
+    __tablename__ = "central_events"
+    __table_args__ = (UniqueConstraint("device_pk", "uid", name="uq_central_events_device_uid"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"), index=True)
+    uid: Mapped[str] = mapped_column(String(40), default="")
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    source: Mapped[str] = mapped_column(String(16), default="device")  # device | console
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class CentralTransfer(Base):
+    """2.8.8: a finished transfer reported by a kiosk (central/reports.py)."""
+
+    __tablename__ = "central_transfers"
+    __table_args__ = (UniqueConstraint("device_pk", "uid", name="uq_central_transfers_device_uid"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_pk: Mapped[int] = mapped_column(ForeignKey("central_devices.id", ondelete="CASCADE"), index=True)
+    uid: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(32), default="", index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    username: Mapped[str] = mapped_column(String(128), default="", index=True)
+    project: Mapped[str] = mapped_column(String(255), default="")
+    destination: Mapped[str] = mapped_column(String(128), default="")
+    usb: Mapped[str] = mapped_column(String(128), default="")
+    total_files: Mapped[int] = mapped_column(Integer, default=0)
+    clean_files: Mapped[int] = mapped_column(Integer, default=0)
+    infected_files: Mapped[int] = mapped_column(Integer, default=0)
+    blocked_files: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_files: Mapped[int] = mapped_column(Integer, default=0)
+    total_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    transferred_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    level: Mapped[str] = mapped_column(String(16), default="full")  # full | anonymous
+    stopped_json: Mapped[str] = mapped_column(Text, default="[]")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class MavScan(Base):

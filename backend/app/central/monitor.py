@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
-from backend.app.db import CentralAlert, CentralCheckin, CentralConnectCode, CentralDevice, get_session_factory
+from backend.app.db import (
+    CentralAlert, CentralCheckin, CentralConnectCode, CentralDevice, CentralEvent, CentralTransfer, get_session_factory)
 
 log = logging.getLogger("kiosk_mav.central")
 
@@ -32,12 +33,17 @@ SEVERITY = {
     "drift_corrected": "info", "threats_blocked": "info", "device_left": "info",
     # 2.8.4: console-level: a newer vulnerability database is published ("notify" mode), and the console's own disk
     "vuln_feed_update": "info", "console_disk": "warning",
+    # 2.8.8: power and availability (central/power.py on the device)
+    "unexpected_shutdown": "warning", "service_crash": "warning", "powered_off": "info",
 }
 # 2.8.4: the console's data disk (database, vulnerability files, antivirus packages). Below these it alerts.
 DISK_WARN_FREE = (0.10, 2 * 1024 ** 3)   # 10 % or 2 GB free, whichever is larger
 DISK_CRIT_FREE = (0.03, 512 * 1024 ** 2)  # 3 % or 512 MB free: SQLite is about to fail ("disk I/O error")
 # kinds that describe something that happened (not a state): they stay open until acknowledged
-EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left"}
+EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left", "unexpected_shutdown", "service_crash"}
+# 2.8.8: what a device may report (power.py) and what the console adds itself
+DEVICE_EVENT_KINDS = {"startup", "service_start", "shutdown", "console_unreachable"}
+CONSOLE_EVENT_KINDS = {"offline", "online", "powered_off"}
 AUDIT_SEVERITY = {"critical": "CRITICAL", "warning": "WARNING", "info": "INFO"}
 
 
@@ -170,7 +176,7 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
     for kind, detail in active.items():
         open_alert(db, dev, kind, detail, severity=sev_override.get(kind))
     state_kinds = {"not_ready", "stale_db", "engine_problem", "not_compliant", "emergency_open", "cert_expiring",
-                   "kernel_usb", "support_waiting", "offline", "hardening"}
+                   "kernel_usb", "support_waiting", "offline", "powered_off", "hardening"}
     resolve(db, dev, state_kinds - set(active))
     # events
     threats = int(facts.get("threats_24h") or 0)
@@ -181,15 +187,55 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
         open_alert(db, dev, "drift_corrected", {"settings": drift.get("settings", [])[:30], "at": drift.get("at")})
 
 
+def power(dev: CentralDevice) -> dict[str, Any]:
+    try:
+        doc = json.loads(dev.power_json or "{}")
+    except ValueError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
 def device_state(dev: CentralDevice, now: datetime | None = None) -> str:
-    """online | offline | never (never checked in) | removed."""
+    """online | offline | off (shut down on purpose, 2.8.8) | never (never checked in) | removed."""
     if dev.status != "active":
         return "removed"
     seen = _aware(dev.last_seen_at)
     if seen is None:
         return "never"
     limit = get_config_manager().config.central.offline_after_minutes
-    return "online" if (now or _now()) - seen <= timedelta(minutes=limit) else "offline"
+    if (now or _now()) - seen <= timedelta(minutes=limit):
+        return "online"
+    # a device that said it was powering off is "shut down", not lost; one that said it was rebooting and did not
+    # come back is offline like any other
+    return "off" if power(dev).get("how") in ("poweroff", "shutdown") else "offline"
+
+
+def add_event(db: Session, dev: CentralDevice, kind: str, detail: dict[str, Any], at: datetime | None = None,
+              uid: str = "", source: str = "console") -> CentralEvent | None:
+    """One line of the device timeline. A device event the console already has (same uid) is ignored."""
+    import secrets
+
+    uid = uid or ("c-" + secrets.token_hex(8))
+    if source == "device" and db.query(CentralEvent.id).filter(CentralEvent.device_pk == dev.id,
+                                                                 CentralEvent.uid == uid).first():
+        return None
+    row = CentralEvent(device_pk=dev.id, uid=uid[:40], kind=kind, at=at or _now(), received_at=_now(), source=source,
+                       detail_json=json.dumps(detail, ensure_ascii=False, default=str))
+    db.add(row)
+    return row
+
+
+def came_back(db: Session, dev: CentralDevice) -> None:
+    """A check-in from a device that was offline or shut down: "back online" on its timeline, alerts resolved."""
+    rows = (db.query(CentralAlert).filter(CentralAlert.device_pk == dev.id, CentralAlert.kind.in_(["offline", "powered_off"]),
+                                          CentralAlert.status.in_(["open", "acknowledged"])).all())
+    if rows:
+        since = min(_aware(r.opened_at) for r in rows)  # type: ignore[type-var]
+        add_event(db, dev, "online", {"after": rows[0].kind, "since": since.isoformat() if since else "",
+                                      "seconds": int((_now() - since).total_seconds()) if since else None})
+    resolve(db, dev, {"offline", "powered_off"})
+    if dev.power_json and dev.power_json != "{}":
+        dev.power_json = "{}"
 
 
 def console_disk() -> dict[str, Any]:
@@ -225,17 +271,29 @@ def sweep(db: Session) -> dict[str, int]:
     offline = 0
     for dev in db.query(CentralDevice).filter(CentralDevice.status == "active").all():
         stt = device_state(dev, now)
-        if stt == "offline":
+        if stt in ("offline", "off"):
             offline += 1
-            open_alert(db, dev, "offline", {"last_seen": dev.last_seen_at.isoformat() if dev.last_seen_at else ""})
+            kind = "offline" if stt == "offline" else "powered_off"
+            seen = dev.last_seen_at.isoformat() if dev.last_seen_at else ""
+            had = (db.query(CentralAlert.id).filter(CentralAlert.device_pk == dev.id, CentralAlert.kind == kind,
+                                                    CentralAlert.status.in_(["open", "acknowledged"])).first())
+            detail = {"last_seen": seen}
+            if stt == "off" or power(dev).get("how"):
+                detail.update(power={k: v for k, v in power(dev).items() if k in ("how", "at")})
+            open_alert(db, dev, kind, detail)
+            resolve(db, dev, {"offline", "powered_off"} - {kind})
+            if not had:  # 2.8.8: on the device timeline once, when it happens
+                add_event(db, dev, kind, detail)
         elif stt == "online":
-            resolve(db, dev, {"offline"})
+            resolve(db, dev, {"offline", "powered_off"})
     for code in db.query(CentralConnectCode).filter(CentralConnectCode.status == "open").all():
         if _aware(code.expires_at) and _aware(code.expires_at) < now:  # type: ignore[operator]
             code.status = "expired"
             code.closed_at = code.expires_at
     check_console_disk(db)
     db.query(CentralCheckin).filter(CentralCheckin.at < now - timedelta(days=cfg.history_days)).delete()
+    db.query(CentralEvent).filter(CentralEvent.at < now - timedelta(days=cfg.report_days)).delete()
+    db.query(CentralTransfer).filter(CentralTransfer.received_at < now - timedelta(days=cfg.report_days)).delete()
     db.query(CentralAlert).filter(CentralAlert.status == "resolved",
                                   CentralAlert.resolved_at < now - timedelta(days=max(cfg.history_days, 90))).delete()
     commit(db)

@@ -103,6 +103,44 @@ group's page name the devices that have own settings; the devices list shows "N 
 API: `GET /api/central/devices/{id}/settings`, `PUT …/settings {key, mode: value|local|inherit, value}`,
 `POST …/settings/reset`.
 
+## Monitoring: power, availability and transfer reports (2.8.8)
+
+**Monitoring** (side menu) has three tabs: **Dashboard** (devices online / offline / shut down / not yet seen,
+unexpected shutdowns of 7 days, transfers and infected files of 24 hours, a 14-day transfers chart, availability per
+device over 24 h and 7 days, latest events), **Events** (the timeline of every device, filterable) and **Transfer
+reports** (search, filters, details, CSV export). The device page has the same **Events** and **Transfers** tabs.
+
+**Power events** (`central/power.py` on the device). A device cannot report a power cut while it happens, so it is
+found at the next start, as Windows does with event 6008:
+
+| On the device | Console event | Alert |
+|---|---|---|
+| every minute: `agent/alive.json` = boot id + time | — | — |
+| service stops: `agent/shutdown.json` = how (`reboot`, `poweroff`, `shutdown` from systemd's queued target, or `service_stop`); told to the console at once (≤ 4 s) | `shutdown` | — |
+| next start, new boot id, shutdown marker of the previous boot | `startup` (previous: reboot / poweroff, down time) | — |
+| next start, new boot id, no marker | `startup` previous `unexpected` (power cut, hard reset, freeze, kernel crash), down time = last alive → boot | `unexpected_shutdown` (warning, event) |
+| next start, same boot id, no marker | `service_start` previous `service_crash` | `service_crash` (warning, event) |
+| check-in fails, then works | `console_unreachable` (since, until, tries) | — |
+
+The console adds `offline`, `powered_off` and `online` (with the time it was away). A device whose last event is a
+`poweroff`/`shutdown` shows as **Shut down** with the info alert `powered_off` instead of the critical `offline`; one
+that went to `reboot` and did not come back is offline. Events wait on the device (`pending_events`, at most 100) and
+are sent after each check-in to `POST /api/agent/v1/events`; every event has a uid, repeats are ignored.
+
+**Availability** is the share of expected check-ins (one per `checkin_minutes`) that arrived in the window, since
+the device was connected.
+
+**Transfer reports** (`central/reports.py`). The check-in answer carries `transfer_reports` (console setting
+`central.transfer_reports`): `full` (user, project, destination, drive, counts, sizes, and for each stopped file its
+path, status, threat names, engines and SHA-256), `anonymous` (no user, project or paths; the console also drops them
+if a device sends them) or `off`. The device sends what finished since `transfer_cursor` (first time: 7 days back) to
+`POST /api/agent/v1/transfers`, in batches of 100. File contents are never sent. File check servers (role `mav`)
+send none. Events and reports are kept `central.report_days` (180) days.
+
+Admin API: `GET /api/central/monitoring?tz=`, `GET /api/central/events?device=&kind=&days=`,
+`GET /api/central/transfers?device=&status=threats|completed|failed&q=&days=&limit=&offset=&format=csv`,
+`GET /api/central/transfers/{id}`.
+
 ## Emergency codes
 
 On the device: **Emergency code › Get a request code** (8 characters, 30 minutes, 5 tries). In the console:

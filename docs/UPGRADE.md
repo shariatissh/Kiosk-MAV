@@ -15,6 +15,18 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.8
+
+- Central console: migration `0010_v288` adds the tables `central_events` and `central_transfers` and the column
+  `central_devices.power_json`. It runs by itself when the service starts.
+- New console settings: **Transfer reports from kiosks** (`central.transfer_reports`: `full` by default, `anonymous`,
+  `off`) and **Keep events and transfer reports** (`central.report_days`, 180). Check the first one against your
+  privacy rules before upgrading the kiosks: from 2.8.8 a kiosk reports its finished transfers of the last 7 days at its
+  first check-in, with user names unless the console says `anonymous` or `off`.
+- Upgrade the console first. Kiosks older than 2.8.8 keep working and simply send no events or reports; a 2.8.8 kiosk
+  with an older console keeps its events waiting (at most 100) and sends no reports.
+- The agent now wakes every minute (to record that the device is alive); it still checks in every few minutes.
+
 # Upgrading to 2.8.7
 
 - Central console: database migration `0009_v287` adds `central_devices.overrides_json` (empty for every device, so

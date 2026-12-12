@@ -304,6 +304,11 @@ class CentralConfig(BaseModel):
     device_cert_days: int = Field(default=365, ge=30, le=825)
     # keep the per-device check-in history this long (alerts and audit records follow their own retention)
     history_days: int = Field(default=30, ge=1, le=365)
+    # 2.8.8: what kiosks send about finished transfers (central/reports.py): "full" (user, project, file paths of
+    # stopped files), "anonymous" (counts, sizes, destination, drive, threat names; no names or paths) or "off"
+    transfer_reports: Literal["full", "anonymous", "off"] = "full"
+    # device events (power, availability) and transfer reports are kept this long on the console
+    report_days: int = Field(default=180, ge=7, le=3650)
     # 2.5.3: vulnerability assessment (central/vulnscan.py). Devices are re-checked against the vulnerability
     # database this often, and whenever their software or the database changes.
     vuln_check_hours: int = Field(default=24, ge=1, le=168)

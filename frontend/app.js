@@ -4565,7 +4565,7 @@ function isCentral() { return appRole() === "central"; }
 function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
-  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")]] },
   { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
@@ -4592,7 +4592,7 @@ const LOCKDOWN = () => ({
   strict: [L("سخت‌گیرانه", "Strict"), L("پنل مدیریت دستگاه کاملاً بسته است؛ فقط کاربرانی که استثنا شده‌اند، یا کسی که از همین کنسول کد اضطراری گرفته، می‌توانند بازش کنند.", "The device's admin panel is closed, except for exception users or with an emergency code from this console.")],
 });
 function lockdownChip(mode) { const t = LOCKDOWN()[mode] || LOCKDOWN().off; return stateChip(mode === "off" ? "off" : mode === "strict" ? "warn" : "tint", L(`قفل: ${t[0]}`, `Lockdown: ${t[0]}`)); }
-const DEVICE_STATE = () => ({ online: ["ok", L("آنلاین", "Online")], offline: ["err", L("قطع", "Offline")], never: ["warn", L("هنوز وصل نشده", "Not yet seen")], removed: ["off", L("حذف‌شده", "Removed")] });
+const DEVICE_STATE = () => ({ online: ["ok", L("آنلاین", "Online")], offline: ["err", L("قطع", "Offline")], off: ["off", L("خاموش", "Shut down")], never: ["warn", L("هنوز وصل نشده", "Not yet seen")], removed: ["off", L("حذف‌شده", "Removed")] });
 function deviceStateChip(st) { const [k, l] = DEVICE_STATE()[st] || ["", st]; return stateChip(k, l); }
 const ROLE_NAMES = () => ({ kiosk: L("کیوسک", "Kiosk"), mav: L("سرور بررسی فایل", "File check server"), central: L("کنسول", "Console") });
 const SEV = () => ({ critical: ["err", L("بحرانی", "Critical")], warning: ["warn", L("هشدار", "Warning")], info: ["", L("اطلاع", "Info")] });
@@ -4600,7 +4600,10 @@ function alertText(a) {
   const d = a.detail || {};
   const list = (x) => (x || []).join(L("، ", ", "));
   return ({
-    offline: [L("ارتباط دستگاه با کنسول قطع است", "The device is offline"), d.last_seen ? L(`آخرین ارتباط: ${when(d.last_seen)}`, `Last seen: ${when(d.last_seen)}`) : ""],
+    offline: [d.power?.how === "reboot" ? L("دستگاه بعد از راه‌اندازی دوباره برنگشت", "The device did not come back after a restart") : L("ارتباط دستگاه با کنسول قطع است", "The device is offline"), d.last_seen ? L(`آخرین ارتباط: ${when(d.last_seen)}`, `Last seen: ${when(d.last_seen)}`) : ""],
+    powered_off: [L("دستگاه خاموش شده است", "The device was shut down"), [d.power?.at ? L(`خاموش شد: ${when(d.power.at)}`, `shut down at ${when(d.power.at)}`) : "", L("به‌صورت عادی؛ با روشن شدن خودش برطرف می‌شود", "normally; clears when it is switched on")].filter(Boolean).join(" · ")],
+    unexpected_shutdown: [L("دستگاه ناگهانی خاموش شده بود (قطع برق، ری‌ست سخت یا هنگ)", "The device went down unexpectedly (power cut, hard reset or freeze)"), [d.down_from ? L(`از ${when(d.down_from)}`, `from ${when(d.down_from)}`) : "", d.boot_time ? L(`تا ${when(d.boot_time)}`, `to ${when(d.boot_time)}`) : "", d.down_seconds != null ? durText(d.down_seconds) : ""].filter(Boolean).join(" · ")],
+    service_crash: [L("سرویس Kiosk-MAV روی دستگاه ناگهان متوقف شد", "The Kiosk-MAV service stopped unexpectedly on the device"), d.down_seconds != null ? L(`پس از ${durText(d.down_seconds)} دوباره بالا آمد`, `back after ${durText(d.down_seconds)}`) : ""],
     not_ready: [L("دستگاه آماده کار نیست", "The device is not ready"), list((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]))],
     profile_rejected: [L("دستگاه تنظیمات گروه را نپذیرفت", "The device refused the profile"), d.reason || ""],
     stale_db: [L("بانک ویروس قدیمی است", "Antivirus database is old"), list((d.engines || []).map((e) => L(`${e.name} (${num(e.hours)} ساعت)`, `${e.name} (${e.hours} h)`)))],
@@ -4642,7 +4645,7 @@ async function centralOverview(box) {
       ${o.ca_ready ? "" : `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("گواهی‌های امنیتی کنسول ساخته نشده‌اند", "The console certificates are missing")}</div><div class="b-text">${L("بدون آن‌ها هیچ دستگاهی نمی‌تواند وصل شود. روی همین سرور این دستور را اجرا کنید:", "No device can connect without them. On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></div></div></div>`}
       ${o.console_disk && o.console_disk.level && o.console_disk.level !== "ok" ? `<div class="banner ${o.console_disk.level === "critical" ? "err" : "warn"}">${ic("alert")}<div class="b-body"><div class="b-title">${L("فضای دیسک خود کنسول رو به اتمام است", "The console's own disk is almost full")}</div><div class="b-text">${L(`${bytes(o.console_disk.free)} آزاد از ${bytes(o.console_disk.total)}. اگر دیسک کاملاً پر شود، پایگاه داده کنسول از کار می‌افتد و پنل بالا نمی‌آید. فایل‌های قدیمی (مثلاً لاگ‌ها یا بسته‌های قدیمی) را پاک کنید یا دیسک را بزرگ‌تر کنید.`, `${bytes(o.console_disk.free)} free of ${bytes(o.console_disk.total)}. If the disk fills up, the console's database stops and the panel does not start. Remove old files (logs, old packages) or grow the disk.`)}</div></div></div>` : ""}
       <div class="kpis">
-        <div class="kpi ${o.offline ? "err" : ""}"><div class="k-label">${L("دستگاه آنلاین", "Devices online")}</div><div class="k-value">${num(o.online)} / ${num(o.devices)}</div><div class="k-hint">${o.offline ? L(`${num(o.offline)} قطع`, `${o.offline} offline`) : o.devices ? L("همه وصل‌اند", "All in contact") : L("هنوز دستگاهی نیست", "No device yet")}</div></div>
+        <div class="kpi ${o.offline ? "err" : ""}"><div class="k-label">${L("دستگاه آنلاین", "Devices online")}</div><div class="k-value">${num(o.online)} / ${num(o.devices)}</div><div class="k-hint">${o.offline || o.off ? [o.offline ? L(`${num(o.offline)} قطع`, `${o.offline} offline`) : "", o.off ? L(`${num(o.off)} خاموش`, `${o.off} shut down`) : ""].filter(Boolean).join(" · ") : o.devices ? L("همه وصل‌اند", "All in contact") : L("هنوز دستگاهی نیست", "No device yet")}</div></div>
         <div class="kpi ${crit ? "err" : warn ? "warn" : ""}"><div class="k-label">${L("هشدار باز", "Open alerts")}</div><div class="k-value">${num(crit + warn)}</div><div class="k-hint">${crit ? L(`${num(crit)} بحرانی`, `${crit} critical`) : warn ? L(`${num(warn)} هشدار`, `${warn} warning(s)`) : L("چیزی نیست", "None")}</div></div>
         <div class="kpi ${o.stale_db ? "warn" : ""}"><div class="k-label">${L("بانک ویروس قدیمی", "Old databases")}</div><div class="k-value">${num(o.stale_db)}</div><div class="k-hint">${L("دستگاه با آنتی‌ویروسِ به‌روزنشده", "devices with an outdated engine")}</div></div>
         <div class="kpi ${o.threats_24h ? "err" : ""}"><div class="k-label">${L("فایل خطرناک در ۲۴ ساعت گذشته", "Threats in 24 h")}</div><div class="k-value">${num(o.threats_24h)}</div><div class="k-hint">${L(`${num(o.transfers_24h)} انتقال`, `${o.transfers_24h} transfers`)}</div></div>
@@ -4672,6 +4675,177 @@ async function centralOverview(box) {
   $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => { if (b.dataset.dev) deviceSheet(Number(b.dataset.dev)); }));
   $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
 }
+
+/* ---------------------------------------------------------------- central: monitoring (2.8.8) */
+function durText(s) {
+  if (s == null) return "";
+  if (s < 90) return L(`${num(Math.max(1, Math.round(s)))} ثانیه`, `${Math.max(1, Math.round(s))} s`);
+  const m = Math.round(s / 60);
+  if (m < 90) return L(`${num(m)} دقیقه`, `${m} min`);
+  const h = Math.floor(m / 60);
+  if (h < 48) return L(`${num(h)} ساعت${m % 60 ? ` و ${num(m % 60)} دقیقه` : ""}`, `${h} h${m % 60 ? ` ${m % 60} min` : ""}`);
+  return L(`${num(Math.round(h / 24))} روز`, `${Math.round(h / 24)} days`);
+}
+const POWER_HOW = () => ({ reboot: L("راه‌اندازی دوباره", "restart"), poweroff: L("خاموش شدن", "power off"), shutdown: L("خاموش شدن", "shutdown"), service_stop: L("توقف سرویس Kiosk-MAV", "Kiosk-MAV service stop") });
+/* [title, sub, kind, icon] of one timeline line */
+function eventText(e) {
+  const d = e.detail || {};
+  const H = POWER_HOW();
+  const down = d.down_seconds != null ? L(`خاموش بود: ${durText(d.down_seconds)}`, `down for ${durText(d.down_seconds)}`) : "";
+  switch (e.kind) {
+    case "startup":
+      if (d.previous === "unexpected") return [L("بعد از خاموشی ناگهانی روشن شد (قطع برق، ری‌ست سخت یا هنگ)", "Started after an unexpected shutdown (power cut, hard reset or freeze)"), [down, d.down_from ? L(`آخرین نشانه زنده بودن: ${when(d.down_from)}`, `last sign of life: ${when(d.down_from)}`) : ""].filter(Boolean).join(" · "), "err", "alert"];
+      if (d.previous === "service_stop") return [L("دستگاه روشن شد (سرویس پیش از خاموشی متوقف شده بود)", "The device started (the service had been stopped before it went down)"), down, "", "power"];
+      return [d.previous === "reboot" ? L("دستگاه دوباره راه‌اندازی شد", "The device restarted") : L("دستگاه روشن شد", "The device was switched on"), down, "ok", "power"];
+    case "service_start":
+      return d.previous === "service_crash" ? [L("سرویس Kiosk-MAV ناگهان متوقف شد و دوباره بالا آمد", "The Kiosk-MAV service stopped unexpectedly and started again"), down, "warn", "alert"]
+        : [L("سرویس Kiosk-MAV دوباره راه‌اندازی شد", "The Kiosk-MAV service restarted"), down, "", "refresh"];
+    case "shutdown":
+      return [d.how === "reboot" ? L("دستگاه در حال راه‌اندازی دوباره", "The device is restarting") : d.how === "service_stop" ? L("سرویس Kiosk-MAV متوقف شد", "The Kiosk-MAV service stopped") : L("دستگاه خاموش شد", "The device was shut down"), L("به‌صورت عادی", "normally"), d.how === "service_stop" ? "warn" : "", "power"];
+    case "console_unreachable":
+      return [L("دستگاه به کنسول دسترسی نداشت", "The device could not reach the console"), [d.seconds != null ? durText(d.seconds) : "", d.since ? L(`از ${when(d.since)}`, `from ${when(d.since)}`) : "", d.tries ? L(`${num(d.tries)} بار تلاش`, `${d.tries} tries`) : ""].filter(Boolean).join(" · "), "warn", "link"];
+    case "offline":
+      return [d.power?.how === "reboot" ? L("بعد از راه‌اندازی دوباره برنگشت", "Did not come back after a restart") : L("ارتباط دستگاه با کنسول قطع شد", "The device went offline"), d.last_seen ? L(`آخرین ارتباط: ${when(d.last_seen)}`, `last seen: ${when(d.last_seen)}`) : "", "err", "octagon"];
+    case "powered_off":
+      return [L("دستگاه خاموش است", "The device is shut down"), d.power?.at ? L(`${H[d.power.how] || ""} در ${when(d.power.at)}`, `${H[d.power.how] || ""} at ${when(d.power.at)}`) : "", "", "power"];
+    case "online":
+      return [L("دستگاه دوباره به کنسول وصل شد", "The device is back online"), d.seconds != null ? L(`پس از ${durText(d.seconds)} ${d.after === "powered_off" ? "خاموشی" : "قطعی"}`, `after ${durText(d.seconds)} ${d.after === "powered_off" ? "shut down" : "offline"}`) : "", "ok", "check-circle"];
+    default:
+      return [e.kind, "", "", "activity"];
+  }
+}
+const EVENT_KIND_FILTER = () => [["", L("همه رویدادها", "All events")], ["unexpected", L("فقط خاموشی/توقف ناگهانی", "Unexpected only")], ["startup", L("روشن شدن", "Start-ups")], ["shutdown", L("خاموش شدن و ری‌استارت", "Shutdowns and restarts")], ["offline", L("قطع ارتباط", "Went offline")], ["online", L("برگشت به ارتباط", "Back online")], ["console_unreachable", L("نرسیدن به کنسول", "Console unreachable")], ["service_start", L("راه‌اندازی دوباره سرویس", "Service restarts")]];
+function eventsTable(list, withDevice) {
+  if (!list.length) return `<div class="card">${emptyState("activity", L("رویدادی در این بازه نیست", "No events in this period"))}</div>`;
+  return `<div class="group">${list.map((e) => { const [t, sub, k, icn] = eventText(e); return `<div class="item"><span class="item-icon ${k || "neutral"}">${ic(icn, "ic-sm")}</span>
+    <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([withDevice ? e.device : "", sub].filter(Boolean).join(" · "))}</div></div>
+    <span class="item-end small muted nowrap">${esc(when(e.at))}</span>${withDevice && e.device_id ? `<button type="button" class="btn btn-quiet btn-sm" data-dev="${e.device_id}">${L("دستگاه", "Device")}</button>` : ""}</div>`; }).join("")}</div>`;
+}
+const TRANSFER_STATUS = () => ({ completed: ["ok", L("انجام شد", "Completed")], aborted_malware: ["err", L("متوقف: فایل آلوده", "Stopped: infected file")], aborted_spoof: ["err", L("متوقف: فایل جعلی", "Stopped: disguised file")], aborted_user: ["off", L("لغو به دست کاربر", "Cancelled by user")], failed: ["warn", L("خطا", "Failed")] });
+function transfersTable(r, withDevice) {
+  if (!r.rows.length) return `<div class="card">${emptyState("file-text", L("گزارش انتقالی نیست", "No transfer reports"), r.transfer_reports === "off" ? L("گزارش انتقال‌ها در تنظیمات کنسول خاموش است.", "Transfer reports are off in the console settings.") : L("کیوسک‌ها بعد از هر ارتباط با کنسول، انتقال‌های تمام‌شده را گزارش می‌کنند.", "Kiosks report finished transfers after each check-in."))}</div>`;
+  const ST = TRANSFER_STATUS();
+  return `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Finished")}</th>${withDevice ? `<th>${L("دستگاه", "Device")}</th>` : ""}<th>${L("کاربر و پروژه", "User and project")}</th><th>${L("مقصد", "Destination")}</th><th>${L("فایل‌ها", "Files")}</th><th>${L("حجم", "Size")}</th><th>${L("نتیجه", "Result")}</th></tr></thead><tbody>
+    ${r.rows.map((x) => { const [k, l] = ST[x.status] || ["", x.status]; return `<tr class="clickable" data-tr="${x.id}">
+      <td class="small nowrap">${esc(when(x.finished_at))}</td>${withDevice ? `<td class="small">${esc(x.device)}</td>` : ""}
+      <td>${x.level === "anonymous" ? `<span class="muted small">${L("بی‌نام", "anonymous")}</span>` : `<div class="item-title">${esc(x.user || "—")}</div><div class="small muted">${esc(x.project || "")}</div>`}</td>
+      <td class="small">${esc(x.destination || "—")}${x.usb ? `<div class="muted">${esc(x.usb)}</div>` : ""}</td>
+      <td class="small nowrap">${L(`${num(x.clean_files)} سالم`, `${x.clean_files} clean`)}${x.infected_files ? ` · <span style="color:var(--err)">${L(`${num(x.infected_files)} آلوده`, `${x.infected_files} infected`)}</span>` : ""}${x.blocked_files ? ` · ${L(`${num(x.blocked_files)} مسدود`, `${x.blocked_files} blocked`)}` : ""}</td>
+      <td class="small nowrap">${bytes(x.transferred_bytes)}</td><td>${stateChip(x.threat && x.status === "completed" ? "warn" : k, x.threat && x.status === "completed" ? L("انجام شد، فایل آلوده جدا شد", "Done, infected file kept out") : l)}</td></tr>`; }).join("")}
+    </tbody></table></div></div>`;
+}
+async function transferSheet(id) {
+  const x = await api(`/api/central/transfers/${id}`);
+  const [k, l] = TRANSFER_STATUS()[x.status] || ["", x.status];
+  const FS = { infected: L("آلوده", "Infected"), spoofed: L("جعلی (پسوند و محتوا جور نیست)", "Disguised (type does not match)"), blocked_policy: L("مسدود طبق تنظیمات", "Blocked by policy"), error: L("خطای بررسی", "Scan error") };
+  sheet({
+    title: L("گزارش انتقال", "Transfer report"), sub: esc(`${x.device} · ${when(x.finished_at)}`),
+    body: `<dl class="kv">
+      <dt>${L("نتیجه", "Result")}</dt><dd>${stateChip(k, l)}${x.message ? `<div class="small muted">${esc(x.message)}</div>` : ""}</dd>
+      ${x.level === "full" ? `<dt>${L("کاربر", "User")}</dt><dd>${esc(x.user || "—")}</dd><dt>${L("پروژه", "Project")}</dt><dd>${esc(x.project || "—")}</dd>` : `<dt>${L("کاربر", "User")}</dt><dd class="muted">${L("بی‌نام (تنظیمات کنسول)", "anonymous (console settings)")}</dd>`}
+      <dt>${L("مقصد", "Destination")}</dt><dd>${esc(x.destination || "—")}</dd><dt>${L("حافظه USB", "USB drive")}</dt><dd>${esc(x.usb || "—")}</dd>
+      <dt>${L("شروع و پایان", "Started and finished")}</dt><dd>${esc(when(x.started_at))} → ${esc(when(x.finished_at))}</dd>
+      <dt>${L("فایل‌ها", "Files")}</dt><dd>${L(`${num(x.total_files)} فایل: ${num(x.clean_files)} سالم، ${num(x.infected_files)} آلوده، ${num(x.blocked_files)} مسدود، ${num(x.skipped_files)} نادیده (فایل‌های بی‌ارزش سیستمی)`, `${x.total_files} files: ${x.clean_files} clean, ${x.infected_files} infected, ${x.blocked_files} blocked, ${x.skipped_files} skipped (system junk)`)}</dd>
+      <dt>${L("حجم منتقل‌شده", "Transferred")}</dt><dd>${bytes(x.transferred_bytes)} / ${bytes(x.total_bytes)}</dd></dl>
+      ${x.stopped.length ? `<div class="section-title">${L("فایل‌هایی که متوقف شدند", "Files that were stopped")}</div><div class="group">${x.stopped.map((f) => `<div class="item"><span class="item-icon ${f.status === "infected" ? "err" : "warn"}">${ic("bug", "ic-sm")}</span>
+        <div class="grow"><div class="item-title ${f.path ? "mono" : ""}" style="overflow-wrap:anywhere">${esc(f.path || FS[f.status] || f.status)}</div>
+        <div class="item-sub">${esc([FS[f.status] || f.status, f.threats.join(", "), f.engines.join(", "), bytes(f.size)].filter(Boolean).join(" · "))}</div>
+        ${f.sha256 ? `<div class="item-sub mono small" style="overflow-wrap:anywhere">SHA-256 ${esc(f.sha256)}</div>` : ""}</div></div>`).join("")}</div>
+        <p class="muted small">${L("خود فایل‌ها روی کیوسک در قرنطینه یا رد شده‌اند و به کنسول فرستاده نمی‌شوند.", "The files themselves stay quarantined or rejected on the kiosk; they are never sent to the console.")}</p>` : ""}`,
+    foot: `<button type="button" class="btn btn-secondary" data-close>${L("بستن", "Close")}</button>`,
+  });
+}
+async function downloadCsv(url, name) {
+  const res = await fetch(url, { credentials: "same-origin" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const blob = await res.blob();
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function availText(v) { return v == null ? "—" : L(`${num(v)}٪`, `${v}%`); }
+function availKind(v) { return v == null ? "" : v >= 99 ? "ok" : v >= 90 ? "warn" : "err"; }
+/* the transfers list with its filters: the Monitoring tab, and the device page (dev = its id) */
+async function transfersBlock(box, dev) {
+  const f = S.cache.trF || (S.cache.trF = { status: "", q: "", days: 30 });
+  const qs = new URLSearchParams({ status: f.status, q: f.q, days: String(f.days), limit: "200" });
+  if (dev) qs.set("device", String(dev));
+  const r = await api(`/api/central/transfers?${qs}`);
+  return {
+    html: `<div class="toolbar"><input class="input search" id="tr-q" placeholder="${L("کاربر، پروژه، مقصد، حافظه یا نام ویروس…", "User, project, destination, drive or threat…")}" value="${esc(f.q)}" />
+      <select class="select" id="tr-st">${[["", L("همه نتیجه‌ها", "All results")], ["threats", L("فقط با فایل خطرناک", "With threats only")], ["completed", L("انجام‌شده بدون مشکل", "Completed clean")], ["failed", L("خطا یا لغو", "Failed or cancelled")]].map(([k, l]) => `<option value="${k}" ${f.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select class="select" id="tr-days">${[[1, L("۲۴ ساعت", "24 hours")], [7, L("۷ روز", "7 days")], [30, L("۳۰ روز", "30 days")], [90, L("۹۰ روز", "90 days")], [365, L("یک سال", "1 year")]].map(([k, l]) => `<option value="${k}" ${Number(f.days) === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="count">${L(`${num(r.total)} انتقال`, `${r.total} transfers`)}</span>
+      <button type="button" class="btn btn-quiet btn-sm" id="tr-csv">${ic("download", "ic-sm")}<span>${L("خروجی CSV", "Export CSV")}</span></button></div>
+      ${r.total > r.rows.length ? `<p class="muted small">${L(`${num(r.rows.length)} انتقال آخر نشان داده می‌شود؛ برای همه، خروجی CSV بگیرید.`, `Showing the latest ${r.rows.length}; export CSV for all.`)}</p>` : ""}
+      ${transfersTable(r, !dev)}`,
+    bind: () => {
+      const re = () => drawPage();
+      $("#tr-q", box).addEventListener("change", () => { f.q = val("tr-q"); re(); });
+      $("#tr-st", box).addEventListener("change", () => { f.status = val("tr-st"); re(); });
+      $("#tr-days", box).addEventListener("change", () => { f.days = Number(val("tr-days")); re(); });
+      $("#tr-csv", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال آماده‌سازی…", "Preparing…"), async () => {
+        try { qs.set("format", "csv"); qs.set("limit", "50000"); await downloadCsv(`/api/central/transfers?${qs}`, "kiosk-mav-transfers.csv"); } catch (err) { toast(err.message, "err"); }
+      }));
+      $$("[data-tr]", box).forEach((b) => b.addEventListener("click", () => transferSheet(Number(b.dataset.tr))));
+    },
+  };
+}
+async function eventsBlock(box, dev) {
+  const f = S.cache.evF || (S.cache.evF = { kind: "", days: 7 });
+  const qs = new URLSearchParams({ kind: f.kind, days: String(f.days), limit: "500" });
+  if (dev) qs.set("device", String(dev));
+  const list = await api(`/api/central/events?${qs}`);
+  return {
+    html: `<div class="toolbar"><select class="select" id="ev-kind">${EVENT_KIND_FILTER().map(([k, l]) => `<option value="${k}" ${f.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select class="select" id="ev-days">${[[1, L("۲۴ ساعت", "24 hours")], [7, L("۷ روز", "7 days")], [30, L("۳۰ روز", "30 days")], [180, L("۶ ماه", "6 months")]].map(([k, l]) => `<option value="${k}" ${Number(f.days) === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="count">${L(`${num(list.length)} رویداد`, `${list.length} events`)}</span></div>${eventsTable(list, !dev)}`,
+    bind: () => {
+      $("#ev-kind", box).addEventListener("change", () => { f.kind = val("ev-kind"); drawPage(); });
+      $("#ev-days", box).addEventListener("change", () => { f.days = Number(val("ev-days")); drawPage(); });
+      $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
+    },
+  };
+}
+PAGES.monitoring = async (box) => {
+  const t = tabs("monitoring", [["dashboard", L("داشبورد", "Dashboard")], ["events", L("رویدادها", "Events")], ["transfers", L("گزارش انتقال‌ها", "Transfer reports")]]);
+  const head = pageHead(L("پایش", "Monitoring"), L("روشن و خاموش شدن، قطع برق، قطع ارتباط و انتقال‌های همه دستگاه‌ها در یک جا", "Power, outages, contact and transfers of every device in one place"));
+  if (t.cur === "events" || t.cur === "transfers") {
+    const b = t.cur === "events" ? await eventsBlock(box) : await transfersBlock(box);
+    box.innerHTML = `${head}${t.html}<div class="stack">${b.html}</div>`;
+    bindTabs(box, "monitoring"); b.bind();
+    return;
+  }
+  const m = await api(`/api/central/monitoring?tz=${new Date().getTimezoneOffset()}`);
+  const st = m.states; const t24 = m.transfers_24h;
+  const maxDay = Math.max(1, ...m.days.map((d) => d.transfers));
+  const dayName = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(S.lang === "fa" ? "fa-IR" : "en-GB", { weekday: "short", day: "numeric" });
+  box.innerHTML = `${head}${t.html}<div class="stack">
+    <div class="kpis">
+      <div class="kpi ${st.offline ? "err" : ""}"><div class="k-label">${L("آنلاین", "Online")}</div><div class="k-value">${num(st.online)} / ${num(m.devices)}</div><div class="k-hint">${[st.offline ? L(`${num(st.offline)} قطع`, `${st.offline} offline`) : "", st.off ? L(`${num(st.off)} خاموش`, `${st.off} shut down`) : "", st.never ? L(`${num(st.never)} هنوز وصل نشده`, `${st.never} not yet seen`) : ""].filter(Boolean).join(" · ") || L("همه وصل‌اند", "All in contact")}</div></div>
+      <div class="kpi ${m.unexpected_7d ? "warn" : ""}"><div class="k-label">${L("خاموشی ناگهانی در ۷ روز", "Unexpected shutdowns, 7 days")}</div><div class="k-value">${num(m.unexpected_7d)}</div><div class="k-hint">${L("قطع برق، ری‌ست سخت یا هنگ", "power cut, hard reset or freeze")}${m.crashes_7d ? L(` · ${num(m.crashes_7d)} توقف ناگهانی سرویس`, ` · ${m.crashes_7d} service crash(es)`) : ""}</div></div>
+      <div class="kpi"><div class="k-label">${L("انتقال در ۲۴ ساعت", "Transfers, 24 h")}</div><div class="k-value">${num(t24.count)}</div><div class="k-hint">${L(`${num(t24.files)} فایل · ${bytes(t24.bytes)}`, `${t24.files} files · ${bytes(t24.bytes)}`)}</div></div>
+      <div class="kpi ${t24.infected ? "err" : ""}"><div class="k-label">${L("فایل آلوده در ۲۴ ساعت", "Infected files, 24 h")}</div><div class="k-value">${num(t24.infected)}</div><div class="k-hint">${L(`${num(t24.blocked)} مسدود · ${num(t24.failed)} انتقال ناموفق`, `${t24.blocked} blocked · ${t24.failed} failed`)}</div></div>
+    </div>
+    ${m.transfer_reports === "off" ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("گزارش انتقال‌ها در «تنظیمات» کنسول خاموش است؛ عددهای انتقال فقط از شمارش خود دستگاه‌ها می‌آید.", "Transfer reports are off in the console's Settings; the transfer numbers come only from the devices' own counts.")}</div></div></div>` : ""}
+    <div class="card"><div class="section-title" style="margin-top:0">${L("انتقال‌ها در ۱۴ روز گذشته", "Transfers in the last 14 days")}</div>
+      <div class="bars" role="img" aria-label="${L("نمودار انتقال‌ها", "Transfers chart")}">${m.days.map((d) => `<div class="bar-col" title="${esc(`${d.day}: ${d.transfers} / ${d.threats}`)}"><div class="bar-stack"><div class="bar" style="height:${Math.round((100 * d.transfers) / maxDay)}%"></div>${d.threats ? `<div class="bar bar-err" style="height:${Math.max(4, Math.round((100 * d.threats) / maxDay))}%"></div>` : ""}</div><div class="bar-num">${num(d.transfers)}</div><div class="bar-label">${esc(dayName(d.day))}</div></div>`).join("")}</div>
+      <div class="small muted"><span class="legend-dot"></span> ${L("انتقال", "transfers")} · <span class="legend-dot err"></span> ${L("انتقال با فایل خطرناک", "with a threat")}</div></div>
+    <div class="section-title">${L("دسترس‌پذیری دستگاه‌ها", "Device availability")}</div>
+    ${m.rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("در دسترس ۲۴ ساعت", "Available 24 h")}</th><th>${L("۷ روز", "7 days")}</th><th>${L("خاموشی ناگهانی (۷ روز)", "Unexpected (7 d)")}</th><th>${L("انتقال ۲۴ ساعت", "Transfers 24 h")}</th><th>${L("آخرین رویداد", "Last event")}</th></tr></thead><tbody>
+      ${m.rows.map((d) => { const le = d.last_event ? eventText(d.last_event) : null; return `<tr class="clickable" data-dev="${d.id}"><td><div class="item-title">${esc(d.name)}</div><div class="small muted">${esc(d.group || "—")}</div></td>
+        <td>${deviceStateChip(d.state)}</td><td>${stateChip(availKind(d.avail_24h), availText(d.avail_24h))}</td><td>${stateChip(availKind(d.avail_7d), availText(d.avail_7d))}</td>
+        <td>${d.unexpected_7d || d.crashes_7d ? stateChip("warn", num(d.unexpected_7d + d.crashes_7d)) : `<span class="muted">—</span>`}</td>
+        <td class="small">${num(d.transfers_24h)}${d.threats_7d ? ` <span style="color:var(--err)">· ${L(`${num(d.threats_7d)} با فایل خطرناک (۷ روز)`, `${d.threats_7d} with threats (7 d)`)}</span>` : ""}</td>
+        <td class="small">${le ? `${esc(le[0])}<div class="muted">${esc(when(d.last_event.at))}</div>` : `<span class="muted">—</span>`}</td></tr>`; }).join("")}
+      </tbody></table></div></div>
+      <p class="muted small">${L(`«در دسترس» یعنی سهم ارتباط‌هایی که از دستگاه رسیده نسبت به آنچه باید می‌رسید؛ زمانی که دستگاه خاموش بوده یا به کنسول نمی‌رسیده کم می‌شود. دستگاهی که ${num(m.offline_after_minutes)} دقیقه خبری نداشته باشد «قطع» حساب می‌شود، مگر خودش گفته باشد که خاموش می‌شود.`, `“Available” is the share of expected check-ins that arrived; it drops while the device is off or cannot reach the console. A device silent for ${m.offline_after_minutes} minutes is offline, unless it said it was shutting down.`)}</p>`
+      : `<div class="card">${emptyState("monitor", L("هنوز دستگاهی وصل نشده", "No device is connected yet"))}</div>`}
+    <div class="row wrap" style="justify-content:space-between;align-items:center"><div class="section-title" style="margin:0">${L("آخرین رویدادها", "Latest events")}</div><button type="button" class="btn btn-quiet btn-sm" id="mo-all">${L("همه رویدادها", "All events")}</button></div>
+    ${eventsTable(m.recent_events, true)}
+  </div>`;
+  bindTabs(box, "monitoring");
+  $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
+  $("#mo-all", box).addEventListener("click", () => { S.adminTab = { ...(S.adminTab || {}), monitoring: "events" }; drawPage(); });
+};
 
 /* ---------------------------------------------------------------- central: devices */
 const CODE_STATUS = () => ({ open: ["tint", L("منتظر استفاده", "Waiting")], used: ["ok", L("استفاده شد", "Used")], expired: ["off", L("منقضی شد", "Expired")], cancelled: ["off", L("لغو شد", "Cancelled")] });
@@ -4817,7 +4991,7 @@ PAGES.device = async (box) => {
   const engines = f.engines || [];
   const SRC = { central: L("از کنسول", "from the console"), mirror: L("آینه سازمان", "company mirror"), internet: L("اینترنت", "internet"), offline: L("دستی", "manual") };
   const back = S.cache.deviceFrom && S.cache.deviceFrom !== "device" ? S.cache.deviceFrom : "devices";
-  const t = tabs("device", [["summary", L("خلاصه", "Summary")], ["settings", L(`تنظیمات${d.overrides ? ` (${num(d.overrides)} مخصوص)` : ""}`, `Settings${d.overrides ? ` (${d.overrides} own)` : ""}`)], ["engines", L("آنتی‌ویروس‌ها", "Antivirus")], ["alerts", L(`هشدارها${d.alerts ? ` (${num(d.alerts)})` : ""}`, `Alerts${d.alerts ? ` (${d.alerts})` : ""}`)]]);
+  const t = tabs("device", [["summary", L("خلاصه", "Summary")], ["settings", L(`تنظیمات${d.overrides ? ` (${num(d.overrides)} مخصوص)` : ""}`, `Settings${d.overrides ? ` (${d.overrides} own)` : ""}`)], ["engines", L("آنتی‌ویروس‌ها", "Antivirus")], ["alerts", L(`هشدارها${d.alerts ? ` (${num(d.alerts)})` : ""}`, `Alerts${d.alerts ? ` (${d.alerts})` : ""}`)], ["events", L("رویدادها", "Events")], ...(d.role === "kiosk" ? [["transfers", L("انتقال‌ها", "Transfers")]] : [])]);
   const head = `<div style="margin-bottom:8px"><button type="button" class="btn btn-quiet btn-sm" id="dp-back">${ic("chev-right", "ic-sm flip")}<span>${L("بازگشت", "Back")}</span></button></div>
     ${pageHead(`${esc(d.name)}`, `${deviceStateChip(d.state)} ${lockdownChip(d.lockdown)} <span class="muted small">${esc([ROLE_NAMES()[d.role] || d.role, d.group ? L(`گروه «${d.group}»`, `group “${d.group}”`) : L("بدون گروه", "no group"), d.hostname, d.last_ip].filter(Boolean).join(" · "))}</span>`,
       active ? `<button type="button" class="btn btn-secondary" id="dp-sec">${ic("shield-alert")}<span>${L("ایمن‌سازی و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button><button type="button" class="btn btn-secondary" id="dp-more">${L("کارهای بیشتر", "More")}${ic("chev-down", "ic-sm")}</button>`
@@ -4826,6 +5000,7 @@ PAGES.device = async (box) => {
     ${d.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L("پنل دستگاه با کد اضطراری باز است", "The device panel is open with an emergency code")}</div><div class="b-text">${L(`تا ${when(d.override_until)}`, `until ${when(d.override_until)}`)}</div></div></div>` : ""}
     ${!active ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه از کنسول حذف شده است", "This device was removed from the console")}</div><div class="b-text">${L("فقط سوابقش مانده است. برای مدیریت دوباره، دستگاه را با کد اتصال تازه وصل کنید.", "Only its records are left. To manage it again, connect it with a new connect code.")}</div></div></div>` : ""}`;
   let body = "";
+  let extra = null;
   if (t.cur === "summary") {
     body = `${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("متفاوت با تنظیمات کنسول", "Not compliant with the console's settings")}</div>
         <div class="b-text">${L("روی خود دستگاه عوض شده‌اند:", "Changed on the device itself:")}</div>
@@ -4854,6 +5029,9 @@ PAGES.device = async (box) => {
       </div>`;
   } else if (t.cur === "settings") {
     body = await deviceSettingsHtml(d);
+  } else if (t.cur === "events" || t.cur === "transfers") {
+    extra = t.cur === "events" ? await eventsBlock(box, id) : await transfersBlock(box, id);
+    body = extra.html;
   } else if (t.cur === "engines") {
     body = engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
         <div class="grow"><div class="item-title">${esc(e.name)} ${e.required ? stateChip("tint", L("الزامی", "Required")) : stateChip("", L("مشورتی", "Advisory"))}</div>
@@ -4883,6 +5061,7 @@ PAGES.device = async (box) => {
     } catch (err) { toast(err.message, "err"); }
   }));
   if (t.cur === "settings") bindDeviceSettings(box, d);
+  if (extra) extra.bind();
   if ($("#dp-more", box)) $("#dp-more", box).addEventListener("click", (e) => menu(e.currentTarget, [
     { label: L("اعمال دوباره تنظیمات کنسول", "Apply the console's settings again"), icon: "refresh", run: () => reapply(null) },
     { label: L("کد اضطراری برای این دستگاه", "Emergency code for this device"), icon: "unlock", run: () => emergencySheet(d) },
@@ -5474,6 +5653,8 @@ function consoleSettingsForm(c) {
       ${field(L("قدیمی حساب شدن بانک ویروس پس از", "Antivirus database old after"), `<div class="input-row"><input class="input ltr" type="number" min="6" max="720" id="cs-stale" value="${c.stale_db_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
       ${field(L("مدت اعتبار کد اتصال", "Default connect code validity"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="cs-code" value="${c.connect_code_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
       ${field(L("نگه‌داری سابقه ارتباط دستگاه‌ها", "Keep check-in history"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="cs-hist" value="${c.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+      ${field(L("گزارش انتقال‌ها از کیوسک‌ها", "Transfer reports from kiosks"), `<select class="select" id="cs-trep">${[["full", L("کامل: با نام کاربر، پروژه و مسیر فایل‌های متوقف‌شده", "Full: with user, project and paths of stopped files")], ["anonymous", L("بی‌نام: فقط شمار، حجم، مقصد، حافظه و نام ویروس‌ها", "Anonymous: counts, sizes, destination, drive and threat names only")], ["off", L("خاموش: کیوسک‌ها گزارش انتقال نمی‌فرستند", "Off: kiosks send no transfer reports")]].map(([k, l]) => `<option value="${k}" ${c.transfer_reports === k ? "selected" : ""}>${l}</option>`).join("")}</select>`, L("پایش › گزارش انتقال‌ها. محتوای فایل‌ها هیچ‌وقت فرستاده نمی‌شود.", "Monitoring › Transfer reports. File contents are never sent."))}
+      ${field(L("نگه‌داری رویدادها و گزارش انتقال‌ها", "Keep events and transfer reports"), `<div class="input-row"><input class="input ltr" type="number" min="7" max="3650" id="cs-rdays" value="${c.report_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
     </div></div>
     <div class="card"><dl class="kv"><dt>${L("درگاه دستگاه‌ها", "Device port")}</dt><dd class="mono">${num(c.agent_port)} (mTLS)<div class="small" style="font-family:inherit">${L("برای تغییر روی همین سرور: ", "To change it, on this server: ")}<span class="mono ltr">sudo kiosk-mav-ctl central-port ${L("شماره", "PORT")}</span></div></dd>
       <dt>${L("صادرکننده گواهی‌های کنسول (CA)", "Console certificate authority")}</dt><dd>${c.ca_ready ? stateChip("ok", L("آماده", "Ready")) : stateChip("err", L("ساخته نشده", "Missing"))}</dd>
@@ -5482,7 +5663,7 @@ function consoleSettingsForm(c) {
 }
 async function saveConsoleSettings() {
   return api("/api/central/settings", { method: "PUT", json: { public_address: val("cs-addr").trim(), checkin_minutes: intVal("cs-checkin"), offline_after_minutes: intVal("cs-off"),
-    stale_db_hours: intVal("cs-stale"), connect_code_hours: intVal("cs-code"), history_days: intVal("cs-hist") } });
+    stale_db_hours: intVal("cs-stale"), connect_code_hours: intVal("cs-code"), history_days: intVal("cs-hist"), transfer_reports: val("cs-trep"), report_days: intVal("cs-rdays") } });
 }
 async function drawConsoleSettings(box, tabsHtml) {
   const c = await api("/api/central/settings");
@@ -5546,6 +5727,7 @@ async function drawAgent(box, tabsHtml) {
       <dt>${L("تغییر محلی", "Local changes")}</dt><dd>${a.lockdown !== "off" ? L("تنظیم‌هایی که از کنسول می‌آیند اینجا قابل تغییر نیستند.", "Managed settings cannot be changed here.") : a.auto_remediate ? L("می‌شود عوضشان کرد، ولی دفعه بعد که دستگاه به کنسول وصل شود، به تنظیمات گروه برمی‌گردند.", "Allowed, but put back to the profile at the next check-in.") : L("می‌شود عوضشان کرد؛ ولی در کنسول نوشته می‌شود «متفاوت با تنظیمات گروه».", "Allowed; the console shows it as “not compliant”.")}</dd>
       <dt>${L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")}</dt><dd>${a.av_central_updates ? L("از کنسول مرکزی", "from the central console") : L("منبع خود دستگاه", "the device's own source")}</dd>
       <dt>${L("تنظیمات گروه که اعمال شده", "Applied profile")}</dt><dd><span class="mono">#${num(a.applied_serial)}</span> · <span class="muted small">${esc(when(a.applied_at))}</span></dd>
+      <dt>${L("گزارش انتقال‌ها به کنسول", "Transfer reports to the console")}</dt><dd>${a.transfer_reports === "full" ? L("کامل (با نام کاربر و پروژه)", "Full (with user and project)") : a.transfer_reports === "anonymous" ? L("بی‌نام (فقط شمار و حجم)", "Anonymous (counts and sizes)") : a.transfer_reports === "off" ? L("فرستاده نمی‌شود", "Not sent") : "—"}${a.transfers_reported_at ? ` <span class="muted small">· ${L("آخرین ارسال", "last sent")} ${esc(when(a.transfers_reported_at))}</span>` : ""}<div class="small muted">${L("کنسول تعیین می‌کند. محتوای فایل‌ها هیچ‌وقت فرستاده نمی‌شود. خاموش/روشن شدن و راه‌اندازی دوباره این دستگاه هم به کنسول گزارش می‌شود.", "Set by the console. File contents are never sent. This device's shutdowns, restarts and power cuts are reported too.")}</div></dd>
       <dt>${L("گواهی دستگاه تا", "Device certificate until")}</dt><dd>${esc(when(a.cert_not_after) || "—")} <span class="muted small">${L("(خودکار تمدید می‌شود)", "(renewed automatically)")}</span></dd>
       <dt>${L("شناسه دستگاه", "Device ID")}</dt><dd class="mono small">${esc(a.device_id)}</dd>
     </dl></div>
