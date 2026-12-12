@@ -58,6 +58,10 @@ if [ -x /usr/local/sbin/kiosk-mav-netctl ] && [ -e /var/lib/kiosk-mav-netctl/pen
   /usr/local/sbin/kiosk-mav-netctl rollback manual >/dev/null 2>&1 && say "unconfirmed network change undone" || true
 fi
 systemctl disable kiosk-mav-net-guard.service >/dev/null 2>&1 || true
+# 2.8.2: the ESET real-time-protection exclusions Kiosk-MAV added for its work area are taken out again
+if [ -x /usr/local/libexec/kiosk-mav/eset-wrapper ] && { [ -d /opt/eset/efs ] || [ -d /opt/eset/eea ]; }; then
+  /usr/local/libexec/kiosk-mav/eset-wrapper --exclusions remove >/dev/null 2>&1 && say "ESET real-time exclusions of the kiosk work area removed" || true
+fi
 say "services stopped"
 
 # --------------------------------------------------------------------------------------------- final backup

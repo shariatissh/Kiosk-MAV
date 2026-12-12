@@ -1,4 +1,4 @@
-# Status and known limitations (2.8.1) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.8.2) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
@@ -28,7 +28,8 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Engine Packs | 2.6.0 | contract, shim and adapter are tested with a fake pack; no real pack ships yet and containers are not started until 2.6.1 (Podman, rootless) |
 | Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
 | Live review and live scan screens | 2.8.0 | measured with simulated drives (a few thousand files, header reads slowed on purpose); check speed and the "slow file" note with a real slow USB 2 stick and a drive with tens of thousands of files |
-| Kaspersky KESL, Microsoft Defender, ESET, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |
+| ESET Server Security / Endpoint Antivirus (`cls` scanner, licence and module age, real-time exclusions) | 2.8.2 | verified on Saeed's test kiosk with ESET Server Security 13.2.53.0 (health, EICAR self-test, exclusions apply/remove, module update); ESET Endpoint Antivirus (`eea`) uses the same `cls` and is covered by tests only. If the kiosk is managed by ESET PROTECT, a policy from the console can overwrite the exclusions |
+| Kaspersky KESL, Microsoft Defender, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |
 
 Recommendation: before a production roll-out, run `sudo kiosk-mav-ctl selftest` on the target hardware, try one
 real transfer per destination type and per drive format you expect, and for a central console connect one kiosk,

@@ -72,6 +72,18 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - For formats without a fixed signature (img, bin, fw, rom, cap) the approved SHA-256 is the only identity proof.
   Authenticode/GPG signature verification is a possible later addition.
 
+## ESET (2.8.2)
+- The web service runs ESET's `cls` scanner itself, always with `--clean-mode=none --no-quarantine --no-symlink`,
+  so ESET never deletes or moves a file; Kiosk-MAV's own encrypted quarantine and report decide. Only `/opt/eset/efs`
+  and `/opt/eset/eea` programs are allowed.
+- Three root-helper operations run `eset-wrapper`: `eset.info` (read-only: package version, licence, service state,
+  ESET PROTECT management, exclusion state), `eset.exclusions apply|remove` and `eset.update` (`upd --update`). The
+  wrapper takes no paths from the web service: it reads the work folders from `/etc/kiosk-mav/config.yaml`, accepts
+  only absolute paths at least three levels deep without `..`, and only adds or removes entries whose description
+  starts with "Kiosk-MAV work area". The ESET configuration is backed up (mode 0600) before the first change.
+- The exclusions are ESET *performance* exclusions: only on-access scanning skips the work area. Files there are still
+  scanned by Kiosk-MAV's own `cls` run, which ignores performance exclusions.
+
 ## Antivirus update packages (2.2)
 - Offline and central packages must be signed by a key in `fleet.trusted_public_keys` (set only in
   config.yaml on the appliance, never from the web UI), carry exactly the files listed in the signed

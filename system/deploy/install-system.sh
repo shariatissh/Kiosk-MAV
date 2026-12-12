@@ -167,6 +167,7 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-netctl" /usr/local/sb
 install -d -m 0700 -o root -g root /var/lib/kiosk-mav-netctl
 install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
+install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper
 if [ -f "$REL/system/udev/99-kiosk-mav-usb.rules" ] && [ -d /etc/udev/rules.d ]; then
   install -m 0644 "$REL/system/udev/99-kiosk-mav-usb.rules" /etc/udev/rules.d/99-kiosk-mav-usb.rules
   udevadm control --reload-rules 2>/dev/null || true

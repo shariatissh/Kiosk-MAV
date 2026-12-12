@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.8.2
+
+**ESET "practically doesn't work" on the test kiosk** (Saeed, 2026-12-12: kiosk with ESET Server Security 13.2.53.0;
+the ESET settings were for old versions and too few, and ESET's automatic scan deleted files such as EICAR at once,
+which broke Kiosk-MAV's own scan, quarantine and report)
+- **Causes.** (1) The ESET preset ran `odscan --clean-mode=none FILE`; current `odscan` only talks to the daemon,
+  needs `--profile` and root and rejects `--clean-mode`, so every scan failed with `Unknown option`, while the health
+  check ran `odscan --version` (exit 0) and showed the engine healthy. (2) The standalone `cls` scanner prints
+  `result="â€¦"`, not `threat="â€¦"`, and `cls --version` exits 100, so switching the path alone would still not work.
+  (3) ESET real-time protection cleaned (deleted) infected files in the kiosk's scratch folder as soon as they were
+  written or opened, so Kiosk-MAV found nothing to quarantine or report.
+- **Fix: native ESET engine.** New `EsetScanner` runs `/opt/eset/efs|eea/sbin/cls/cls` as the service user, always
+  with `--clean-mode=none --no-quarantine`, parses its exit codes (0, 1, 10, 50, 100) and detection lines, and treats
+  a file that vanished during the scan as infected (another antivirus removed it). Old `odscan` paths are mapped to
+  `cls` automatically. 17 settings with Persian and English labels and hints: archives (depth, size, timeout), SFX,
+  runtime packers, e-mail files and mailboxes, heuristics and advanced heuristics, potentially unwanted / unsafe /
+  suspicious applications, maximum object size and what to do with files ESET could not scan.
+- **Health.** The engine line shows product and version, detection engine module and date; a missing or expired
+  licence or unloaded modules are an error, modules older than the stale limit and missing work-area exclusions are
+  degraded (yellow). **Update database** runs ESET's `upd` through the helper.
+- **Fix: real-time exclusions.** New root helper `eset-wrapper` (`eset.info`, `eset.exclusions apply|remove`,
+  `eset.update`) adds the kiosk's scratch, staging and mount folders to ESET's performance exclusions, keeps the
+  admin's own entries, backs up the original configuration and verifies the result. It runs when an ESET engine is
+  added, from the install wizard when ESET is found, from a new button and menu item on the engine, and `uninstall.sh`
+  removes it again. The kiosk's own `cls` scan ignores these exclusions.
+- **Guide.** New topic "ESET for Linux" and problem "ESET deletes files before Kiosk-MAV reports them" (Persian and
+  English); UPGRADE, ADMIN-GUIDE, ARCHITECTURE, SECURITY and STATUS updated. Tests: `tests/test_v282_eset.py`.
+
 ## 2.8.1
 
 **ClamAV "Update database" failed with "Can't open/parse the config file"** (Saeed, 2026-12-07: the panel showed

@@ -21,6 +21,8 @@ BUILTIN_SCANNER_BINARIES: frozenset[str] = frozenset(
         "/usr/bin/mdatp",
         "/opt/eset/efs/sbin/cls/cls",
         "/opt/eset/efs/bin/odscan",
+        "/opt/eset/eea/sbin/cls/cls",  # 2.8.2: ESET Endpoint Antivirus for Linux
+        "/opt/eset/eea/bin/odscan",
         "/usr/local/bin/avscanner",
         "/opt/sophos-spl/plugins/av/bin/avscanner",
         "/opt/bitdefender-security-tools/bin/bduitool",

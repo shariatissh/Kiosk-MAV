@@ -24,6 +24,7 @@ from backend.app.scanners.base import (
 )
 from backend.app.scanners.clamav_scanner import ClamAvScanner
 from backend.app.scanners.cli_scanner import CustomCliScanner
+from backend.app.scanners.eset_scanner import EsetScanner
 from backend.app.scanners.icap_scanner import IcapScanner
 from backend.app.scanners.kesl_scanner import KeslScanner
 from backend.app.scanners.pack_scanner import PackScanner
@@ -70,7 +71,9 @@ def build_scanner_instance(row: ScannerEngine) -> BaseScanner:
         return RestApiScanner(**common)
     if row.engine_type == "pack":  # 2.6: an Engine Pack behind the kmav-shim/1 socket (host or container)
         return PackScanner(**common)
-    # mdatp, eset, sophos, bitdefender, custom_cli all run safely via CustomCliScanner
+    if row.engine_type == "eset":  # 2.8.2: native ESET for Linux driver (cls, report-only)
+        return EsetScanner(**common)
+    # mdatp, sophos, bitdefender, custom_cli all run safely via CustomCliScanner
     return CustomCliScanner(**common)
 
 

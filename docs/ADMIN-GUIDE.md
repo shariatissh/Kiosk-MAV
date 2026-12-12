@@ -110,8 +110,10 @@ Shell equivalents: `sudo kiosk-mav-ctl network status|undo|keep`, `sudo kiosk-ma
 
 ## Antivirus engines
 
-Built in: ClamAV (daemon), YARA rules, Kaspersky KESL; presets for Microsoft Defender (mdatp), ESET, Sophos,
-Bitdefender; ICAP servers (RFC 3507), REST services and a safe custom command line (`shell=False`). Each engine has
+Built in: ClamAV (daemon), YARA rules, Kaspersky KESL, ESET (2.8.2: ESET Server Security `efs` and ESET Endpoint
+Antivirus `eea`, scanned with `cls`, 17 settings, licence/module age in the health line and a one-click
+**Exclude the kiosk work area from ESET real-time protection** so ESET does not delete files before Kiosk-MAV
+quarantines and reports them); presets for Microsoft Defender (mdatp), Sophos, Bitdefender; ICAP servers (RFC 3507), REST services and a safe custom command line (`shell=False`). Each engine has
 **Test** (health + EICAR) and **Update source…** (vendor, company mirror, Kaspersky Security Center, signed offline
 package or official ClamAV `.cvd` files, central). Signatures older than 72 hours stop transfers when
 *fail-closed on stale database* is on. Full detail: [AV-UPDATES.md](AV-UPDATES.md).

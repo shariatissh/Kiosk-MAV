@@ -33,7 +33,8 @@ HELPERS = ("/usr/local/bin/kiosk-mav-mount", "/usr/local/bin/kiosk-mav-av-update
            "/usr/local/bin/kiosk-mav-verify", "/usr/local/bin/kiosk-mav-policy", "/usr/local/bin/kiosk-mav-avpack",
            "/usr/local/bin/kiosk-mav-remote", "/usr/local/bin/kiosk-mav-usb-diagnose",
            "/usr/local/sbin/kiosk-mav-usbguard-policy", "/usr/local/sbin/kiosk-mav-helperd",
-           "/usr/local/sbin/kiosk-mav-netctl", "/usr/local/libexec/kiosk-mav/kesl-wrapper")
+           "/usr/local/sbin/kiosk-mav-netctl", "/usr/local/libexec/kiosk-mav/kesl-wrapper",
+           "/usr/local/libexec/kiosk-mav/eset-wrapper")
 SECURE_BOOT_VAR = "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
 

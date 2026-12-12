@@ -39,7 +39,7 @@ NATIVE: dict[str, tuple[str, str]] = {
     "kesl": ("kesl", "/opt/kaspersky/kesl/bin/kesl-control"),
     "yara": ("yara", "/usr/bin/yara"),
     "mdatp": ("mdatp", "/usr/bin/mdatp"),
-    "eset": ("efs", "/opt/eset/efs/bin/odscan"),
+    "eset": ("efs", "/opt/eset/efs/sbin/cls/cls"),  # 2.8.2: eea is picked in describe() when that is installed
     "sophos": ("sophos-av", "/opt/sophos-spl/plugins/av/bin/avscanner"),
     "bitdefender": ("bitdefender-security-tools", "/opt/bitdefender-security-tools/bin/bduitool"),
 }
@@ -206,6 +206,11 @@ def describe(engine_type: str, config: dict[str, Any] | None, manifest: Manifest
                 "version": "", "digest": ""}
     pkg, default_bin = NATIVE.get(engine_type, ("", ""))
     binary = default_bin if engine_type == "clamav" else str(cfg.get("binary_path") or default_bin)
+    if engine_type == "eset":  # 2.8.2: Server Security (efs) or Endpoint Antivirus (eea), scanned with cls
+        from backend.app.scanners.eset_scanner import PRODUCT_OF, resolve_cls
+
+        binary = resolve_cls(cfg.get("binary_path"))
+        pkg = PRODUCT_OF.get(binary, ("efs", ""))[0]
     ver = package_version(pkg) if pkg else ""
     return {"runtime": "host", "source": "os_package" if ver else "program", "source_detail": pkg if ver else binary,
             "version": ver, "digest": file_digest(binary) if binary else "", "program": binary}
