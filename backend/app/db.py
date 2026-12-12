@@ -427,6 +427,13 @@ class CentralConnectCode(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     used_by_device: Mapped[str] = mapped_column(String(64), default="")
+    # 2.8.6: who closed it (cancel) and refused tries with this code after it stopped working (used, expired,
+    # cancelled): a used code that is tried again was copied somewhere it should not be
+    closed_by: Mapped[str] = mapped_column(String(128), default="")
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    late_tries: Mapped[int] = mapped_column(Integer, default=0)
+    last_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_try_ip: Mapped[str] = mapped_column(String(64), default="")
 
 
 class CentralAlert(Base):

@@ -158,8 +158,18 @@ def agent_enroll(payload: EnrollIn, request: Request, db: Session = Depends(get_
     exp = _aware(row.expires_at) if row else None
     if row is None or row.status != "open" or exp is None or exp < _now():
         _enroll_failures.setdefault(ip, []).append(time.time())
+        reason = "unknown" if row is None else ("expired" if row.status == "open" or row.status == "expired" else row.status)
+        if row is not None:  # 2.8.6: the history shows a code that is tried after it stopped working
+            if row.status == "open":
+                row.status = "expired"
+                row.closed_at = row.expires_at
+            row.late_tries = (row.late_tries or 0) + 1
+            row.last_try_at = _now()
+            row.last_try_ip = ip[:64]
+            db.commit()
         record_audit(action="central.connect_refused", actor="anonymous", severity="WARNING", resource_type="central_device",
-                     source_ip=ip, details={"reason": "unknown" if row is None else ("expired" if exp and exp < _now() else row.status)})
+                     resource_id=str(row.id) if row is not None else "", source_ip=ip,
+                     details={"reason": reason, "code_name": row.name if row is not None else ""})
         raise HTTPException(status_code=403, detail={"code": "CODE_REFUSED", "message":
                             "کد اتصال اشتباه است، مهلتش تمام شده یا قبلاً استفاده شده. در کنسول مرکزی کد تازه بسازید."})
     facts = {k: payload.facts.get(k) for k in ("hostname", "role", "name", "version") if isinstance(payload.facts.get(k), str)}
@@ -556,16 +566,58 @@ class ConnectCodeIn(BaseModel):
     hours: int | None = Field(default=None, ge=1, le=168)
 
 
+def _code_status(r: CentralConnectCode, now: datetime) -> str:
+    return "expired" if r.status == "open" and (_aware(r.expires_at) or now) < now else r.status
+
+
 @router.get("/connect-codes")
-def api_connect_codes(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
-    rows = db.query(CentralConnectCode).order_by(CentralConnectCode.id.desc()).limit(50).all()
-    groups = {g.id: g.name for g in db.query(CentralGroup).all()}
+def api_connect_codes(scope: str = "all", limit: int = 200, _admin: CurrentUser = Depends(central_admin),
+                      db: Session = Depends(get_db)):
+    """2.8.6: ``scope=active`` the codes that still work (waiting for a device), ``history`` the ones that are done
+    (used, expired, cancelled; newest first), ``all`` both (the 2.5 list). A used code names its device and what
+    became of it, so a code whose device never checked in stands out."""
+    if scope not in ("all", "active", "history"):
+        raise HTTPException(status_code=400, detail="scope must be all, active or history")
     now = _now()
-    return [{"id": r.id, "name": r.name, "group": groups.get(r.group_id or -1, ""), "created_by": r.created_by,
-             "created_at": _iso(r.created_at), "expires_at": _iso(r.expires_at), "used_at": _iso(r.used_at),
-             "device": r.used_by_device,
-             "status": "expired" if r.status == "open" and (_aware(r.expires_at) or now) < now else r.status}
-            for r in rows]
+    rows = db.query(CentralConnectCode).order_by(CentralConnectCode.id.desc()).limit(max(1, min(limit, 1000)) * 2).all()
+    groups = {g.id: g.name for g in db.query(CentralGroup).all()}
+    devs = {d.device_id: d for d in db.query(CentralDevice).filter(
+        CentralDevice.device_id.in_([r.used_by_device for r in rows if r.used_by_device])).all()} if rows else {}
+    out = []
+    for r in rows:
+        status = _code_status(r, now)
+        if (scope == "active" and status != "open") or (scope == "history" and status == "open"):
+            continue
+        dev = devs.get(r.used_by_device)
+        exp = _aware(r.expires_at)
+        out.append({
+            "id": r.id, "name": r.name, "group": groups.get(r.group_id or -1, ""), "created_by": r.created_by,
+            "created_at": _iso(r.created_at), "expires_at": _iso(r.expires_at), "used_at": _iso(r.used_at),
+            "device": r.used_by_device, "device_pk": dev.id if dev else None, "device_name": dev.name if dev else "",
+            "device_state": monitor.device_state(dev, now) if dev else ("gone" if r.used_by_device else ""),
+            "status": status, "closed_by": r.closed_by, "closed_at": _iso(r.closed_at or (r.expires_at if status == "expired" else None)),
+            "seconds_left": max(0, int((exp - now).total_seconds())) if status == "open" and exp else 0,
+            "late_tries": r.late_tries or 0, "last_try_at": _iso(r.last_try_at), "last_try_ip": r.last_try_ip,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.post("/connect-codes/cancel-open")
+def api_cancel_open_codes(request: Request, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """2.8.6: cancels every code that still works (e.g. after a code was shared by mistake)."""
+    now = _now()
+    rows = [r for r in db.query(CentralConnectCode).filter(CentralConnectCode.status == "open").all()
+            if _code_status(r, now) == "open"]
+    for r in rows:
+        r.status, r.closed_by, r.closed_at = "cancelled", admin.username, now
+    db.commit()
+    if rows:
+        record_audit(action="central.connect_code_cancelled", actor=admin.username, severity="WARNING",
+                     resource_type="central_connect_code", resource_id=",".join(str(r.id) for r in rows),
+                     source_ip=client_ip(request), details={"count": len(rows), "all_open": True})
+    return {"ok": True, "cancelled": len(rows)}
 
 
 @router.post("/connect-codes")
@@ -602,10 +654,12 @@ def api_cancel_code(code_id: int, admin: CurrentUser = Depends(central_admin), d
         raise HTTPException(status_code=404, detail="Not found")
     if row.status == "open":
         row.status = "cancelled"
+        row.closed_by = admin.username
+        row.closed_at = _now()
         db.commit()
         record_audit(action="central.connect_code_cancelled", actor=admin.username, resource_type="central_connect_code",
-                     resource_id=str(row.id))
-    return {"ok": True}
+                     resource_id=str(row.id), details={"name": row.name})
+    return {"ok": True, "status": row.status}
 
 
 # ------------------------------------------------------------------------------------------ groups

@@ -56,7 +56,13 @@ the `central.*` settings). Ordinary users who sign in to a console see only "Thi
    key), the agent-port server certificate for the fixed name `central.kiosk-mav.internal`, a random secret shared
    with nginx, and `nginx-agent.conf`. The agent port is `8443` by default (`system/nginx/kiosk-mav-agent.conf`); since 2.8.3 it can be another port, see "Changing the device port" below.
 2. **Devices › Add device** makes a one-time connect code `kmav://HOST:8443/CODE#<CA SHA-256>` (hashed in the
-   database, default 24 h, 20 failed tries per IP per hour).
+   database, default 24 h, 20 failed tries per IP per hour). **Devices › Connect codes** (2.8.6) lists the codes
+   that still work (**Codes waiting to be used**, with the time left, **Cancel** and **Cancel all waiting codes**)
+   apart from the **Code history**: used (with the device it connected and that device's state now: online,
+   offline, has not checked in yet, removed), expired and cancelled (with who cancelled). A closed code that is
+   tried again is counted on its row (`late_tries`, last time and address) and logged as `central.connect_refused`.
+   API: `GET /api/central/connect-codes?scope=active|history|all` (default `all`, the 2.5 list) and
+   `POST /api/central/connect-codes/cancel-open`.
 3. The device fetches the CA from `/api/agent/v1/ca`, refuses it unless its SHA-256 equals the code's fingerprint,
    makes its own key and CSR, and enrols. It receives a client certificate (CN = device id, clientAuth, 365 days,
    renewed automatically), the console's Ed25519 state key (pinned) and a per-device emergency secret (stored
