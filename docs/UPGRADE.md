@@ -15,6 +15,12 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.9.0
+
+- Central console: **Antivirus updates › Build a package** builds a signed `.kmavpack` in the panel. The upgrade
+  installs the new nginx site, which lets `/api/central/updates/build` take uploads up to 3 GB; no migration.
+- Packages kept for download live in `<data_dir>/central/packs/builds/` (the last five) and count towards the
+  console's disk; the console's low-disk alert covers it.
 # Upgrading to 2.8.9
 
 - Central console: migration `0011_v289` adds the tables `central_support` and `central_commands`. It runs by itself
