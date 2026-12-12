@@ -15,6 +15,16 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.3
+
+- Central console only: the device port (8443 by default) can now be changed, with `sudo ./install.sh --role central
+  --agent-port N` at install time or `sudo kiosk-mav-ctl central-port N` later ([CENTRAL.md](CENTRAL.md), "Changing the
+  device port"). Nothing changes on its own: an upgraded console keeps listening on 8443, kiosks and MAV servers need
+  nothing.
+- The upgrade re-renders the console's nginx file from the saved `central.agent_port`; no database migration, no new
+  setting in the web panel (Settings › Console shows the port and the command).
+- Changing the port later means devices must be connected again with a new connect code, see CENTRAL.md.
+
 # Upgrading to 2.8.2
 
 - Makes the **ESET** engine work with current ESET for Linux (ESET Server Security `efs` and ESET Endpoint

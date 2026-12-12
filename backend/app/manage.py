@@ -15,6 +15,7 @@
     python -m backend.app.manage role               # 2.5: kiosk | central | mav
     python -m backend.app.manage central-init       # 2.5: central console CA + agent-port certificate (once)
     python -m backend.app.manage central-connect CODE  # 2.5: connect this kiosk / MAV server to a central console
+    python -m backend.app.manage central-port [N|--check N]  # 2.8.3: show / set / validate the device port (8443)
     python -m backend.app.manage central-status     # 2.5: connection to the central console (JSON)
     python -m backend.app.manage central-leave      # 2.5: root-only way back to fully local (any lockdown)
 
@@ -81,6 +82,31 @@ def _central_init(cm, force: bool = False) -> int:
                 os.chown(p, 0, group)
                 os.chmod(p, mode)
     print(f"central CA {res['status']}; SHA-256 fingerprint {res['fingerprint']}")
+    return 0
+
+
+def _central_port(cm, args: list[str]) -> int:
+    """2.8.3: show (no argument) or set the console's mutual-TLS device port. Only the setting is changed here;
+    ``kiosk-mav-ctl central-port`` then rewrites nginx. Prints the port on its own line when showing."""
+    if cm.config.deployment.role != "central":
+        print(f"this installation is not a central console (role: {cm.config.deployment.role})", file=sys.stderr)
+        return 1
+    if not args:
+        print(cm.config.central.agent_port)
+        return 0
+    from backend.app.config import check_agent_port
+
+    check_only = args[0] == "--check"
+    value = args[1] if check_only and len(args) > 1 else args[0]
+    try:
+        port = check_agent_port(int(value))
+    except ValueError as exc:
+        print(f"invalid device port '{value}': {exc}", file=sys.stderr)
+        return 2
+    if check_only:
+        return 0
+    cm.update_section("central", {"agent_port": port})
+    print(f"device port set to {port}")
     return 0
 
 
@@ -191,6 +217,8 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "central-init":
         return _central_init(cm, force="--force" in argv[1:])
+    if cmd == "central-port":
+        return _central_port(cm, argv[1:])
     if cmd in ("central-connect", "central-status", "central-leave"):
         return _agent_cmd(cm, cmd, argv[1:])
 

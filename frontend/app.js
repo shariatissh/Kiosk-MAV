@@ -2012,7 +2012,7 @@ function setupWelcome(box) {
         <ul class="setup-need">
           <li>${L("یک گوشی با برنامه تأیید هویت (Google یا Microsoft Authenticator) برای ورود دومرحله‌ای مدیر.", "A phone with an authenticator app (Google or Microsoft Authenticator) for the administrator's two-step sign-in.")}</li>
           <li>${L("نشانی شبکه‌ای که مدیران از آن کار می‌کنند (مثلاً 192.168.10.0/24).", "The network administrators work from (for example 192.168.10.0/24).")}</li>
-          ${setupRole() === "central" ? `<li>${L("نام یا نشانی IP ثابتی که کیوسک‌ها این کنسول را با آن می‌بینند، و باز بودن درگاه 8443 از شبکه کیوسک‌ها به این سرور.", "A fixed name or IP address the kiosks reach this console at, and port 8443 open from the kiosks' network to this server.")}</li>`
+          ${setupRole() === "central" ? `<li>${L("نام یا نشانی IP ثابتی که کیوسک‌ها این کنسول را با آن می‌بینند، و باز بودن درگاه دستگاه‌ها (پیش‌فرض 8443؛ با sudo kiosk-mav-ctl central-port قابل تغییر است) از شبکه کیوسک‌ها به این سرور.", "A fixed name or IP address the kiosks reach this console at, and the device port (8443 by default; change it with sudo kiosk-mav-ctl central-port) open from the kiosks' network to this server.")}</li>`
             : `<li>${L("اگر شبکه به اینترنت وصل نیست: بسته به‌روزرسانی امضاشده آنتی‌ویروس‌ها، و برای کسپرسکی، فایل مجوز (لایسنس) آن.", "Without internet: the signed antivirus update packages; for Kaspersky, its licence.")}</li>`}
           ${setupRole() === "kiosk" ? `<li>${L("مشخصات مقصد (پوشه اشتراکی و حسابی که فقط اجازه نوشتن در آن را دارد) و در صورت نیاز مشخصات Active Directory یا SSO.", "The destination details (share and its write-only service account) and, if used, your Active Directory or SSO details.")}</li>`
             : `<li>${L("در صورت نیاز مشخصات Active Directory یا SSO سازمان.", "If used, your Active Directory or SSO details.")}</li>`}
@@ -5172,7 +5172,7 @@ function consoleSettingsForm(c) {
       ${field(L("مدت اعتبار کد اتصال", "Default connect code validity"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="168" id="cs-code" value="${c.connect_code_hours}" /><span class="input-suffix">${L("ساعت", "hours")}</span></div>`)}
       ${field(L("نگه‌داری سابقه ارتباط دستگاه‌ها", "Keep check-in history"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="cs-hist" value="${c.history_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
     </div></div>
-    <div class="card"><dl class="kv"><dt>${L("درگاه دستگاه‌ها", "Device port")}</dt><dd class="mono">${num(c.agent_port)} (mTLS)</dd>
+    <div class="card"><dl class="kv"><dt>${L("درگاه دستگاه‌ها", "Device port")}</dt><dd class="mono">${num(c.agent_port)} (mTLS)<div class="small" style="font-family:inherit">${L("برای تغییر روی همین سرور: ", "To change it, on this server: ")}<span class="mono ltr">sudo kiosk-mav-ctl central-port ${L("شماره", "PORT")}</span></div></dd>
       <dt>${L("صادرکننده گواهی‌های کنسول (CA)", "Console certificate authority")}</dt><dd>${c.ca_ready ? stateChip("ok", L("آماده", "Ready")) : stateChip("err", L("ساخته نشده", "Missing"))}</dd>
       ${c.ca_fingerprint ? `<dt>${L("اثر انگشت", "Fingerprint")}</dt><dd class="mono small" style="overflow-wrap:anywhere">${esc(c.ca_fingerprint)}</dd>` : ""}</dl>
       ${c.ca_ready ? "" : `<p class="small" style="margin-top:8px">${L("روی همین سرور این دستور را اجرا کنید:", "On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></p>`}</div>`;
