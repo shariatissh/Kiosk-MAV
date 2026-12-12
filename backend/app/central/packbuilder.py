@@ -194,7 +194,7 @@ def build(engine: str, items: list[tuple[list[str], Path]], label: str, publish:
         result["versions"] = {p.name: (updates.read_cvd_header(p) or {}).get("version")
                               for p in sorted(src.iterdir()) if p.suffix in (".cvd", ".cld")}
     if keep:
-        bid = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + secrets.token_hex(3)
+        bid = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f") + "-" + secrets.token_hex(3)
         builds_dir().mkdir(parents=True, exist_ok=True)
         out = builds_dir() / f"{bid}{updates.PACK_SUFFIX}"
         info = _signed_tar(engine, src, label, out)

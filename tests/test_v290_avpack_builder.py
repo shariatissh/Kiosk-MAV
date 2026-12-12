@@ -137,7 +137,8 @@ def test_build_publish_download_and_a_separate_kiosk_accepts_it(central, env_ctx
     assert r.json()["files"] == 2 and "published" not in r.json()
     u = central.ok("GET", "/api/central/updates")
     assert next(e for e in u["engines"] if e["engine"] == "kesl")["pack"] is None and len(u["builds"]) == 2
-    kb = u["builds"][0]
+    kb = next(b for b in u["builds"] if b["engine"] == "kesl")
+    assert u["builds"][0]["id"] == kb["id"]  # newest first
     pack2 = tmp_path / "kesl.kmavpack"
     pack2.write_bytes(central.api("GET", f"/api/central/updates/builds/{kb['id']}/download").content)
     meta, staged = updates.verify_pack(pack2, "kesl", None)
