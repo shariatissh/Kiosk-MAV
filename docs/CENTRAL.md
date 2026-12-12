@@ -80,6 +80,29 @@ production lock, and applies all or nothing; a refused state raises the console 
 Never manageable: LDAP/OIDC wiring, local accounts and the break-glass login, remote network changes, engine
 connection details, roles, destinations. `auth.admin_allowed_networks` always keeps loopback.
 
+## Device page and per-device settings (2.8.7)
+
+Each device opens as a full page (**Devices › a device**) with the tabs **Summary**, **Settings**, **Antivirus**
+and **Alerts**; **Back** returns to the page it was opened from. The **Settings** tab works like ESET PROTECT policies
+or KSC locks: every setting of the allow-list (plus **Lockdown** and **Put local changes back automatically**) is
+listed with its value on the device and its source:
+
+| Source | Meaning | Stored |
+|---|---|---|
+| From group "X" | inherited from the device's group | nothing |
+| Set on this device | the console applies another value on this device only | `{"mode": "value", "value": …}` |
+| Local | the group manages it, this device does not; its local administrator decides | `{"mode": "local"}` |
+| Not managed | neither the group nor the device manages it | nothing |
+
+Changing an inherited setting first asks to break the inheritance for that one setting; **Use the group's value**
+and **All back to the group** undo it. Overrides live in `central_devices.overrides_json` (migration `0009_v287`),
+are cleaned with the same allow-list as group profiles (`central/inherit.py`), survive a change of group, and work for
+a device with no group. The signed state carries the effective result (group + overrides), so devices need no
+change. Every change is audited as `central.device_setting` (key, before, after, group). The groups list and a
+group's page name the devices that have own settings; the devices list shows "N own setting(s)".
+API: `GET /api/central/devices/{id}/settings`, `PUT …/settings {key, mode: value|local|inherit, value}`,
+`POST …/settings/reset`.
+
 ## Emergency codes
 
 On the device: **Emergency code › Get a request code** (8 characters, 30 minutes, 5 tries). In the console:

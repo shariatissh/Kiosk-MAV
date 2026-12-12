@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
-from backend.app.central import monitor, packs, profile, vulnscan
+from backend.app.central import inherit, monitor, packs, profile, vulnscan
 from backend.app.central import state as st
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -265,7 +265,8 @@ def agent_inventory(payload: InventoryIn, dev: CentralDevice = Depends(agent_dev
 @agent_router.get("/state")
 def agent_state(dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
     group = db.get(CentralGroup, dev.group_id) if dev.group_id else None
-    data = st.build(dev.device_id, dev.desired_serial, group, get_config_manager().config.central.checkin_minutes)
+    data = st.build(dev.device_id, dev.desired_serial, group, get_config_manager().config.central.checkin_minutes,
+                    inherit.load(dev.overrides_json))
     return {"state": data.decode("utf-8"), "signature": st.sign(data)}
 
 
@@ -363,10 +364,12 @@ def _device_view(dev: CentralDevice, groups: dict[int, CentralGroup], alerts: li
     engines = facts.get("engines") or []
     ages = [e.get("db_age_hours") for e in engines if e.get("enabled") and e.get("db_age_hours") is not None]
     g = groups.get(dev.group_id or -1)
+    ovr = inherit.load(dev.overrides_json)  # 2.8.7: the device's own settings change its effective lockdown too
     return {
         "id": dev.id, "device_id": dev.device_id, "name": dev.name, "role": dev.role, "status": dev.status,
         "state": monitor.device_state(dev), "group_id": dev.group_id, "group": g.name if g else "",
-        "lockdown": g.lockdown if g else "off", "version": facts.get("version", ""), "hostname": facts.get("hostname", ""),
+        "lockdown": inherit.effective(g, ovr)["lockdown"] if ovr else (g.lockdown if g else "off"),
+        "overrides": len(ovr), "version": facts.get("version", ""), "hostname": facts.get("hostname", ""),
         "ready": facts.get("ready"), "problems": facts.get("problems", []), "last_seen": _iso(dev.last_seen_at),
         "last_ip": dev.last_ip, "enrolled_at": _iso(dev.enrolled_at), "engines_enabled": sum(1 for e in engines if e.get("enabled")),
         "engines_healthy": sum(1 for e in engines if e.get("enabled") and e.get("health") == "healthy"),
@@ -505,6 +508,72 @@ def api_reapply(dev_id: int, admin: CurrentUser = Depends(central_admin), db: Se
     record_audit(action="central.device_reapply", actor=admin.username, severity="WARNING",
                  resource_type="central_device", resource_id=dev.device_id)
     return {"ok": True, "desired_serial": dev.desired_serial}
+
+
+# ------------------------------------------------------------------------------------------ 2.8.7 inheritance
+@router.get("/devices/{dev_id}/settings")
+def api_device_settings(dev_id: int, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Every manageable setting of one device and where its value comes from (group, this device, local, nobody)."""
+    dev = _get_device(db, dev_id)
+    group = db.get(CentralGroup, dev.group_id) if dev.group_id else None
+    out = inherit.view(group, inherit.load(dev.overrides_json))
+    out.update(group_id=dev.group_id, in_sync=dev.applied_serial >= dev.desired_serial,
+               compliance=json.loads(dev.facts_json or "{}").get("compliance", []))
+    return out
+
+
+class OverrideIn(BaseModel):
+    key: str = Field(..., min_length=3, max_length=80)
+    mode: str = Field(..., pattern=r"^(value|local|inherit)$")
+    value: Any = None
+
+
+@router.put("/devices/{dev_id}/settings")
+def api_device_override(dev_id: int, payload: OverrideIn, request: Request, admin: CurrentUser = Depends(central_admin),
+                        db: Session = Depends(get_db)):
+    """Breaks the inheritance of one setting on one device (``value`` or ``local``) or restores it (``inherit``)."""
+    dev = _get_device(db, dev_id)
+    if dev.status != "active":
+        raise HTTPException(status_code=409, detail={"code": "REMOVED", "message": "This device was removed from the console"})
+    ovr = inherit.load(dev.overrides_json)
+    before = ovr.get(payload.key)
+    if payload.mode == "inherit":
+        if inherit.field(payload.key) is None:
+            raise HTTPException(status_code=400, detail={"code": "BAD_KEY", "message": f"{payload.key} cannot be managed centrally"})
+        ovr.pop(payload.key, None)
+    else:
+        try:
+            ovr[payload.key] = inherit.clean(payload.key, payload.mode, payload.value)
+        except inherit.OverrideError as exc:
+            raise HTTPException(status_code=400, detail={"code": "BAD_VALUE", "message": str(exc)}) from exc
+    after = ovr.get(payload.key)
+    if before != after:
+        dev.overrides_json = inherit.dump(ovr)
+        dev.desired_serial = next_serial(db)
+    db.commit()
+    if before != after:
+        group = db.get(CentralGroup, dev.group_id) if dev.group_id else None
+        record_audit(action="central.device_setting", actor=admin.username, severity="WARNING", resource_type="central_device",
+                     resource_id=dev.device_id, source_ip=client_ip(request),
+                     details={"device": dev.name, "key": payload.key, "mode": payload.mode, "before": before, "after": after,
+                              "group": group.name if group else ""})
+    return {"ok": True, "changed": before != after, "desired_serial": dev.desired_serial}
+
+
+@router.post("/devices/{dev_id}/settings/reset")
+def api_device_override_reset(dev_id: int, request: Request, admin: CurrentUser = Depends(central_admin),
+                              db: Session = Depends(get_db)):
+    """Every setting of the device back to its group (all its own settings removed)."""
+    dev = _get_device(db, dev_id)
+    ovr = inherit.load(dev.overrides_json)
+    if ovr:
+        dev.overrides_json = "{}"
+        dev.desired_serial = next_serial(db)
+        db.commit()
+        record_audit(action="central.device_setting", actor=admin.username, severity="WARNING", resource_type="central_device",
+                     resource_id=dev.device_id, source_ip=client_ip(request),
+                     details={"device": dev.name, "reset": sorted(ovr)})
+    return {"ok": True, "removed": len(ovr)}
 
 
 @router.post("/devices/{dev_id}/remove")
@@ -679,7 +748,16 @@ def _group_counts(db: Session) -> dict[int, int]:
 @router.get("/groups")
 def api_groups(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
     counts = _group_counts(db)
-    return [_group_view(g, counts) for g in db.query(CentralGroup).order_by(CentralGroup.name).all()]
+    own: dict[int, list[str]] = {}  # 2.8.7: devices of each group that have settings of their own
+    for d in db.query(CentralDevice).filter(CentralDevice.status == "active", CentralDevice.overrides_json != "{}").all():
+        if d.group_id and inherit.load(d.overrides_json):
+            own.setdefault(d.group_id, []).append(d.name)
+    out = []
+    for g in db.query(CentralGroup).order_by(CentralGroup.name).all():
+        v = _group_view(g, counts)
+        v["devices_with_own_settings"] = sorted(own.get(g.id, []))
+        out.append(v)
+    return out
 
 
 class GroupIn(BaseModel):

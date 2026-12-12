@@ -2236,8 +2236,8 @@ const PAGES = {};
 function renderAdmin(main) {
   const nav = NAV();
   const navHtml = nav.map((g) => `<div class="nav-group">${g.title ? `<div class="ng-title">${esc(g.title)}</div>` : ""}${g.items.map(([id, icon, label]) =>
-    `<button type="button" class="nav-item" data-page="${id}" ${S.admin === id ? 'aria-current="page"' : ""}><span class="n-icon" style="background:${g.color}">${ic(icon)}</span><span>${esc(label)}</span></button>`).join("")}</div>`).join("");
-  const current = nav.flatMap((g) => g.items).find((i) => i[0] === S.admin) || nav[0].items[0];
+    `<button type="button" class="nav-item" data-page="${id}" ${(S.admin === "device" ? "devices" : S.admin) === id ? 'aria-current="page"' : ""}><span class="n-icon" style="background:${g.color}">${ic(icon)}</span><span>${esc(label)}</span></button>`).join("")}</div>`).join("");
+  const current = nav.flatMap((g) => g.items).find((i) => i[0] === (S.admin === "device" ? "devices" : S.admin)) || nav[0].items[0];
   const curGroup = nav.find((g) => g.items.includes(current)) || nav[0];
   main.innerHTML = `<div class="admin">
     <nav class="sidebar" aria-label="${L("بخش‌های مدیریت", "Admin sections")}">${navHtml}</nav>
@@ -4740,7 +4740,7 @@ PAGES.devices = async (box) => {
         <td>${deviceStateChip(d.state)}${d.ready === false ? " " + stateChip("err", L("آماده نیست", "Not ready")) : ""}</td>
         <td class="small">${esc(d.group || "—")}${d.group ? `<div>${lockdownChip(d.lockdown)}</div>` : ""}</td>
         <td class="small">${d.engines_enabled ? L(`${num(d.engines_healthy)} از ${num(d.engines_enabled)} آماده`, `${d.engines_healthy} of ${d.engines_enabled} healthy`) : "—"}${d.oldest_db_hours != null ? `<div class="${d.oldest_db_hours > stale ? "" : "muted"}">${L("بانک ویروس", "DB")}: ${ageText(d.oldest_db_hours)}</div>` : ""}</td>
-        <td>${d.compliance.length ? stateChip("warn", L(`${num(d.compliance.length)} مورد متفاوت با گروه`, `${d.compliance.length} not compliant`)) : d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار", "Pending"))}</td>
+        <td>${d.compliance.length ? stateChip("warn", L(`${num(d.compliance.length)} مورد متفاوت با گروه`, `${d.compliance.length} not compliant`)) : d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار", "Pending"))}${d.overrides ? `<div>${stateChip("", L(`${num(d.overrides)} تنظیم مخصوص`, `${d.overrides} own setting(s)`))}</div>` : ""}</td>
         <td class="mono small">${esc(d.version || "—")}</td><td class="small nowrap">${esc(when(d.last_seen) || "—")}</td></tr>`).join("")}</tbody></table></div></div>`
       : `<div class="card">${emptyState("monitor", removed ? L("دستگاه حذف‌شده‌ای نیست", "No removed devices") : L("دستگاهی پیدا نشد", "No device found"), removed ? "" : L("«افزودن دستگاه» را بزنید.", "Press “Add device”."))}</div>`}`;
   bindTabs(box, "devices");
@@ -4790,84 +4790,194 @@ function connectCodeSheet(r) {
   $("#cc-copy", s.el).addEventListener("click", () => copyText(r.connect_code));
 }
 
-async function deviceSheet(id) {
-  let d; let groups;
-  try { [d, groups] = await withPending(L("در حال بارگذاری…", "Loading…"), () => Promise.all([api(`/api/central/devices/${id}`), api("/api/central/groups")])); } catch (err) { toast(err.message, "err"); return; }
+/* 2.8.7: every device has its own page (it was a pop-up sheet). deviceSheet(id) is kept as the name every caller
+ * uses (overview, alerts, connect codes, search) and now opens the page. */
+function deviceSheet(id) {
+  S.cache.devicePk = Number(id);
+  if (S.admin !== "device") S.cache.deviceFrom = S.view === "admin" ? S.admin : "devices";
+  openPage("device");
+}
+const SETTING_SOURCE = () => ({
+  group: ["tint", L("از گروه", "From the group")], device: ["warn", L("مخصوص این دستگاه", "Set on this device")],
+  local: ["off", L("محلی (کنسول کاری ندارد)", "Local (not managed)")], none: ["", L("مدیریت نمی‌شود", "Not managed")],
+});
+function settingValueText(r, v) {
+  if (v === null || v === undefined) return "—";
+  if (r.type === "bool") return v ? L("روشن", "On") : L("خاموش", "Off");
+  if (r.type === "choice") { const c = (r.choices || []).find((x) => x.value === v); return c ? L(c.fa, c.en) : String(v); }
+  if (r.type === "networks") return (v || []).filter((n) => !["127.0.0.0/8", "::1/128"].includes(n)).join(", ") || L("فقط صفحه خود دستگاه", "Only the device's own screen");
+  return String(v);
+}
+PAGES.device = async (box) => {
+  const id = S.cache.devicePk;
+  if (!id) { openPage("devices"); return; }
+  const [d, groups] = await Promise.all([api(`/api/central/devices/${id}`), api("/api/central/groups")]);
   const f = d.facts || {};
   const active = d.status === "active";
   const engines = f.engines || [];
   const SRC = { central: L("از کنسول", "from the console"), mirror: L("آینه سازمان", "company mirror"), internet: L("اینترنت", "internet"), offline: L("دستی", "manual") };
-  const s = sheet({
-    title: d.name, wide: true,
-    sub: `${deviceStateChip(d.state)} ${d.group ? lockdownChip(d.lockdown) : ""} <span class="muted small">${esc(ROLE_NAMES()[d.role] || d.role)}</span>`,
-    body: `<div class="stack">
-      ${d.ready === false ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("دستگاه آماده کار نیست", "The device is not ready")}</div><div class="b-text">${esc((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
-      ${d.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L("پنل دستگاه با کد اضطراری باز است", "The device panel is open with an emergency code")}</div><div class="b-text">${L(`تا ${when(d.override_until)}`, `until ${when(d.override_until)}`)}</div></div></div>` : ""}
-      ${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("متفاوت با تنظیمات گروه", "Not compliant with the group profile")}</div>
+  const back = S.cache.deviceFrom && S.cache.deviceFrom !== "device" ? S.cache.deviceFrom : "devices";
+  const t = tabs("device", [["summary", L("خلاصه", "Summary")], ["settings", L(`تنظیمات${d.overrides ? ` (${num(d.overrides)} مخصوص)` : ""}`, `Settings${d.overrides ? ` (${d.overrides} own)` : ""}`)], ["engines", L("آنتی‌ویروس‌ها", "Antivirus")], ["alerts", L(`هشدارها${d.alerts ? ` (${num(d.alerts)})` : ""}`, `Alerts${d.alerts ? ` (${d.alerts})` : ""}`)]]);
+  const head = `<div style="margin-bottom:8px"><button type="button" class="btn btn-quiet btn-sm" id="dp-back">${ic("chev-right", "ic-sm flip")}<span>${L("بازگشت", "Back")}</span></button></div>
+    ${pageHead(`${esc(d.name)}`, `${deviceStateChip(d.state)} ${lockdownChip(d.lockdown)} <span class="muted small">${esc([ROLE_NAMES()[d.role] || d.role, d.group ? L(`گروه «${d.group}»`, `group “${d.group}”`) : L("بدون گروه", "no group"), d.hostname, d.last_ip].filter(Boolean).join(" · "))}</span>`,
+      active ? `<button type="button" class="btn btn-secondary" id="dp-sec">${ic("shield-alert")}<span>${L("ایمن‌سازی و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button><button type="button" class="btn btn-secondary" id="dp-more">${L("کارهای بیشتر", "More")}${ic("chev-down", "ic-sm")}</button>`
+        : `<button type="button" class="btn btn-danger" id="dp-delete">${ic("trash")}<span>${L("پاک کردن سوابق", "Delete the record")}</span></button>`)}`;
+  const banners = `${d.ready === false ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("دستگاه آماده کار نیست", "The device is not ready")}</div><div class="b-text">${esc((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]).join(L("، ", ", ")))}</div></div></div>` : ""}
+    ${d.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L("پنل دستگاه با کد اضطراری باز است", "The device panel is open with an emergency code")}</div><div class="b-text">${L(`تا ${when(d.override_until)}`, `until ${when(d.override_until)}`)}</div></div></div>` : ""}
+    ${!active ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه از کنسول حذف شده است", "This device was removed from the console")}</div><div class="b-text">${L("فقط سوابقش مانده است. برای مدیریت دوباره، دستگاه را با کد اتصال تازه وصل کنید.", "Only its records are left. To manage it again, connect it with a new connect code.")}</div></div></div>` : ""}`;
+  let body = "";
+  if (t.cur === "summary") {
+    body = `${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("متفاوت با تنظیمات کنسول", "Not compliant with the console's settings")}</div>
         <div class="b-text">${L("روی خود دستگاه عوض شده‌اند:", "Changed on the device itself:")}</div>
-        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("تنظیمات گروه", "profile")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
-        ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="ds-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به تنظیمات گروه", "Put back to the profile")}</span></button>` : ""}</div></div>` : ""}
-      <div class="form-grid">
-        ${field(L("نام", "Name"), `<input class="input" id="ds-name" maxlength="128" value="${esc(d.name)}" ${active ? "" : "disabled"} />`)}
-        ${field(L("گروه", "Group"), `<select class="select" id="ds-group" ${active ? "" : "disabled"}><option value="">${L("بدون گروه (فقط زیر نظر)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}" ${g.id === d.group_id ? "selected" : ""}>${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`)}
-        <div class="span-2">${field(L("یادداشت", "Notes"), `<input class="input" id="ds-notes" maxlength="512" value="${esc(d.notes || "")}" ${active ? "" : "disabled"} />`)}</div>
-      </div>
-      <dl class="kv">
-        <dt>${L("نام دستگاه در شبکه", "Host name")}</dt><dd class="mono">${esc(d.hostname || "—")}</dd>
-        <dt>${L("نشانی", "Address")}</dt><dd class="mono">${esc(d.last_ip || "—")}</dd>
-        <dt>${L("نسخه", "Version")}</dt><dd class="mono">${esc(d.version || "—")}</dd>
-        <dt>${L("آخرین ارتباط", "Last seen")}</dt><dd>${esc(when(d.last_seen) || "—")}</dd>
-        <dt>${L("وصل شده", "Connected")}</dt><dd>${esc(when(d.enrolled_at))}</dd>
-        <dt>${L("تنظیمات گروه", "Profile")}</dt><dd>${d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار ارتباط بعدی", "Waiting for the next check-in"))} <span class="muted small mono">#${num(d.applied_serial)} / #${num(d.desired_serial)}</span></dd>
-        <dt>${L("گواهی تا", "Certificate until")}</dt><dd>${esc(when(d.cert_not_after) || "—")}</dd>
-        <dt>${L("۲۴ ساعت گذشته", "Last 24 hours")}</dt><dd>${L(`${num(d.transfers_24h)} انتقال · ${num(d.threats_24h)} فایل خطرناک`, `${d.transfers_24h} transfers · ${d.threats_24h} threats`)}</dd>
-        <dt>${L("شناسه", "ID")}</dt><dd class="mono small">${esc(d.device_id)}</dd>
-      </dl>
-      <div><div class="section-title">${L("آنتی‌ویروس‌ها", "Antivirus engines")}</div>
-        ${engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
-          <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div>
-          <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`بانک ویروس مال ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div>
-          ${e.runtime ? `<div class="item-sub">${esc([RUNTIME_LABEL()[e.runtime] || e.runtime, e.engine_version].filter(Boolean).join(" · "))}${e.digest ? ` · <span class="mono" title="${esc(e.digest)}">${esc(shortDigest(e.digest))}</span>` : ""}</div>` : ""}</div>
-          <span class="item-end">${e.enabled ? stateChip(healthKind(e.health), healthLabel(e.health)) : stateChip("off", L("خاموش", "Off"))}</span></div>`).join("")}</div>`
-          : `<p class="muted small">${L("دستگاه آنتی‌ویروسی گزارش نکرده است.", "The device reported no antivirus engine.")}</p>`}</div>
-      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div class="section-title" style="margin:0">${L("امنیت", "Security")}</div>
-        <button type="button" class="btn btn-secondary btn-sm" id="ds-sec">${ic("shield-alert", "ic-sm")}<span>${L("ایمن‌سازی و آسیب‌پذیری‌ها", "Hardening and vulnerabilities")}</span></button></div>
-      <div><div class="section-title">${L("هشدارها", "Alerts")}</div>
-        ${d.alert_list.length ? `<div class="group">${d.alert_list.slice(0, 15).map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<div class="item"><span class="item-icon ${a.status === "resolved" ? "neutral" : k || "neutral"}">${ic("bell", "ic-sm")}</span>
-          <div class="grow"><div class="item-title">${esc(t)}</div><div class="item-sub">${esc([sub, when(a.opened_at), a.status === "resolved" ? L("برطرف شد", "resolved") : a.status === "acknowledged" ? L("دیده شد", "acknowledged") : ""].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(a.status === "resolved" ? "off" : k, l)}</span></div>`; }).join("")}</div>`
-          : `<p class="muted small">${L("هشداری ثبت نشده است.", "No alerts.")}</p>`}</div>
-    </div>`,
-    foot: active ? `<button type="button" class="btn btn-quiet" id="ds-more">${L("کارهای بیشتر", "More")}${ic("chev-down", "ic-sm")}</button><span class="grow"></span>
-        <button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button><button type="button" class="btn btn-primary" id="ds-save">${L("ذخیره", "Save")}</button>`
-      : `<button type="button" class="btn btn-danger" id="ds-delete">${ic("trash")}<span>${L("پاک کردن سوابق", "Delete the record")}</span></button><span class="grow"></span><button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
-  });
+        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("کنسول", "console")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
+        ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="dp-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به تنظیمات کنسول", "Put back to the console's settings")}</span></button>` : ""}</div></div>` : ""}
+      <div class="cols">
+        <div class="card"><div class="section-title" style="margin-top:0">${L("مشخصات", "Details")}</div>
+          <div class="form-grid">
+            ${field(L("نام", "Name"), `<input class="input" id="ds-name" maxlength="128" value="${esc(d.name)}" ${active ? "" : "disabled"} />`)}
+            ${field(L("گروه", "Group"), `<select class="select" id="ds-group" ${active ? "" : "disabled"}><option value="">${L("بدون گروه (فقط زیر نظر)", "No group (monitoring only)")}</option>${groups.map((g) => `<option value="${g.id}" ${g.id === d.group_id ? "selected" : ""}>${esc(g.name)} · ${esc(LOCKDOWN()[g.lockdown][0])}</option>`).join("")}</select>`, d.overrides ? L("تنظیم‌های مخصوص این دستگاه با عوض شدن گروه هم می‌مانند.", "This device's own settings stay when the group changes.") : "")}
+            <div class="span-2">${field(L("یادداشت", "Notes"), `<input class="input" id="ds-notes" maxlength="512" value="${esc(d.notes || "")}" ${active ? "" : "disabled"} />`)}</div>
+          </div>
+          ${active ? `<div class="row" style="justify-content:flex-end;margin-top:8px"><button type="button" class="btn btn-primary" id="ds-save">${L("ذخیره", "Save")}</button></div>` : ""}</div>
+        <div class="card"><div class="section-title" style="margin-top:0">${L("وضعیت", "Status")}</div><dl class="kv">
+          <dt>${L("نام دستگاه در شبکه", "Host name")}</dt><dd class="mono">${esc(d.hostname || "—")}</dd>
+          <dt>${L("نشانی", "Address")}</dt><dd class="mono">${esc(d.last_ip || "—")}</dd>
+          <dt>${L("نسخه", "Version")}</dt><dd class="mono">${esc(d.version || "—")}</dd>
+          <dt>${L("آخرین ارتباط", "Last seen")}</dt><dd>${esc(when(d.last_seen) || "—")}</dd>
+          <dt>${L("وصل شده", "Connected")}</dt><dd>${esc(when(d.enrolled_at))}</dd>
+          <dt>${L("تنظیمات کنسول", "Console settings")}</dt><dd>${d.in_sync ? stateChip("ok", L("همگام", "In sync")) : stateChip("", L("در انتظار ارتباط بعدی", "Waiting for the next check-in"))} <span class="muted small mono">#${num(d.applied_serial)} / #${num(d.desired_serial)}</span></dd>
+          <dt>${L("گواهی تا", "Certificate until")}</dt><dd>${esc(when(d.cert_not_after) || "—")}</dd>
+          <dt>${L("۲۴ ساعت گذشته", "Last 24 hours")}</dt><dd>${L(`${num(d.transfers_24h)} انتقال · ${num(d.threats_24h)} فایل خطرناک`, `${d.transfers_24h} transfers · ${d.threats_24h} threats`)}</dd>
+          <dt>${L("آنتی‌ویروس", "Antivirus")}</dt><dd>${d.engines_enabled ? L(`${num(d.engines_healthy)} از ${num(d.engines_enabled)} آماده`, `${d.engines_healthy} of ${d.engines_enabled} healthy`) : "—"}</dd>
+          <dt>${L("شناسه", "ID")}</dt><dd class="mono small">${esc(d.device_id)}</dd>
+        </dl></div>
+      </div>`;
+  } else if (t.cur === "settings") {
+    body = await deviceSettingsHtml(d);
+  } else if (t.cur === "engines") {
+    body = engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
+        <div class="grow"><div class="item-title">${esc(e.name)} ${e.required ? stateChip("tint", L("الزامی", "Required")) : stateChip("", L("مشورتی", "Advisory"))}</div>
+        <div class="item-sub">${esc([e.type, e.db_version, e.db_age_hours != null ? L(`بانک ویروس مال ${ageText(e.db_age_hours)} پیش`, `database ${ageText(e.db_age_hours)} old`) : "", SRC[e.update_source] || e.update_source].filter(Boolean).join(" · "))}</div>
+        ${e.runtime ? `<div class="item-sub">${esc([RUNTIME_LABEL()[e.runtime] || e.runtime, e.engine_version].filter(Boolean).join(" · "))}${e.digest ? ` · <span class="mono" title="${esc(e.digest)}">${esc(shortDigest(e.digest))}</span>` : ""}</div>` : ""}</div>
+        <span class="item-end">${e.enabled ? stateChip(healthKind(e.health), healthLabel(e.health)) : stateChip("off", L("خاموش", "Off"))}</span></div>`).join("")}</div>
+      <p class="muted small">${L("آنتی‌ویروس‌ها روی خود دستگاه تنظیم می‌شوند (پنل مدیریت دستگاه › آنتی‌ویروس‌ها)؛ اینجا آخرین وضعیتی است که دستگاه گزارش کرده.", "Engines are set up on the device itself (device admin panel › Antivirus engines); this is what the device last reported.")}</p>`
+      : `<div class="card">${emptyState("bug", L("دستگاه آنتی‌ویروسی گزارش نکرده است", "The device reported no antivirus engine"))}</div>`;
+  } else {
+    body = d.alert_list.length ? `<div class="group">${d.alert_list.map((a) => { const [tt, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<div class="item"><span class="item-icon ${a.status === "resolved" ? "neutral" : k || "neutral"}">${ic("bell", "ic-sm")}</span>
+        <div class="grow"><div class="item-title">${esc(tt)}</div><div class="item-sub">${esc([sub, when(a.opened_at), a.status === "resolved" ? L("برطرف شد", "resolved") : a.status === "acknowledged" ? L("دیده شد", "acknowledged") : ""].filter(Boolean).join(" · "))}</div></div><span class="item-end">${stateChip(a.status === "resolved" ? "off" : k, l)}</span></div>`; }).join("")}</div>`
+      : `<div class="card">${emptyState("bell", L("هشداری ثبت نشده است", "No alerts"))}</div>`;
+  }
+  box.innerHTML = `${head}<div class="stack">${banners}${t.html}${body}</div>`;
+  bindTabs(box, "device");
+  $("#dp-back", box).addEventListener("click", () => { S.cache.deviceFrom = null; openPage(back); });
   const reapply = (btn) => busy(btn, L("در حال ارسال…", "Sending…"), async () => {
-    try { await api(`/api/central/devices/${id}/reapply`, { method: "POST" }); toast(L("دفعه بعد که دستگاه به کنسول وصل شود، تنظیمات گروه دوباره روی آن اعمال می‌شود.", "The profile is applied again at the device's next check-in."), "ok"); } catch (err) { toast(err.message, "err"); }
+    try { await api(`/api/central/devices/${id}/reapply`, { method: "POST" }); toast(L("دفعه بعد که دستگاه به کنسول وصل شود، تنظیمات کنسول دوباره روی آن اعمال می‌شود.", "The console's settings are applied again at the device's next check-in."), "ok"); } catch (err) { toast(err.message, "err"); }
   });
-  if ($("#ds-reapply2", s.el)) $("#ds-reapply2", s.el).addEventListener("click", (e) => reapply(e.currentTarget));
-  $("#ds-sec", s.el).addEventListener("click", () => securitySheet(id));
-  if ($("#ds-save", s.el)) $("#ds-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+  if ($("#dp-reapply2", box)) $("#dp-reapply2", box).addEventListener("click", (e) => reapply(e.currentTarget));
+  if ($("#dp-sec", box)) $("#dp-sec", box).addEventListener("click", () => securitySheet(id));
+  if ($("#ds-save", box)) $("#ds-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const g = val("ds-group");
     try {
       await api(`/api/central/devices/${id}`, { method: "PUT", json: { name: val("ds-name").trim() || d.name, notes: val("ds-notes").trim(), group_id: g ? Number(g) : null, clear_group: !g } });
-      s.close(); toast(L("ذخیره شد. دفعه بعد که دستگاه به کنسول وصل شود، تنظیمات گروه را می‌گیرد.", "Saved. The device takes its group profile at its next check-in."), "ok"); if (S.view === "admin") drawPage();
+      toast(L("ذخیره شد. دفعه بعد که دستگاه به کنسول وصل شود، تنظیمات تازه را می‌گیرد.", "Saved. The device takes the new settings at its next check-in."), "ok"); drawPage();
     } catch (err) { toast(err.message, "err"); }
   }));
-  if ($("#ds-more", s.el)) $("#ds-more", s.el).addEventListener("click", (e) => menu(e.currentTarget, [
-    { label: L("اعمال دوباره تنظیمات گروه", "Apply the profile again"), icon: "refresh", run: () => reapply(null) },
+  if (t.cur === "settings") bindDeviceSettings(box, d);
+  if ($("#dp-more", box)) $("#dp-more", box).addEventListener("click", (e) => menu(e.currentTarget, [
+    { label: L("اعمال دوباره تنظیمات کنسول", "Apply the console's settings again"), icon: "refresh", run: () => reapply(null) },
     { label: L("کد اضطراری برای این دستگاه", "Emergency code for this device"), icon: "unlock", run: () => emergencySheet(d) },
-    { label: L("امنیت: ایمن‌سازی و آسیب‌پذیری‌ها", "Security: hardening and vulnerabilities"), icon: "shield-alert", run: () => securitySheet(id) },
     "-",
     { label: L("حذف از کنسول", "Remove from the console"), icon: "trash", danger: true, run: async () => {
       if (!(await confirmSheet({ title: L(`«${d.name}» از کنسول حذف شود؟`, `Remove “${d.name}” from the console?`), danger: true, confirm: L("حذف", "Remove"),
         text: L("دستگاه از کنسول جدا می‌شود و دوباره مستقل کار می‌کند: دفعه بعد که به کنسول وصل شود، قفلش باز می‌شود و تنظیماتش همان‌طور که هست می‌ماند. از آن به بعد کنسول آن را نمی‌پذیرد؛ برای وصل کردن دوباره، کد اتصال تازه لازم است.", "Like removing a host from vCenter: at its next check-in the device becomes fully local, its lockdown ends and its settings stay as they are. Its certificate is no longer accepted. Connecting again needs a new connect code.") }))) return;
-      try { await api(`/api/central/devices/${id}/remove`, { method: "POST" }); s.close(); toast(L("دستگاه حذف شد.", "Device removed."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
+      try { await api(`/api/central/devices/${id}/remove`, { method: "POST" }); toast(L("دستگاه حذف شد.", "Device removed."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
     } },
   ]));
-  if ($("#ds-delete", s.el)) $("#ds-delete", s.el).addEventListener("click", async () => {
+  if ($("#dp-delete", box)) $("#dp-delete", box).addEventListener("click", async () => {
     if (!(await confirmSheet({ title: L("سابقه این دستگاه پاک شود؟", "Delete this device's record?"), danger: true, confirm: L("پاک کردن", "Delete"), text: L("هشدارها و سابقه ارتباط‌هایش هم پاک می‌شوند. رویدادهای سیستم دست نمی‌خورند.", "Its alerts and check-in history are deleted too. System events stay.") }))) return;
-    try { await api(`/api/central/devices/${id}`, { method: "DELETE" }); s.close(); toast(L("پاک شد.", "Deleted."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
+    try { await api(`/api/central/devices/${id}`, { method: "DELETE" }); toast(L("پاک شد.", "Deleted."), "ok"); S.cache.deviceFrom = null; openPage("devices"); } catch (err) { toast(err.message, "err"); }
   });
+};
+
+/* 2.8.7: the Settings tab: every setting the console can manage, with where its value comes from. A setting that
+ * comes from the group can be changed for this device only (inheritance broken, asked first), made local, or put
+ * back to the group ("Use the group's value"). */
+async function deviceSettingsHtml(d) {
+  const v = await api(`/api/central/devices/${d.id}/settings`);
+  S.cache.devSettings = v;
+  const SRCN = SETTING_SOURCE();
+  const SEC = { mgmt: L("مدیریت دستگاه", "Device management"), ...PROFILE_SECTIONS() };
+  const bySec = {};
+  v.rows.forEach((r) => { (bySec[r.section] = bySec[r.section] || []).push(r); });
+  const filt = S.cache.devSetF || "all";
+  const show = (r) => filt === "all" || (filt === "managed" ? r.source !== "none" : filt === "own" ? ["device", "local"].includes(r.source) : true);
+  const active = d.status === "active";
+  return `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${v.group ? L(`این دستگاه تنظیمات گروه «${v.group}» را به ارث می‌برد. هر تنظیم را می‌توانید فقط برای همین دستگاه عوض کنید؛ آن تنظیم دیگر از گروه پیروی نمی‌کند تا وقتی «برگشت به مقدار گروه» را بزنید.`, `This device inherits the settings of group “${v.group}”. You can change any setting for this device only; that setting then stops following the group until you choose “Use the group's value”.`) : L("این دستگاه گروه ندارد؛ فقط تنظیم‌هایی که اینجا برایش تعیین کنید از کنسول می‌آید.", "This device has no group; only the settings you set here come from the console.")}</div></div></div>
+    <div class="toolbar"><div class="seg" role="radiogroup" id="dsf">${[["all", L("همه", "All")], ["managed", L("مدیریت‌شده", "Managed")], ["own", L(`مخصوص این دستگاه (${num(v.counts.device + v.counts.local)})`, `This device only (${v.counts.device + v.counts.local})`)]].map(([k, l]) => `<button type="button" role="radio" data-dsf="${k}" aria-checked="${filt === k}">${l}</button>`).join("")}</div>
+      <span class="count">${L(`${num(v.counts.group)} از گروه · ${num(v.counts.device)} مخصوص · ${num(v.counts.local)} محلی`, `${v.counts.group} from the group · ${v.counts.device} own · ${v.counts.local} local`)}</span>
+      ${active && v.counts.device + v.counts.local ? `<button type="button" class="btn btn-quiet btn-sm" id="ds-reset">${ic("undo", "ic-sm")}<span>${L("برگرداندن همه به گروه", "All back to the group")}</span></button>` : ""}</div>
+    ${!v.in_sync ? `<p class="muted small">${ic("refresh", "ic-sm")} ${L("تغییرها دفعه بعد که دستگاه به کنسول وصل شود (حداکثر چند دقیقه) روی آن اعمال می‌شوند.", "Changes reach the device at its next check-in (a few minutes at most).")}</p>` : ""}
+    ${Object.entries(bySec).map(([sec, rows]) => { const vis = rows.filter(show); if (!vis.length) return ""; return `<div class="section-title">${esc(SEC[sec] || sec)}</div>
+      <div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("تنظیم", "Setting")}</th><th>${L("مقدار روی این دستگاه", "Value on this device")}</th><th>${L("منبع", "Source")}</th><th></th></tr></thead><tbody>
+      ${vis.map((r) => { const [k, l] = SRCN[r.source]; const cmp = (v.compliance || []).find((c) => c.key === r.id); return `<tr>
+        <td><div class="item-title">${esc(L(r.fa, r.en))}</div>${r.hint_fa ? `<div class="small muted">${esc(L(r.hint_fa, r.hint_en))}</div>` : ""}</td>
+        <td class="small">${r.source === "local" || r.source === "none" ? `<span class="muted">${L("هرچه روی خود دستگاه تنظیم شده", "Whatever is set on the device")}</span>` : esc(settingValueText(r, r.value))}
+          ${r.source === "device" && r.group_manages ? `<div class="muted">${L("در گروه", "In the group")}: ${esc(settingValueText(r, r.group_value))}</div>` : ""}
+          ${r.source === "local" && r.group_manages ? `<div class="muted">${L("در گروه", "In the group")}: ${esc(settingValueText(r, r.group_value))}</div>` : ""}
+          ${cmp ? `<div style="color:var(--warn)">${ic("alert", "ic-sm")} ${L("روی دستگاه عوض شده", "Changed on the device")}: <span class="mono">${esc(JSON.stringify(cmp.device))}</span></div>` : ""}</td>
+        <td>${stateChip(k, r.source === "group" ? L(`از گروه «${v.group}»`, `From group “${v.group}”`) : l)}</td>
+        <td class="nowrap">${active ? `<button type="button" class="btn btn-secondary btn-sm" data-ds-edit="${esc(r.id)}">${L("تغییر…", "Change…")}</button>
+          ${["device", "local"].includes(r.source) ? `<button type="button" class="btn btn-quiet btn-sm" data-ds-inherit="${esc(r.id)}">${ic("undo", "ic-sm")}<span>${r.group_manages ? L("برگشت به مقدار گروه", "Use the group's value") : L("حذف تنظیم مخصوص", "Remove own setting")}</span></button>` : ""}` : ""}</td></tr>`; }).join("")}
+      </tbody></table></div></div>`; }).join("")}`;
+}
+function bindDeviceSettings(box, d) {
+  const v = S.cache.devSettings;
+  $$("[data-dsf]", box).forEach((b) => b.addEventListener("click", () => { S.cache.devSetF = b.dataset.dsf; drawPage(); }));
+  const put = async (body, msg) => {
+    try { await api(`/api/central/devices/${d.id}/settings`, { method: "PUT", json: body }); toast(msg, "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  };
+  $$("[data-ds-inherit]", box).forEach((b) => b.addEventListener("click", () => {
+    const r = v.rows.find((x) => x.id === b.dataset.dsInherit);
+    put({ key: r.id, mode: "inherit" }, r.group_manages ? L("این تنظیم دوباره از گروه پیروی می‌کند.", "This setting follows the group again.") : L("تنظیم مخصوص حذف شد.", "Own setting removed."));
+  }));
+  const reset = $("#ds-reset", box);
+  if (reset) reset.addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L("همه تنظیم‌های مخصوص این دستگاه حذف شود؟", "Remove all of this device's own settings?"), confirm: L("برگرداندن همه", "Put all back"),
+      text: L(`${num(v.counts.device + v.counts.local)} تنظیم دوباره از گروه پیروی می‌کند (یا اگر گروه آن را مدیریت نمی‌کند، محلی می‌شود).`, `${v.counts.device + v.counts.local} setting(s) follow the group again (or become local where the group does not manage them).`) }))) return;
+    try { const r = await api(`/api/central/devices/${d.id}/settings/reset`, { method: "POST" }); toast(L(`${num(r.removed)} تنظیم به گروه برگشت.`, `${r.removed} setting(s) back to the group.`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  });
+  $$("[data-ds-edit]", box).forEach((b) => b.addEventListener("click", async () => {
+    const r = v.rows.find((x) => x.id === b.dataset.dsEdit);
+    // breaking the inheritance is asked first, like ESET PROTECT / KSC
+    if (r.source === "group" && !(await confirmSheet({ title: L("این تنظیم فقط برای همین دستگاه عوض شود؟", "Change this setting for this device only?"), confirm: L("بله، فقط برای این دستگاه", "Yes, this device only"),
+      text: L(`«${L(r.fa, r.en)}» از گروه «${v.group}» می‌آید. اگر اینجا عوضش کنید، این تنظیم روی این دستگاه دیگر از گروه پیروی نمی‌کند (ارث‌بری برای همین یک تنظیم قطع می‌شود) و تغییرهای بعدی گروه به آن نمی‌رسد. هر وقت خواستید با «برگشت به مقدار گروه» برش گردانید.`, `“${L(r.fa, r.en)}” comes from group “${v.group}”. If you change it here, this setting on this device stops following the group (inheritance is broken for this one setting) and later group changes do not reach it. Choose “Use the group's value” any time to undo.`) }))) return;
+    deviceSettingSheet(d, r, v.group, put);
+  }));
+}
+function deviceSettingSheet(d, r, groupName, put) {
+  const cur = r.source === "device" ? r.value : r.source === "group" ? r.group_value : r.default;
+  const f = { ...r, section: "ds", key: "val" };
+  const canLocal = r.section !== "mgmt";
+  const s = sheet({
+    title: L(r.fa, r.en), sub: esc(d.name),
+    body: `<div class="choices" role="radiogroup" id="dss-mode">
+        <button type="button" class="choice" role="radio" data-dsm="value" aria-checked="${r.source !== "local"}"><span class="c-icon">${ic("sliders")}</span><span><span class="c-title">${L("مقدار مخصوص این دستگاه", "A value for this device")}</span><span class="c-text" style="display:block">${L("کنسول این مقدار را روی دستگاه اعمال و نگه می‌دارد، هرچه در گروه باشد.", "The console applies and keeps this value on the device, whatever the group says.")}</span></span></button>
+        ${canLocal ? `<button type="button" class="choice" role="radio" data-dsm="local" aria-checked="${r.source === "local"}"><span class="c-icon">${ic("unlock")}</span><span><span class="c-title">${L("محلی: کنسول کاری نداشته باشد", "Local: not managed")}</span><span class="c-text" style="display:block">${L("این تنظیم روی این دستگاه مدیریت نمی‌شود و مدیر خود دستگاه تعیینش می‌کند (اگر قفل دستگاه اجازه بدهد).", "This setting is not managed on this device; the device's own administrator sets it (if the device's lockdown allows).")}</span></span></button>` : ""}
+      </div>
+      <div id="dss-val" style="margin-top:14px">${field(L("مقدار", "Value"), profileInput(f, cur, true), r.group_manages ? L(`مقدار گروه «${groupName}»: ${settingValueText(r, r.group_value)}`, `Group “${groupName}” value: ${settingValueText(r, r.group_value)}`) : "")}</div>
+      <div class="missing-line hidden" id="dss-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="dss-save">${L("ذخیره برای این دستگاه", "Save for this device")}</button>`,
+  });
+  const mode = () => ($$("[data-dsm]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.dsm || "value";
+  const sync = () => { $("#dss-val", s.el).classList.toggle("hidden", mode() !== "value"); };
+  $$("[data-dsm]", s.el).forEach((b) => b.addEventListener("click", () => { $$("[data-dsm]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); sync(); }));
+  sync();
+  $("#dss-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    const m = mode();
+    const body = m === "local" ? { key: r.id, mode: "local" } : { key: r.id, mode: "value", value: readProfileInput(f) };
+    s.close();
+    await put(body, m === "local" ? L("این تنظیم روی این دستگاه محلی شد.", "This setting is now local on this device.") : L("مقدار مخصوص این دستگاه ذخیره شد.", "This device's own value was saved."));
+  }));
 }
 
 /* Emergency code: the device shows an 8-character request code (it works with no network); the console
@@ -4914,7 +5024,7 @@ PAGES.groups = async (box) => {
   box.innerHTML = `${pageHead(L("گروه‌ها و تنظیماتشان", "Groups & profiles"), L("هر گروه مجموعه‌ای از تنظیمات دارد که روی همه دستگاه‌هایش اعمال می‌شود، و می‌تواند قفل هم داشته باشد تا کسی روی خود دستگاه‌ها آن تنظیمات را عوض نکند.", "Each group has a settings profile applied to all its devices, and an optional lockdown level (like ESXi lockdown)."),
     `<button type="button" class="btn btn-primary" id="gr-add">${ic("plus")}<span>${L("گروه تازه", "New group")}</span></button>`)}
     ${groups.length ? `<div class="group">${groups.map((g) => `<button type="button" class="item" data-g="${g.id}"><span class="item-icon">${ic(g.lockdown === "off" ? "sliders" : "lock", "ic-sm")}</span>
-      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", g.description].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", (g.devices_with_own_settings || []).length ? L(`${num(g.devices_with_own_settings.length)} دستگاه با تنظیم مخصوص`, `${g.devices_with_own_settings.length} device(s) with own settings`) : "", g.description].filter(Boolean).join(" · "))}</div></div>
       <span class="item-end">${lockdownChip(g.lockdown)}${ic("chev-left", "flip faint")}</span></button>`).join("")}</div>`
       : `<div class="card">${emptyState("sliders", L("هنوز گروهی نیست", "No group yet"), L("دستگاهی که گروه ندارد فقط زیر نظر است و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."))}</div>`}
     <div class="banner info" style="margin-top:16px">${ic("info")}<div class="b-body"><div class="b-text">${L("این تنظیم‌ها عمداً روی خود هر دستگاه می‌مانند و کنسول نمی‌تواند عوضشان کند: اتصال Active Directory و SSO، ورود اضطراری مدیر محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "What a profile can never change stays local on purpose: Active Directory and SSO wiring, the local admin's break-glass sign-in, remote network changes, the antivirus engines' details, roles and destinations.")}</div></div></div>`;
@@ -4965,6 +5075,7 @@ async function groupSheet(g) {
         ${toggleRow("gp-auto", L("برگرداندن خودکار تغییرات محلی", "Put local changes back automatically"), L("برای حالت قفل «خاموش»: اگر کسی روی دستگاه تنظیمی را که از کنسول می‌آید عوض کند، دفعه بعد که دستگاه به کنسول وصل شود به تنظیم گروه برمی‌گردد. در قفل «عادی» و «سخت‌گیرانه» همیشه همین‌طور است.", "For lockdown “Off”: a managed setting changed on the device goes back to the profile at the next check-in. Under “Normal” and “Strict” this always happens."), g?.auto_remediate)}
         ${toggleRow("gp-av", L("به‌روزرسانی آنتی‌ویروس از این کنسول", "Antivirus updates from this console"), L("دستگاه‌های این گروه به‌روزرسانی ClamAV و کسپرسکی را از بخش «به‌روزرسانی آنتی‌ویروس» همین کنسول می‌گیرند (مناسب شبکه‌ای که اینترنت ندارد).", "The group's devices take ClamAV and Kaspersky packages from this console's “Antivirus updates” (good for networks without internet)."), g?.av_central_updates)}
       </div>
+      ${(g?.devices_with_own_settings || []).length ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("بعضی دستگاه‌های این گروه تنظیم مخصوص خودشان را دارند", "Some devices of this group have settings of their own")}</div><div class="b-text">${esc(L(`برای این دستگاه‌ها، تنظیم‌هایی که در صفحه خود دستگاه عوض شده‌اند از تغییرهای این گروه پیروی نمی‌کنند: ${g.devices_with_own_settings.join("، ")}. بقیه تنظیم‌هایشان همچنان از گروه می‌آید.`, `For these devices the settings changed on the device's own page do not follow this group: ${g.devices_with_own_settings.join(", ")}. Their other settings still come from the group.`))}</div></div></div>` : ""}
       <div><div class="section-title">${L("تنظیمات گروه", "Settings profile")}</div>
         <p class="muted small">${L("فقط تنظیم‌هایی که کنارشان «مدیریت» علامت خورده روی دستگاه‌ها اعمال می‌شوند؛ بقیه روی هر دستگاه همان‌طور که هست می‌ماند.", "Only settings ticked “Manage” are applied to the devices; the rest stay untouched and local.")}</p>
         ${Object.entries(bySection).map(([sec, fields]) => `<details class="pf-sec" ${fields.some((f) => settings[f.section]?.[f.key] !== undefined) ? "open" : ""}><summary><strong>${esc(SEC[sec] || sec)}</strong> <span class="muted small" data-count="${sec}"></span></summary>

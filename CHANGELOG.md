@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.8.7
+
+**Central console: a full page per device, and per-setting inheritance from the group** (Saeed, 2026-12-12: a page per
+device instead of the pop-up; group settings inherited, changing one asks to break the inheritance, the page says
+"inherited from group X", and a way back; like ESET PROTECT / KSC)
+- **Device page** with **Summary**, **Settings**, **Antivirus** and **Alerts** tabs, **Back** to where it was opened
+  from; the security sheet, emergency code, re-apply and remove are on the page.
+- **Settings tab**: every manageable setting with its value and source (**From group "X"**, **Set on this device**,
+  **Local**, **Not managed**), filters (All / Managed / This device only). **Change…** on an inherited setting first asks
+  to change it for this device only; then a value for this device or **Local**. **Use the group's value** and **All
+  back to the group** undo. Lockdown and "put local changes back automatically" can differ per device too.
+- Groups list and group page name the devices with own settings; the devices list shows "N own setting(s)".
+- Backend: `central/inherit.py` (same allow-list as group profiles), `GET/PUT /api/central/devices/{id}/settings`,
+  `POST …/settings/reset`, audit `central.device_setting`; the signed state carries group + overrides, so devices need
+  no change. **Migration** `0009_v287`: `central_devices.overrides_json`.
+- In-app guide (fa + en): new topic "One device's settings: inherited from the group or its own"; the devices and
+  lockdown topics describe the page. Tests: `tests/test_v287_device_settings.py`.
+
 ## 2.8.6
 
 **Central console: connect codes have a history** (Saeed, 2026-12-12: used codes looked "ready", there should be a

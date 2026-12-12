@@ -15,6 +15,14 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.7
+
+- Central console: database migration `0009_v287` adds `central_devices.overrides_json` (empty for every device, so
+  every device keeps following its group exactly as before). It runs by itself when the service starts.
+- Devices need no upgrade for this: the signed state carries the group settings with the device's own settings
+  already applied.
+- The device sheet is now a page: links and bookmarks to **Devices** are unchanged.
+
 # Upgrading to 2.8.6
 
 - Central console: database migration `0008_v286` adds five columns to `central_connect_codes` (`closed_by`,
