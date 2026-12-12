@@ -193,15 +193,8 @@ def flush(timeout: float | None = None) -> int:
     pend = list(ag.load_state().get("pending_events") or [])
     if not pend:
         return 0
-    t = ag.transport
-    old = getattr(t, "timeout", None)
-    if timeout is not None and old is not None:
-        t.timeout = timeout
-    try:
-        code, body = ag._call("POST", "/api/agent/v1/events", {"events": pend[:MAX_PENDING]})
-    finally:
-        if timeout is not None and old is not None:
-            t.timeout = old
+    kw = {"timeout": timeout} if timeout else {}
+    code, body = ag._call("POST", "/api/agent/v1/events", {"events": pend[:MAX_PENDING]}, **kw)
     if code != 200 or not isinstance(body, dict):
         return 0
     took = set(body.get("accepted") or [])

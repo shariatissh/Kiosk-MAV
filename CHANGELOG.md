@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.8.9
+
+**Central console: support requests from kiosks and a fast command channel** (Saeed, 2026-12-12: kiosk support
+requests visible and alerted on the console; one click to open the kiosk's panel and to start a remote session)
+- **Support requests** reach the console within seconds: the device pushes them when one is made, cancelled or
+  handled and after every check-in (`POST /api/agent/v1/support`, table `central_support`). New page **Support
+  requests** (Waiting / History) and a **Support** tab on the device page; the `support_waiting` alert now names the
+  user, the message and the time. **Done** on the console closes the request on the device too.
+- **Command channel**: each device keeps one long poll open on the existing mTLS agent port
+  (`GET /api/agent/v1/commands`); the console answers it as soon as something is queued, so commands arrive in a second
+  or two, and the console still never connects to a device. Commands: check in now, start / end a remote session,
+  handle a support request. Unanswered commands expire after 2-3 minutes. Results come back on
+  `POST /api/agent/v1/commands/{id}` (table `central_commands`).
+- **Remote session from the console**, with the rules of the device's own Support page (root's switch on the device,
+  only the administrator's computer, time-limited, kiosk banner, the user can end it). Browser viewer through the
+  device's own panel (`https://<device>/#support` opens straight on Support); VNC app with a one-time password shown
+  once to the administrator who asked.
+- Guide: new topic "Kiosk support requests and remote help" (fa/en); Support, Alerts updated. Docs: CENTRAL, UPGRADE,
+  STATUS.
 ## 2.8.8
 
 **Central console: monitoring of power, availability and transfers** (Saeed, 2026-12-12: separate alerts for a clean

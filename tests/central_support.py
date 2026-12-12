@@ -132,7 +132,8 @@ class HeaderTransport:
         return httpx.get(self.c.url + "/api/agent/v1/ca", timeout=10).text
 
     def call(self, base: str, ca_pem: str, method: str, path: str, body: dict[str, Any] | None = None,
-             with_cert: bool = True, stream_to: Path | None = None, max_bytes: int = 0) -> tuple[int, Any]:
+             with_cert: bool = True, stream_to: Path | None = None, max_bytes: int = 0,
+             timeout: float | None = None) -> tuple[int, Any]:
         from backend.app.central.agent import agent_dir
 
         self.calls.append(f"{method} {path}")
@@ -141,7 +142,7 @@ class HeaderTransport:
             pem = (agent_dir() / "device.crt").read_text()
             headers.update({"X-Kmav-Client-Verify": "SUCCESS" if self.cert_ok else "FAILED:x",
                             "X-Kmav-Client-Cert": quote(pem, safe="")})
-        r = httpx.request(method, self.c.url + path, json=body, headers=headers, timeout=60)
+        r = httpx.request(method, self.c.url + path, json=body, headers=headers, timeout=timeout or 60)
         if stream_to is not None and r.status_code == 200:
             stream_to.write_bytes(r.content)
             return 200, None

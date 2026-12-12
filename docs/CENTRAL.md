@@ -141,6 +141,37 @@ Admin API: `GET /api/central/monitoring?tz=`, `GET /api/central/events?device=&k
 `GET /api/central/transfers?device=&status=threats|completed|failed&q=&days=&limit=&offset=&format=csv`,
 `GET /api/central/transfers/{id}`.
 
+## Support requests and the command channel (2.8.9)
+
+**Support requests** (side menu) shows what people asked for on the kiosks ("Request support", see the kiosk's own
+Support page): who, when, which kiosk and address, which screen or step, the message or error. A 2.8.9 device pushes
+its requests to `POST /api/agent/v1/support` the moment one is made, cancelled or handled, and again after every
+check-in (open ones plus those of the last 7 days); the console keeps its copy in `central_support` (device + the
+request's id on the device), raises `support_waiting` with the user, message and time, and audits
+`central.support_requested`. **Done** on the console marks it handled and tells the device, which closes it there too.
+An older device only reports the number of open requests in its facts, and the alert has no details.
+
+**Commands.** The console still never opens a connection to a device. A connected device keeps one long poll open on
+the agent port: `GET /api/agent/v1/commands?wait=25` (mutual TLS like every agent call; nginx's `proxy_read_timeout`
+on `/api/agent/v1/` is already 1200 s). The console answers it as soon as an administrator queues a command
+(`POST /api/central/devices/{id}/commands`, kept in `central_commands`), otherwise with an empty list after 25 s, and
+the device asks again at once. The device runs the command and posts the result to `POST /api/agent/v1/commands/{id}`;
+the admin page follows it with `GET /api/central/commands/{id}`. A command not picked up within 2 minutes, or not
+answered within 3, expires; nothing runs later by surprise. The long poll holds no database connection while it
+waits. A device whose console is older than 2.8.9 (404) asks again only every 10 minutes.
+
+| Command | On the device |
+|---|---|
+| `checkin` | checks in now (takes new settings at once) |
+| `support.handle` | marks the request handled (`central:<admin>`) |
+| `remote.start` | the remote session of the device's own Support page (`support.py`), with every rule it has: only if root ran `kiosk-mav-ctl remote-support on`, only for the address of the administrator's computer as the console saw it, at most the device's `remote_support.max_minutes`, banner on the kiosk screen, the user can end it. Browser viewer: opens for an administrator of the device signed in from that same address (the console's administrators are not users of the device); VNC app: the one-time password is shown once, to the administrator who asked |
+| `remote.stop` | ends the running session |
+
+The device page has a **Support** tab (its requests and the **Help this device** card: remote support on/off as the
+device reports it, the running session, **Open the device panel** (`https://<address>/#support`), **Check in now**,
+**Start / End a remote session**); the same actions are in **More**. Audit: `central.command`, `central.command_done`,
+`central.support_handled` on the console; `agent.command`, `remote.session_started` / `remote.session_ended` (marked
+`from: central`) on the device.
 ## Emergency codes
 
 On the device: **Emergency code › Get a request code** (8 characters, 30 minutes, 5 tries). In the console:

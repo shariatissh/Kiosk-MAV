@@ -147,6 +147,22 @@ def _optional_user(request: Request, db: Session) -> CurrentUser | None:
         return None
 
 
+def _tell_console() -> None:
+    """2.8.9: a device connected to a central console tells it at once (in the background)."""
+    try:
+        from backend.app.central.commands import push_support_soon
+
+        push_support_soon()
+    except Exception:
+        pass
+
+
+def _mine(st: dict[str, Any], user: CurrentUser, ip: str) -> bool:
+    """The session is this administrator's: they started it here, or the central console started it for the
+    computer they are using now (2.8.9; the console's administrator is not a user of this device)."""
+    return st.get("admin") == user.username or (bool(st.get("by_console")) and st.get("admin_ip") == ip)
+
+
 def _clean_context(ctx: dict[str, Any]) -> dict[str, str]:
     return {k: str(ctx[k])[:300] for k in _CONTEXT_KEYS if k in ctx and ctx[k] not in (None, "")}
 
@@ -197,6 +213,7 @@ def api_request_support(payload: RequestSupport, request: Request, db: Session =
                  resource_type="support_request", resource_id=str(row.id), source_ip=ip,
                  details={"kiosk": row.kiosk_name, "kiosk_ip": row.client_ip, "user": username,
                           "display_name": row.display_name, "message": row.message, "screen": ctx}, db=db)
+    _tell_console()
     return {**_serialize(row), "already": False}
 
 
@@ -224,6 +241,7 @@ def api_cancel_request(req_id: int, request: Request, db: Session = Depends(get_
     db.commit()
     record_audit(action="support.cancelled", actor=row.username or "kiosk-screen", resource_type="support_request",
                  resource_id=str(row.id), source_ip=client_ip(request), details={}, db=db)
+    _tell_console()
     return {"ok": True}
 
 
@@ -247,7 +265,7 @@ def api_user_stop_remote(request: Request, db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------------------------------- admin side
 @router.get("/api/admin/support")
-def api_admin_support(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+def api_admin_support(request: Request, _admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     rows = db.query(SupportRequest).order_by(SupportRequest.id.desc()).limit(100).all()
     rows.sort(key=lambda r: (r.status != "open", -r.id))
     cfg = get_config_manager().config.remote_support
@@ -271,7 +289,8 @@ def api_admin_support(_admin: CurrentUser = Depends(require_admin), db: Session 
             "default_minutes": min(cfg.default_minutes, cfg.max_minutes),
             "session": ({**_public_session(st), "admin_ip": st.get("admin_ip"), "port": st.get("port"),
                          "fingerprint": st.get("fingerprint"), "id": st.get("id"), "viewer": st.get("viewer", "app"),
-                         "mine": st.get("admin") == _admin.username} if st else None),
+                         "by_console": bool(st.get("by_console")),
+                         "mine": _mine(st, _admin, client_ip(request))} if st else None),
         },
     }
 
@@ -285,6 +304,7 @@ def api_handle_request(req_id: int, admin: CurrentUser = Depends(require_admin),
     db.commit()
     record_audit(action="support.handled", actor=admin.username, resource_type="support_request",
                  resource_id=str(row.id), details={"user": row.username}, db=db)
+    _tell_console()
     return {"ok": True}
 
 
@@ -383,7 +403,7 @@ def _ws_admin(websocket: WebSocket) -> tuple[CurrentUser | None, dict[str, Any] 
     if cfg.require_totp_for_admins and not user.mfa_verified:
         return None, None
     st = current_session()
-    if (st is None or st.get("viewer") != "web" or st.get("admin") != user.username or st.get("admin_ip") != ip
+    if (st is None or st.get("viewer") != "web" or not _mine(st, user, ip) or st.get("admin_ip") != ip
             or not remote_enabled()):
         return None, None
     return user, st
