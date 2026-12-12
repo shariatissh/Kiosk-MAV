@@ -52,6 +52,14 @@ class ScannerUpdate(BaseModel):
     config: dict[str, Any] | None = None
 
 
+def _bool_cfg(v: Any, default: bool) -> bool:
+    if v is None:
+        return default
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return bool(v)
+
+
 def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[str, Any]:
     cfg = {}
     if include_config:
@@ -202,6 +210,21 @@ def api_create_scanner(
     db.add(row)
     db.commit()
     db.refresh(row)
+
+    # 2.8.2: adding ESET also excludes the kiosk work area from ESET real-time protection (best effort; the
+    # health check says so when it could not be done, and the engine menu has the same action)
+    if row.engine_type == "eset" and _bool_cfg(payload.config.get("require_rtp_exclusions"), True):
+        try:
+            from backend.app.scanners.eset_scanner import apply_exclusions
+
+            ex = apply_exclusions("apply")
+            record_audit(action="admin.eset_exclusions", actor=admin.username,
+                         severity="INFO" if ex.get("ok") else "WARNING", resource_type="scanner_engine",
+                         resource_id=str(row.id), details={"engine": row.name, "action": "apply", "ok": bool(ex.get("ok")),
+                                                           "paths": (ex.get("exclusions") or {}).get("wanted"),
+                                                           "message": ex.get("message", ""), "on": "engine added"}, db=db)
+        except Exception:  # no helper (development) or ESET refused: the health check reports it
+            pass
 
     # Immediate health probe (non-blocking if offline)
     try:
@@ -487,6 +510,53 @@ def api_eicar_selftest(
         details={"passed": result["passed"], "engine_name": result["engine_name"]},
         db=db,
     )
+    return result
+
+
+class EsetExclusions(BaseModel):
+    action: Literal["apply", "remove"] = "apply"
+
+
+@router.post("/{engine_id}/eset-exclusions")
+def api_eset_exclusions(
+    engine_id: int,
+    payload: EsetExclusions | None = None,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """2.8.2: excludes the kiosk work area (scratch, staging, USB mounts) from ESET real-time protection, so ESET
+    no longer deletes files before Kiosk-MAV scans, quarantines and reports them. The files there are still
+    scanned on demand by ESET (cls ignores these exclusions) and by every other engine. Every other ESET setting
+    is kept; ESET's configuration before the first change is saved under /var/backups/kiosk-mav/."""
+    from backend.app.privileged import HelperUnavailable
+    from backend.app.scanners.eset_scanner import apply_exclusions
+
+    row = db.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scanner engine not found")
+    if row.engine_type != "eset":
+        raise HTTPException(status_code=400, detail="این کار فقط برای آنتی‌ویروس ESET است.")
+    action = payload.action if payload else "apply"
+    try:
+        result = apply_exclusions(action)
+    except HelperUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"ابزار دسترسی ریشه (kiosk-mav-helperd) در دسترس نیست: {exc}") from None
+    except Exception as exc:
+        result = {"ok": False, "message": str(exc)[:400]}
+    record_audit(
+        action="admin.eset_exclusions",
+        actor=admin.username,
+        severity="INFO" if result.get("ok") else "WARNING",
+        resource_type="scanner_engine",
+        resource_id=str(engine_id),
+        details={"engine": row.name, "action": action, "ok": bool(result.get("ok")),
+                 "paths": (result.get("exclusions") or {}).get("wanted"), "message": result.get("message", "")},
+        db=db,
+    )
+    try:
+        result["health"] = refresh_engine_health(engine_id, db=db).to_dict()
+    except Exception as exc:
+        result["health"] = {"status": "error", "message": str(exc)[:200]}
     return result
 
 

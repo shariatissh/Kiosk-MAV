@@ -59,8 +59,9 @@ PYEOF
     for f in /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-av-update /usr/local/bin/kiosk-mav-ctl \
              /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack \
              /usr/local/bin/kiosk-mav-remote /usr/local/bin/kiosk-mav-usb-diagnose /usr/local/sbin/kiosk-mav-usbguard-policy \
-             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/libexec/kiosk-mav/kesl-wrapper; do
-      src="$REL/system/bin/$(basename "$f")"; [ "$(basename "$f")" = kesl-wrapper ] && src="$REL/system/libexec/kesl-wrapper"
+             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/libexec/kiosk-mav/kesl-wrapper \
+             /usr/local/libexec/kiosk-mav/eset-wrapper; do
+      src="$REL/system/bin/$(basename "$f")"; case "$(basename "$f")" in kesl-wrapper|eset-wrapper) src="$REL/system/libexec/$(basename "$f")";; esac
       if [ -L "$f" ] || [ ! -e "$f" ]; then
         if [ -f "$src" ]; then rm -f "$f"; install -D -m 0755 -o root -g root "$src" "$f"; fi
       else chown root:root "$f"; chmod 0755 "$f"; fi

@@ -382,6 +382,32 @@ def step_antivirus_setup(db) -> None:
         else:
             console.print("[yellow]![/yellow] Skipped KESL for now. After installing KESL, enable it in Web Admin Panel -> AV Engines (zero code).")
 
+    # --- 2b. 2.8.2: ESET for Linux (Server Security / Endpoint Antivirus), installed beforehand from ESET's package ---
+    eset_cls = next((p for p in ("/opt/eset/efs/sbin/cls/cls", "/opt/eset/eea/sbin/cls/cls") if Path(p).exists()), "")
+    if eset_cls:
+        console.print()
+        console.print("[green]✓[/green] ESET for Linux is installed.")
+        if Confirm.ask("Register ESET as an AV engine in Kiosk-MAV (report-only scans, Kiosk-MAV quarantines)?", default=True):
+            _upsert_engine(
+                db,
+                name="ESET for Linux",
+                engine_type="eset",
+                config=dict(ENGINE_PRESETS["eset"]["defaults"]["config"]),
+                enabled=True,
+                required=True,
+                max_mb=0,
+                timeout=600,
+                max_db_age=72,
+            )
+            # ESET real-time protection would delete files in the work area before Kiosk-MAV scans them
+            wrapper = Path("/usr/local/libexec/kiosk-mav/eset-wrapper")
+            src = wrapper if wrapper.exists() else APP_ROOT / "system" / "libexec" / "eset-wrapper"
+            ex = run_cmd(["/usr/bin/python3", "-I", str(src), "--exclusions", "apply"], quiet=True, check=False)
+            if ex.returncode == 0:
+                console.print("[green]✓[/green] Kiosk work area excluded from ESET real-time protection.")
+            else:
+                console.print("[yellow]! Could not add the ESET real-time exclusions; use the engine menu in the admin panel.[/yellow]")
+
     # --- 3. YARA Engine ---
     console.print()
     if shutil.which("yara") and Confirm.ask("Enable built-in YARA Media Threat Rules as an additional layer?", default=True):

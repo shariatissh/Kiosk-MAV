@@ -2378,11 +2378,15 @@ function dynFields(fields, values = {}, prefix = "cfg") {
   return (fields || []).map((f) => {
     const v = values[f.key] !== undefined ? values[f.key] : f.default;
     const id = `${prefix}-${f.key}`;
-    if (f.type === "boolean") return `<div class="group">${toggleRow(id, esc(f.label), "", Boolean(v))}</div>`;
-    if (f.type === "select") return field(esc(f.label), `<select class="select" id="${id}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`);
+    // 2.8.2: a field may carry its Persian label, a hint and readable names for select options
+    const label = esc(f.label_fa ? L(f.label_fa, f.label) : f.label);
+    const hint = f.hint || f.hint_fa ? esc(L(f.hint_fa || f.hint || "", f.hint || f.hint_fa || "")) : "";
+    const optName = (o) => (f.option_labels && f.option_labels[o] ? L(f.option_labels[o][0], f.option_labels[o][1]) : o);
+    if (f.type === "boolean") return `<div class="group">${toggleRow(id, label, hint, Boolean(v))}</div>`;
+    if (f.type === "select") return field(label, `<select class="select" id="${id}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(optName(o))}</option>`).join("")}</select>`, hint);
     const shown = Array.isArray(v) ? v.join(", ") : v ?? "";
     const type = f.type === "password" ? "password" : f.type === "number" ? "number" : "text";
-    return field(esc(f.label), `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی بگذارید تا عوض نشود", "empty = keep")}" autocomplete="new-password"` : ""} />`);
+    return field(label, `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی بگذارید تا عوض نشود", "empty = keep")}" autocomplete="new-password"` : ""} />`, hint);
   }).join("");
 }
 function readDynFields(fields, prefix = "cfg") {
@@ -2415,7 +2419,35 @@ function engineHealthText(e) {
   if (/signature files not found/i.test(m)) return L("فایل‌های بانک ویروس ClamAV پیدا نشد؛ یک بار بانک ویروس را به‌روز کنید یا فایل‌های رسمی آن را بارگذاری کنید.", "No ClamAV database files were found; update the database once or upload the official files.");
   if (/signature age could not be determined/i.test(m)) return L("معلوم نیست بانک ویروس چقدر قدیمی است؛ ClamAV تاریخ آن را گزارش نمی‌کند و فایل‌هایش روی همین دستگاه نیستند.", "The database age is unknown: clamd does not report its version and the database files are not on this machine.");
   if (/clamd unreachable/i.test(m)) return L(`سرویس ClamAV (clamd) پاسخ نمی‌دهد: ${m.replace(/^clamd unreachable:\s*/i, "")}`, m);
+  // 2.8.2: ESET for Linux
+  if (/ESET real-time protection does not exclude/i.test(m)) return L("محافظت بلادرنگ ESET محل کار کیوسک را مستثنا نکرده است، پس ESET فایل‌ها را پیش از آنکه Kiosk-MAV بررسی، قرنطینه و گزارش کند پاک می‌کند (مثلاً فایل آزمایشی EICAR). در منوی همین آنتی‌ویروس «مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET» را بزنید.", m);
+  if (/ESET could not open the file/i.test(m)) return L("ESET نتوانست فایل را باز کند؛ معمولاً یعنی محافظت بلادرنگ ESET فایل را پاک کرده است. در منوی آنتی‌ویروس ESET «مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET» را بزنید.", m);
+  if (/ESET is not activated/i.test(m)) return L(`ESET فعال (Activate) نشده است؛ ESET را با کد مجوز یا از کنسول ESET PROTECT فعال کنید. ${m.replace(/^.*\(/, "(")}`, m);
+  if (/ESET licence expired/i.test(m)) return L(`مجوز ESET تمام شده است ${m.replace(/^.*\(/, "(")}؛ مجوز را تمدید کنید.`, m);
+  if (/ESET for Linux is not installed/i.test(m)) return L("ESET برای لینوکس روی این دستگاه نصب نیست (ESET Server Security یا ESET Endpoint Antivirus).", m);
+  if (/ESET cls did not load its detection modules/i.test(m)) return L("اسکنر ESET ماژول‌های شناسایی را بارگذاری نکرد؛ یک بار «به‌روزرسانی بانک ویروس» را بزنید و وضعیت سرویس ESET را بررسی کنید.", m);
+  if (/ESET detection engine date could not be determined/i.test(m)) return L("تاریخ بانک ویروس ESET معلوم نیست؛ «به‌روزرسانی بانک ویروس» را بزنید.", m);
+  if (/is healthy/i.test(m) && /ESET service is/i.test(m)) return L(`ESET آماده است ولی سرویس ESET روشن نیست و ماژول‌هایش به‌روز نمی‌شوند. ${m}`, m);
   return m;
+}
+function esetNeedsExclusion(e) { return e.engine_type === "eset" && /ESET real-time protection does not exclude|ESET could not open the file/i.test(String(e.last_health_message || "")); }
+async function esetExclusions(e) {
+  if (!(await confirmSheet({
+    title: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET؟", "Exclude the kiosk work area from ESET real-time protection?"),
+    text: L("پوشه‌های کار کیوسک (فضای موقت بررسی، پوشه آماده‌سازی و محل اتصال فلش‌ها) به «استثناهای کارایی» محافظت بلادرنگ ESET اضافه می‌شوند تا ESET فایل‌ها را پیش از بررسی پاک نکند. این پوشه‌ها بی‌بررسی نمی‌مانند: Kiosk-MAV هر فایل را با خود ESET (اسکنر خط فرمان، که این استثناها را نادیده می‌گیرد) و با آنتی‌ویروس‌های دیگر بررسی، قرنطینه و گزارش می‌کند. بقیه تنظیمات ESET دست نمی‌خورد و نسخه‌ای از تنظیمات قبلی ESET در /var/backups/kiosk-mav ذخیره می‌شود.",
+      "The kiosk work folders (scan scratch area, staging folder and USB mount point) are added to ESET real-time protection's performance exclusions, so ESET stops deleting files before they are scanned. They are not left unscanned: Kiosk-MAV scans every file with ESET itself (its command-line scanner ignores these exclusions) and with the other engines, then quarantines and reports. No other ESET setting changes; a copy of ESET's previous settings is kept in /var/backups/kiosk-mav."),
+    confirm: L("مستثنا کردن", "Exclude"),
+  }))) return;
+  const s = sheet({ title: e.name, body: loadingBlock("solving", L("در حال تغییر تنظیمات ESET…", "Changing ESET settings…")) });
+  try {
+    const r = await api(`/api/scanners/${e.id}/eset-exclusions`, { method: "POST", json: { action: "apply" } });
+    const paths = (r.exclusions?.wanted || []).map((p) => `<li class="mono ltr">${esc(p)}</li>`).join("");
+    $(".sheet-body", s.el).innerHTML = `<div class="banner ${r.ok ? "ok" : "err"}">${ic(r.ok ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.ok ? L("محل کار کیوسک از محافظت بلادرنگ ESET مستثنا شد", "The kiosk work area is excluded from ESET real-time protection") : L("تنظیمات ESET تغییر نکرد", "ESET settings were not changed")}</div>
+      <div class="b-text">${r.ok ? L("حالا «آزمایش با فایل EICAR» را بزنید؛ باید فایل آزمایشی را ویروس تشخیص دهد.", "Now run “Test with EICAR”: it must catch the test file.") : esc(r.message || "")}</div></div></div>
+      ${paths ? `<p class="muted small" style="margin-top:12px">${L("استثناها", "Exclusions")}:</p><ul>${paths}</ul>` : ""}
+      ${r.health?.extra?.managed ? `<div class="banner warn" style="margin-top:12px">${ic("alert")}<div class="b-body"><div class="b-text">${L("این دستگاه با کنسول ESET PROTECT مدیریت می‌شود: همین استثناها را در سیاست (Policy) ESET PROTECT هم اضافه کنید، وگرنه سیاست ممکن است آن‌ها را برگرداند.", "This machine is managed by ESET PROTECT: add the same exclusions to its policy, or the policy may undo them.")}</div></div></div>` : ""}`;
+    drawPage();
+  } catch (err) { $(".sheet-body", s.el).innerHTML = errorBlock(err); }
 }
 function isStale(e) { return /database is stale|signature files not found/i.test(String(e.last_health_message || "")); }
 function cdnBlockedText(until) {
@@ -2486,6 +2518,7 @@ PAGES.engines = async (box) => {
           ${engineRuntimeLine(e)}
           ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(engineHealthText(e))}</div>` : ""}
           ${e.enabled && e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor" ? `<div class="item-sub" style="color:var(--warn)">${ic("alert", "ic-sm")} ${esc(cdnBlockedText(e.update.last_result.until))}</div>` : ""}
+          ${esetNeedsExclusion(e) ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eset-ex="${e.id}">${ic("shield", "ic-sm")}<span>${L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection")}</span></button></div>` : ""}
           ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی بانک ویروس", "Update database")}</span></button></div>` : ""}
           ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES()[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
         </div>
@@ -2495,6 +2528,7 @@ PAGES.engines = async (box) => {
   $("#add-engine").addEventListener("click", () => engineSheet());
   const a2 = $("#add-engine-2"); if (a2) a2.addEventListener("click", () => engineSheet());
   $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", () => updateSourceSheet(engines.find((x) => x.id === Number(b.dataset.engSrc)))));
+  $$("[data-eset-ex]", box).forEach((b) => b.addEventListener("click", () => esetExclusions(engines.find((x) => x.id === Number(b.dataset.esetEx)))));
   $$("[data-eng-upd]", box).forEach((b) => b.addEventListener("click", () => engineAction(engines.find((x) => x.id === Number(b.dataset.engUpd)), "update-db")));
   $$("[data-eng]", box).forEach((b) => b.addEventListener("click", () => {
     const e = engines.find((x) => x.id === Number(b.dataset.eng));
@@ -2504,6 +2538,7 @@ PAGES.engines = async (box) => {
       ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
       ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به بانک ویروس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : []),
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
+      ...(e.engine_type === "eset" ? [{ label: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection"), icon: "shield", run: () => esetExclusions(e) }] : []),
       { label: L("ویرایش", "Edit"), icon: "sliders", run: () => engineSheet(e) },
       { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
         try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/scanners/${e.id}`, { method: "PUT", json: { enabled: !e.enabled } })); toast(e.enabled ? L("آنتی‌ویروس خاموش شد.", "Engine turned off.") : L("آنتی‌ویروس روشن شد.", "Engine turned on."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
@@ -2691,7 +2726,7 @@ function engineSheet(existing = null) {
   const drawFields = () => {
     const p = presets.find((x) => x.engine_type === type) || { fields: [], defaults: {} };
     $("#eng-fields", s.el).innerHTML = dynFields(p.fields, existing?.config || {}, "cfg");
-    const d = $("#eng-desc", s.el); if (d) d.textContent = p.description || "";
+    const d = $("#eng-desc", s.el); if (d) d.textContent = (p.description_fa ? L(p.description_fa, p.description) : p.description) || "";
     if (!existing) {
       $("#eng-name", s.el).value = (p.label || "").split("(")[0].trim();
       $("#eng-max", s.el).value = p.defaults?.max_file_size_mb ?? 0;

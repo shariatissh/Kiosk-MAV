@@ -13,7 +13,7 @@
                                           ▼
                     kiosk-mav-helperd.service (root, /run/kiosk-mav-helper/helper.sock)
                     fixed named operations → hardened helpers, never a shell:
-                    kiosk-mav-mount (usb.*), kiosk-mav-av-update (av.update), kesl-wrapper (kesl.*),
+                    kiosk-mav-mount (usb.*), kiosk-mav-av-update (av.update), kesl-wrapper (kesl.*), eset-wrapper (eset.*),
                     kiosk-mav-remote (remote.*), kiosk-mav-netctl (net.*, sys.power, sys.journal),
                     console.open (/bin/login on a new PTY for the admin terminal)
 ```

@@ -42,6 +42,10 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "av.update": (["/usr/local/bin/kiosk-mav-av-update"], 1, 3, 1200),
     "kesl.scan": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--scan-file"], 1, 1, 3600),
     "kesl.info": (["/usr/local/libexec/kiosk-mav/kesl-wrapper", "--app-info"], 0, 0, 60),
+    # 2.8.2: ESET for Linux (scans run as the service user with cls; only these need root)
+    "eset.info": (["/usr/local/libexec/kiosk-mav/eset-wrapper", "--info"], 0, 0, 90),
+    "eset.exclusions": (["/usr/local/libexec/kiosk-mav/eset-wrapper", "--exclusions"], 1, 1, 180),
+    "eset.update": (["/usr/local/libexec/kiosk-mav/eset-wrapper", "--update"], 0, 0, 900),
     # 2.2: remote support (minutes, view-only, admin ip; the one-time password comes on stdin)
     "remote.start": (["/usr/local/bin/kiosk-mav-remote", "start"], 3, 4, 60),
     "remote.stop": (["/usr/local/bin/kiosk-mav-remote", "stop"], 0, 0, 30),
@@ -56,7 +60,7 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "sys.power": (["/usr/local/sbin/kiosk-mav-netctl", "power"], 1, 1, 30),
     "sys.journal": (["/usr/local/sbin/kiosk-mav-netctl", "journal"], 0, 0, 120),
 }
-ARG_RULES = {"av.update": {"clamav", "kesl"}, "sys.power": {"reboot", "poweroff"}}
+ARG_RULES = {"av.update": {"clamav", "kesl"}, "sys.power": {"reboot", "poweroff"}, "eset.exclusions": {"apply", "remove"}}
 # 2.3: strict shapes for the system console (checked here AND again by kiosk-mav-netctl)
 _IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")

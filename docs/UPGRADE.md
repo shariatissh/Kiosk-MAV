@@ -15,6 +15,26 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.2
+
+- Makes the **ESET** engine work with current ESET for Linux (ESET Server Security `efs` and ESET Endpoint
+  Antivirus `eea`). An existing ESET engine that points at `/opt/eset/*/bin/odscan` is moved to the matching `cls`
+  scanner automatically; no database migration is needed. Before 2.8.2 every scan with that engine failed with
+  `Unknown option` while **Test** still showed it healthy.
+- The ESET engine sheet now has 17 settings (archives, packers, e-mail files, heuristics, potentially unwanted /
+  unsafe / suspicious applications, what to do with files ESET could not scan). Open **Antivirus engines â†’ ESET â†’
+  Settings** once and save to see them.
+- New root-helper operations `eset.info`, `eset.exclusions` and `eset.update` (program `eset-wrapper`). The upgrade
+  installs them; nothing is downloaded.
+- **Important:** ESET's real-time protection deletes infected files the moment they are written, before Kiosk-MAV can
+  quarantine and report them. After the upgrade, open **Antivirus engines** and tap **Exclude the kiosk work area
+  from ESET real-time protection** (or **Check health**: the line turns yellow while the exclusion is missing). It adds
+  only the kiosk's own folders (scratch, staging, mounts) to ESET's performance exclusions, keeps every exclusion an
+  admin made and backs up the original ESET configuration to `/var/backups/kiosk-mav/`. Kiosk-MAV's own `cls` scan
+  ignores those exclusions, so the files are still scanned by ESET. If ESET PROTECT manages the kiosk, add the same
+  exclusion in the console policy instead.
+- `uninstall.sh` removes the kiosk's exclusions again. Reload an open admin page once after the upgrade.
+
 # Upgrading to 2.8.1
 
 - Fixes **Update database** for ClamAV from the vendor servers or a company mirror, which failed in 2.6.0 to 2.8.0

@@ -1,0 +1,259 @@
+#!/usr/bin/python3 -I
+"""Kiosk-MAV restricted ESET helper (/usr/local/libexec/kiosk-mav/eset-wrapper, root:root 0755).
+
+2.8.2. The web service scans with ESET's own command-line scanner (cls) as its unprivileged user; this
+helper does the few things that need root, and nothing else:
+
+  --info                      JSON: product (efs = ESET Server Security, eea = ESET Endpoint Antivirus),
+                              version, service state, activation/licence, ESET PROTECT management, and
+                              whether Kiosk-MAV's work area is excluded from ESET real-time protection
+  --exclusions apply|remove   adds (or removes) the Kiosk-MAV work-area "performance exclusions" through
+                              ESET's own cfg --export-xml / --import-xml; every other ESET setting is kept
+  --update                    ESET module update (upd --update)
+
+Why the exclusions: ESET real-time file system protection cleans (deletes) a detected file the moment it is
+created or opened. In the kiosk work area that removed the files before Kiosk-MAV could scan, quarantine
+and report them (EICAR self-test failed, transfers ended in "unable to open"). Excluding the work area from
+real-time protection does not leave it unscanned: Kiosk-MAV scans every file there on demand with ESET's
+cls, which ignores these exclusions, and with every other engine; Kiosk-MAV itself quarantines and reports.
+Nothing is ever passed to a shell; the helper takes no paths from the caller.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from datetime import date
+
+PRODUCTS = (
+    ("efs", "/opt/eset/efs", "ESET Server Security for Linux"),
+    ("eea", "/opt/eset/eea", "ESET Endpoint Antivirus for Linux"),
+)
+CONFIG_FILE = "/etc/kiosk-mav/config.yaml"
+DEFAULT_DIRS = {
+    "scratch_dir": "/var/lib/kiosk-mav/scratch",
+    "staging_local_dir": "/var/lib/kiosk-mav/staging",
+    "mount_root": "/run/kiosk-mav/mounts",
+}
+TAG = "Kiosk-MAV work area"
+DESCRIPTION = f"{TAG} (added by Kiosk-MAV: every file here is scanned on demand by Kiosk-MAV with ESET cls)"
+BACKUP_DIR = "/var/backups/kiosk-mav"
+BACKUP_FILE = os.path.join(BACKUP_DIR, "eset-config-before-kiosk-mav.xml")
+AGENT_PATHS = ("/opt/eset/RemoteAdministrator/Agent", "/opt/eset/eraagent")
+_SAFE_DIR = re.compile(r"^/[A-Za-z0-9._/-]+$")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+
+
+def product() -> tuple[str, str, str] | None:
+    for code, root, name in PRODUCTS:
+        if os.path.isfile(os.path.join(root, "sbin/cls/cls")):
+            return code, root, name
+    return None
+
+
+def run(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, shell=False, env=ENV)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except subprocess.TimeoutExpired:
+        return 124, f"{os.path.basename(cmd[0])} timed out after {timeout}s"
+    except OSError as exc:
+        return 127, str(exc)
+
+
+def work_dirs() -> list[str]:
+    """The kiosk folders ESET real-time protection must leave alone, read from config.yaml (paths section)."""
+    found = dict(DEFAULT_DIRS)
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as fh:
+            section = ""
+            for line in fh:
+                if re.match(r"^[A-Za-z_]+:\s*$", line):
+                    section = line.split(":", 1)[0]
+                    continue
+                m = re.match(r"^\s+(scratch_dir|staging_local_dir|mount_root):\s*(.*?)\s*$", line)
+                if section == "paths" and m:
+                    value = re.sub(r"\s+#.*$", "", m.group(2)).strip().strip("'\"")
+                    found[m.group(1)] = value  # a value that is not a plain path is dropped below
+    except OSError:
+        pass
+    out: list[str] = []
+    for d in found.values():
+        d = os.path.normpath(d)
+        # never anything shallow (/, /var, /run/x would exclude far more than the kiosk area)
+        if not _SAFE_DIR.match(d) or d.count("/") < 3 or ".." in d.split("/"):
+            continue
+        if d not in out:
+            out.append(d)
+    return sorted(out)
+
+
+def wanted_patterns() -> list[str]:
+    return [d.rstrip("/") + "/*" for d in work_dirs()]
+
+
+def export_xml(root: str, tmp: str) -> ET.ElementTree:
+    path = os.path.join(tmp, "export.xml")
+    rc, out = run([os.path.join(root, "sbin/cfg"), f"--export-xml={path}"])
+    if rc != 0 or not os.path.isfile(path):
+        raise RuntimeError(f"ESET cfg --export-xml failed (rc={rc}): {out.strip()[:300]}")
+    return ET.parse(path)
+
+
+def perf_node(tree: ET.ElementTree) -> ET.Element:
+    node = tree.getroot().find(".//ITEM[@NAME='Settings']/ITEM[@NAME='ExclusionsManagement']/ITEM[@NAME='PerformanceExclusions']")
+    if node is None:
+        raise RuntimeError("this ESET version has no Settings/ExclusionsManagement/PerformanceExclusions setting")
+    return node
+
+
+def entries(node: ET.Element) -> list[tuple[str, str]]:
+    out = []
+    for item in node.findall("ITEM"):
+        path = item.find("NODE[@NAME='Path']")
+        desc = item.find("NODE[@NAME='Description']")
+        out.append((path.get("VALUE", "") if path is not None else "", desc.get("VALUE", "") if desc is not None else ""))
+    return out
+
+
+def exclusion_state(tree: ET.ElementTree) -> dict:
+    have = {p for p, _d in entries(perf_node(tree))}
+    want = wanted_patterns()
+    return {"ok": all(w in have for w in want), "wanted": want, "missing": [w for w in want if w not in have],
+            "present": sorted(have)}
+
+
+def write_entries(node: ET.Element, items: list[tuple[str, str]]) -> None:
+    for child in list(node):
+        node.remove(child)
+    node.set("DELETE", "1")
+    for i, (path, desc) in enumerate(items, 1):
+        it = ET.SubElement(node, "ITEM", {"NAME": str(i)})
+        ET.SubElement(it, "NODE", {"NAME": "Path", "TYPE": "string", "VALUE": path})
+        ET.SubElement(it, "NODE", {"NAME": "Description", "TYPE": "string", "VALUE": desc})
+
+
+def cmd_exclusions(action: str) -> int:
+    prod = product()
+    if prod is None:
+        print(json.dumps({"ok": False, "message": "ESET for Linux (efs or eea) is not installed"}))
+        return 2
+    _code, root, _name = prod
+    tmp = tempfile.mkdtemp(prefix="kmav-eset-")
+    try:
+        os.chmod(tmp, 0o700)
+        tree = export_xml(root, tmp)
+        if action == "apply" and not os.path.exists(BACKUP_FILE):
+            os.makedirs(BACKUP_DIR, mode=0o700, exist_ok=True)
+            shutil.copyfile(os.path.join(tmp, "export.xml"), BACKUP_FILE)
+            os.chmod(BACKUP_FILE, 0o600)
+        node = perf_node(tree)
+        current = entries(node)
+        keep = [(p, d) for p, d in current if not d.startswith(TAG)]  # everything the admin set stays
+        if action == "apply":
+            have = {p for p, _d in keep}
+            items = keep + [(w, DESCRIPTION) for w in wanted_patterns() if w not in have]
+        else:
+            items = keep
+        if items == current:
+            state = exclusion_state(tree)
+            print(json.dumps({"ok": True, "changed": False, "exclusions": state}))
+            return 0
+        write_entries(node, items)
+        new = os.path.join(tmp, "import.xml")
+        tree.write(new, xml_declaration=True, encoding="utf-8")
+        rc, out = run([os.path.join(root, "sbin/cfg"), f"--import-xml={new}"])
+        if rc != 0:
+            print(json.dumps({"ok": False, "message": f"ESET cfg --import-xml failed (rc={rc}): {out.strip()[:300]}"}))
+            return 1
+        after = export_xml(root, tmp)  # read back what ESET really keeps
+        state = exclusion_state(after)
+        ok = state["ok"] if action == "apply" else not any(d.startswith(TAG) for _p, d in entries(perf_node(after)))
+        print(json.dumps({"ok": bool(ok), "changed": True, "exclusions": state, "backup": BACKUP_FILE}))
+        return 0 if ok else 1
+    except (RuntimeError, ET.ParseError, OSError) as exc:
+        print(json.dumps({"ok": False, "message": str(exc)[:400]}))
+        return 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def license_info(root: str) -> dict:
+    rc, out = run([os.path.join(root, "sbin/lic"), "-s"], timeout=30)
+    info: dict = {"rc": rc}
+    for line in out.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            k = k.strip().lower()
+            if k == "status":
+                info["status"] = v.strip()
+            elif k == "validity":
+                info["validity"] = v.strip()
+    try:
+        info["expired"] = bool(info.get("validity")) and date.fromisoformat(info["validity"]) < date.today()
+    except ValueError:
+        pass
+    return info
+
+
+def cmd_info() -> int:
+    prod = product()
+    if prod is None:
+        print(json.dumps({"installed": False}))
+        return 0
+    code, root, name = prod
+    info: dict = {"installed": True, "product": code, "product_name": name, "root": root}
+    rc, out = run(["dpkg-query", "-W", "-f=${Version}", code], timeout=15)
+    info["version"] = out.strip() if rc == 0 else ""
+    if not info["version"]:
+        rc, out = run([os.path.join(root, "bin/odscan"), "--version"], timeout=15)
+        m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)?)", out)
+        info["version"] = m.group(1) if m else ""
+    rc, out = run(["systemctl", "is-active", code], timeout=10)
+    info["service"] = out.strip().splitlines()[0] if out.strip() else "unknown"
+    info["license"] = license_info(root)
+    info["managed"] = any(os.path.isdir(p) for p in AGENT_PATHS)
+    tmp = tempfile.mkdtemp(prefix="kmav-eset-")
+    try:
+        os.chmod(tmp, 0o700)
+        info["exclusions"] = exclusion_state(export_xml(root, tmp))
+    except (RuntimeError, ET.ParseError, OSError) as exc:
+        info["exclusions"] = {"ok": None, "message": str(exc)[:300], "wanted": wanted_patterns()}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(json.dumps(info))
+    return 0
+
+
+def cmd_update() -> int:
+    prod = product()
+    if prod is None:
+        print("ESET for Linux (efs or eea) is not installed", file=sys.stderr)
+        return 2
+    rc, out = run([os.path.join(prod[1], "bin/upd"), "--update"], timeout=840)
+    print(out.strip()[-4000:])
+    return rc
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0:
+        print("eset-wrapper must run as root", file=sys.stderr)
+        return 1
+    if argv == ["--info"]:
+        return cmd_info()
+    if len(argv) == 2 and argv[0] == "--exclusions" and argv[1] in ("apply", "remove"):
+        return cmd_exclusions(argv[1])
+    if argv == ["--update"]:
+        return cmd_update()
+    print("refused", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
