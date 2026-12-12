@@ -133,6 +133,7 @@ def view(group: Any | None, overrides: dict[str, dict[str, Any]]) -> dict[str, A
     rows = []
     for f in [*MGMT.values(), *profile.FIELDS]:
         key = f"{f['section']}.{f['key']}"
+        g_val: Any
         if key == "mgmt.lockdown":
             g_has, g_val = group is not None, glock
         elif key == "mgmt.auto_remediate":
