@@ -27,7 +27,10 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - The vulnerability database is offline by default: uploaded by an authenticated administrator (audited
   `central.vuln_feed_imported` with its SHA-256) and parsed as data only (JSON in a zip, 20 MB per entry, 2 GB per
   file). OSV files are not signed by their publishers; download them over HTTPS from the official bucket or your
-  mirror. Online refresh is off by default and accepts only `https://` addresses.
+  mirror. Online updates (`vuln_update_mode`, 2.8.4) are off by default and accept only `https://` addresses; a
+  download runs in a background thread, stops at 2 GB, refuses to start without the file size + 512 MB free, and is
+  audited (`central.vuln_feed_refreshed`, `central.vuln_feed_download_cancelled`). `kiosk-mav-ctl vuln-import` is
+  root-only, copies the file (the original stays) and audits it the same way with `via: cli`.
 - Kiosk display: `kiosk-mav-kiosk enable` (no VT switch, no Ctrl+Alt+Del, locked Chromium policies).
 
 ## Drives (2.2)

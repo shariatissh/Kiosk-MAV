@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.8.4
+
+**Central console: the vulnerability database downloads and uploads are usable with real files** (Saeed, 2026-12-12:
+the OSV download showed no progress, stage or error, the separately downloaded files failed with HTTP 413, and the
+automatic download had to be a choice "like Windows Update")
+- **HTTP 413 fixed.** nginx gave `/api/central/security/feeds` the 2 MB default; it now has the same 3 GB limit and
+  streaming as the antivirus package uploads. The page sends the file as the raw body with a progress bar (percent,
+  speed, time left, then "the console is checking the file"); the backend streams it into the feed folder instead of a
+  multipart copy in `/tmp`, checks the free space from `Content-Length` first (HTTP 507) and still accepts multipart.
+- **Background download with progress.** "Download now" no longer holds the request for minutes: one background job
+  with stages (checking disk space, connecting, downloading, reading, preparing the database and re-checking devices),
+  bytes, speed, time left, file *n* of *m*, Cancel, and a readable error per source (no access/DNS/firewall, timeout,
+  HTTP status, disk). The last result stays on the page. The monitor's minute timer is no longer blocked by a download.
+- **Three update modes** (`central.vuln_update_mode`, replaces `vuln_online_refresh`): Off, Check and notify only
+  (HEAD request every `vuln_check_hours`, info alert `vuln_feed_update`, download on a click) and Download and apply
+  automatically. A source is downloaded again only when its file changed and is at least 12 hours newer than the loaded
+  one; the row's Download button forces it. The last check is kept on disk (`vulnfeed/online.json`), so a restart does
+  not download again.
+- **The page shows what is loaded and what is published** per source: newest change, load time, size and records on
+  the console; Last-Modified and size on the server; status Up to date / Update available / Download failed / Could not
+  check; last and next check; free disk space.
+- **Console disk alert** `console_disk` (warning under 10 % or 2 GB free, critical under 3 % or 512 MB) and a banner on
+  the Overview: a full disk had stopped the test console with SQLite "disk I/O error". Downloads and uploads refuse to
+  start without the file size + 512 MB free.
+- `sudo kiosk-mav-ctl vuln-import FILE…` loads OSV files copied onto the console (scp or a drive).
+- Guide (Persian and English): new topic "Keeping the vulnerability database up to date from the internet", updated
+  "Device security" and the problem "No vulnerability database is loaded / is old" (413, disk space, network reasons);
+  search entry. Docs: CENTRAL, CONFIG, SECURITY, UPGRADE, STATUS. Tests: `tests/test_v284_vuln_online.py`.
+
 ## 2.8.3
 
 **Central console: the device port can be changed** (Saeed, 2026-12-12: the test VM for the console already ran another

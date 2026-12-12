@@ -412,7 +412,15 @@ def api_overview(_admin: CurrentUser = Depends(central_admin), db: Session = Dep
         "needs_attention": sorted([v for v in views if v["attention"] != "ok"], key=lambda v: (order[v["attention"]], v["name"]))[:12],
         "recent_alerts": [_alert_view(a, devmap) for a in sorted(open_alerts, key=lambda a: (order.get(a.severity, 3), -(a.id)))[:10]],
         "ca_ready": caf.is_initialised(),
+        "console_disk": _safe_disk(),  # 2.8.4
     }
+
+
+def _safe_disk() -> dict[str, Any]:
+    try:
+        return monitor.console_disk()
+    except OSError:
+        return {}
 
 
 @router.get("/devices")
@@ -870,18 +878,51 @@ def api_device_security(dev_id: int, _admin: CurrentUser = Depends(central_admin
 
 
 @router.post("/security/feeds")
-def api_upload_feed(file: UploadFile = File(...), admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
-    """An OSV vulnerability file (e.g. Ubuntu/all.zip from osv-vulnerabilities), uploaded offline."""
+async def api_upload_feed(request: Request, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """An OSV vulnerability file (e.g. Ubuntu/all.zip from osv-vulnerabilities, ~1 GB), uploaded offline.
+
+    2.8.4: the page sends the file as the raw request body (``application/octet-stream``, name in ``X-File-Name``)
+    and it is streamed straight into the feed folder: no multipart temp copy in /tmp, and the disk space is checked
+    from Content-Length before a byte is written. A multipart form with a ``file`` field still works."""
+    from starlette.concurrency import run_in_threadpool
+
     tmp = vulnscan.feed_dir() / f".upload-{secrets.token_hex(6)}"
+    size = request.headers.get("content-length")
     total = 0
     try:
-        with tmp.open("wb") as out:
-            while chunk := file.file.read(1024 * 1024):
-                total += len(chunk)
-                if total > vulnscan.MAX_FEED_BYTES:
-                    raise HTTPException(status_code=413, detail="فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
-                out.write(chunk)
-        row = vulnscan.import_feed(db, tmp, file.filename or "osv", admin.username)
+        if size and size.isdigit():
+            if int(size) > vulnscan.MAX_FEED_BYTES + 1024 * 1024:
+                raise HTTPException(status_code=413, detail="فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
+            try:
+                vulnscan._check_space(int(size))
+            except vulnscan.FeedError as exc:
+                raise HTTPException(status_code=507, detail=str(exc)) from exc
+        ctype = request.headers.get("content-type", "")
+        if ctype.startswith("multipart/"):
+            form = await request.form()
+            up = form.get("file")
+            if up is None or not hasattr(up, "read"):
+                raise HTTPException(status_code=400, detail="no file")
+            name = getattr(up, "filename", "") or "osv"
+            with tmp.open("wb") as out:
+                while chunk := await up.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > vulnscan.MAX_FEED_BYTES:
+                        raise HTTPException(status_code=413, detail="فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
+                    out.write(chunk)
+        else:
+            from urllib.parse import unquote
+
+            name = unquote(request.headers.get("x-file-name", "") or "osv")[:255]
+            with tmp.open("wb") as out:
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > vulnscan.MAX_FEED_BYTES:
+                        raise HTTPException(status_code=413, detail="فایل بزرگ‌تر از ۲ گیگابایت است. / The file is larger than 2 GB.")
+                    out.write(chunk)
+        if not total:
+            raise HTTPException(status_code=400, detail="فایل خالی است. / The file is empty.")
+        row = await run_in_threadpool(vulnscan.import_feed, db, tmp, name, admin.username)
         db.commit()
     except vulnscan.FeedError as exc:
         db.rollback()
@@ -907,13 +948,40 @@ def api_delete_feed(feed_id: int, admin: CurrentUser = Depends(central_admin), d
     return {"ok": True}
 
 
-@router.post("/security/refresh")
-def api_refresh_feeds(admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
-    """Downloads the configured OSV files now (needs internet access on the console)."""
-    res = vulnscan.fetch_online(db, admin.username)
-    record_audit(action="central.vuln_feed_refreshed", actor=admin.username, resource_type="central_vuln_feed",
-                 details={"ok": sum(1 for r in res if r["ok"]), "failed": sum(1 for r in res if not r["ok"])})
-    return {"results": res}
+class DownloadIn(BaseModel):
+    urls: list[str] | None = Field(default=None, max_length=10)
+    force: bool = False
+
+
+@router.post("/security/refresh", status_code=202)
+def api_refresh_feeds(payload: DownloadIn | None = None, admin: CurrentUser = Depends(central_admin)):
+    """2.8.4: starts downloading the configured OSV files in the background (needs internet access on the console);
+    the page follows it with GET /security/refresh. An unchanged file is skipped unless ``force``."""
+    p = payload or DownloadIn()
+    try:
+        return vulnscan.start_download(admin.username, p.urls, force=p.force)
+    except vulnscan.FeedError as exc:
+        raise HTTPException(status_code=409, detail={"code": "DOWNLOAD_RUNNING", "message": str(exc)}) from exc
+
+
+@router.get("/security/refresh")
+def api_refresh_status(_admin: CurrentUser = Depends(central_admin)):
+    """The background download: state (idle/running/done/failed/cancelled), stage, bytes, size, speed, results."""
+    return vulnscan.online_view()
+
+
+@router.post("/security/refresh/cancel")
+def api_refresh_cancel(admin: CurrentUser = Depends(central_admin)):
+    if not vulnscan.cancel_download():
+        raise HTTPException(status_code=409, detail={"code": "NOT_RUNNING", "message": "No download is running"})
+    record_audit(action="central.vuln_feed_download_cancelled", actor=admin.username, resource_type="central_vuln_feed")
+    return {"ok": True}
+
+
+@router.post("/security/check")
+def api_check_feeds(admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """2.8.4: asks the configured addresses whether a newer file is published (no download)."""
+    return vulnscan.check_online(db, admin.username)
 
 
 @router.post("/security/recheck")
@@ -926,7 +994,8 @@ class SecuritySettingsIn(BaseModel):
     vuln_check_hours: int | None = Field(default=None, ge=1, le=168)
     vuln_feed_max_age_days: int | None = Field(default=None, ge=1, le=365)
     vuln_alert_min_severity: str | None = Field(default=None, pattern="^(medium|high|critical)$")
-    vuln_online_refresh: bool | None = None
+    vuln_update_mode: str | None = Field(default=None, pattern="^(off|notify|auto)$")
+    vuln_online_refresh: bool | None = None  # before 2.8.4: true = "auto", false = "off"
     vuln_feed_urls: list[str] | None = Field(default=None, max_length=10)
     vuln_include_ubuntu_pro: bool | None = None
 
@@ -935,6 +1004,9 @@ class SecuritySettingsIn(BaseModel):
 def api_security_settings(payload: SecuritySettingsIn, admin: CurrentUser = Depends(central_admin),
                           db: Session = Depends(get_db)):
     vals = payload.model_dump(exclude_none=True)
+    old = vals.pop("vuln_online_refresh", None)
+    if old is not None and "vuln_update_mode" not in vals:
+        vals["vuln_update_mode"] = "auto" if old else "off"
     if "vuln_feed_urls" in vals:
         urls = [u.strip() for u in vals["vuln_feed_urls"] if u.strip()]
         if any(not re.match(r"^https://[A-Za-z0-9.-]+(:\d+)?/\S*$", u) for u in urls):

@@ -4566,6 +4566,8 @@ function alertText(a) {
     vulnerable: [L("ضعف امنیتی که وصله‌اش آماده است ولی روی دستگاه نصب نشده", "Vulnerabilities with a ready fix on the device"), [d.count ? L(`${num(d.count)} بسته`, `${d.count} package(s)`) : "", list(d.packages)].filter(Boolean).join(" · ")],
     release_needed: [L("نسخه جدید Kiosk-MAV لازم است", "A new Kiosk-MAV release is needed"), list(d.components)],
     vuln_feed: [d.reason === "stale" ? L("بانک آسیب‌پذیری قدیمی است", "The vulnerability database is old") : L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded"), d.age_days ? L(`${num(Math.round(d.age_days))} روز`, `${Math.round(d.age_days)} days`) : ""],
+    vuln_feed_update: [L("نسخه تازه بانک آسیب‌پذیری آماده دانلود است", "A newer vulnerability database is ready to download"), [list(d.feeds), L("امنیت دستگاه‌ها › بانک آسیب‌پذیری › دریافت الان", "Device security › Vulnerability database › Download now")].filter(Boolean).join(" · ")],
+    console_disk: [L("فضای دیسک خود کنسول رو به اتمام است", "The console's own disk is almost full"), d.total ? L(`${bytes(d.free)} آزاد از ${bytes(d.total)} (${num(d.free_percent)}٪) در ${d.path}`, `${bytes(d.free)} free of ${bytes(d.total)} (${d.free_percent}%) on ${d.path}`) : ""],
     support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), d.count ? num(d.count) : ""],
     drift_corrected: [L("تغییری که روی خود دستگاه داده شده بود به تنظیمات گروه برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
     threats_blocked: [L("فایل خطرناک پیدا و جلویش گرفته شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
@@ -4591,6 +4593,7 @@ async function centralOverview(box) {
     `<button type="button" class="btn btn-primary" id="co-add">${ic("plus")}<span>${L("افزودن دستگاه", "Add device")}</span></button>`)}
     <div class="stack">
       ${o.ca_ready ? "" : `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("گواهی‌های امنیتی کنسول ساخته نشده‌اند", "The console certificates are missing")}</div><div class="b-text">${L("بدون آن‌ها هیچ دستگاهی نمی‌تواند وصل شود. روی همین سرور این دستور را اجرا کنید:", "No device can connect without them. On this server run:")} <span class="mono ltr">sudo kiosk-mav-ctl central-init</span></div></div></div>`}
+      ${o.console_disk && o.console_disk.level && o.console_disk.level !== "ok" ? `<div class="banner ${o.console_disk.level === "critical" ? "err" : "warn"}">${ic("alert")}<div class="b-body"><div class="b-title">${L("فضای دیسک خود کنسول رو به اتمام است", "The console's own disk is almost full")}</div><div class="b-text">${L(`${bytes(o.console_disk.free)} آزاد از ${bytes(o.console_disk.total)}. اگر دیسک کاملاً پر شود، پایگاه داده کنسول از کار می‌افتد و پنل بالا نمی‌آید. فایل‌های قدیمی (مثلاً لاگ‌ها یا بسته‌های قدیمی) را پاک کنید یا دیسک را بزرگ‌تر کنید.`, `${bytes(o.console_disk.free)} free of ${bytes(o.console_disk.total)}. If the disk fills up, the console's database stops and the panel does not start. Remove old files (logs, old packages) or grow the disk.`)}</div></div></div>` : ""}
       <div class="kpis">
         <div class="kpi ${o.offline ? "err" : ""}"><div class="k-label">${L("دستگاه آنلاین", "Devices online")}</div><div class="k-value">${num(o.online)} / ${num(o.devices)}</div><div class="k-hint">${o.offline ? L(`${num(o.offline)} قطع`, `${o.offline} offline`) : o.devices ? L("همه وصل‌اند", "All in contact") : L("هنوز دستگاهی نیست", "No device yet")}</div></div>
         <div class="kpi ${crit ? "err" : warn ? "warn" : ""}"><div class="k-label">${L("هشدار باز", "Open alerts")}</div><div class="k-value">${num(crit + warn)}</div><div class="k-hint">${crit ? L(`${num(crit)} بحرانی`, `${crit} critical`) : warn ? L(`${num(warn)} هشدار`, `${warn} warning(s)`) : L("چیزی نیست", "None")}</div></div>
@@ -5026,6 +5029,130 @@ async function securitySheet(id) {
     foot: `<button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>`,
   });
 }
+/* 2.8.4: the vulnerability database download (background job on the console) and the upload, with progress */
+const FEED_STAGE = () => ({
+  queued: L("در صف", "Queued"), checking_space: L("بررسی فضای دیسک کنسول", "Checking the console's disk space"),
+  connecting: L("اتصال به سرور", "Connecting"), downloading: L("در حال دانلود", "Downloading"),
+  reading: L("در حال بررسی و خواندن فایل", "Checking and reading the file"),
+  indexing: L("آماده‌سازی بانک و بررسی دوباره دستگاه‌ها", "Preparing the database and re-checking devices"),
+  done: L("تمام شد", "Finished"), failed: L("ناموفق", "Failed"), cancelled: L("لغو شد", "Cancelled"),
+});
+const FEED_MODES = () => [
+  ["off", "x", L("غیرفعال", "Off"), L("کنسول خودش چیزی نمی‌گیرد. فایل‌ها را بارگذاری کنید یا «دریافت الان» را بزنید.", "Nothing automatic. Upload the files or press “Download now”.")],
+  ["notify", "bell", L("فقط بررسی کن و خبر بده", "Check and notify only"), L("هر چند ساعت یک بار بررسی می‌کند نسخه تازه منتشر شده یا نه؛ اگر شده هشدار می‌دهد و دانلود با زدن دکمه انجام می‌شود (مثل Windows Update).", "Checks every few hours whether a newer file is published, alerts you, and downloads when you press the button (like Windows Update).")],
+  ["auto", "download", L("خودکار دانلود و اعمال کن", "Download and apply automatically"), L("نسخه تازه را خودش در پس‌زمینه دانلود و بارگذاری می‌کند و دستگاه‌ها دوباره بررسی می‌شوند. فایلی که تغییر نکرده دوباره دانلود نمی‌شود.", "Downloads and loads newer files by itself in the background, then re-checks the devices. An unchanged file is not downloaded again.")],
+];
+function rateText(bps) { return bps ? `${bytes(bps)}/${L("ثانیه", "s")}` : ""; }
+function etaText(sec) { if (!isFinite(sec) || sec <= 0) return ""; const m = Math.ceil(sec / 60); return m <= 1 ? L("کمتر از یک دقیقه مانده", "under a minute left") : L(`حدود ${num(m)} دقیقه مانده`, `about ${m} min left`); }
+function feedJobHtml(j) {
+  if (!j || !j.state || j.state === "idle") return "";
+  const S_ = FEED_STAGE();
+  if (j.state === "running") {
+    const pct = j.stage === "downloading" && j.size ? Math.min(100, Math.round((100 * j.bytes) / j.size)) : null;
+    const line = j.stage === "downloading"
+      ? [j.size ? L(`${bytes(j.bytes)} از ${bytes(j.size)} (${num(pct)}٪)`, `${bytes(j.bytes)} of ${bytes(j.size)} (${pct}%)`) : bytes(j.bytes), rateText(j.speed), j.size && j.speed ? etaText((j.size - j.bytes) / j.speed) : ""].filter(Boolean).join(" · ")
+      : S_[j.stage] || j.stage;
+    return `<div class="card stack-sm" role="status" aria-live="polite"><div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div><div class="item-title">${L("در حال دریافت بانک آسیب‌پذیری", "Downloading the vulnerability database")}${j.name ? ` · ${esc(j.name)}` : ""}</div>
+        <div class="small muted">${L(`فایل ${num(j.index || 1)} از ${num(j.total_files || 1)} · مرحله: ${S_[j.stage] || j.stage}`, `File ${j.index || 1} of ${j.total_files || 1} · ${S_[j.stage] || j.stage}`)}${j.reason === "auto" ? " · " + L("به‌روزرسانی خودکار", "automatic update") : ""}</div></div>
+      <button type="button" class="btn btn-quiet btn-sm" id="sec-cancel">${ic("x", "ic-sm")}<span>${L("لغو دریافت", "Cancel")}</span></button></div>
+      <div class="progress ${pct == null ? "indet" : ""}"><span style="width:${pct == null ? 30 : pct}%"></span></div>
+      <div class="small muted">${esc(line)}</div>
+      <div class="small muted">${L("می‌توانید از این صفحه بروید؛ دریافت روی خود کنسول ادامه پیدا می‌کند.", "You can leave this page; the download continues on the console.")}</div></div>`;
+  }
+  const res = j.results || [];
+  const kind = j.state === "done" ? "ok" : j.state === "cancelled" ? "warn" : "err";
+  return `<div class="banner ${kind === "ok" ? "info" : kind}">${ic(kind === "ok" ? "check" : "alert")}<div class="b-body">
+    <div class="b-title">${L("آخرین دریافت بانک آسیب‌پذیری", "Last vulnerability database download")}: ${esc(S_[j.state] || j.state)} · ${esc(when(j.finished_at))}</div>
+    <ul class="plain-list small">${res.map((r) => `<li><b>${esc(r.name)}</b>: ${r.ok ? (r.unchanged ? L("فایل روی کنسول به‌روز است؛ دوباره دانلود نشد (برای دانلود اجباری، «دریافت» همان ردیف را بزنید)", "the console's file is up to date; not downloaded again (press that row's “Download” to force it)") : L(`${num(r.records)} مورد بارگذاری شد (${bytes(r.bytes || 0)})`, `${r.records} records loaded (${bytes(r.bytes || 0)})`)) : esc(r.error)}</li>`).join("")}</ul>
+    ${!res.length && j.error ? `<div class="b-text">${esc(j.error)}</div>` : ""}</div></div>`;
+}
+function feedOnlineCard(on, feeds) {
+  const local = (u) => feeds.find((f) => f.url === u.url) || feeds.find((f) => Object.keys(f.families || {}).includes(String(u.name).toLowerCase()));
+  const row = (u) => {
+    const f = local(u); const rm = u.remote || {};
+    const failedLast = u.last_error && (!u.downloaded_at || (u.last_error_at || "") > u.downloaded_at);
+    const chip = failedLast ? stateChip("err", L("دریافت نشد", "Download failed")) : u.check_error ? stateChip("warn", L("بررسی نشد", "Could not check"))
+      : u.available ? stateChip("tint", L("نسخه تازه آماده دانلود", "Update available")) : u.checked_at && f ? stateChip("ok", L("به‌روز", "Up to date")) : !f ? stateChip("off", L("روی کنسول نیست", "Not on the console")) : stateChip("", L("بررسی نشده", "Not checked"));
+    return `<tr><td class="small"><b>${esc(u.name)}</b><div class="muted mono ltr" style="overflow-wrap:anywhere">${esc(u.url)}</div></td>
+      <td class="small">${f ? `${L("تازه‌ترین تغییر", "Newest change")}: ${esc(f.newest ? when(f.newest) : "—")}<div class="muted">${L("بارگذاری", "Loaded")}: ${esc(when(f.imported_at))} · ${bytes(f.size)} · ${num(f.records)} ${L("مورد", "records")}</div>` : "—"}</td>
+      <td class="small">${rm.last_modified ? `${esc(when(rm.last_modified))}${rm.size ? `<div class="muted">${bytes(rm.size)}</div>` : ""}` : "—"}${u.checked_at ? `<div class="muted">${L("بررسی", "Checked")}: ${esc(when(u.checked_at))}</div>` : ""}</td>
+      <td>${chip}${failedLast || u.check_error ? `<div class="small" style="color:var(--err-text,inherit);max-width:280px">${esc(failedLast ? u.last_error : u.check_error)}</div>` : ""}</td>
+      <td><button type="button" class="btn btn-quiet btn-sm" data-dl-url="${esc(u.url)}">${ic("download", "ic-sm")}<span>${L("دریافت", "Download")}</span></button></td></tr>`;
+  };
+  return `<div class="card stack-sm">
+    <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div class="item-title">${L("به‌روزرسانی از اینترنت", "Updates from the internet")}</div>
+      <div class="small muted">${[on.last_check_at ? L(`آخرین بررسی: ${when(on.last_check_at)}`, `Last check: ${when(on.last_check_at)}`) : L("هنوز بررسی نشده", "Not checked yet"), on.next_check_at ? L(`بررسی بعدی: ${when(on.next_check_at)}`, `Next check: ${when(on.next_check_at)}`) : ""].filter(Boolean).map(esc).join(" · ")}</div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-secondary btn-sm" id="sec-check">${ic("refresh", "ic-sm")}<span>${L("بررسی نسخه تازه", "Check for updates")}</span></button>
+        <button type="button" class="btn btn-primary btn-sm" id="sec-fetch">${ic("download", "ic-sm")}<span>${L("دریافت الان", "Download now")}</span></button></div></div>
+    <div class="choices" role="radiogroup" aria-label="${L("حالت به‌روزرسانی", "Update mode")}">${FEED_MODES().map(([k, icon, title, text]) => `
+      <button type="button" class="choice" role="radio" data-umode="${k}" aria-checked="${on.mode === k}"><span class="c-icon">${ic(icon)}</span><span><span class="c-title">${title}</span><span class="c-text" style="display:block">${text}</span></span></button>`).join("")}</div>
+    <div class="table-scroll"><table class="table"><thead><tr><th>${L("منبع", "Source")}</th><th>${L("روی کنسول", "On the console")}</th><th>${L("منتشرشده روی سرور", "Published")}</th><th>${L("وضعیت", "Status")}</th><th></th></tr></thead>
+      <tbody>${on.urls.map(row).join("")}</tbody></table></div>
+    <div class="small muted">${L("نشانی‌ها را پایین همین صفحه عوض کنید. دریافت فقط وقتی کار می‌کند که کنسول به این نشانی‌ها (یا آینه داخلی سازمان) دسترسی داشته باشد.", "Change the addresses at the bottom of this page. Downloads work only if the console can reach them (or your internal mirror).")}</div>
+  </div>`;
+}
+function bindFeedOnline(box, on) {
+  $$("[data-umode]", box).forEach((b) => b.addEventListener("click", async () => {
+    if (b.getAttribute("aria-checked") === "true") return;
+    try { await api("/api/central/security/settings", { method: "PUT", json: { vuln_update_mode: b.dataset.umode } }); toast(L("حالت به‌روزرسانی ذخیره شد.", "Update mode saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+  $("#sec-check", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال بررسی…", "Checking…"), async () => {
+    try { const r = await api("/api/central/security/check", { method: "POST" }); const n = r.urls.filter((u) => u.available).length; const bad = r.urls.filter((u) => u.check_error).length;
+      toast(bad ? L(`${num(bad)} منبع بررسی نشد؛ جزئیات در جدول.`, `${bad} source(s) could not be checked; see the table.`) : n ? L(`${num(n)} نسخه تازه آماده دانلود است.`, `${n} update(s) available.`) : L("همه به‌روزند.", "Everything is up to date."), bad ? "warn" : "ok"); drawPage();
+    } catch (err) { toast(err.message, "err"); }
+  }));
+  const start = (json) => async () => {
+    try { const j = await api("/api/central/security/refresh", { method: "POST", json }); $("#sec-job", box).innerHTML = feedJobHtml(j); bindFeedCancel(box); pollFeedJob(box); }
+    catch (err) { toast(err.message, "err"); }
+  };
+  $("#sec-fetch", box).addEventListener("click", start({}));
+  $$("[data-dl-url]", box).forEach((b) => b.addEventListener("click", start({ urls: [b.dataset.dlUrl], force: true })));
+  bindFeedCancel(box);
+}
+function bindFeedCancel(box) {
+  const c = $("#sec-cancel", box);
+  if (c) c.addEventListener("click", async () => { try { await api("/api/central/security/refresh/cancel", { method: "POST" }); toast(L("دریافت لغو می‌شود…", "Cancelling…"), "ok"); } catch (err) { toast(err.message, "err"); } });
+}
+function pollFeedJob(box) {
+  const token = {}; S.cache.feedPoll = token;
+  const tick = async () => {
+    if (S.cache.feedPoll !== token || !document.body.contains(box)) return;
+    let o; try { o = await api("/api/central/security/refresh"); } catch { setTimeout(tick, 4000); return; }
+    const el = $("#sec-job", box); if (!el) return;
+    if (o.job.state === "running") { el.innerHTML = feedJobHtml(o.job); bindFeedCancel(box); setTimeout(tick, 1500); return; }
+    S.cache.feedPoll = null; drawPage();
+  };
+  setTimeout(tick, 1000);
+}
+function uploadFeed(file, btn, box) {
+  const panel = $("#sec-up-progress", box);
+  const show = (html) => { if (panel) panel.innerHTML = html; };
+  btn.disabled = true;
+  const t0 = Date.now();
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/central/security/feeds");
+  xhr.setRequestHeader("Content-Type", "application/octet-stream");
+  xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+  xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
+  xhr.withCredentials = true;
+  const bar = (pct, line, indet = false) => show(`<div class="stack-sm" role="status" aria-live="polite" style="margin-top:8px"><div class="small"><b>${esc(file.name)}</b> · ${bytes(file.size)}</div>
+    <div class="progress ${indet ? "indet" : ""}"><span style="width:${indet ? 30 : pct}%"></span></div><div class="small muted">${esc(line)}</div></div>`);
+  bar(0, L("در حال شروع بارگذاری…", "Starting the upload…"));
+  xhr.upload.onprogress = (ev) => { if (!ev.lengthComputable) return; const pct = Math.round((100 * ev.loaded) / ev.total); const sp = ev.loaded / Math.max((Date.now() - t0) / 1000, 0.1);
+    bar(pct, [L(`بارگذاری: ${bytes(ev.loaded)} از ${bytes(ev.total)} (${num(pct)}٪)`, `Uploading: ${bytes(ev.loaded)} of ${bytes(ev.total)} (${pct}%)`), rateText(sp), etaText((ev.total - ev.loaded) / sp)].filter(Boolean).join(" · ")); };
+  xhr.upload.onload = () => bar(100, L("فایل رسید. کنسول در حال بررسی و خواندن آن است؛ برای فایل Ubuntu ممکن است یک تا چند دقیقه طول بکشد. صفحه را نبندید.", "The file arrived. The console is checking and reading it; for the Ubuntu file this can take a few minutes. Keep this page open."), true);
+  const fail = (msg) => { btn.disabled = false; show(`<div class="banner err" style="margin-top:8px">${ic("octagon")}<div class="b-body"><div class="b-title">${L("فایل بارگذاری نشد", "The file was not loaded")}</div><div class="b-text">${esc(msg)}</div></div></div>`); };
+  xhr.onerror = () => fail(L("ارتباط با کنسول قطع شد. شبکه را بررسی کنید و دوباره بفرستید.", "The connection to the console broke. Check the network and send it again."));
+  xhr.onload = () => {
+    let data = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
+    if (xhr.status >= 200 && xhr.status < 300) { btn.disabled = false; show(""); toast(L(`${num(data.records)} مورد بارگذاری شد. دستگاه‌ها تا یک دقیقه دیگر بررسی می‌شوند.`, `${data.records} records loaded. Devices are checked within a minute.`), "ok"); drawPage(); return; }
+    const det = typeof data.detail === "string" ? data.detail : data.detail?.message;
+    fail(det || (xhr.status === 413 ? L("حجم فایل بیشتر از حدی است که وب‌سرور (nginx) این کنسول اجازه می‌دهد؛ تنظیمات nginx آن قدیمی است. کنسول را با بسته نسخه 2.8.4 یا بالاتر ارتقا دهید (sudo kiosk-mav-ctl upgrade …)، یا فایل را روی خود سرور کپی کنید و با دستور sudo kiosk-mav-ctl vuln-import FILE وارد کنید.", "The file is larger than this console's web server (nginx) allows; its nginx settings are old. Upgrade the console to 2.8.4 or later (sudo kiosk-mav-ctl upgrade …), or copy the file to the server and run sudo kiosk-mav-ctl vuln-import FILE.") : `HTTP ${xhr.status}`));
+  };
+  xhr.send(file);
+}
+
 PAGES.security = async (box) => {
   const t = tabs("security", [["devices", L("دستگاه‌ها", "Devices")], ["db", L("بانک آسیب‌پذیری", "Vulnerability database")]]);
   const v = await api("/api/central/security");
@@ -5038,11 +5165,14 @@ PAGES.security = async (box) => {
     : age != null && age > v.settings.vuln_feed_max_age_days ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک آسیب‌پذیری ${num(Math.round(age))} روزه است`, `The vulnerability database is ${Math.round(age)} days old`)}</div><div class="b-text">${L("آسیب‌پذیری‌های تازه در آن نیستند. فایل‌های تازه را بارگذاری کنید.", "New vulnerabilities are not seen. Send fresh files.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sec-tab="db">${L("به‌روز کردن بانک آسیب‌پذیری", "Update the database")}</button></div></div></div>` : "";
   if (t.cur === "db") {
     const st = v.settings;
+    const on = v.online || { urls: [], job: {}, disk: {} };
     box.innerHTML = `${head}${t.html}<div class="stack">${feedBanner}
+      <div id="sec-job">${feedJobHtml(on.job)}</div>
+      ${feedOnlineCard(on, v.feeds)}
       <div class="card stack-sm">
-        <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div class="item-title">${L("فایل‌های بانک (OSV)", "Database files (OSV)")}</div><div class="small muted">${L("اگر فایل تازه‌ای از همان منبع بارگذاری کنید، جای فایل قبلی را می‌گیرد.", "A new file for the same source replaces the old one.")}</div></div>
-          <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="sec-up">${ic("arrow-up", "ic-sm")}<span>${L("بارگذاری فایل OSV", "Send an OSV file")}</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" id="sec-fetch">${ic("download", "ic-sm")}<span>${L("دریافت از اینترنت", "Fetch from the internet")}</span></button></div></div>
+        <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div class="item-title">${L("فایل‌های بانک (OSV) روی کنسول", "Database files (OSV) on the console")}</div><div class="small muted">${L("اگر فایل تازه‌ای از همان منبع بارگذاری یا دریافت شود، جای فایل قبلی را می‌گیرد.", "A new file for the same source replaces the old one.")}${on.disk && on.disk.total ? " " + L(`فضای آزاد دیسک کنسول: ${bytes(on.disk.free)} از ${bytes(on.disk.total)}`, `Free disk space on the console: ${bytes(on.disk.free)} of ${bytes(on.disk.total)}`) : ""}</div></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="sec-up">${ic("arrow-up", "ic-sm")}<span>${L("بارگذاری فایل OSV", "Send an OSV file")}</span></button></div></div>
+        <div id="sec-up-progress"></div>
         ${v.feeds.length ? `<div class="table-scroll"><table class="table"><thead><tr><th>${L("فایل", "File")}</th><th>${L("منبع", "Source")}</th><th>${L("موارد", "Records")}</th><th>${L("تازه‌ترین تغییر", "Newest change")}</th><th>${L("بارگذاری", "Loaded")}</th><th></th></tr></thead>
           <tbody>${v.feeds.map((f) => `<tr><td class="small">${esc(f.name)}<div class="muted">${bytes(f.size)}</div></td><td class="small">${esc(Object.keys(f.families).map((k) => fam[k] || k).join("، "))}</td><td class="small">${num(f.records)}</td>
             <td class="small nowrap">${esc(f.newest ? when(f.newest) : "—")}</td><td class="small nowrap">${esc(when(f.imported_at))} · ${esc(f.by)}</td>
@@ -5056,27 +5186,15 @@ PAGES.security = async (box) => {
         ${field(L("هشدار قدیمی بودن بانک پس از", "Warn that the database is old after"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="365" id="sec-age" value="${st.vuln_feed_max_age_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
         ${field(L("هشدار برای آسیب‌پذیری‌هایی با شدت", "Device alert from severity"), `<select class="select" id="sec-min">${["medium", "high", "critical"].map((x) => `<option value="${x}" ${st.vuln_alert_min_severity === x ? "selected" : ""}>${esc(VSEV()[x][1])} ${L("و بالاتر", "and above")}</option>`).join("")}</select>`, L("فقط برای مواردی که وصله‌شان منتشر شده. برای هسته قدیمی‌ای که نصب است ولی در حال اجرا نیست هشدار داده نمی‌شود.", "Only for items that have a fix. An old kernel that is not running raises no alert."))}
         <div class="span-2"><div class="group">
-          ${toggleRow("sec-online", L("دریافت خودکار از اینترنت", "Fetch automatically from the internet"), L("فقط اگر کنسول به نشانی‌های زیر دسترسی دارد. به طور پیش‌فرض خاموش است، چون در بسیاری از شبکه‌ها این نشانی‌ها بسته‌اند.", "Only if the console can reach the addresses below. Off by default because these addresses are blocked on many networks."), st.vuln_online_refresh)}
           ${toggleRow("sec-pro", L("وصله‌های Ubuntu Pro (ESM) هم در نظر گرفته شوند", "Count Ubuntu Pro (ESM) fixes too"), L("فقط اگر سازمان اشتراک Ubuntu Pro دارد.", "Only if your organisation has an Ubuntu Pro subscription."), st.vuln_include_ubuntu_pro)}
         </div></div>
         <div class="span-2">${field(L("نشانی‌های دریافت از اینترنت", "Addresses to fetch from"), `<textarea class="textarea ltr mono" id="sec-urls" rows="3">${esc(st.vuln_feed_urls.join("\n"))}</textarea>`, L("هر خط یک نشانی https؛ می‌تواند نشانی سرور داخلی سازمان (آینه) باشد.", "One https address per line; it can be your organisation's internal mirror."))}</div>
       </div><div style="margin-top:12px"><button type="button" class="btn btn-primary" id="sec-save">${L("ذخیره", "Save")}</button></div></div>
     </div>`;
     bindTabs(box, "security");
-    $("#sec-up", box).addEventListener("click", (e) => { const btn = e.currentTarget; const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,.json"; inp.addEventListener("change", () => { if (!inp.files.length) return; busy(btn, L("در حال بارگذاری و خواندن…", "Uploading and reading…"), async () => {
-      const fd = new FormData(); fd.append("file", inp.files[0]);
-      try {
-        const res = await fetch("/api/central/security/feeds", { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${res.status}`);
-        toast(L(`${num(data.records)} مورد بارگذاری شد. دستگاه‌ها تا یک دقیقه دیگر بررسی می‌شوند.`, `${data.records} records loaded. Devices are checked within a minute.`), "ok"); drawPage();
-      } catch (err) { toast(err.message, "err"); }
-    }); }); inp.click(); });
-    $("#sec-fetch", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال دریافت… (ممکن است چند دقیقه طول بکشد)", "Fetching… (may take a few minutes)"), async () => {
-      try { const r = await api("/api/central/security/refresh", { method: "POST" }); const bad = r.results.filter((x) => !x.ok);
-        toast(bad.length ? L(`${num(bad.length)} نشانی دریافت نشد: ${bad[0].error}`, `${bad.length} address(es) failed: ${bad[0].error}`) : L("بانک به‌روز شد.", "Database updated."), bad.length ? "warn" : "ok"); drawPage();
-      } catch (err) { toast(err.message, "err"); }
-    }));
+    $("#sec-up", box).addEventListener("click", (e) => { const btn = e.currentTarget; const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,.json"; inp.addEventListener("change", () => { if (inp.files.length) uploadFeed(inp.files[0], btn, box); }); inp.click(); });
+    bindFeedOnline(box, on);
+    if (on.job && on.job.state === "running") pollFeedJob(box);
     $$("[data-del-feed]", box).forEach((b) => b.addEventListener("click", async () => {
       if (!(await confirmSheet({ title: L("این فایل حذف شود؟", "Delete this file?"), confirm: L("حذف", "Delete"), danger: true, text: L("آسیب‌پذیری‌هایی که فقط در این فایل بودند، از بررسی بعدی به بعد دیگر نشان داده نمی‌شوند.", "Vulnerabilities that came only from this file are no longer seen at the next check.") }))) return;
       try { await api(`/api/central/security/feeds/${b.dataset.delFeed}`, { method: "DELETE" }); drawPage(); } catch (err) { toast(err.message, "err"); }
@@ -5084,7 +5202,7 @@ PAGES.security = async (box) => {
     $("#sec-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
       try {
         await api("/api/central/security/settings", { method: "PUT", json: { vuln_check_hours: intVal("sec-hours"), vuln_feed_max_age_days: intVal("sec-age"), vuln_alert_min_severity: val("sec-min"),
-          vuln_online_refresh: checked("sec-online"), vuln_include_ubuntu_pro: checked("sec-pro"), vuln_feed_urls: val("sec-urls").split("\n").map((x) => x.trim()).filter(Boolean) } });
+          vuln_include_ubuntu_pro: checked("sec-pro"), vuln_feed_urls: val("sec-urls").split("\n").map((x) => x.trim()).filter(Boolean) } });
         toast(L("ذخیره شد.", "Saved."), "ok"); drawPage();
       } catch (err) { toast(err.message, "err"); }
     }));
@@ -5843,7 +5961,7 @@ const SEARCH_INDEX = () => {
     set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
     set(L("بارگذاری فایل بانک آسیب‌پذیری (OSV)", "Send a vulnerability database file (OSV)"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-up", "osv all.zip upload cve offline بانک آسیب پذیری آفلاین"),
     set(L("بررسی دوره‌ای آسیب‌پذیری", "Periodic vulnerability check"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-hours", "periodic interval hours vulnerability scan دوره ای"),
-    set(L("دریافت خودکار بانک از اینترنت", "Fetch the database from the internet"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-online", "online refresh download internet mirror دریافت اینترنت آینه"),
+    set(L("به‌روزرسانی بانک آسیب‌پذیری از اینترنت", "Vulnerability database updates from the internet"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "[data-umode]", "online refresh download internet mirror automatic notify progress دریافت اینترنت آینه خودکار خبر بده دانلود پیشرفت"),
     set(L("ایمن‌سازی و نسخه جدید لازم", "Hardening and release needed"), "security", "devices", L("دستگاه‌ها", "Devices"), "#sec-recheck", "hardening baseline cis kernel patch release هاردنینگ امن سازی هسته وصله نسخه جدید"),
     set(L("نشانی کنسول برای دستگاه‌ها", "Console address for devices"), "settings", "console", L("کنسول", "Console"), "#cs-addr", "address hostname ip public نشانی"),
     set(L("قطع حساب شدن دستگاه پس از", "Count as offline after"), "settings", "console", L("کنسول", "Console"), "#cs-off", "offline alert minutes بی ارتباط"),
