@@ -269,6 +269,25 @@ an organisation key the console trusts. The console re-signs the package with it
 "antivirus updates from this console" switch their engines to the `central` update source and fetch the package
 over mTLS, trusting the console key they pinned at enrolment.
 
+### Building a package in the console (2.9.0)
+
+**Antivirus updates › Build a package** (next to ClamAV or Kaspersky) does what `kiosk-mav-avpack build` does, from
+files sent from the administrator's browser (`POST /api/central/updates/build`, multipart `engine`, `label`,
+`publish`, `keep`, `files` + `paths`):
+
+* ClamAV: `main`/`daily`/`bytecode` `.cvd`/`.cld`/`.cud` (a `.cvd`/`.cld` must have a ClamAV header; `daily` is
+  required); KESL: a Kaspersky Update Utility / KSC update folder, picked as a folder or sent as one `.zip`,
+  `.tar` or `.tar.gz`;
+* checked by the kiosk's own package rules before anything is signed (safe names, depth 8, at most 50,000 files and
+  3 GB; no links, special files, absolute paths or `..`, also inside an archive); the folder's own name is dropped;
+* signed with the console key (purpose `kiosk-mav-avpack-v1`), then **published** to the devices (as an upload
+  would) and/or **kept for download** (`packs/builds/`, the last five; `GET /api/central/updates/builds/{id}/download`,
+  `DELETE …/builds/{id}`). A device not connected to this console takes a downloaded package only if it has the
+  console's public key (shown on the page, `console_public_key` in `GET /api/central/updates`) in
+  `fleet.trusted_public_keys`.
+
+nginx lets `/api/central/updates/build` take 3 GB like the other package uploads. Audit: `central.avpack_built`,
+`central.avpack_published` (when published), `central.avpack_downloaded`, `central.avpack_build_deleted`.
 ## Web MAV (role `mav`)
 
 `POST /api/mav/scan` (multipart, up to `mav.max_upload_mb`, at most 3 running per user). The kiosk's fail-closed gate

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.9.0
+
+**Central console: build antivirus update packages in the panel** (Saeed, 2026-12-12: build `.kmavpack` from the
+console UI; until now only the `kiosk-mav-avpack` command line could)
+- **Antivirus updates › Build a package** for ClamAV (`.cvd`/`.cld`/`.cud`, header checked, `daily` required) and
+  Kaspersky KESL (an update folder picked in the browser, or one `.zip` / `.tar` / `.tar.gz`), with upload progress.
+- Files are checked by the kiosk's own package rules before signing (names, depth, at most 50,000 files and 3 GB;
+  links, special files, absolute paths and `..` refused, also inside archives). Signed with the console key.
+- **Send to the connected devices** and/or **Keep for download** (the last five) for kiosks and file check servers
+  that are not connected; the console's public key is shown with a copy button for their `fleet.trusted_public_keys`.
+- nginx: `/api/central/updates/build` takes up to 3 GB. Audit: `central.avpack_built`, `central.avpack_downloaded`,
+  `central.avpack_build_deleted`.
+- Guide (fa/en): "Antivirus updates from the console" has the builder steps, rules and troubleshooting. Docs:
+  CENTRAL, UPGRADE, STATUS.
 ## 2.8.9
 
 **Central console: support requests from kiosks and a fast command channel** (Saeed, 2026-12-12: kiosk support

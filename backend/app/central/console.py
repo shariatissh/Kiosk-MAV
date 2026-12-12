@@ -1221,9 +1221,18 @@ def api_updates(_admin: CurrentUser = Depends(central_admin), db: Session = Depe
         for e in json.loads(d.facts_json or "{}").get("engines") or []:
             if e.get("type") in use and e.get("update_source") == "central":
                 use[e["type"]] += 1
+    import base64
+
+    from backend.app.central import packbuilder
+    from backend.app.signing import public_key_raw
+
+    pub = load_private_key().public_key()
     return {"engines": [{"engine": e, "pack": packs.info(e), "devices_using": use.get(e, 0)} for e in packs.ENGINES],
             "trusted_keys": get_config_manager().config.fleet.trusted_public_keys,
-            "console_key_id": key_id(load_private_key().public_key())}
+            "console_key_id": key_id(pub),
+            # 2.9.0: what a kiosk that is not connected to this console must trust to take a package built here
+            "console_public_key": base64.b64encode(public_key_raw(pub)).decode("ascii"),
+            "builds": packbuilder.list_builds()}
 
 
 def _save_uploads(files: list[UploadFile], limit: int) -> tuple[Path, list[tuple[str, Path]]]:
@@ -1796,3 +1805,89 @@ def queue_command_handle(db: Session, dev: CentralDevice, uid: int, by: str) -> 
                           created_by=by, created_at=_now()))
     db.commit()
     _wake(dev.id)
+
+
+# ------------------------------------------------------------------------------------------ 2.9.0 package builder
+def _builder_run(form_items: list[tuple[str, Any]], engine: str, label: str, publish: bool, keep: bool, actor: str) -> dict[str, Any]:
+    from backend.app.central import packbuilder
+    from backend.app.scanners import updates
+
+    work = packbuilder.work_dir()
+    try:
+        up = work / "up"
+        up.mkdir()
+        items: list[tuple[list[str], Path]] = []
+        total = 0
+        for i, (rel, f) in enumerate(form_items):
+            dest = up / f"{i}.bin"
+            with dest.open("wb") as out:
+                while chunk := f.file.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > updates.MAX_PACK_BYTES:
+                        raise packbuilder.BuildError("حجم فایل‌ها از سقف یک بسته (۳ گیگابایت) بیشتر است.")
+                    out.write(chunk)
+            items.append((rel.replace("\\", "/").split("/"), dest))
+        if len(items) == 1 and packbuilder.is_archive(form_items[0][0]):
+            ex = work / "ex"
+            ex.mkdir()
+            items = packbuilder.extract_archive(items[0][1], form_items[0][0], ex)
+        return packbuilder.build(engine, items, label, publish, keep, actor, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+@router.post("/updates/build")
+async def api_build_pack(request: Request, admin: CurrentUser = Depends(central_admin)):
+    """Builds a console-signed .kmavpack from files the administrator sends (a folder, files or one archive)."""
+    from starlette.concurrency import run_in_threadpool
+
+    from backend.app.central import packbuilder
+    from backend.app.scanners import updates
+
+    form = await request.form(max_files=updates.MAX_PACK_FILES, max_fields=updates.MAX_PACK_FILES + 20)
+    try:
+        engine = str(form.get("engine") or "")
+        if engine not in packs.ENGINES:
+            raise HTTPException(status_code=400, detail="آنتی‌ویروس را انتخاب کنید (ClamAV یا کسپرسکی).")
+        files = [f for f in form.getlist("files") if hasattr(f, "file")]
+        paths = [str(p) for p in form.getlist("paths")]
+        if not files:
+            raise HTTPException(status_code=400, detail="هیچ فایلی فرستاده نشد.")
+        named = [(paths[i] if i < len(paths) and paths[i] else (getattr(f, "filename", "") or f"file{i}"), f) for i, f in enumerate(files)]
+        publish, keep = form.get("publish") == "1", form.get("keep") == "1"
+        try:
+            res = await run_in_threadpool(_builder_run, named, engine, str(form.get("label") or ""), publish, keep, admin.username)
+        except (packbuilder.BuildError, updates.PackRejected) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        await form.close()
+    record_audit(action="central.avpack_built", actor=admin.username, severity="WARNING", resource_type="central_avpack",
+                 resource_id=engine, details={"label": res["label"], "files": res["files"], "bytes": res["bytes"],
+                                              "published": publish, "kept": keep, "build": (res.get("build") or {}).get("id")})
+    if publish:
+        record_audit(action="central.avpack_published", actor=admin.username, severity="WARNING", resource_type="central_avpack",
+                     resource_id=engine, details={"label": res["label"], "source": "builder"})
+    return res
+
+
+@router.get("/updates/builds/{bid}/download")
+def api_build_download(bid: str, admin: CurrentUser = Depends(central_admin)):
+    from backend.app.central import packbuilder
+
+    found = packbuilder.build_file(bid)
+    if found is None:
+        raise HTTPException(status_code=404, detail="بسته پیدا نشد.")
+    path, doc = found
+    record_audit(action="central.avpack_downloaded", actor=admin.username, resource_type="central_avpack",
+                 resource_id=str(doc.get("engine", "")), details={"build": bid, "label": doc.get("label")})
+    return FileResponse(str(path), media_type="application/octet-stream", filename=str(doc.get("file_name") or f"{bid}.kmavpack"))
+
+
+@router.delete("/updates/builds/{bid}")
+def api_build_delete(bid: str, admin: CurrentUser = Depends(central_admin)):
+    from backend.app.central import packbuilder
+
+    if not packbuilder.delete_build(bid):
+        raise HTTPException(status_code=404, detail="بسته پیدا نشد.")
+    record_audit(action="central.avpack_build_deleted", actor=admin.username, resource_type="central_avpack", details={"build": bid})
+    return {"ok": True}

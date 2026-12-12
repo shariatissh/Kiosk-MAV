@@ -5759,9 +5759,10 @@ PAGES.avupdates = async (box) => {
       ${u.engines.map((e) => { const p = e.pack; return `<div class="card stack-sm"><div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div><div class="item-title">${esc(NAMES[e.engine] || e.engine)}</div><div class="small muted">${p ? esc(`${p.label} · ${when(p.created_at)} · ${bytes(p.size)} · ${p.by}`) : L("هنوز بسته‌ای در کنسول نیست", "No package on the console yet")}</div>
           <div class="small muted">${L(`${num(e.devices_using)} دستگاه از کنسول به‌روز می‌شوند`, `${e.devices_using} device(s) update from the console`)}</div></div>
-        <div class="row" style="gap:8px;flex-wrap:wrap">${e.engine === "clamav" ? `<button type="button" class="btn btn-primary btn-sm" data-cvd>${ic("arrow-up", "ic-sm")}<span>${L("فایل‌های رسمی .cvd", "Official .cvd files")}</span></button>` : ""}
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-build="${e.engine}">${ic("package", "ic-sm")}<span>${L("ساختن بسته", "Build a package")}</span></button>${e.engine === "clamav" ? `<button type="button" class="btn btn-secondary btn-sm" data-cvd>${ic("arrow-up", "ic-sm")}<span>${L("فایل‌های رسمی .cvd", "Official .cvd files")}</span></button>` : ""}
           <button type="button" class="btn btn-secondary btn-sm" data-pack="${e.engine}">${ic("package", "ic-sm")}<span>${L("بسته امضاشده .kmavpack", "Signed .kmavpack")}</span></button></div></div></div>`; }).join("")}
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ClamAV: فایل‌های main.cvd، daily.cvd و bytecode.cvd را روی رایانه‌ای که به سرورهای ClamAV دسترسی دارد بگیرید (مثلاً با cvdupdate) و اینجا بارگذاری کنید؛ امضای سازنده (Talos) بررسی می‌شود و نسخه قدیمی‌تر پذیرفته نمی‌شود. کسپرسکی: بسته .kmavpack که با کلید سازمان امضا شده باشد.", "ClamAV: get main.cvd, daily.cvd and bytecode.cvd on a computer with access (for example with cvdupdate) and send them here; their Talos signature is checked and an older version is refused. Kaspersky: a .kmavpack signed with your organisation key.")}</div></div></div>
+      ${buildsCard(u)}
       <div class="card stack-sm">
         ${field(L("کلیدهای عمومی سازمان برای بسته‌های .kmavpack", "Organisation public keys for .kmavpack packages"), `<textarea class="textarea ltr mono" id="up-keys" rows="3" placeholder="base64 Ed25519 / PEM">${esc((u.trusted_keys || []).join("\n"))}</textarea>`, L("هر خط یک کلید Ed25519 (به صورت base64 یا PEM). کنسول فقط بسته‌ای را می‌پذیرد که با یکی از این کلیدها امضا شده باشد.", "One Ed25519 key per line (base64 or PEM). The console accepts only packages signed with one of these."))}
         <div class="small muted">${L("کلید امضای خود کنسول (دستگاه‌ها هنگام اتصال آن را می‌گیرند و فقط به بسته‌هایی که با آن امضا شده اعتماد می‌کنند):", "The console's own signing key (devices pin it when they connect):")} <span class="mono">${esc(u.console_key_id)}</span></div>
@@ -5783,10 +5784,93 @@ PAGES.avupdates = async (box) => {
   $$("[data-pack]", box).forEach((b) => b.addEventListener("click", () => pick(".kmavpack", false, (files) => busy(b, L("در حال بارگذاری و بررسی…", "Uploading and checking…"), async () => {
     try { const r = await send(`/api/central/updates/${b.dataset.pack}/pack`, files, "file"); toast(L(`بسته ساخته شد: ${r.label}`, `Package ready: ${r.label}`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }))));
+  $$("[data-build]", box).forEach((b) => b.addEventListener("click", () => packBuilderSheet(b.dataset.build)));
+  bindBuilds(box, u);
   $("#up-keys-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try { await api("/api/central/updates/keys", { method: "PUT", json: { keys: val("up-keys").split("\n").map((x) => x.trim()).filter(Boolean) } }); toast(L("کلیدها ذخیره شد.", "Keys saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 };
+
+/* ---------------------------------------------------------------- 2.9.0: package builder (central) */
+function buildsCard(u) {
+  const list = u.builds || [];
+  return `<div class="card stack-sm"><div class="section-title" style="margin-top:0">${L("بسته‌های ساخته‌شده برای دانلود", "Built packages to download")}</div>
+    <p class="small muted">${L("برای کیوسک یا سرور بررسی فایلی که به این کنسول وصل نیست: بسته را دانلود کنید و در پنل همان دستگاه (آنتی‌ویروس‌ها › منبع به‌روزرسانی › بارگذاری بسته) بارگذاری کنید. آن دستگاه باید کلید عمومی این کنسول را در fleet.trusted_public_keys داشته باشد. پنج بسته آخر نگه داشته می‌شود.", "For a kiosk or file check server not connected to this console: download the package and upload it in that device's panel (Antivirus engines › Update source › Upload package). That device must have this console's public key in fleet.trusted_public_keys. The last five packages are kept.")}</p>
+    ${list.length ? `<div class="group">${list.map((b) => `<div class="item"><span class="item-icon neutral">${ic("package", "ic-sm")}</span>
+      <div class="grow" style="min-width:0"><div class="item-title">${esc(b.label)}</div>
+        <div class="item-sub">${esc([b.engine === "kesl" ? "Kaspersky (KESL)" : "ClamAV", when(b.created_at), L(`${num(b.files)} فایل`, `${b.files} files`), bytes(b.size), b.by, b.published ? L("به دستگاه‌ها هم فرستاده شد", "also sent to the devices") : ""].filter(Boolean).join(" · "))}</div></div>
+      <span class="item-end row"><a class="btn btn-secondary btn-sm" href="/api/central/updates/builds/${encodeURIComponent(b.id)}/download" download>${ic("download", "ic-sm")}<span>${L("دانلود", "Download")}</span></a>
+        <button type="button" class="btn btn-quiet btn-sm" data-bdel="${esc(b.id)}" aria-label="${L("حذف", "Delete")}">${ic("trash", "ic-sm")}</button></span></div>`).join("")}</div>`
+      : `<div class="small muted">${L("هنوز بسته‌ای برای دانلود ساخته نشده است.", "No package built for download yet.")}</div>`}
+    <div class="small muted">${L("کلید عمومی این کنسول (برای fleet.trusted_public_keys دستگاه‌های جدا):", "This console's public key (for fleet.trusted_public_keys on separate devices):")}
+      <span class="mono ltr" style="display:block;margin-top:4px;overflow-wrap:anywhere">${esc(u.console_public_key || "")}</span>
+      <button type="button" class="btn btn-quiet btn-sm" id="up-copy-key" style="margin-top:4px">${ic("copy", "ic-sm")}<span>${L("کپی کلید", "Copy the key")}</span></button></div></div>`;
+}
+function bindBuilds(box, u) {
+  if ($("#up-copy-key", box)) $("#up-copy-key", box).addEventListener("click", () => copyText(u.console_public_key || ""));
+  $$("[data-bdel]", box).forEach((b) => b.addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L("این بسته حذف شود؟", "Delete this package?"), text: L("فقط فایل دانلودی از کنسول پاک می‌شود؛ بسته‌ای که به دستگاه‌ها فرستاده شده دست نمی‌خورد.", "Only the download is deleted; what was sent to the devices stays."), confirm: L("حذف", "Delete"), danger: true }))) return;
+    try { await api(`/api/central/updates/builds/${encodeURIComponent(b.dataset.bdel)}`, { method: "DELETE" }); toast(L("حذف شد.", "Deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+}
+function packBuilderSheet(engine) {
+  let picked = [];
+  const isK = engine === "kesl";
+  const s = sheet({
+    title: isK ? L("ساختن بسته به‌روزرسانی کسپرسکی (KESL)", "Build a Kaspersky (KESL) update package") : L("ساختن بسته به‌روزرسانی ClamAV", "Build a ClamAV update package"),
+    body: `<p class="muted small">${isK ? L("پوشه به‌روزرسانی‌ای را که Kaspersky Update Utility یا اشتراک Kaspersky Security Center ساخته انتخاب کنید، یا همان پوشه را به صورت یک فایل .zip یا .tar.gz بدهید. همه فایل‌ها با همان ساختار پوشه در بسته می‌روند.", "Pick the update folder made by Kaspersky Update Utility or a Kaspersky Security Center share, or give that folder as one .zip or .tar.gz file. Every file goes into the package with the same folder layout.")
+      : L("فایل‌های بانک ویروس (main، daily و bytecode با پسوند .cvd، .cld یا .cud)، مثلاً محتوای /var/lib/clamav یا پوشه cvdupdate را انتخاب کنید. daily لازم است.", "Pick the database files (main, daily and bytecode as .cvd, .cld or .cud), for example the contents of /var/lib/clamav or a cvdupdate folder. daily is required.")}</p>
+      <div class="row wrap" style="gap:8px">
+        <button type="button" class="btn btn-secondary btn-sm" id="pb-folder">${ic("folder", "ic-sm")}<span>${L("انتخاب پوشه", "Pick a folder")}</span></button>
+        <button type="button" class="btn btn-secondary btn-sm" id="pb-files">${ic("file", "ic-sm")}<span>${isK ? L("یک فایل .zip یا .tar.gz", "One .zip or .tar.gz file") : L("انتخاب فایل‌ها", "Pick files")}</span></button>
+      </div>
+      <div class="small" id="pb-picked" style="margin-top:6px">${L("هنوز چیزی انتخاب نشده است.", "Nothing picked yet.")}</div>
+      ${field(L("نام بسته", "Package name"), `<input class="input" id="pb-label" maxlength="120" placeholder="${isK ? "KESL 2026-12-12" : "ClamAV 2026-12-12"}" />`, L("اختیاری؛ در صفحه دستگاه‌ها و رویدادها دیده می‌شود.", "Optional; shown on device pages and in the events."))}
+      <div class="group">${toggleRow("pb-publish", L("فرستادن به دستگاه‌های وصل", "Send to the connected devices"), L("دستگاه‌های گروه‌هایی که «به‌روزرسانی آنتی‌ویروس از این کنسول» دارند، در نوبت بعدی به‌روزرسانی‌شان آن را می‌گیرند.", "Devices of groups with “updates from this console” take it at their next update."), true)}
+        ${toggleRow("pb-keep", L("نگه‌داشتن برای دانلود", "Keep for download"), L("برای کیوسک یا سروری که به این کنسول وصل نیست.", "For a kiosk or server not connected to this console."), true)}</div>
+      <div class="hidden" id="pb-prog"><div class="progress"><span style="width:0%"></span></div><div class="small muted" id="pb-prog-t"></div></div>
+      <div class="banner info">${ic("shield")}<div class="b-body"><div class="b-text">${L("بسته با کلید خود کنسول امضا می‌شود. نام، تعداد و حجم فایل‌ها همین‌جا با همان قواعد کیوسک بررسی می‌شود و امضای خود سازنده آنتی‌ویروس (Talos یا Kaspersky) هنگام نصب روی دستگاه دوباره بررسی می‌شود. سقف یک بسته ۳ گیگابایت است.", "The package is signed with the console's own key. File names, count and size are checked here by the kiosk's own rules, and the antivirus vendor's own signature (Talos or Kaspersky) is checked again when the device installs it. A package holds at most 3 GB.")}</div></div></div>
+      <div class="missing-line hidden" id="pb-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="pb-go" disabled>${ic("package")}<span>${L("ساختن و امضا", "Build and sign")}</span></button>`,
+  });
+  const show = () => {
+    const total = picked.reduce((a, x) => a + x.file.size, 0);
+    $("#pb-picked", s.el).textContent = picked.length ? L(`${num(picked.length)} فایل، ${bytes(total)}`, `${picked.length} file(s), ${bytes(total)}`) : L("هنوز چیزی انتخاب نشده است.", "Nothing picked yet.");
+    $("#pb-go", s.el).disabled = !picked.length;
+  };
+  const choose = (folder) => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.multiple = true;
+    if (folder) inp.webkitdirectory = true; else inp.accept = isK ? ".zip,.tar,.gz,.tgz" : ".cvd,.cld,.cud";
+    inp.addEventListener("change", () => { picked = Array.from(inp.files).map((f) => ({ file: f, path: f.webkitRelativePath || f.name })); show(); });
+    inp.click();
+  };
+  $("#pb-folder", s.el).addEventListener("click", () => choose(true));
+  $("#pb-files", s.el).addEventListener("click", () => choose(false));
+  $("#pb-go", s.el).addEventListener("click", (ev) => {
+    const btn = ev.currentTarget; const err = $("#pb-err", s.el); err.classList.add("hidden");
+    const fd = new FormData();
+    fd.append("engine", engine); fd.append("label", val("pb-label").trim());
+    fd.append("publish", checked("pb-publish") ? "1" : "0"); fd.append("keep", checked("pb-keep") ? "1" : "0");
+    picked.forEach((x) => { fd.append("paths", x.path); fd.append("files", x.file, x.file.name); });
+    const xhr = new XMLHttpRequest();
+    const prog = $("#pb-prog", s.el); const bar = $("#pb-prog span", s.el); const pt = $("#pb-prog-t", s.el);
+    prog.classList.remove("hidden"); btn.disabled = true;
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) { const p = Math.round((e.loaded / e.total) * 100); bar.style.width = `${p}%`; pt.textContent = p < 100 ? L(`در حال فرستادن… ${num(p)}٪`, `Uploading… ${p}%`) : L("در حال بررسی و امضا…", "Checking and signing…"); } };
+    xhr.onload = () => {
+      let data = {}; try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status === 200) {
+        s.close();
+        toast(L(`بسته «${data.label}» ساخته شد${data.published ? " و به دستگاه‌ها فرستاده می‌شود" : ""}.`, `Package “${data.label}” built${data.published ? " and offered to the devices" : ""}.`), "ok");
+        drawPage();
+      } else { err.textContent = typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${xhr.status}`; err.classList.remove("hidden"); prog.classList.add("hidden"); btn.disabled = false; }
+    };
+    xhr.onerror = () => { err.textContent = L("ارتباط قطع شد؛ دوباره امتحان کنید.", "The connection dropped; try again."); err.classList.remove("hidden"); prog.classList.add("hidden"); btn.disabled = false; };
+    xhr.open("POST", "/api/central/updates/build");
+    xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
+    xhr.send(fd);
+  });
+}
 
 /* ---------------------------------------------------------------- central: console settings (and the setup step) */
 function consoleSettingsForm(c) {
