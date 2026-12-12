@@ -49,15 +49,19 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def build(device_id: str, serial: int, group: Any | None, checkin_minutes: int) -> bytes:
+def build(device_id: str, serial: int, group: Any | None, checkin_minutes: int,
+          overrides: dict[str, dict[str, Any]] | None = None) -> bytes:
+    """2.8.7: ``overrides`` are the device's own settings on top of its group (central/inherit.py)."""
+    from backend.app.central import inherit
+
+    eff = inherit.effective(group, overrides or {})
     if group is not None:
-        settings = profile.clean_settings(json.loads(group.profile_json or "{}"))
-        doc = {"group": group.name, "settings": settings, "lockdown": group.lockdown,
+        doc = {"group": group.name, "settings": eff["settings"], "lockdown": eff["lockdown"],
                "exception_users": json.loads(group.exception_users_json or "[]"),
-               "auto_remediate": bool(group.auto_remediate), "av_central_updates": bool(group.av_central_updates)}
-    else:  # a device in no group: managed by nothing, but still connected and monitored
-        doc = {"group": "", "settings": {}, "lockdown": "off", "exception_users": [], "auto_remediate": False,
-               "av_central_updates": False}
+               "auto_remediate": eff["auto_remediate"], "av_central_updates": bool(group.av_central_updates)}
+    else:  # a device in no group: managed only by its own settings (if any), still connected and monitored
+        doc = {"group": "", "settings": eff["settings"], "lockdown": eff["lockdown"], "exception_users": [],
+               "auto_remediate": eff["auto_remediate"], "av_central_updates": False}
     doc.update(schema=SCHEMA, serial=int(serial), device_id=device_id,
                issued_at=_now().strftime("%Y-%m-%dT%H:%M:%SZ"), checkin_minutes=int(checkin_minutes))
     return json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")

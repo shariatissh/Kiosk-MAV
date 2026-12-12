@@ -97,7 +97,7 @@ def test_migration_adds_the_history_columns(env_ctx, tmp_path):
 
     eng = sa.create_engine(f"sqlite:///{tmp_path / 'm.db'}")
     upgrade_to_head(eng)
-    assert head_revision() == "0008_v286"
+    assert head_revision() >= "0008_v286"
     cols = {c["name"] for c in sa.inspect(eng).get_columns("central_connect_codes")}
     assert {"closed_by", "closed_at", "late_tries", "last_try_at", "last_try_ip"} <= cols
 

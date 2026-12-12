@@ -408,6 +408,8 @@ class CentralDevice(Base):
     applied_serial: Mapped[int] = mapped_column(Integer, default=0)
     emergency_secret: Mapped[str] = mapped_column(Text, default="")  # encrypted with the vault key
     notes: Mapped[str] = mapped_column(String(512), default="")
+    # 2.8.7: this device's own settings on top of its group profile (central/inherit.py)
+    overrides_json: Mapped[str] = mapped_column(Text, default="{}")
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by: Mapped[str] = mapped_column(String(128), default="")
 
