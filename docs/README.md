@@ -19,6 +19,7 @@ files are for the people who install, run, audit and develop the appliance.
 | Manage many kiosks from one place / کنسول مرکزی | [CENTRAL.md](CENTRAL.md) |
 | Keep antivirus signatures fresh without internet (ClamAV CDN blocked in Iran) / به‌روزرسانی آنتی‌ویروس | [AV-UPDATES.md](AV-UPDATES.md) |
 | Understand Engine Packs, engine runtimes and the RAM budget (2.6) / بسته‌های آنتی‌ویروس و محل اجرای آنتی‌ویروس | [ENGINE-PACKS.md](ENGINE-PACKS.md) |
+| The antivirus settings standard (base and advanced settings) / استاندارد تنظیمات آنتی‌ویروس‌ها | [ENGINE-SETTINGS.md](ENGINE-SETTINGS.md) |
 | Review the security design / بررسی امنیتی | [SECURITY.md](SECURITY.md) |
 | Understand how it is built / معماری | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Look up a `config.yaml` setting / مرجع تنظیمات | [CONFIG.md](CONFIG.md) |

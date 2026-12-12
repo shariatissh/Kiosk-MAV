@@ -15,6 +15,12 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.5
+
+- Kiosk only, panel change only: no database migration and no configuration change. Engines keep all their
+  values; the engine sheet now has the **Base settings** and engine tabs ([ENGINE-SETTINGS.md](ENGINE-SETTINGS.md)).
+- API clients: `GET /api/scanners/presets` fields gain `label_fa`, `advanced` and `show_if`; nothing was removed.
+
 # Upgrading to 2.8.4
 
 - Central console only. The upgrade re-renders nginx, so uploads of large OSV files (Ubuntu `all.zip` is ~1 GB) no

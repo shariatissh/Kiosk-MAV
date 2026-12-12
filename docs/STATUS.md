@@ -1,4 +1,4 @@
-# Status and known limitations (2.8.4) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.8.5) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
@@ -29,6 +29,7 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
 | Live review and live scan screens | 2.8.0 | measured with simulated drives (a few thousand files, header reads slowed on purpose); check speed and the "slow file" note with a real slow USB 2 stick and a drive with tens of thousands of files |
 | Central console device port other than 8443 (`--agent-port`, `kiosk-mav-ctl central-port`) | 2.8.3 | nginx rendering, validation and the install options are tested; the live port change on a console with devices already connected needs those devices connected again with a new code |
+| Antivirus panel standard: same base settings for every engine, engine tab with folded advanced settings | 2.8.5 | every preset is checked by a test; the sheet itself was checked by syntax and markup tests, look at it once with each engine type you use |
 | Vulnerability database online updates (off / notify / auto, background download with progress) and large uploads | 2.8.4 | tested with a local HTTP server and fake OSV files; the live download from storage.googleapis.com depends on the console's network (blocked in many places, the page then says why) |
 | ESET Server Security / Endpoint Antivirus (`cls` scanner, licence and module age, real-time exclusions) | 2.8.2 | verified on Saeed's test kiosk with ESET Server Security 13.2.53.0 (health, EICAR self-test, exclusions apply/remove, module update); ESET Endpoint Antivirus (`eea`) uses the same `cls` and is covered by tests only. If the kiosk is managed by ESET PROTECT, a policy from the console can overwrite the exclusions |
 | Kaspersky KESL, Microsoft Defender, Sophos, Bitdefender presets | 2.0+ | need the vendors' products and licences; ClamAV, YARA and custom CLI are covered by tests |

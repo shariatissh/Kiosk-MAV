@@ -1,6 +1,6 @@
 [project]
 name = "kiosk-mav"
-version = "2.8.4"
+version = "2.8.5"
 description = "Enterprise multi-AV media sanitization and secure transfer kiosk"
 requires-python = ">=3.11"
 readme = "README.md"
