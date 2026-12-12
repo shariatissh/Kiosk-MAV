@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.8.8
+
+**Central console: monitoring of power, availability and transfers** (Saeed, 2026-12-12: separate alerts for a clean
+shutdown, a power cut, a reboot, a lost connection and coming back; transfer reports from kiosks on the console; one
+fleet dashboard)
+- **Power events** from the device (`central/power.py`): reboot / power off / service stop is reported to the console
+  right away; a power cut, hard reset, freeze or service crash is found at the next start from the kernel boot id and a
+  per-minute alive marker (like Windows event 6008), with the down time; time the console could not be reached is
+  reported when it can be again. Events wait on the device (at most 100) and are never sent twice.
+- **Console**: device timeline (`central_events`), new state **Shut down** (a device that said it powers off raises
+  the info alert "The device was shut down" instead of the critical "offline"), "did not come back after a restart",
+  alerts `unexpected_shutdown` and `service_crash`, "back online" with how long it was away.
+- **Transfer reports** (`central/reports.py`, `central_transfers`): finished transfers with user, project,
+  destination, drive, counts, size, and the stopped files with threat names, engine and SHA-256; console setting
+  **Transfer reports from kiosks** full / anonymous / off (the console also drops names if set to anonymous), kept
+  **report_days** (180). File contents are never sent.
+- **Monitoring page**: dashboard (states, unexpected shutdowns, transfers and threats, 14-day chart, availability over
+  24 h / 7 days per device, latest events), Events tab with filters, Transfer reports tab with search, details and
+  CSV export; the device page gets Events and Transfers tabs; the kiosk's Central console page shows what it reports.
+- Migration `0010_v288`. In-app guide (fa + en): new topic "Monitoring"; console settings, alerts and the kiosk's
+  connection topic updated. Tests: `tests/test_v288_monitoring.py`.
 ## 2.8.7
 
 **Central console: a full page per device, and per-setting inheritance from the group** (Saeed, 2026-12-12: a page per

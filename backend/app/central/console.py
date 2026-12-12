@@ -21,7 +21,7 @@ import shutil
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -228,15 +228,140 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
     db.add(CentralCheckin(device_pk=dev.id, at=_now(), ready=bool(facts.get("ready", True)),
                           status=str(facts.get("status") or "ok")[:16], threats=int(facts.get("threats_24h") or 0),
                           transfers=int(facts.get("transfers_24h") or 0)))
+    monitor.came_back(db, dev)  # 2.8.8: "back online" on the timeline, before evaluate() resolves the alert
     monitor.evaluate(db, dev, facts, prev)
-    monitor.resolve(db, dev, {"offline"})
     monitor.commit(db)
     na = _aware(dev.cert_not_after)
     inv_hash = str(facts.get("inventory_hash") or "")
-    return {"desired_serial": dev.desired_serial, "checkin_minutes": get_config_manager().config.central.checkin_minutes,
+    cfg = get_config_manager().config.central
+    return {"desired_serial": dev.desired_serial, "checkin_minutes": cfg.checkin_minutes,
             "renew": bool(na and na - _now() < timedelta(days=30)),
             # 2.5.3: ask for the software inventory when the device's differs from the one the console has
-            "inventory_wanted": bool(inv_hash) and inv_hash != vulnscan.stored_hash(db, dev)}
+            "inventory_wanted": bool(inv_hash) and inv_hash != vulnscan.stored_hash(db, dev),
+            # 2.8.8: how much the device reports about finished transfers (central/reports.py)
+            "transfer_reports": cfg.transfer_reports if dev.role == "kiosk" else "off"}
+
+
+class EventsIn(BaseModel):
+    events: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+
+
+def _parse_ts(v: Any) -> datetime | None:
+    try:
+        return _aware(datetime.fromisoformat(str(v).replace("Z", "+00:00"))) if v else None
+    except ValueError:
+        return None
+
+
+def _clip(d: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+        elif isinstance(v, str):
+            out[k] = v[:64]
+    return out
+
+
+EVENT_FIELDS = ("how", "previous", "boot_time", "down_from", "down_seconds", "since", "until", "seconds", "tries", "reason")
+
+
+@agent_router.post("/events")
+def agent_events(payload: EventsIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    """2.8.8: power and availability events (central/power.py). Each has a uid; one the console has is ignored."""
+    dev = db.merge(dev)
+    accepted: list[str] = []
+    now = _now()
+    for ev in payload.events:
+        uid, kind = str(ev.get("uid") or "")[:40], str(ev.get("kind") or "")
+        if not re.match(r"^[A-Za-z0-9-]{4,40}$", uid) or kind not in monitor.DEVICE_EVENT_KINDS:
+            continue
+        if uid in accepted:  # the session does not flush by itself: a repeat inside one batch is caught here
+            continue
+        at = _parse_ts(ev.get("at")) or now
+        at = min(at, now)  # a device clock ahead of the console's does not put events in the future
+        detail = _clip(ev, EVENT_FIELDS)
+        accepted.append(uid)
+        if monitor.add_event(db, dev, kind, detail, at=at, uid=uid, source="device") is None:
+            continue
+        seen = _aware(dev.last_seen_at)
+        if kind == "shutdown" and (seen is None or at >= seen):
+            # only a shutdown after the last check-in says how the device is down now (a late one is history)
+            dev.power_json = json.dumps({"how": detail.get("how", ""), "at": _iso(at)})
+        elif kind == "startup" and detail.get("previous") == "unexpected":
+            monitor.open_alert(db, dev, "unexpected_shutdown", {k: detail.get(k) for k in ("down_from", "boot_time", "down_seconds")})
+        elif kind == "service_start" and detail.get("previous") == "service_crash":
+            monitor.open_alert(db, dev, "service_crash", {k: detail.get(k) for k in ("down_from", "down_seconds")})
+        if kind in ("startup", "service_start") and dev.power_json != "{}":
+            dev.power_json = "{}"
+    monitor.commit(db)
+    return {"accepted": accepted}
+
+
+class TransfersIn(BaseModel):
+    transfers: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+    level: str = Field(default="full", max_length=16)
+
+
+def _int(v: Any) -> int:
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _stopped(items: Any, full: bool) -> list[dict[str, Any]]:
+    out = []
+    for f in (items if isinstance(items, list) else [])[:20]:
+        if not isinstance(f, dict):
+            continue
+        g = {"status": str(f.get("status") or "")[:32], "size": _int(f.get("size")),
+             "sha256": str(f.get("sha256") or "")[:64],
+             "threats": [str(x)[:128] for x in (f.get("threats") or [])[:5]],
+             "engines": [str(x)[:64] for x in (f.get("engines") or [])[:5]]}
+        if full:
+            g["path"] = str(f.get("path") or "")[:512]
+        out.append(g)
+    return out
+
+
+@agent_router.post("/transfers")
+def agent_transfers(payload: TransfersIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    """2.8.8: finished transfers reported by a kiosk (central/reports.py). A repeat (same uid) is ignored."""
+    from backend.app.db import CentralTransfer
+
+    raw = json.dumps(payload.transfers, ensure_ascii=False, default=str)
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="reports too large")
+    want = get_config_manager().config.central.transfer_reports
+    if want == "off":
+        return {"ok": True, "stored": 0}
+    # the console keeps no more than it asked for, whatever the device sent
+    full = want == "full" and payload.level == "full"
+    dev = db.merge(dev)
+    stored = 0
+    seen: set[str] = set()
+    for t in payload.transfers:
+        uid = str(t.get("uid") or "")[:64]
+        if not uid or uid in seen:
+            continue
+        seen.add(uid)
+        if db.query(CentralTransfer.id).filter(CentralTransfer.device_pk == dev.id, CentralTransfer.uid == uid).first():
+            continue
+        db.add(CentralTransfer(
+            device_pk=dev.id, uid=uid, status=str(t.get("status") or "")[:32], started_at=_parse_ts(t.get("started_at")),
+            finished_at=_parse_ts(t.get("finished_at")), username=str(t.get("user") or "")[:128] if full else "",
+            project=str(t.get("project") or "")[:255] if full else "", destination=str(t.get("destination") or "")[:128],
+            usb=str(t.get("usb") or "")[:128], total_files=_int(t.get("total_files")), clean_files=_int(t.get("clean_files")),
+            infected_files=_int(t.get("infected_files")), blocked_files=_int(t.get("blocked_files")),
+            skipped_files=_int(t.get("skipped_files")), total_bytes=_int(t.get("total_bytes")),
+            transferred_bytes=_int(t.get("transferred_bytes")), message=str(t.get("message") or "")[:300],
+            level="full" if full else "anonymous", stopped_json=json.dumps(_stopped(t.get("stopped"), full), ensure_ascii=False),
+            received_at=_now()))
+        stored += 1
+    db.commit()
+    return {"ok": True, "stored": stored}
 
 
 class InventoryIn(BaseModel):
@@ -415,6 +540,7 @@ def api_overview(_admin: CurrentUser = Depends(central_admin), db: Session = Dep
     return {
         "devices": len(views), "online": sum(1 for v in views if v["state"] == "online"),
         "offline": sum(1 for v in views if v["state"] in ("offline", "never")),
+        "off": sum(1 for v in views if v["state"] == "off"),  # 2.8.8: shut down on purpose
         "attention": sum(1 for v in views if v["attention"] != "ok"),
         "not_ready": sum(1 for v in views if v["ready"] is False),
         "stale_db": sum(1 for v in views if (v["oldest_db_hours"] or 0) > get_config_manager().config.central.stale_db_hours),
@@ -885,6 +1011,203 @@ def api_ack(alert_id: int, admin: CurrentUser = Depends(central_admin), db: Sess
     return {"ok": True}
 
 
+# ------------------------------------------------------------------------------------------ monitoring (2.8.8)
+THREAT_STATUSES = ("aborted_malware", "aborted_spoof")
+
+
+def _event_view(e: Any, devs: dict[int, CentralDevice]) -> dict[str, Any]:
+    d = devs.get(e.device_pk)
+    return {"id": e.id, "kind": e.kind, "at": _iso(e.at), "source": e.source, "detail": json.loads(e.detail_json or "{}"),
+            "device_id": e.device_pk, "device": d.name if d else ""}
+
+
+def _transfer_view(t: Any, devs: dict[int, CentralDevice], with_files: bool = False) -> dict[str, Any]:
+    d = devs.get(t.device_pk)
+    v = {"id": t.id, "device_id": t.device_pk, "device": d.name if d else "", "status": t.status,
+         "started_at": _iso(t.started_at), "finished_at": _iso(t.finished_at), "user": t.username, "project": t.project,
+         "destination": t.destination, "usb": t.usb, "total_files": t.total_files, "clean_files": t.clean_files,
+         "infected_files": t.infected_files, "blocked_files": t.blocked_files, "skipped_files": t.skipped_files,
+         "total_bytes": t.total_bytes, "transferred_bytes": t.transferred_bytes, "message": t.message, "level": t.level,
+         "threat": t.status in THREAT_STATUSES or t.infected_files > 0}
+    if with_files:
+        v["stopped"] = json.loads(t.stopped_json or "[]")
+    return v
+
+
+def _availability(db: Session, devices: list[CentralDevice], hours: int) -> dict[int, float | None]:
+    """Share of the expected check-ins that arrived (the device was on and could reach the console)."""
+    from sqlalchemy import func
+
+    now = _now()
+    start = now - timedelta(hours=hours)
+    every = max(1, get_config_manager().config.central.checkin_minutes) * 60
+    counts = dict(db.query(CentralCheckin.device_pk, func.count(CentralCheckin.id))
+                  .filter(CentralCheckin.at >= start).group_by(CentralCheckin.device_pk).all())
+    out: dict[int, float | None] = {}
+    for d in devices:
+        since = max(start, _aware(d.enrolled_at) or start)
+        expected = (now - since).total_seconds() / every
+        out[d.id] = None if expected < 1 else round(min(100.0, 100.0 * counts.get(d.id, 0) / expected), 1)
+    return out
+
+
+@router.get("/monitoring")
+def api_monitoring(tz: int = 0, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """The fleet dashboard: who is up, what happened, availability and transfer reports. ``tz`` is the browser's
+    ``getTimezoneOffset()`` (minutes), so the days of the chart are the viewer's own days."""
+    from sqlalchemy import func
+
+    from backend.app.db import CentralEvent, CentralTransfer
+
+    cfg = get_config_manager().config.central
+    now = _now()
+    devices = db.query(CentralDevice).filter(CentralDevice.status == "active").order_by(CentralDevice.name).all()
+    devs = {d.id: d for d in devices}
+    groups = {g.id: g for g in db.query(CentralGroup).all()}
+    states = {"online": 0, "offline": 0, "off": 0, "never": 0}
+    for d in devices:
+        s = monitor.device_state(d, now)
+        states[s] = states.get(s, 0) + 1
+    a24, a7 = _availability(db, devices, 24), _availability(db, devices, 24 * 7)
+    week = now - timedelta(days=7)
+    ev7 = (db.query(CentralEvent).filter(CentralEvent.at >= week, CentralEvent.device_pk.in_(list(devs) or [-1]))
+           .order_by(CentralEvent.at.desc()).all())
+    unexpected = [e for e in ev7 if e.kind == "startup" and json.loads(e.detail_json or "{}").get("previous") == "unexpected"]
+    crashes = [e for e in ev7 if e.kind == "service_start" and json.loads(e.detail_json or "{}").get("previous") == "service_crash"]
+    last_ev: dict[int, Any] = {}
+    for e in ev7:
+        last_ev.setdefault(e.device_pk, e)
+    tq = db.query(CentralTransfer).filter(CentralTransfer.finished_at >= now - timedelta(days=14))
+    tlist = tq.all()
+    off = timedelta(minutes=-max(-840, min(840, tz)))
+    days: dict[str, dict[str, int]] = {}
+    for i in range(14):
+        days[(now + off - timedelta(days=13 - i)).strftime("%Y-%m-%d")] = {"transfers": 0, "threats": 0, "files": 0}
+    day24 = {"count": 0, "files": 0, "infected": 0, "blocked": 0, "bytes": 0, "failed": 0}
+    per_dev: dict[int, dict[str, int]] = {}
+    for t in tlist:
+        fa = _aware(t.finished_at)
+        if fa is None:
+            continue
+        k = (fa + off).strftime("%Y-%m-%d")
+        threat = t.status in THREAT_STATUSES or t.infected_files > 0
+        if k in days:
+            days[k]["transfers"] += 1
+            days[k]["threats"] += 1 if threat else 0
+            days[k]["files"] += t.clean_files
+        pd = per_dev.setdefault(t.device_pk, {"transfers_24h": 0, "threats_7d": 0})
+        if fa >= week and threat:
+            pd["threats_7d"] += 1
+        if fa >= now - timedelta(hours=24):
+            pd["transfers_24h"] += 1
+            day24["count"] += 1
+            day24["files"] += t.clean_files
+            day24["infected"] += t.infected_files
+            day24["blocked"] += t.blocked_files
+            day24["bytes"] += t.transferred_bytes
+            day24["failed"] += 1 if t.status in ("failed", "aborted_user") else 0
+    sev = {"critical": 0, "warning": 0, "info": 0}
+    for (s, n) in db.query(CentralAlert.severity, func.count(CentralAlert.id)).filter(CentralAlert.status == "open").group_by(CentralAlert.severity).all():
+        sev[s] = n
+    rows = []
+    for d in devices:
+        le = last_ev.get(d.id)
+        g = groups.get(d.group_id or -1)
+        rows.append({"id": d.id, "name": d.name, "group": g.name if g else "", "role": d.role,
+                     "state": monitor.device_state(d, now), "last_seen": _iso(d.last_seen_at),
+                     "avail_24h": a24.get(d.id), "avail_7d": a7.get(d.id),
+                     "unexpected_7d": sum(1 for x in unexpected if x.device_pk == d.id),
+                     "crashes_7d": sum(1 for x in crashes if x.device_pk == d.id),
+                     "last_event": _event_view(le, devs) if le else None, **per_dev.get(d.id, {"transfers_24h": 0, "threats_7d": 0})})
+    return {"states": states, "devices": len(devices), "alerts": sev, "unexpected_7d": len(unexpected),
+            "crashes_7d": len(crashes), "transfers_24h": day24,
+            "days": [{"day": k, **v} for k, v in days.items()], "rows": rows,
+            "recent_events": [_event_view(e, devs) for e in ev7[:25]],
+            "transfer_reports": cfg.transfer_reports, "report_days": cfg.report_days,
+            "offline_after_minutes": cfg.offline_after_minutes}
+
+
+@router.get("/events")
+def api_events(device: int | None = None, kind: str = "", days: int = 7, limit: int = 300,
+               _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    from backend.app.db import CentralEvent
+
+    q = db.query(CentralEvent).filter(CentralEvent.at >= _now() - timedelta(days=max(1, min(days, 3650))))
+    if device:
+        q = q.filter(CentralEvent.device_pk == device)
+    if kind == "unexpected":
+        q = q.filter(CentralEvent.kind.in_(["startup", "service_start"]))
+    elif kind:
+        q = q.filter(CentralEvent.kind == kind[:32])
+    rows = q.order_by(CentralEvent.at.desc(), CentralEvent.id.desc()).limit(max(1, min(limit, 2000))).all()
+    if kind == "unexpected":
+        rows = [e for e in rows if json.loads(e.detail_json or "{}").get("previous") in ("unexpected", "service_crash")]
+    devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({e.device_pk for e in rows} or {-1})).all()}
+    return [_event_view(e, devs) for e in rows]
+
+
+def _transfer_query(db: Session, device: int | None, status: str, q: str, days: int):
+    from sqlalchemy import or_
+
+    from backend.app.db import CentralTransfer
+
+    qq = db.query(CentralTransfer).filter(CentralTransfer.finished_at >= _now() - timedelta(days=max(1, min(days, 3650))))
+    if device:
+        qq = qq.filter(CentralTransfer.device_pk == device)
+    if status == "threats":
+        qq = qq.filter(or_(CentralTransfer.status.in_(THREAT_STATUSES), CentralTransfer.infected_files > 0))
+    elif status == "completed":
+        qq = qq.filter(CentralTransfer.status == "completed", CentralTransfer.infected_files == 0)
+    elif status == "failed":
+        qq = qq.filter(CentralTransfer.status.in_(["failed", "aborted_user"]))
+    if q.strip():
+        like = f"%{q.strip()[:64]}%"
+        qq = qq.filter(or_(CentralTransfer.username.ilike(like), CentralTransfer.project.ilike(like),
+                           CentralTransfer.destination.ilike(like), CentralTransfer.usb.ilike(like),
+                           CentralTransfer.stopped_json.ilike(like)))
+    return qq.order_by(CentralTransfer.finished_at.desc(), CentralTransfer.id.desc())
+
+
+@router.get("/transfers")
+def api_transfers(device: int | None = None, status: str = "", q: str = "", days: int = 30, limit: int = 100,
+                  offset: int = 0, format: str = "json", _admin: CurrentUser = Depends(central_admin),
+                  db: Session = Depends(get_db)):
+    qq = _transfer_query(db, device, status, q, days)
+    if format == "csv":
+        import csv
+        import io
+
+        rows = qq.limit(50000).all()
+        devs = {d.id: d for d in db.query(CentralDevice).all()}
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["finished_at", "started_at", "device", "status", "user", "project", "destination", "usb", "files",
+                    "clean", "infected", "blocked", "skipped", "bytes", "threats"])
+        for t in rows:
+            threats = sorted({x for f in json.loads(t.stopped_json or "[]") for x in f.get("threats", [])})
+            w.writerow([_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
+                        t.status, t.username, t.project, t.destination, t.usb, t.total_files, t.clean_files,
+                        t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes, "; ".join(threats)])
+        return PlainTextResponse("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                                 headers={"Content-Disposition": 'attachment; filename="kiosk-mav-transfers.csv"'})
+    total = qq.count()
+    rows = qq.offset(max(0, offset)).limit(max(1, min(limit, 500))).all()
+    devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({t.device_pk for t in rows} or {-1})).all()}
+    return {"total": total, "rows": [_transfer_view(t, devs) for t in rows],
+            "transfer_reports": get_config_manager().config.central.transfer_reports}
+
+
+@router.get("/transfers/{tid}")
+def api_transfer(tid: int, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    from backend.app.db import CentralTransfer
+
+    t = db.get(CentralTransfer, tid)
+    if t is None:
+        raise HTTPException(status_code=404, detail="Transfer not found")
+    d = db.get(CentralDevice, t.device_pk)
+    return _transfer_view(t, {d.id: d} if d else {}, with_files=True)
+
+
 # ------------------------------------------------------------------------------------------ antivirus updates
 @router.get("/updates")
 def api_updates(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
@@ -1157,6 +1480,9 @@ class CentralSettingsIn(BaseModel):
     stale_db_hours: int | None = Field(default=None, ge=6, le=720)
     connect_code_hours: int | None = Field(default=None, ge=1, le=168)
     history_days: int | None = Field(default=None, ge=1, le=365)
+    # 2.8.8: transfer reports from kiosks and how long reports/events are kept
+    transfer_reports: Literal["full", "anonymous", "off"] | None = None
+    report_days: int | None = Field(default=None, ge=7, le=3650)
 
 
 @router.get("/settings")

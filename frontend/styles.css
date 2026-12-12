@@ -846,3 +846,14 @@ html.kiosk-display .lv-list { max-height: 320px; }
   .progress.indet > span { width: 100% !important; opacity: 0.35; }
 }
 >>>>>>> 4b8646d (wip live review)
+
+/* 2.8.8: central monitoring: a small bar chart (transfers per day, threats in red) */
+.bars { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 6px; align-items: end; height: 150px; margin: 8px 0 6px; }
+.bar-col { display: flex; flex-direction: column; align-items: stretch; height: 100%; min-width: 0; }
+.bar-stack { flex: 1; display: flex; align-items: flex-end; gap: 2px; }
+.bar { flex: 1; background: var(--tint); border-radius: 4px 4px 0 0; min-height: 2px; opacity: .85; }
+.bar.bar-err { background: var(--err); flex: 0 0 35%; }
+.bar-num { font-size: 11px; text-align: center; color: var(--text-2, inherit); margin-top: 2px; }
+.bar-label { font-size: 10px; text-align: center; color: var(--muted, #6b7280); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--tint); vertical-align: middle; }
+.legend-dot.err { background: var(--err); }

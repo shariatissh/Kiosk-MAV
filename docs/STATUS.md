@@ -1,4 +1,4 @@
-# Status and known limitations (2.8.7) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.8.8) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
@@ -29,6 +29,7 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
 | Live review and live scan screens | 2.8.0 | measured with simulated drives (a few thousand files, header reads slowed on purpose); check speed and the "slow file" note with a real slow USB 2 stick and a drive with tens of thousands of files |
 | Central console device port other than 8443 (`--agent-port`, `kiosk-mav-ctl central-port`) | 2.8.3 | nginx rendering, validation and the install options are tested; the live port change on a console with devices already connected needs those devices connected again with a new code |
+| Monitoring: power cut / reboot / shutdown / service crash / console unreachable / back online events, "shut down" state, availability, transfer reports (full / anonymous / off), CSV export | 2.8.8 | power logic unit-tested with a fake boot id; end to end with a real console process and the kiosk agent. A power cut is known only at the next start (like Windows event 6008); hard reset, freeze and kernel crash look the same. File check servers (role mav) send no transfer reports |
 | Device page and per-device settings (inheritance: from the group, own value, local, back to the group) | 2.8.7 | tested end to end with a real console process and the kiosk agent; the device needs no change (the signed state carries the result) |
 | Connect codes: waiting codes apart from the history, device of a used code, tries after a code closed | 2.8.6 | tested end to end with a real console process; the `Has not checked in yet` case (answer lost on the way) is shown but a kiosk in that state still needs a new code |
 | Antivirus panel standard: same base settings for every engine, engine tab with folded advanced settings | 2.8.5 | every preset is checked by a test; the sheet itself was checked by syntax and markup tests, look at it once with each engine type you use |
