@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.8.2** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.8.3** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -53,7 +53,7 @@
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-tar -xzf kiosk-mav-2.8.2.tar.gz && cd kiosk-mav-2.8.2
+tar -xzf kiosk-mav-2.8.3.tar.gz && cd kiosk-mav-2.8.3
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -164,7 +164,7 @@ hardware**; installation still needs apt and PyPI (or bundled wheels); a fully o
 | Active Directory / LDAPS | `TCP 636` | ورود کاربران دامنه |
 | OIDC / SSO | `TCP 443` | ورود یکپارچه |
 | SIEM / Syslog | `TCP 6514` (TLS، پیش‌فرض) یا `514` TCP/UDP | رویدادها و هشدارها |
-| کیوسک / MAV ← کنسول مرکزی (۲.۵) | `TCP 8443` (mTLS) | از کنسول به دستگاه هیچ درگاهی لازم نیست |
+| کیوسک / MAV ← کنسول مرکزی (۲.۵) | `TCP 8443` (mTLS؛ از ۲.۸.۳ قابل تغییر با `--agent-port` یا `kiosk-mav-ctl central-port`) | از کنسول به دستگاه هیچ درگاهی لازم نیست |
 | رایانه مدیر ← کیوسک (اختیاری) | `TCP 5900` | فقط پشتیبانی از راه دور در حالت «برنامه VNC»؛ حالت مرورگر از همان 443 می‌گذرد |
 
 ---

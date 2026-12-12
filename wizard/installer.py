@@ -755,6 +755,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--rotate", choices=["normal", "left", "right", "inverted"], default="normal")
     parser.add_argument("--role", choices=list(ROLES), default=None,
                         help="2.5: kiosk | central | mav (asked when not given; kiosk without a terminal)")
+    parser.add_argument("--agent-port", type=int, default=None, metavar="PORT",
+                        help="2.8.3: central console only: the TCP port devices connect to (default 8443; 1024-65535)")
     return parser.parse_args(argv)
 
 
@@ -772,12 +774,24 @@ def central_init() -> None:
     if _central_init(get_config_manager()) != 0:
         console.print("[bold red]The central console's certificate authority could not be created.[/bold red]")
         sys.exit(1)
-    console.print("[green]✓[/green] Central console certificate authority ready (devices connect on port 8443).")
+    port = get_config_manager().config.central.agent_port
+    console.print(f"[green]✓[/green] Central console certificate authority ready (devices connect on port {port}).")
 
 
 def main_base(args: argparse.Namespace) -> None:
     role = choose_role(args)
     title, title_fa, _ = ROLES[role]
+    if args.agent_port is not None:
+        from backend.app.config import check_agent_port
+
+        try:
+            check_agent_port(args.agent_port)
+        except ValueError as exc:
+            console.print(f"[bold red]--agent-port: {exc}[/bold red]")
+            sys.exit(2)
+        if role != "central":
+            console.print("[bold red]--agent-port is only for the central console (--role central).[/bold red]")
+            sys.exit(2)
     console.print(Panel.fit(
         f"[bold cyan]Kiosk-MAV — base installation: {title} / {title_fa}[/bold cyan]\n"
         "[white]No more questions: the rest is done step by step in the browser setup console.[/white]",
@@ -803,6 +817,8 @@ def main_base(args: argparse.Namespace) -> None:
         base_clamav_prep()
     else:
         header(2, 4, "Central console certificate authority (mutual TLS for devices)")
+        if args.agent_port is not None:
+            cm.update_section("central", {"agent_port": args.agent_port})
         central_init()
     header(3, 4, "Open the setup console")
     db = get_session_factory()()
@@ -818,7 +834,8 @@ def main_base(args: argparse.Namespace) -> None:
         "central": "administrator + two-step sign-in, network, name, console address,\n     final check. Then add devices with a one-time connect code.",
         "mav": "administrator + two-step sign-in, network, antivirus engines,\n     policy, sign-in methods, final check.",
     }[role]
-    port_note = ("\n  Devices (kiosks, MAV servers) reach this console on TCP port [bold]8443[/bold]: allow it in the firewall."
+    port_note = (f"\n  Devices (kiosks, MAV servers) reach this console on TCP port [bold]{cm.config.central.agent_port}[/bold]: "
+                 "allow it in the firewall.\n  Another port later: [bold]sudo kiosk-mav-ctl central-port N[/bold]"
                  if role == "central" else "")
     if code:
         console.print(Panel(

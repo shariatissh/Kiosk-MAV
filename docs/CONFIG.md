@@ -91,7 +91,7 @@ Written by the installer and the setup API: `completed` (default **true**, so up
 | Key | Default | Meaning |
 | :--- | :--- | :--- |
 | `public_address` | "" (main IP) | address devices use; shown in connect codes |
-| `agent_port` | 8443 | mutual-TLS device port |
+| `agent_port` | 8443 | mutual-TLS device port; change with `kiosk-mav-ctl central-port N` or `install.sh --agent-port N` (1024-65535, not 8440; 2.8.3) |
 | `checkin_minutes` · `offline_after_minutes` | 5 · 20 | |
 | `stale_db_hours` | 48 | alert threshold for a device's antivirus database |
 | `connect_code_hours` | 24 | connect code lifetime (1–168) |

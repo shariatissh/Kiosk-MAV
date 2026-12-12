@@ -40,7 +40,7 @@ say() { echo "  - $*"; }
 
 install_nginx() {
   command -v nginx >/dev/null 2>&1 || return 0
-  local site=/etc/nginx/sites-available/kiosk-mav prev=""
+  local site=/etc/nginx/sites-available/kiosk-mav prev="" aport=8443
   [ -d /etc/nginx/sites-available ] || site=/etc/nginx/conf.d/kiosk-mav.conf
   if [ ! -s /etc/kiosk-mav/tls/kiosk-mav.crt ] || [ ! -s /etc/kiosk-mav/tls/kiosk-mav.key ]; then
     say "nginx: TLS certificate not provisioned yet – skipped"
@@ -58,7 +58,12 @@ install_nginx() {
   local agent=/etc/nginx/sites-available/kiosk-mav-agent
   [ -d /etc/nginx/sites-available ] || agent=/etc/nginx/conf.d/kiosk-mav-agent.conf
   if [ "$ROLE" = central ] && [ -s /etc/kiosk-mav/central/nginx-agent.conf ] && [ -s /etc/kiosk-mav/central/agent-server.crt ]; then
-    install -m 0644 "$REL/system/nginx/kiosk-mav-agent.conf" "$agent"
+    # 2.8.3: the device port comes from config.yaml (central.agent_port, default 8443; kiosk-mav-ctl central-port)
+    aport="$(awk '/^central:/{s=1;next} /^[^ #]/{s=0} s && $1=="agent_port:"{print $2; exit}' /etc/kiosk-mav/config.yaml 2>/dev/null | tr -d "\"'" || true)"
+    case "$aport" in ''|*[!0-9]*) aport=8443 ;; esac
+    { [ "$aport" -ge 1024 ] && [ "$aport" -le 65535 ]; } 2>/dev/null || aport=8443
+    sed -E "s/^([[:space:]]*listen (\[::\]:)?)8443 ssl;/\1${aport} ssl;/" "$REL/system/nginx/kiosk-mav-agent.conf" > "$agent"
+    chmod 0644 "$agent"
     [ -d /etc/nginx/sites-enabled ] && ln -sfn "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
   else
     rm -f "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
@@ -66,7 +71,7 @@ install_nginx() {
   if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null || true
     say "nginx config updated (X-Forwarded-For overwrite, rate limits, TLS ciphers)"
-    [ -e "$agent" ] && say "central console agent port 8443 (mutual TLS) is open in nginx"
+    [ -e "$agent" ] && say "central console agent port ${aport:-8443} (mutual TLS) is open in nginx"
   else
     echo "  ! nginx -t failed with the v2 config – previous config restored:" >&2
     nginx -t 2>&1 | sed 's/^/      /' >&2 || true

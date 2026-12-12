@@ -10,7 +10,20 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# 2.8.3: ports the central console's device port must never use: SSH, the web panel (80/443) and the
+# service's own loopback port behind nginx (8440)
+RESERVED_AGENT_PORTS = frozenset({22, 80, 443, 8440})
+
+
+def check_agent_port(port: int) -> int:
+    """The device port of a central console: 1024-65535 and not one of RESERVED_AGENT_PORTS."""
+    if not 1024 <= port <= 65535:
+        raise ValueError("the device port must be between 1024 and 65535")
+    if port in RESERVED_AGENT_PORTS:
+        raise ValueError(f"port {port} is used by the console itself; choose another device port")
+    return port
 
 # Allowed file formats are a per-role setting only (RoleProfile.allowed_extensions_json). This list is the
 # starting set for the built-in roles and for new roles; the kiosk never applies a global whitelist.
@@ -272,7 +285,15 @@ class CentralConfig(BaseModel):
 
     # the address kiosks use to reach the console ("" = this server's main IP address); shown in the connect code
     public_address: str = Field(default="", max_length=253)
+    # 2.8.3: the mutual-TLS device port is changeable (``sudo kiosk-mav-ctl central-port N`` or
+    # ``install.sh --role central --agent-port N``); 8443 stays the default
     agent_port: int = Field(default=8443, ge=1, le=65535)
+
+    @field_validator("agent_port")
+    @classmethod
+    def _agent_port_ok(cls, v: int) -> int:
+        return check_agent_port(v)
+
     # how often enrolled devices check in; a device that misses ~3 check-ins is "offline"
     checkin_minutes: int = Field(default=5, ge=1, le=60)
     offline_after_minutes: int = Field(default=20, ge=3, le=1440)

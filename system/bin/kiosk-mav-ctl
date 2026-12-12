@@ -166,6 +166,42 @@ PYEOF
   setup-status) need_root; manage setup-status ;;
   role) need_root; manage role ;;
   central-init) need_root; manage central-init "$@" && systemctl reload nginx 2>/dev/null || true ;;
+  central-port)
+    # 2.8.3: show / change the TCP port devices use to reach this central console (default 8443, mutual TLS)
+    need_root
+    cur="$(manage central-port)" || exit 1
+    if [ $# -eq 0 ]; then echo "$cur"; exit 0; fi
+    new="$1"; assume_yes=0; [ "${2:-}" = "--yes" ] && assume_yes=1
+    case "$new" in ''|*[!0-9]*) echo "usage: kiosk-mav-ctl central-port [PORT [--yes]]  (1024-65535)" >&2; exit 2 ;; esac
+    new=$((10#$new))
+    [ "$new" = "$cur" ] && { echo "The device port is already $cur."; exit 0; }
+    manage central-port --check "$new" || exit 2
+    busy="$(ss -H -ltnp "sport = :$new" 2>/dev/null | grep -v '"nginx"' || true)"
+    if [ -n "$busy" ]; then
+      echo "Port $new is already used by another program on this server:" >&2; echo "$busy" >&2
+      echo "Stop that program or choose another port." >&2; exit 1
+    fi
+    echo "Devices connect to this console on port $cur now. After the change to $new:"
+    echo "  - open TCP $new (instead of $cur) from the kiosks' network in every firewall between them and this server;"
+    echo "  - already connected devices keep trying port $cur and show as offline until they are connected again with a"
+    echo "    new connect code (Devices > Add device, then on the device: Leave the console + connect), because the"
+    echo "    port is part of the code; connect codes made before the change stop working."
+    if [ "$assume_yes" != 1 ]; then
+      read -r -p "Change the device port from $cur to $new? [y/N] " ans
+      [ "${ans,,}" = "y" ] || { echo "Nothing changed."; exit 1; }
+    fi
+    manage central-port "$new" >/dev/null
+    if bash "$APP_DIR/system/deploy/install-system.sh" "$APP_DIR" --only-nginx >/dev/null 2>&1 && ss -H -ltn "sport = :$new" 2>/dev/null | grep -q .; then
+      systemctl restart kiosk-mav.service 2>/dev/null || true
+      echo "Done: this console now listens for devices on TCP $new (mutual TLS)."
+      command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active' && echo "ufw is active: sudo ufw allow $new/tcp"
+    else
+      echo "nginx did not start on port $new - going back to $cur." >&2
+      manage central-port "$cur" >/dev/null
+      bash "$APP_DIR/system/deploy/install-system.sh" "$APP_DIR" --only-nginx >/dev/null 2>&1 || true
+      exit 1
+    fi
+    ;;
   central-connect)
     # 2.5: connect this kiosk / web MAV server to a central console with the code from "Devices › Add device"
     need_root
@@ -227,6 +263,7 @@ Usage: kiosk-mav-ctl <command>
   setup-status           first-run setup: "open" or "completed"
   role                   this installation's role: kiosk | central | mav (set by the installer)
   central-init [--force] central console: make its certificate authority and device-port certificate
+  central-port [N]       central console: show / change the device port (default 8443; see docs/CENTRAL.md)
   central-connect CODE   connect this kiosk / MAV server to a central console (code: Devices › Add device)
   central-status         this device's connection to the central console
   central-leave          disconnect from the central console, whatever the lockdown (audited)

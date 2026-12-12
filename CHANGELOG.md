@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.8.3
+
+**Central console: the device port can be changed** (Saeed, 2026-12-12: the test VM for the console already ran another
+application on 8443, and the port was fixed in nginx's file)
+- The console's mutual-TLS device port is no longer hard-coded: `install.sh --role central --agent-port N` sets it at
+  install time, `sudo kiosk-mav-ctl central-port [N [--yes]]` shows or changes it later (checks that the port is free,
+  rewrites nginx from `central.agent_port`, reloads, and goes back to the old port if nginx cannot start). Allowed
+  1024-65535 except 8440; the setting is validated in the configuration too. 8443 stays the default and an upgraded
+  console keeps it.
+- The port is part of the connect code, so after a change connected devices must be connected again with a new code;
+  the command and the guide say so before anything is changed.
+- Guide (Persian and English): Settings › Console topic, "console setup" and "connect" texts, problem "The device does
+  not connect to the central console" now speak of the console's device port instead of a fixed 8443; the Settings ›
+  Console page and the setup step show the command. Docs: CENTRAL, INSTALL, CONFIG, UPGRADE, STATUS, README.
+  Tests: `tests/test_v283_agent_port.py`.
+
 ## 2.8.2
 
 **ESET "practically doesn't work" on the test kiosk** (Saeed, 2026-12-12: kiosk with ESET Server Security 13.2.53.0;

@@ -39,6 +39,7 @@ sudo ./install.sh                                  # asks: 1 kiosk / 2 central c
 
 | Option | Effect |
 | :--- | :--- |
+| `--agent-port PORT` | central console only (2.8.3): the TCP port devices connect to (1024-65535, default 8443; not 8440). Change it later with `sudo kiosk-mav-ctl central-port PORT`. |
 | `--role kiosk\|central\|mav` | answers the role question (for scripts). Without a terminal and without `--role` the install is a **kiosk**. |
 | `--kiosk-screen` | locks the local monitor to the full-screen kiosk (kiosk role only) |
 | `--touch` | with `--kiosk-screen`: touch mode with the on-screen Persian/English keyboard |
@@ -129,7 +130,7 @@ sudo kiosk-mav-ctl backup-config   # keep a copy of the configuration, credentia
 | Kiosk / MAV / console → LDAP / Active Directory | TCP 636 (LDAPS) or 389 (StartTLS) | company sign-in |
 | Kiosk / MAV / console → SSO provider | TCP 443 | OIDC sign-in |
 | Kiosk / MAV / console → SIEM | TCP 6514 (TLS, default) or 514 TCP/UDP | audit events and alerts (syslog) |
-| Kiosk / MAV → central console | TCP 8443 (mutual TLS) | check-in, profiles, antivirus packages; nothing goes from the console to devices |
+| Kiosk / MAV → central console | TCP 8443 by default, or the console's own device port (`--agent-port`, 2.8.3) (mutual TLS) | check-in, profiles, antivirus packages; nothing goes from the console to devices |
 | Admin computer → kiosk (optional) | TCP 5900 | remote support in "VNC program" mode only; browser mode uses 443 |
 
 Put kiosks in their own VLAN without direct internet access and open only what you use.

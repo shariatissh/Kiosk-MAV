@@ -54,7 +54,7 @@ the `central.*` settings). Ordinary users who sign in to a console see only "Thi
 
 1. The console's installer runs `kiosk-mav-ctl central-init`: an internal CA (EC P-256; key encrypted with the vault
    key), the agent-port server certificate for the fixed name `central.kiosk-mav.internal`, a random secret shared
-   with nginx, and `nginx-agent.conf`. The agent port is `8443` (`system/nginx/kiosk-mav-agent.conf`).
+   with nginx, and `nginx-agent.conf`. The agent port is `8443` by default (`system/nginx/kiosk-mav-agent.conf`); since 2.8.3 it can be another port, see "Changing the device port" below.
 2. **Devices › Add device** makes a one-time connect code `kmav://HOST:8443/CODE#<CA SHA-256>` (hashed in the
    database, default 24 h, 20 failed tries per IP per hour).
 3. The device fetches the CA from `/api/agent/v1/ca`, refuses it unless its SHA-256 equals the code's fingerprint,
@@ -161,6 +161,23 @@ kiosk-mav-ctl host-check [--json]            # any role: hardening baseline + ke
 sudo kiosk-mav-ctl harden                    # any role: put back the installer's hardening (2.5.3)
 ```
 
+## Changing the device port (2.8.3)
+
+Devices connect to the console on one TCP port, `8443` by default. If another program on the console's server already
+uses 8443 (a reverse proxy, another web app) or your network allows other ports only, choose another one:
+
+- at install time: `sudo ./install.sh --role central --agent-port 9443`;
+- later: `sudo kiosk-mav-ctl central-port` shows the port, `sudo kiosk-mav-ctl central-port 9443` changes it
+  (add `--yes` to skip the question). It checks that nothing else listens on the new port, rewrites nginx, reloads it
+  and goes back to the old port if nginx cannot start.
+
+Allowed: 1024-65535 except `8440` (the service's own port behind nginx). The port is part of every connect code
+(`kmav://HOST:9443/CODE#…`), so after a change devices that are already connected keep trying the old port and show as
+**offline**: make a new code under **Devices › Add device** and connect them again (on the device: **Leave the
+console**, then connect with the new code, or `sudo kiosk-mav-ctl central-leave` and `central-connect`). Connect codes
+made before the change stop working. Open the new port in every firewall between the devices and the console. The
+Settings › Console page shows the current port and the command.
+
 ## Firewall
 
-Kiosks / MAV servers → console: `TCP 8443`. Administrators → console: `TCP 443`. Nothing from the console to devices.
+Kiosks / MAV servers → console: `TCP 8443` (or the device port you chose, see below). Administrators → console: `TCP 443`. Nothing from the console to devices.
