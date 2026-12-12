@@ -15,6 +15,13 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.8.6
+
+- Central console: database migration `0008_v286` adds five columns to `central_connect_codes` (`closed_by`,
+  `closed_at`, `late_tries`, `last_try_at`, `last_try_ip`). Existing codes keep their status; it runs by itself
+  when the service starts. Kiosks: the migration only adds the empty columns.
+- `GET /api/central/connect-codes` without `scope` returns the same list as before, with extra fields.
+
 # Upgrading to 2.8.5
 
 - Kiosk only, panel change only: no database migration and no configuration change. Engines keep all their

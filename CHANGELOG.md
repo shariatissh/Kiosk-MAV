@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.8.6
+
+**Central console: connect codes have a history** (Saeed, 2026-12-12: used codes looked "ready", there should be a
+separate history)
+- **Devices › Connect codes** has two lists: **Codes waiting to be used** (only codes that still work, with the time
+  left, **Cancel** and a new **Cancel all waiting codes**) and **Code history** (used, expired, cancelled). The status
+  "Ready" is now "Waiting", and an expired code is moved to the history at once.
+- A used code names its device (opens the device) and that device's state now; **Has not checked in yet** shows a
+  device that was registered but never received the answer. Cancelled codes show who cancelled them.
+- A code tried after it closed (used, expired, cancelled) is counted on its row with the last time and address;
+  the audit event `central.connect_refused` now names the code.
+- API: `GET /api/central/connect-codes?scope=active|history|all`, `POST /api/central/connect-codes/cancel-open`.
+- **Migration** `0008_v286`: `central_connect_codes.closed_by`, `closed_at`, `late_tries`, `last_try_at`, `last_try_ip`.
+- In-app guide (fa + en): the connect topic explains both lists, the tries note and the "wrong, expired or already used"
+  message. Tests: `tests/test_v286_connect_codes.py`.
+
 ## 2.8.5
 
 **Kiosk: one settings layout for every antivirus** (Saeed, 2026-12-12: the base settings should be the same for every

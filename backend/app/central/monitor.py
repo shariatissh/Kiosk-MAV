@@ -233,6 +233,7 @@ def sweep(db: Session) -> dict[str, int]:
     for code in db.query(CentralConnectCode).filter(CentralConnectCode.status == "open").all():
         if _aware(code.expires_at) and _aware(code.expires_at) < now:  # type: ignore[operator]
             code.status = "expired"
+            code.closed_at = code.expires_at
     check_console_disk(db)
     db.query(CentralCheckin).filter(CentralCheckin.at < now - timedelta(days=cfg.history_days)).delete()
     db.query(CentralAlert).filter(CentralAlert.status == "resolved",

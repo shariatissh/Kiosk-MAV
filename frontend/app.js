@@ -4674,22 +4674,49 @@ async function centralOverview(box) {
 }
 
 /* ---------------------------------------------------------------- central: devices */
+const CODE_STATUS = () => ({ open: ["tint", L("منتظر استفاده", "Waiting")], used: ["ok", L("استفاده شد", "Used")], expired: ["off", L("منقضی شد", "Expired")], cancelled: ["off", L("لغو شد", "Cancelled")] });
 PAGES.devices = async (box) => {
   const t = tabs("devices", [["list", L("دستگاه‌ها", "Devices")], ["codes", L("کدهای اتصال", "Connect codes")], ["removed", L("حذف‌شده‌ها", "Removed")]]);
   const head = pageHead(L("دستگاه‌ها", "Devices"), L("کیوسک‌ها و سرورهای بررسی فایلی که به این کنسول وصل‌اند. هر دستگاه یک بار با کد اتصال یک‌بارمصرف وصل می‌شود و از آن به بعد با گواهی امنیتی خودش شناخته می‌شود.", "Kiosks and file check servers connected to this console. Each one connects with a one-time code and gets its own certificate."),
     `<button type="button" class="btn btn-primary" id="dv-add">${ic("plus")}<span>${L("افزودن دستگاه", "Add device")}</span></button>`);
   if (t.cur === "codes") {
-    const rows = await api("/api/central/connect-codes");
-    const ST = { open: ["tint", L("آماده استفاده", "Ready")], used: ["ok", L("استفاده شد", "Used")], expired: ["off", L("منقضی", "Expired")], cancelled: ["off", L("لغو شد", "Cancelled")] };
+    // 2.8.6: codes that still work and the history (used / expired / cancelled) are two separate lists
+    const [active, hist] = await Promise.all([api("/api/central/connect-codes?scope=active"), api("/api/central/connect-codes?scope=history")]);
+    const ST = CODE_STATUS();
+    const left = (s) => s >= 3600 ? L(`${num(Math.floor(s / 3600))} ساعت و ${num(Math.floor((s % 3600) / 60))} دقیقه`, `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`) : L(`${num(Math.max(1, Math.floor(s / 60)))} دقیقه`, `${Math.max(1, Math.floor(s / 60))} min`);
+    const outcome = (r) => {
+      if (r.status === "used") {
+        const dn = r.device_name || r.device;
+        const stc = r.device_state === "never" ? stateChip("warn", L("هنوز با کنسول تماس نگرفته", "Has not checked in yet"))
+          : r.device_state === "removed" || r.device_state === "gone" ? stateChip("off", L("دستگاه حذف شده", "Device removed")) : deviceStateChip(r.device_state);
+        return `${r.device_pk ? `<button type="button" class="btn btn-quiet btn-sm" style="padding-inline:6px" data-code-dev="${r.device_pk}">${esc(dn)}</button>` : `<span class="mono">${esc(dn)}</span>`} ${stc}<div class="small muted">${esc(when(r.used_at))}</div>`;
+      }
+      if (r.status === "cancelled") return `<span class="small">${L(`لغو شد${r.closed_by ? ` به دست ${r.closed_by}` : ""}`, `Cancelled${r.closed_by ? ` by ${r.closed_by}` : ""}`)}</span><div class="small muted">${esc(when(r.closed_at))}</div>`;
+      return `<span class="small">${L("هیچ دستگاهی تا پایان مهلت با آن وصل نشد", "No device used it before it expired")}</span><div class="small muted">${esc(when(r.closed_at || r.expires_at))}</div>`;
+    };
+    const late = (r) => r.late_tries ? `<div class="small" style="color:var(--warn)">${ic("alert", "ic-sm")} ${L(`${num(r.late_tries)} بار بعد از بسته شدن امتحان شد؛ آخرین بار ${when(r.last_try_at)} از ${r.last_try_ip}`, `Tried ${r.late_tries} time(s) after it closed; last ${when(r.last_try_at)} from ${r.last_try_ip}`)}</div>` : "";
     box.innerHTML = `${head}${t.html}
-      ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("نام", "Name")}</th><th>${L("گروه", "Group")}</th><th>${L("وضعیت", "Status")}</th><th>${L("ساخته", "Made")}</th><th>${L("انقضا", "Expires")}</th><th></th></tr></thead>
-        <tbody>${rows.map((r) => { const [k, l] = ST[r.status] || ["", r.status]; return `<tr><td>${esc(r.name || "—")}</td><td class="small">${esc(r.group || "—")}</td><td>${stateChip(k, l)}${r.device ? ` <span class="small muted mono">${esc(r.device)}</span>` : ""}</td>
-          <td class="small nowrap">${esc(when(r.created_at))} · ${esc(r.created_by)}</td><td class="small nowrap">${esc(when(r.expires_at))}</td>
-          <td>${r.status === "open" ? `<button type="button" class="btn btn-quiet btn-sm" data-cancel="${r.id}">${L("لغو", "Cancel")}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div></div>`
-        : `<div class="card">${emptyState("key", L("هنوز کد اتصالی ساخته نشده", "No connect code yet"))}</div>`}
-      <p class="muted small">${L("خود کد فقط یک بار، همان موقع ساختن، نشان داده می‌شود؛ کنسول خود کد را نگه نمی‌دارد و فقط می‌تواند درستی آن را بررسی کند.", "The code itself is shown only once, when it is made; the console keeps only its hash.")}</p>`;
+      <div class="row wrap" style="justify-content:space-between;align-items:center;margin-bottom:8px"><div class="section-title" style="margin:0">${L("کدهای منتظر استفاده", "Codes waiting to be used")} <span class="muted">(${num(active.length)})</span></div>
+        ${active.length > 1 ? `<button type="button" class="btn btn-quiet btn-sm" id="cc-cancel-all">${ic("x", "ic-sm")}<span>${L("لغو همه کدهای منتظر", "Cancel all waiting codes")}</span></button>` : ""}</div>
+      ${active.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("نام", "Name")}</th><th>${L("گروه", "Group")}</th><th>${L("وضعیت", "Status")}</th><th>${L("ساخته", "Made")}</th><th>${L("مهلت باقی‌مانده", "Time left")}</th><th></th></tr></thead>
+        <tbody>${active.map((r) => `<tr><td>${esc(r.name || "—")}</td><td class="small">${esc(r.group || "—")}</td><td>${stateChip(...ST.open)}</td>
+          <td class="small nowrap">${esc(when(r.created_at))} · ${esc(r.created_by)}</td><td class="small nowrap">${esc(left(r.seconds_left))}<div class="muted">${esc(when(r.expires_at))}</div></td>
+          <td><button type="button" class="btn btn-quiet btn-sm" data-cancel="${r.id}">${L("لغو", "Cancel")}</button></td></tr>`).join("")}</tbody></table></div></div>`
+        : `<div class="card">${emptyState("key", L("هیچ کدی منتظر استفاده نیست", "No code is waiting to be used"), L("برای وصل کردن دستگاه تازه «افزودن دستگاه» را بزنید.", "Press “Add device” to connect a new device."))}</div>`}
+      <div class="section-title" style="margin-top:20px">${L("تاریخچه کدها", "Code history")} <span class="muted">(${num(hist.length)})</span></div>
+      ${hist.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("نام", "Name")}</th><th>${L("گروه", "Group")}</th><th>${L("نتیجه", "Result")}</th><th>${L("دستگاه یا توضیح", "Device or detail")}</th><th>${L("ساخته", "Made")}</th></tr></thead>
+        <tbody>${hist.map((r) => `<tr><td>${esc(r.name || "—")}</td><td class="small">${esc(r.group || "—")}</td><td>${stateChip(...(ST[r.status] || ["", r.status]))}</td>
+          <td>${outcome(r)}${late(r)}</td><td class="small nowrap">${esc(when(r.created_at))} · ${esc(r.created_by)}</td></tr>`).join("")}</tbody></table></div></div>`
+        : `<div class="card">${emptyState("history", L("هنوز کدی استفاده، لغو یا منقضی نشده", "No code was used, cancelled or expired yet"))}</div>`}
+      <p class="muted small">${L("خود کد فقط یک بار، همان موقع ساختن، نشان داده می‌شود؛ کنسول خود کد را نگه نمی‌دارد و فقط می‌تواند درستی آن را بررسی کند. هر کد فقط یک بار کار می‌کند؛ کدی که استفاده، لغو یا منقضی شد دیگر هیچ‌وقت کار نمی‌کند.", "The code itself is shown only once, when it is made; the console keeps only its hash. Each code works once; a used, cancelled or expired code never works again.")}</p>`;
     bindTabs(box, "devices");
     $("#dv-add", box).addEventListener("click", () => addDeviceSheet());
+    $$("[data-code-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.codeDev))));
+    const ca = $("#cc-cancel-all", box);
+    if (ca) ca.addEventListener("click", async () => {
+      if (!(await confirmSheet({ title: L(`${num(active.length)} کد منتظر لغو شود؟`, `Cancel ${active.length} waiting codes?`), text: L("هیچ دستگاهی دیگر نمی‌تواند با این کدها وصل شود. دستگاه‌هایی که از قبل وصل‌اند عوض نمی‌شوند.", "No device can connect with these codes any more. Devices already connected do not change."), confirm: L("لغو همه", "Cancel all"), danger: true }))) return;
+      try { const r = await api("/api/central/connect-codes/cancel-open", { method: "POST" }); toast(L(`${num(r.cancelled)} کد لغو شد.`, `${r.cancelled} code(s) cancelled.`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+    });
     $$("[data-cancel]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
       try { await api(`/api/central/connect-codes/${b.dataset.cancel}`, { method: "DELETE" }); toast(L("کد لغو شد.", "Code cancelled."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
     })));
