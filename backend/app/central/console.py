@@ -1111,14 +1111,14 @@ def api_monitoring(tz: int = 0, _admin: CurrentUser = Depends(central_admin), db
         sev[s] = n
     rows = []
     for d in devices:
-        e = last_ev.get(d.id)
+        le = last_ev.get(d.id)
         g = groups.get(d.group_id or -1)
         rows.append({"id": d.id, "name": d.name, "group": g.name if g else "", "role": d.role,
                      "state": monitor.device_state(d, now), "last_seen": _iso(d.last_seen_at),
                      "avail_24h": a24.get(d.id), "avail_7d": a7.get(d.id),
                      "unexpected_7d": sum(1 for x in unexpected if x.device_pk == d.id),
                      "crashes_7d": sum(1 for x in crashes if x.device_pk == d.id),
-                     "last_event": _event_view(e, devs) if e else None, **per_dev.get(d.id, {"transfers_24h": 0, "threats_7d": 0})})
+                     "last_event": _event_view(le, devs) if le else None, **per_dev.get(d.id, {"transfers_24h": 0, "threats_7d": 0})})
     return {"states": states, "devices": len(devices), "alerts": sev, "unexpected_7d": len(unexpected),
             "crashes_7d": len(crashes), "transfers_24h": day24,
             "days": [{"day": k, **v} for k, v in days.items()], "rows": rows,

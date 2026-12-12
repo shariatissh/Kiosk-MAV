@@ -277,7 +277,7 @@ def sweep(db: Session) -> dict[str, int]:
             seen = dev.last_seen_at.isoformat() if dev.last_seen_at else ""
             had = (db.query(CentralAlert.id).filter(CentralAlert.device_pk == dev.id, CentralAlert.kind == kind,
                                                     CentralAlert.status.in_(["open", "acknowledged"])).first())
-            detail = {"last_seen": seen}
+            detail: dict[str, Any] = {"last_seen": seen}
             if stt == "off" or power(dev).get("how"):
                 detail.update(power={k: v for k, v in power(dev).items() if k in ("how", "at")})
             open_alert(db, dev, kind, detail)
