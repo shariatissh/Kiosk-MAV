@@ -1,7 +1,7 @@
 #!/bin/bash
 # Kiosk-MAV engine recipe: ESET Server Security for Linux (ESSL), scan-only.
-# Input (/root/kmav-input): the vendor installer (efs*.bin) and the licence: an offline licence file (*.lf) or a
-# file key.txt holding the licence key. Scans use ESET's own on-demand scanner cls in report-only mode.
+# Input (/root/kmav-input): the vendor installer (efs*.bin), the licence: an offline licence file (*.lf) or a
+# file key.txt holding the licence key, and optionally modules.tgz (see below). Scans use ESET's own on-demand scanner cls in report-only mode.
 # Real-time protection is not used: its kernel module cannot load in an unprivileged container, and it is turned
 # off in the product too. Needs the internet during the build (activation, detection modules).
 set -euo pipefail
@@ -18,7 +18,19 @@ lf=""; for f in "$IN"/*.lf; do [ -f "$f" ] && lf=$f; done
 if [ -n "$lf" ]; then $E/sbin/lic -f "$lf"
 elif [ -f "$IN/key.txt" ]; then $E/sbin/lic -k "$(tr -d ' \r\n' < "$IN/key.txt")"
 else echo "missing the ESET licence (*.lf or key.txt)" >&2; exit 2; fi
+# Optional seed: ESET's detection modules (em*.dat, signed by ESET) copied from any updated ESET for Linux
+# (/var/opt/eset/efs/lib), packed as modules.tgz or put in modules/. The first full download is about 500 MB and
+# can take hours on a slow line; with a seed the update below only fetches what changed since.
+seed=""; [ -f "$IN/modules.tgz" ] && { seed=$(mktemp -d); tar -xzf "$IN/modules.tgz" -C "$seed"; }
+[ -z "$seed" ] && [ -d "$IN/modules" ] && seed="$IN/modules"
+if [ -n "$seed" ] && ls "$seed"/em*_64.dat >/dev/null 2>&1; then
+  systemctl stop efs || true
+  install -o eset-efs-updated -g eset-efs-daemons -m 0644 "$seed"/em*_64.dat /var/opt/eset/efs/lib/
+  systemctl start efs; sleep 15
+  echo "seeded $(ls "$seed"/em*_64.dat | wc -l) ESET modules"
+fi
 timeout 2400 $E/bin/upd --update || true  # a slow ESET server must not hold the build for ever
+$E/bin/upd -l | grep -q '^EM002' || { echo "ESET has no detection engine yet (the module download did not finish); give modules.tgz from an updated ESET (guide: Engine containers)" >&2; exit 4; }
 # real-time file system protection off (scan-only engine)
 if [ -x $E/sbin/cfg ]; then
   $E/sbin/cfg --export-xml=/root/efs.xml >/dev/null 2>&1 && \

@@ -7,7 +7,8 @@
   "needs": {
     "files": [
       "efs*.bin (ESET Server Security for Linux installer)",
-      "*.lf (offline licence) or key.txt (licence key)"
+      "*.lf (offline licence) or key.txt (licence key)",
+      "optional modules.tgz: em*_64.dat from /var/opt/eset/efs/lib of an updated ESET for Linux, so the build fetches only the changes"
     ],
     "licence": true
   },

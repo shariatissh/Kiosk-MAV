@@ -13,7 +13,8 @@ troubleshooting, command and web; nothing hard-coded for one vendor, and the eng
   `/etc/kmav/engine.json` in the image. Per engine, the administrator can replace them (**⋯ › Status commands and web
   UI…**); stored next to the engine row, never touching scan settings. Opening a vendor web UI in the panel follows.
 - Builds: the build folders are handed back to the service so they are cleaned up; ESET's module update has a time
-  limit; KESL autoinstall gets `GROUP_CLEAN` and server mode. Guide (fa/en) updated.
+  limit, and an optional modules.tgz (ESET's signed em*_64.dat from any updated ESET for Linux) seeds the
+  modules so the build fetches only the changes instead of ~500 MB; a build without a detection engine fails clearly; KESL autoinstall gets `GROUP_CLEAN` and server mode. Guide (fa/en) updated.
 
 ## 2.10.0
 
