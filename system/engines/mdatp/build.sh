@@ -7,6 +7,7 @@
 # Microsoft supports each mdatp version for 9 months, so build a new image well before that.
 set -euo pipefail
 IN=/root/kmav-input
+echo "KMAV-STEP install Microsoft Defender for Endpoint"
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends python3-minimal curl gnupg ca-certificates libplist-utils >/dev/null
 [ -f "$IN/MicrosoftDefenderATPOnboardingLinuxServer.py" ] || { echo "missing MicrosoftDefenderATPOnboardingLinuxServer.py" >&2; exit 2; }
@@ -26,7 +27,7 @@ else
   apt-get -qq update && apt-get -qq install -y --no-install-recommends mdatp >/dev/null
 fi
 python3 "$IN/MicrosoftDefenderATPOnboardingLinuxServer.py"
-for i in $(seq 1 60); do mdatp health --field healthy 2>/dev/null | grep -q true && break; sleep 5; done
+for i in $(seq 1 60); do mdatp health --field healthy 2>/dev/null | grep true >/dev/null && break; sleep 5; done
 mdatp config passive-mode --value enabled || true
 mdatp config ebpf-supplementary-event-provider --value disabled || true
 mdatp definitions update || true

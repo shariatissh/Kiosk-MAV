@@ -97,17 +97,20 @@ def _call_legacy(op: str, args: list[str], timeout: float, stdin: str | None = N
     return HelperResult(proc.returncode, proc.stdout or "", proc.stderr or "")
 
 
-def open_console(rows: int, cols: int, timeout: float = 15) -> tuple[int, int]:
+def open_console(rows: int, cols: int, timeout: float = 15, engine: str | None = None) -> tuple[int, int]:
     """2.3: asks the helper for a login prompt on a new PTY. Returns (master fd, login pid).
 
     The helper (root) starts /bin/login on the PTY and passes the master side over the socket with SCM_RIGHTS;
-    the person still has to sign in with a Linux account. Raises HelperUnavailable / RuntimeError."""
+    the person still has to sign in with a Linux account. 2.10.1: with `engine` the PTY runs a shell inside that
+    antivirus engine's container instead (an unprivileged container without network). Raises HelperUnavailable /
+    RuntimeError."""
     if not helper_daemon_available():
         raise HelperUnavailable("The privileged helper is not running")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
         sock.connect(HELPER_SOCKET)
-        sock.sendall(json.dumps({"op": "console.open", "args": [str(int(rows)), str(int(cols))]}).encode("utf-8") + b"\n")
+        args = [str(int(rows)), str(int(cols))] + ([engine] if engine else [])
+        sock.sendall(json.dumps({"op": "console.open", "args": args}).encode("utf-8") + b"\n")
         data, fds, _flags, _addr = socket.recv_fds(sock, 65536, 1)
     reply: dict[str, Any] = json.loads(data.decode("utf-8") or "{}")
     if int(reply.get("rc", 1)) != 0 or not fds:

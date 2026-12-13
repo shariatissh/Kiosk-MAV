@@ -1,11 +1,12 @@
 #!/bin/bash
 # Kiosk-MAV engine recipe: ESET Server Security for Linux (ESSL), scan-only.
-# Input (/root/kmav-input): the vendor installer (efs*.bin) and the licence: an offline licence file (*.lf) or a
-# file key.txt holding the licence key. Scans use ESET's own on-demand scanner cls in report-only mode.
+# Input (/root/kmav-input): the vendor installer (efs*.bin), the licence: an offline licence file (*.lf) or a
+# file key.txt holding the licence key, and optionally modules.tgz (see below). Scans use ESET's own on-demand scanner cls in report-only mode.
 # Real-time protection is not used: its kernel module cannot load in an unprivileged container, and it is turned
 # off in the product too. Needs the internet during the build (activation, detection modules).
 set -euo pipefail
 IN=/root/kmav-input
+echo "KMAV-STEP install ESET Server Security"
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends python3-minimal ca-certificates libc6 openssl >/dev/null
 bin=""; for f in "$IN"/efs*.bin "$IN"/*.bin; do [ -f "$f" ] && { bin=$f; break; }; done
@@ -14,16 +15,32 @@ chmod 0755 "$bin"
 "$bin" -y -f -g </dev/null || sh "$bin" -y -f -g </dev/null
 E=/opt/eset/efs
 [ -x $E/sbin/cls/cls ] || { echo "ESET was not installed (no $E/sbin/cls/cls)" >&2; exit 3; }
+echo "KMAV-STEP activate the licence"
 lf=""; for f in "$IN"/*.lf; do [ -f "$f" ] && lf=$f; done
 if [ -n "$lf" ]; then $E/sbin/lic -f "$lf"
 elif [ -f "$IN/key.txt" ]; then $E/sbin/lic -k "$(tr -d ' \r\n' < "$IN/key.txt")"
 else echo "missing the ESET licence (*.lf or key.txt)" >&2; exit 2; fi
-$E/bin/upd --update || $E/bin/upd -u || true
+# Optional seed: ESET's detection modules (em*.dat, signed by ESET) copied from any updated ESET for Linux
+# (/var/opt/eset/efs/lib), packed as modules.tgz or put in modules/. The first full download is about 500 MB and
+# can take hours on a slow line; with a seed the update below only fetches what changed since.
+seed=""; [ -f "$IN/modules.tgz" ] && echo "KMAV-STEP copy the detection modules given with the build"
+[ -f "$IN/modules.tgz" ] && { seed=$(mktemp -d); tar -xzf "$IN/modules.tgz" -C "$seed"; }
+[ -z "$seed" ] && [ -d "$IN/modules" ] && seed="$IN/modules"
+if [ -n "$seed" ] && ls "$seed"/em*_64.dat >/dev/null 2>&1; then
+  systemctl stop efs || true
+  install -o eset-efs-updated -g eset-efs-daemons -m 0644 "$seed"/em*_64.dat /var/opt/eset/efs/lib/
+  systemctl start efs; sleep 15
+  echo "seeded $(ls "$seed"/em*_64.dat | wc -l) ESET modules"
+fi
+echo "KMAV-STEP update the detection modules from ESET (about 500 MB without a seed)"
+timeout 2400 $E/bin/upd --update || true  # a slow ESET server must not hold the build for ever
+$E/bin/upd -l 2>/dev/null | grep '^EM002' >/dev/null || { echo "ESET has no detection engine yet (the module download did not finish); give modules.tgz from an updated ESET (guide: Engine containers)" >&2; exit 4; }
 # real-time file system protection off (scan-only engine)
 if [ -x $E/sbin/cfg ]; then
   $E/sbin/cfg --export-xml=/root/efs.xml >/dev/null 2>&1 && \
   sed -i 's|<ITEM NAME="Enable" VALUE="1"/>|<ITEM NAME="Enable" VALUE="0"/>|' /root/efs.xml 2>/dev/null || true
 fi
+echo "KMAV-STEP turn real-time protection off and write the scan adapter"
 install -d -m 1777 /var/tmp/kmav
 cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I
@@ -42,7 +59,8 @@ if p.returncode == 0 and det and tot and int(tot.group(2)) >= 1:
 print(out[-400:], file=sys.stderr); sys.exit(2)
 EOF
 chmod 0755 /usr/local/bin/kmav-scan
-v=$($E/sbin/cls/cls --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 || true)
+v=$(dpkg-query -W -f='${Version}' efs 2>/dev/null || true)  # the product version (cls --version is the scanner's own)
+[ -n "$v" ] || v=$($E/sbin/cls/cls --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 || true)
 m=$(printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /var/tmp/kmav/e; $E/sbin/cls/cls --clean-mode=none --no-quarantine /var/tmp/kmav/e 2>&1 | grep -oE 'Module scanner, version [0-9.]+ \([0-9]{8}\)' | head -1 || true); rm -f /var/tmp/kmav/e
 echo "KMAV-ENGINE-VERSION ${v:-unknown}"
 dv=$(echo "$m" | grep -oE 'version [0-9.]+' | cut -d' ' -f2); dd=$(echo "$m" | grep -oE '[0-9]{8}')

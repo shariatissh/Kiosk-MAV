@@ -626,6 +626,40 @@ def api_engine_container_upload(file: UploadFile = File(...), admin: CurrentUser
     return res
 
 
+class EngineAdminSettings(BaseModel):
+    diag: list[str] | None = None
+    web: dict[str, Any] | None = None
+
+
+@router.get("/containers/{pack_id}/diag")
+def api_engine_container_diag(pack_id: str, admin: CurrentUser = Depends(require_admin)):
+    """2.10.1: troubleshooting one engine container: resources, its service and log, its own status commands."""
+    from backend.app.enginepack import containers
+
+    try:
+        return containers.diagnose(pack_id, admin.username)
+    except containers.BundleRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/containers/{pack_id}/settings")
+def api_engine_container_settings(pack_id: str, _admin: CurrentUser = Depends(require_admin)):
+    from backend.app.enginepack import containers
+
+    return containers.admin_settings(pack_id)
+
+
+@router.put("/containers/{pack_id}/settings")
+def api_engine_container_settings_save(pack_id: str, payload: EngineAdminSettings, admin: CurrentUser = Depends(require_admin)):
+    """2.10.1: the administrator's own status commands and vendor web UI for one engine (``null`` = as declared)."""
+    from backend.app.enginepack import containers
+
+    try:
+        return containers.save_admin_settings(pack_id, payload.diag, payload.web, admin.username)
+    except containers.BundleRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/containers/{pack_id}/{op}")
 def api_engine_container_action(pack_id: str, op: Literal["start", "stop", "restart", "selftest", "rollback", "remove"],
                                 admin: CurrentUser = Depends(require_admin)):

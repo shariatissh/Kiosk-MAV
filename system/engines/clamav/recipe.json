@@ -1,8 +1,36 @@
 {
- "pack_id": "clamav",
- "engine": {"name": "ClamAV", "vendor": "Cisco Talos"},
- "needs": {"files": ["main.cvd|main.cld", "daily.cvd|daily.cld", "bytecode.cvd|bytecode.cld"],
-           "licence": false},
- "shim_args": ["--driver", "clamd", "--clamd-socket", "/run/clamav/clamd.ctl", "--timeout", "600"],
- "resources": {"memory_mb": 2560, "cpus": 1.0, "tmpfs_mb": 64, "max_scan_mb": 4000, "concurrency": 2}
+  "pack_id": "clamav",
+  "engine": {
+    "name": "ClamAV",
+    "vendor": "Cisco Talos"
+  },
+  "needs": {
+    "files": [
+      "main.cvd|main.cld",
+      "daily.cvd|daily.cld",
+      "bytecode.cvd|bytecode.cld"
+    ],
+    "licence": false
+  },
+  "shim_args": [
+    "--driver",
+    "clamd",
+    "--clamd-socket",
+    "/run/clamav/clamd.ctl",
+    "--timeout",
+    "600"
+  ],
+  "resources": {
+    "memory_mb": 2560,
+    "cpus": 1.0,
+    "tmpfs_mb": 64,
+    "max_scan_mb": 4000,
+    "concurrency": 2
+  },
+  "diag": [
+    "clamd --version",
+    "sigtool --info /var/lib/clamav/daily.c?d",
+    "sigtool --info /var/lib/clamav/main.c?d",
+    "grep -vE '^#|^$' /etc/clamav/clamd.conf"
+  ]
 }

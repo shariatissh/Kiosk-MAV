@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import struct
 import tempfile
@@ -441,7 +442,10 @@ async def ws_shell(websocket: WebSocket):
     try:
         rows = max(5, min(int(websocket.query_params.get("rows", "30")), 200))
         cols = max(20, min(int(websocket.query_params.get("cols", "100")), 400))
-        fd, login_pid = privileged.open_console(rows, cols)
+        engine = websocket.query_params.get("engine") or None  # 2.10.1: a shell inside one engine container
+        if engine is not None and not re.match(r"^[a-z0-9][a-z0-9-]{1,39}$", engine):
+            raise ValueError("invalid engine")
+        fd, login_pid = privileged.open_console(rows, cols, engine=engine) if engine else privileged.open_console(rows, cols)
     except Exception as exc:  # helper missing, flag removed, a terminal already open ...
         with _lock:
             _shell.clear()
@@ -455,7 +459,7 @@ async def ws_shell(websocket: WebSocket):
     last_input = [started]
     reason = ["closed"]
     record_audit(action="system.shell_opened", actor=user.username, severity="WARNING", source_ip="127.0.0.1",
-                 resource_type="system", resource_id=str(login_pid), details={"rows": rows, "cols": cols})
+                 resource_type="system", resource_id=str(login_pid), details={"rows": rows, "cols": cols, "engine": engine})
     os.set_blocking(fd, False)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[bytes | None] = asyncio.Queue()

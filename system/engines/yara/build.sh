@@ -2,12 +2,14 @@
 # Kiosk-MAV engine recipe: YARA. Input (/root/kmav-input): the organisation's .yar/.yara rule files.
 # The rules are compiled once here; a rule that does not compile fails the build (never an engine without rules).
 set -euo pipefail
+echo "KMAV-STEP install YARA"
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends python3-minimal yara >/dev/null
 install -d -m 0755 /etc/kmav/yara
 cat > /etc/kmav/yara/00-kmav-selftest.yar <<'EOF'
 rule KMAV_EICAR_Test_File { strings: $e = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE" condition: $e }
 EOF
+echo "KMAV-STEP compile the rules"
 n=0
 for f in /root/kmav-input/*.yar /root/kmav-input/*.yara; do
   [ -f "$f" ] || continue

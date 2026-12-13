@@ -3,11 +3,13 @@
 # Input (/root/kmav-input): main, daily and bytecode databases (.cvd or .cld) from the console's ClamAV cache.
 # Scan-only: clamd on a local Unix socket, freshclam off (a newer database is a newer engine image).
 set -euo pipefail
+echo "KMAV-STEP install ClamAV"
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends python3-minimal clamav-daemon clamav >/dev/null
 systemctl disable --now clamav-freshclam.service 2>/dev/null || true
 systemctl mask clamav-freshclam.service
 systemctl stop clamav-daemon.service 2>/dev/null || true
+echo "KMAV-STEP put the databases in"
 rm -f /var/lib/clamav/*.cvd /var/lib/clamav/*.cld
 for b in main daily bytecode; do
   f=""; for c in /root/kmav-input/$b.cvd /root/kmav-input/$b.cld; do [ -f "$c" ] && f=$c; done

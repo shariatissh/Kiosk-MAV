@@ -177,7 +177,7 @@ def test_tool_container_model(tool):
     for needle in ('"--no-profiles"', "limits.memory.enforce=hard", "limits.memory.swap=false", "security.privileged=false",
                    "security.nesting=false", "limits.processes=1024", "path=/kmav/sock", "shift=true",
                    "volatile.base_image", "KMAV_IMAGE_DIGEST=sha256:", "O_NOFOLLOW", "contract.verify_manifest",
-                   "contract.check_newer", "DOCKER-USER", "boot.autostart"):
+                   "contract.check_newer", "DOCKER-USER", "boot.autostart", "_give_to_service(out)"):
         assert needle in src, needle
     assert "--socket-mode\", \"0666\"" in tool.SHIM_LAUNCHER
     assert "ExecStart=/usr/bin/python3 -I /opt/kmav-shim/kmav-shim.py" in tool.SHIM_UNIT
@@ -299,7 +299,7 @@ def test_recipes_turn_realtime_off():
     assert "systemctl mask clamav-freshclam.service" in (eng / "clamav" / "build.sh").read_text(encoding="utf-8")
     assert "EnableVersionCommand true" in (eng / "clamav" / "build.sh").read_text(encoding="utf-8")
     kesl = (eng / "kesl" / "build.sh").read_text(encoding="utf-8")
-    assert "DISABLE_PROTECTION=yes" in kesl and "USE_KSN=no" in kesl
+    assert "USE_KSN=no" in kesl and "--stop-task 1" in kesl and "fanotify-checker.orig $B/fanotify-checker" in kesl
     mde = (eng / "mdatp" / "build.sh").read_text(encoding="utf-8")
     assert '"enforcementLevel": "passive"' in mde and "ebpf-supplementary-event-provider --value disabled" in mde
     eset = (eng / "eset" / "build.sh").read_text(encoding="utf-8")
@@ -396,6 +396,37 @@ def test_sync_installs_only_newer_and_wanted(env_ctx, monkeypatch, tmp_path):
     assert got == ["yara"] and res == [{"pack_id": "yara", "ok": True, "serial": 5, "message": "ok"}]
 
 
+def test_failed_bundle_is_not_downloaded_at_every_check_in(env_ctx, monkeypatch, tmp_path):
+    from backend.app.central import agent
+
+    got: list[str] = []
+    monkeypatch.setattr(agent, "download_engine", lambda pid, dest, mx: (got.append(pid), dest.write_bytes(b"x"), 200)[2])
+    monkeypatch.setattr(containers, "install_bundle", lambda p, actor: {"ok": False, "serial": 2, "message": "self-test failed"})
+    monkeypatch.setattr(containers.contract, "load_installed",
+                        lambda pid, root=None, keys=None: contract.InstalledPack(pid, tmp_path, None, False, "not installed"))
+    offer = [{"pack_id": "kesl", "serial": 2, "sha256": "", "auto_install": True}]
+    containers.sync_from_console(offer)
+    containers.sync_from_console(offer)
+    assert got == ["kesl"]                       # the same failed bundle is not fetched again
+    containers.sync_from_console([dict(offer[0], serial=3)])
+    assert got == ["kesl", "kesl"]               # a new build is
+    d = json.loads(containers._failed_file().read_text())
+    d["kesl"]["app"] = "0.0.0"                   # this kiosk was upgraded since
+    containers._failed_file().write_text(json.dumps(d))
+    containers.sync_from_console([dict(offer[0], serial=3)])
+    assert got == ["kesl", "kesl", "kesl"]
+
+
+def test_ptrace_read_only_for_packs_that_ask(env_ctx):
+    tool = (ROOT / "system/libexec/kiosk-mav-engine").read_text(encoding="utf-8")
+    assert '(m.get("container") or {}).get("ptrace_read") is True' in tool and '"raw.apparmor", "ptrace (read),"' in tool
+    assert json.loads((ROOT / "system/engines/kesl/recipe.json").read_text())["container"] == {"ptrace_read": True}
+    for other in ("clamav", "eset", "yara", "mdatp"):
+        assert "container" not in json.loads((ROOT / f"system/engines/{other}/recipe.json").read_text())
+    src = (ROOT / "backend/app/central/engines.py").read_text(encoding="utf-8")
+    assert 'manifest["container"] = {"ptrace_read": True}' in src
+
+
 def test_engine_row_created_once(env_ctx):
     from backend.app.db import ScannerEngine, get_session_factory
 
@@ -430,7 +461,7 @@ def test_routes_exist():
 
 def test_ui_and_nginx():
     app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    for needle in ("function engineContainersCard", "/api/scanners/containers/upload", "PAGES.enginectr", '"enginectr", "server"',
+    for needle in ("function engineRow", "function enginePackOf", "containerMenuItems(p)", "/api/scanners/containers/upload", "PAGES.enginectr", '"enginectr", "server"',
                    "/api/central/engines/", "auto-install", "آنتی‌ویروس‌های کانتینری", "Engine containers"):
         assert needle in app, needle
     ngx = (ROOT / "system" / "nginx" / "kiosk-mav.conf").read_text(encoding="utf-8")
@@ -457,5 +488,172 @@ def test_docs_and_deploy():
     assert "/usr/local/libexec/kiosk-mav/kiosk-mav-engine" in ctl
     from backend.app import __version__
 
-    assert __version__ == "2.10.0"
+    assert __version__.startswith("2.10.")
     assert "## 2.10.0" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+# ------------------------------------------------------------------------------------------ 2.10.1: troubleshooting
+def test_helper_engine_diag_and_engine_shell(helperd, tmp_path, monkeypatch):
+    ok = helperd.check_request
+    assert ok("engine.diag", ["clamav"], None) is None
+    assert ok("engine.diag", ["eset", json.dumps({"commands": ["/opt/eset/efs/sbin/lic -s"]})], None) is None
+    for args in (["Bad!"], ["clamav", "not json"], ["clamav", json.dumps({"commands": ["x"] * 13})],
+                 ["clamav", json.dumps({"commands": ["a" * 401]})], ["clamav", json.dumps(["ls"])]):
+        assert ok("engine.diag", args, None) is not None, args
+    flag = tmp_path / "flag"
+    flag.write_text("on")
+    monkeypatch.setattr(helperd, "SHELL_FLAG", str(flag))
+    monkeypatch.setattr(helperd, "LOGIN_BIN", "/bin/sh")
+    assert helperd.check_console(["30", "100"]) is None
+    assert helperd.check_console(["30", "100", "clamav"]) is None
+    assert helperd.check_console(["30", "100", "../x"]) is not None
+    assert helperd.check_console(["30", "100", "clamav", "x"]) is not None
+
+
+def test_engine_admin_settings_validation_and_roundtrip(env_ctx):
+    from backend.app.db import ScannerEngine, get_session_factory
+
+    clean = containers.clean_admin_settings([" lic -s ", ""], {"port": "9443", "scheme": "https", "path": "/"})
+    assert clean == {"diag": ["lic -s"], "web": {"enabled": True, "port": 9443, "scheme": "https", "path": "/"}}
+    for diag, web in ((["x"] * 13, None), (["a\nb"], None), (None, {"port": 0}), (None, {"port": 80, "scheme": "ftp"}),
+                      (None, {"port": 80, "path": "no-slash"}), (None, {"port": 80, "path": "/a b"})):
+        with pytest.raises(containers.BundleRejected):
+            containers.clean_admin_settings(diag, web)
+    with pytest.raises(containers.BundleRejected, match="not installed"):
+        containers.save_admin_settings("eset", ["lic -s"], None, "admin")
+    man = contract.parse_manifest(json.dumps(_manifest(b"x", pack_id="eset", engine={"name": "ESET", "version": "13"})).encode())
+    rid = containers.ensure_engine_row(man)
+    assert containers.admin_settings("eset") == {"diag": None, "web": None}
+    containers.save_admin_settings("eset", ["lic -s"], {"port": 9443, "scheme": "https", "path": "/", "enabled": False}, "admin")
+    got = containers.admin_settings("eset")
+    assert got["diag"] == ["lic -s"] and got["web"]["enabled"] is False
+    db = get_session_factory()()
+    cfg = json.loads(db.get(ScannerEngine, rid).config_json)
+    db.close()
+    assert cfg["pack_id"] == "eset" and cfg["runtime"] == "container"  # the scan settings stay as they were
+
+
+def test_engine_diag_uses_own_commands(env_ctx, monkeypatch):
+    from backend.app import privileged
+
+    calls: list[list[str]] = []
+
+    def fake(op, args, timeout=60, stdin=None):
+        calls.append([op, *args])
+        return privileged.HelperResult(0, json.dumps({"name": "kmav-yara-1-aaaa", "commands": []}) + "\n", "")
+
+    monkeypatch.setattr(privileged, "run_privileged", fake)
+    assert containers.diagnose("yara", "admin")["own_commands"] is False
+    assert calls[-1] == ["engine.diag", "yara"]
+    man = contract.parse_manifest(json.dumps(_manifest(b"x", pack_id="yara", engine={"name": "YARA", "version": "4"})).encode())
+    containers.ensure_engine_row(man)
+    containers.save_admin_settings("yara", ["yara --version"], None, "admin")
+    assert containers.diagnose("yara", "admin")["own_commands"] is True
+    assert calls[-1] == ["engine.diag", "yara", json.dumps({"commands": ["yara --version"]})]
+
+
+def test_recipes_declare_diag_and_optional_web():
+    for pack in ("clamav", "yara", "eset", "kesl", "mdatp"):
+        r = json.loads((ROOT / "system" / "engines" / pack / "recipe.json").read_text(encoding="utf-8"))
+        assert 1 <= len(r["diag"]) <= 12 and all(isinstance(c, str) and len(c) <= 400 for c in r["diag"])
+        if "web" in r:
+            assert containers.clean_admin_settings(None, r["web"])["web"]["port"] == r["web"]["port"]
+    tool = (ROOT / "system" / "libexec" / "kiosk-mav-engine").read_text(encoding="utf-8")
+    assert "/etc/kmav/engine.json" in tool and "def cmd_diag" in tool and '"--", "/bin/bash", "-l"' in (ROOT / "system" / "bin" / "kiosk-mav-helperd").read_text(encoding="utf-8")
+
+
+def test_engine_troubleshooting_routes_and_ui():
+    from backend.app.scanners.router import router
+
+    paths = {(r.path, tuple(sorted(r.methods))) for r in router.routes if hasattr(r, "methods")}
+    assert ("/api/scanners/containers/{pack_id}/diag", ("GET",)) in paths
+    assert ("/api/scanners/containers/{pack_id}/settings", ("PUT",)) in paths
+    app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
+    for needle in ("function engineDiagSheet", "function engineAdminSettingsSheet", "shellReauthSheet(p.pack_id)", "&engine=${encodeURIComponent(engine)}"):
+        assert needle in app, needle
+    sr = (ROOT / "backend" / "app" / "system_router.py").read_text(encoding="utf-8")
+    assert "privileged.open_console(rows, cols, engine=engine) if engine" in sr
+    g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
+    assert "Container details and troubleshooting" in g and "جزئیات و عیب‌یابی" in g and "Terminal inside the container" in g
+
+# ------------------------------------------------------------------------------------------ 2.10.1: build progress, schedule
+def test_build_progress_is_read_live(env_ctx, tmp_path):
+    from backend.app.central import engines
+
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / ".progress.log").write_text("10:00:01 KMAV-STEP launch kmav-build-x from images:ubuntu/24.04\n"
+                                        "10:00:09 KMAV-STEP run the recipe\n10:00:10 KMAV-STEP install ESET Server Security\n"
+                                        "10:01:00 Setting up efs (13.2.53.0) ...\n10:02:00 Activation completed successfully.\n")
+    pr = engines._progress({"work": str(work), "input": ""})
+    assert [s["text"] for s in pr["steps"]][-1] == "install ESET Server Security"
+    assert pr["tail"][-1].endswith("Activation completed successfully.") and pr["last_line_at"] == "10:02:00"
+    tool = (ROOT / "system" / "libexec" / "kiosk-mav-engine").read_text(encoding="utf-8")
+    assert "def run_streamed" in tool and '.progress.log' in tool and 'not f.name.startswith(".")' in tool
+    for pack in ("clamav", "yara", "eset", "kesl", "mdatp"):
+        assert "KMAV-STEP " in (ROOT / "system" / "engines" / pack / "build.sh").read_text(encoding="utf-8"), pack
+
+
+def test_build_schedule_and_kept_inputs(env_ctx, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.central import engines
+
+    with pytest.raises(engines.BuildRejected, match="once by hand"):
+        engines.set_schedule("eset", True, 3, 1, "kept")
+    f = tmp_path / "efs.x86_64.bin"
+    f.write_bytes(b"x")
+    d = engines.save_inputs("eset", [("efs.x86_64.bin", f)])
+    assert engines.kept_inputs("eset") == ["efs.x86_64.bin"] and (d / "efs.x86_64.bin").exists()
+    s = engines.set_schedule("eset", True, 3, 2, "x")
+    assert s["enabled"] and s["every_days"] == 2 and s["source"] == "kept"
+    for bad in ((24, 1), (3, 0), (3, 31)):
+        with pytest.raises(engines.BuildRejected):
+            engines.set_schedule("eset", True, *bad, "kept")
+    with pytest.raises(engines.BuildRejected):
+        engines.set_schedule("clamav", True, 3, 1, "upload")
+    tz = timezone.utc
+    at3 = datetime(2026, 12, 14, 3, 5, tzinfo=tz)
+    assert engines._due(engines.schedule("eset"), at3) and not engines._due(engines.schedule("eset"), at3.replace(hour=4))
+    started = []
+    monkeypatch.setattr(engines, "start_build", lambda pid, inp, src, actor: started.append((pid, sorted(p.name for p in inp.iterdir()) if inp else None, src, actor)))
+    assert engines.tick(at3) == ["eset"]
+    assert started == [("eset", ["efs.x86_64.bin"], "kept", "schedule")]
+    assert engines.tick(at3 + timedelta(minutes=1)) == []           # once per run
+    assert engines.tick(at3 + timedelta(days=1)) == []              # every 2 days
+    assert engines.tick(at3 + timedelta(days=2)) == ["eset"]
+    engines.remove("eset")
+    assert engines.kept_inputs("eset") == [] and not engines.schedule("eset")["enabled"]
+
+
+def test_scheduled_clamav_without_new_database_publishes_nothing(env_ctx, monkeypatch):
+    from backend.app import privileged
+    from backend.app.central import engines
+
+    def fake(op, args, timeout=60, stdin=None):
+        if op == "engine.fetch-clamav":
+            for n in ("main", "daily", "bytecode"):
+                (Path(args[0]) / f"{n}.cvd").write_bytes(b"ClamAV-VDB:13 Dec 2026 04-15 +0000:27850:2000000:90:sig:x:" + b"\0" * 600)
+            return privileged.HelperResult(0, "", "")
+        raise AssertionError(op)
+
+    monkeypatch.setattr(privileged, "run_privileged", fake)
+    engines.root().mkdir(parents=True, exist_ok=True)
+    (engines.root() / "clamav.json").write_text(json.dumps({"pack_id": "clamav", "serial": 4, "db": {"version": "27850"}}))
+    engines.start_build("clamav", None, "official", "schedule")
+    engines._running["clamav"].join(30)
+    job = {e["pack_id"]: e for e in engines.status()}["clamav"]["build"]
+    assert job["state"] == "done" and job.get("unchanged") and "nothing to publish" in job["message"]
+    assert "input" not in job and "work" not in job
+
+
+def test_build_progress_and_schedule_ui_and_guide():
+    from backend.app.central.console import router
+
+    assert any(getattr(r, "path", "") == "/api/central/engines/{pack_id}/schedule" for r in router.routes)
+    app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
+    for needle in ("function buildProgress", "function scheduleLine", "data-es-on", "/schedule`", "data-bprog"):
+        assert needle in app, needle
+    g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
+    assert "مراحل ساخت" in g and "Build steps" in g and "ساخت خودکار" in g and "Automatic build" in g
+    mon = (ROOT / "backend" / "app" / "central" / "monitor.py").read_text(encoding="utf-8")
+    assert "engines.tick()" in mon

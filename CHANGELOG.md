@@ -1,5 +1,48 @@
 # Changelog
 
+## 2.10.1
+
+**Troubleshooting engine containers from the panel** (Saeed, 2026-12-13: a way into each engine for status and
+troubleshooting, command and web; nothing hard-coded for one vendor, and the engines' settings must stay consistent)
+- **⋯ › Details and troubleshooting**: health, RAM/CPU/processes, no network card, the kmav-shim service, the last 200
+  log lines and the engine's own status commands, read inside the container (`kiosk-mav-engine diag`, helper op
+  `engine.diag`).
+- **⋯ › Terminal inside the container**: the admin terminal (same gates: root's flag, kiosk screen only, password again,
+  audited) opens `incus exec <container> -- bash -l` instead of a login prompt.
+- Each recipe declares `diag` (status commands) and an optional `web` (scheme, port, path); the build writes them to
+  `/etc/kmav/engine.json` in the image. Per engine, the administrator can replace them (**⋯ › Status commands and web
+  UI…**); stored next to the engine row, never touching scan settings. Opening a vendor web UI in the panel follows.
+**A tidy Antivirus engines page** (Saeed, 2026-12-13: the kiosk's engines page was cluttered and confusing)
+- One list, one row per engine: name, state, an Advisory label when not required, one short line (where it runs,
+  database, when updated) and only when something is wrong one orange line with one button that fixes it.
+- Tap a row for **Details** (role, runtime, version, database, update source, container serial and RAM, previous
+  version, digest, database slots). The ⋯ menu is grouped: check/test, database, container, settings, delete.
+- Container engines are no longer listed twice (the separate "Engine containers" section is gone; bundles without an
+  engine row still show in the list). **Install a bundle (.kmavengine)** moved to the page header.
+
+**Build progress and automatic builds** (Saeed, 2026-12-13: a manual build must show its steps so it never looks stuck;
+agreed to scheduled builds)
+- `kiosk-mav-engine` writes `<folder>/.progress.log` as it goes (its own steps, the recipe's `KMAV-STEP` lines and every
+  line the vendor installer prints, streamed). The console's engine page shows **Build steps** live (every 4 s):
+  finished steps, the running one, elapsed time, the time of the last output and the last lines.
+- **Rebuild automatically with a fresh database**: per engine, an hour (console clock) and an interval (1-14 days).
+  ESET, Kaspersky and Defender reuse the files of the last manual build (kept under `central/engines/inputs/<pack>`,
+  0600, replaced by each manual build, removed with the engine). A scheduled ClamAV build whose daily database did not
+  change publishes nothing.
+- ClamAV from the official image: the image is pushed on releases, so its databases were two weeks old; freshclam now
+  runs inside it first (the image's databases stay when the ClamAV mirror refuses).
+- KESL in a system container: setup no longer refuses (its fanotify checker answers "available" only during setup);
+  File Threat Protection stays stopped and off at start; databases are checked before the image is made.
+- KESL on Ubuntu 26.04 (kernel 7): KESL reads the namespaces of the processes in its own container, which the
+  container's AppArmor profile refuses there, so KESL never answered and the install self-test failed. A pack's
+  recipe can now ask for read-only ptrace (`"container": {"ptrace_read": true}`, KESL only); it travels in the signed
+  manifest and is applied to that pack's container alone. The scan adapter also waits for KESL right after a start.
+- A bundle that failed to install is no longer downloaded again at every check-in: the same bundle is tried again
+  after 24 hours or right after the kiosk is upgraded; a new build is tried at once.
+- Builds: the build folders are handed back to the service so they are cleaned up; ESET's module update has a time
+  limit, and an optional modules.tgz (ESET's signed em*_64.dat from any updated ESET for Linux) seeds the
+  modules so the build fetches only the changes instead of ~500 MB; a build without a detection engine fails clearly; KESL autoinstall gets `GROUP_CLEAN` and server mode. Guide (fa/en) updated.
+
 ## 2.10.0
 
 **Antivirus engine containers with Incus, phase 1: ClamAV, YARA, ESET, Kaspersky, Microsoft Defender** (Saeed,

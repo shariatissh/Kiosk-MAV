@@ -2511,25 +2511,6 @@ function memoryBanner(res) {
   if (res.over) return `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("حافظه (رم) این دستگاه برای این تعداد آنتی‌ویروس کافی نیست", "Not enough memory for all these engines")}</div><div class="b-text">${L(`آنتی‌ویروس‌های روشن روی هم حدود ${gb(res.engines_mb)} گیگابایت رم لازم دارند، ولی از ${gb(res.total_mb)} گیگابایت رم این دستگاه فقط ${gb(res.available_mb)} گیگابایت برای آن‌ها می‌ماند. ممکن است اسکن کند شود یا یکی از آنتی‌ویروس‌ها از کار بیفتد (در این حالت فایل رد می‌شود، نه اینکه بی‌بررسی قبول شود). یک آنتی‌ویروس را خاموش کنید یا رم دستگاه را بیشتر کنید.`, `The enabled engines need about ${gb(res.engines_mb)} GB of RAM, but of this machine's ${gb(res.total_mb)} GB only ${gb(res.available_mb)} GB is left for engines. Scans may slow down or an engine may fail (which holds the file back, never passes it). Turn an engine off or add memory.`)}</div></div></div>`;
   return `<p class="muted small" style="margin:-4px 0 14px">${ic("activity", "ic-sm")} ${L(`رم: آنتی‌ویروس‌ها حدود ${gb(res.engines_mb)} گیگابایت از ${gb(res.available_mb)} گیگابایت آزاد را مصرف می‌کنند (کل رم: ${gb(res.total_mb)} گیگابایت). هر فایل هم‌زمان با حداکثر ${num(res.parallel)} آنتی‌ویروس بررسی می‌شود و بقیه نوبتی.`, `Memory: engines use about ${gb(res.engines_mb)} of the ${gb(res.available_mb)} GB available (${gb(res.total_mb)} GB in total). Each file is checked by up to ${res.parallel} engines at once, the rest one after another.`)}</p>`;
 }
-// 2.10: antivirus engine containers (Incus): each engine in its own container without a network
-function engineContainersCard(c) {
-  if (!c) return "";
-  const packs = (c.packs || []).filter((p) => p.manifest);
-  const head = `<div class="section-title" style="margin-top:22px">${ic("package", "ic-sm")} ${L("آنتی‌ویروس‌های کانتینری", "Engine containers")}</div>
-    <p class="muted small" style="margin:-4px 0 12px">${L("هر آنتی‌ویروس در یک کانتینر جدا و بدون شبکه اجرا می‌شود؛ فایل فقط برای بررسی به آن داده می‌شود و جواب برمی‌گردد. نسخه جدید هر آنتی‌ویروس را کنسول مرکزی می‌سازد و امضا می‌کند؛ کیوسک بدون کنسول، فایل بسته (.kmavengine) را با دکمه زیر نصب می‌کند.", "Each engine runs in its own container without a network; it only gets a file to check and gives back the answer. The central console builds and signs each engine; a kiosk without a console installs the bundle file (.kmavengine) with the button below.")}</p>`;
-  const noIncus = !c.incus ? `<div class="banner warn" style="margin-bottom:12px">${ic("alert")}<div class="b-body"><div class="b-title">${L("Incus روی این دستگاه نصب نیست", "Incus is not installed on this machine")}</div><div class="b-text">${L("برای آنتی‌ویروس‌های کانتینری، Incus لازم است: sudo apt install incus (راهنما، بخش «آنتی‌ویروس‌های کانتینری»).", "Engine containers need Incus: sudo apt install incus (guide, “Engine containers”).")}</div></div></div>` : "";
-  const rows = packs.map((p) => {
-    const m = p.manifest, cur = p.container || {};
-    const st = !p.verified ? stateChip("err", L("امضا نامعتبر", "Signature invalid")) : p.running ? stateChip("ok", L("در حال اجرا", "Running")) : stateChip("warn", L("متوقف", "Stopped"));
-    return `<div class="item"><span class="item-icon ${p.running ? "ok" : "warn"}">${ic("package", "ic-sm")}</span><div class="grow" style="min-width:0">
-      <div class="row wrap"><span class="item-title">${esc(m.engine?.name || p.pack_id)} ${esc(m.engine?.version || "")}</span>${st}</div>
-      <div class="item-sub">${L("بانک ویروس", "Database")} <span class="mono">${esc(m.db?.version || "—")}</span> · ${L("سریال", "Serial")} ${num(m.serial)} · ${L("رم", "RAM")} ${num(cur.memory_mb || 0)} / ${num(cur.limit_mb || m.resources?.memory_mb || 0)} MB${p.previous ? ` · ${L(`نسخه قبلی (سریال ${num(p.previous.serial)}) برای برگشت نگه داشته شده`, `previous version (serial ${p.previous.serial}) kept for rollback`)}` : ""}</div>
-      <div class="item-sub mono" style="font-size:11px">${esc(m.image?.digest || "")}</div></div>
-      <span class="item-end">${manageBtn(`data-ctr="${esc(p.pack_id)}"`)}</span></div>`;
-  }).join("");
-  return `${head}${noIncus}${rows ? `<div class="group">${rows}</div>` : ""}
-    <div class="row wrap" style="margin-top:10px;gap:8px"><button type="button" class="btn btn-secondary" id="ctr-upload">${ic("arrow-up")}<span>${L("نصب بسته آنتی‌ویروس (.kmavengine)…", "Install an engine bundle (.kmavengine)…")}</span></button></div>`;
-}
 function engineBundleSheet() {
   const s = sheet({ title: L("نصب بسته آنتی‌ویروس کانتینری", "Install an engine bundle"),
     body: `<p class="muted">${L("فایل .kmavengine را که کنسول مرکزی ساخته (صفحه «آنتی‌ویروس‌های کانتینری» در کنسول، دکمه «دانلود») انتخاب کنید. امضای آن بررسی می‌شود، کانتینر جدید کنار نسخه فعلی راه می‌افتد و فقط اگر با فایل آزمایشی EICAR درست کار کرد جایگزین می‌شود؛ وگرنه نسخه قبلی سر جایش می‌ماند. نصب حدود یک دقیقه طول می‌کشد.", "Choose the .kmavengine file the central console built (console page “Engine containers”, “Download”). Its signature is checked, the new container starts next to the current one and replaces it only when it handles the EICAR test file correctly; otherwise the current version stays. Installing takes about a minute.")}</p>
@@ -2561,71 +2542,195 @@ async function containerAction(p, op) {
     drawPage();
   } catch (err) { toast(err.message, "err"); }
 }
+// 2.10.1: troubleshooting one engine container (status, log, the engine's own status commands, a shell inside it)
+async function engineDiagSheet(p) {
+  const name = p.manifest?.engine?.name || p.pack_id;
+  const s = sheet({ title: L(`جزئیات «${name}»`, `“${name}” details`), wide: true,
+    body: `<p class="muted">${L("در حال خواندن وضعیت از داخل کانتینر… (تا یک دقیقه)", "Reading the state inside the container… (up to a minute)")}</p>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button>` });
+  let d;
+  try { d = await api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/diag`); }
+  catch (err) { s.el.querySelector(".sheet-body").innerHTML = `<div class="banner err">${ic("alert")}<div class="b-body"><div class="b-text">${esc(err.message)}</div></div></div>`; return; }
+  const pre = (t) => `<pre class="mono small" dir="ltr" style="white-space:pre-wrap;max-height:260px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px">${esc(t || "")}</pre>`;
+  const h = d.health || {};
+  const web = d.declared?.web;
+  const net = (d.network || []).filter((n) => n !== "lo");
+  s.el.querySelector(".sheet-body").innerHTML = `
+    <div class="row wrap" style="gap:8px;margin-bottom:10px">${h.healthy ? stateChip("ok", L("سالم", "Healthy")) : stateChip("err", L("آماده نیست", "Not ready"))}
+      ${stateChip(d.status === "Running" ? "ok" : "warn", esc(d.status || ""))}${net.length ? stateChip("err", L("کارت شبکه دارد!", "Has a network card!")) : stateChip("ok", L("بدون شبکه", "No network"))}</div>
+    <div class="item-sub">${esc(h.message || "")}</div>
+    <div class="item-sub">${L("کانتینر", "Container")} <span class="mono">${esc(d.name)}</span> · ${L("سریال", "Serial")} ${num(d.serial)} · ${L("رم", "RAM")} ${num(d.memory_mb)} MB / ${esc(d.limits?.["limits.memory"] || "")} · CPU ${esc(String(d.cpu_seconds))} s · ${L("پردازه", "processes")} ${num(d.processes)}</div>
+    ${web ? `<div class="item-sub">${ic("globe", "ic-sm")} ${L(`این آنتی‌ویروس رابط وب دارد (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). باز کردن آن از پنل در نسخه بعدی می‌آید؛ تا آن زمان از ترمینال داخل کانتینر استفاده کنید.`, `This engine has a web UI (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). Opening it from the panel comes in the next version; until then use the terminal inside the container.`)}</div>` : ""}
+    <div class="section-title" style="margin-top:14px">${L("دستورهای وضعیت", "Status commands")}${d.own_commands ? ` <span class="chip">${L("فهرست خودتان", "your own list")}</span>` : ""}</div>
+    ${(d.commands || []).map((c) => `<div class="item-sub mono" dir="ltr">$ ${esc(c.command)} ${c.rc ? `<span style="color:var(--warn)">(rc ${c.rc})</span>` : ""}</div>${pre(c.output)}`).join("") || `<p class="muted small">${L("دستوری تعریف نشده.", "No command defined.")}</p>`}
+    <div class="section-title" style="margin-top:14px">${L("سرویس رابط کیوسک (kmav-shim)", "Kiosk adapter service (kmav-shim)")}</div>${pre(d.shim?.output)}
+    <div class="section-title" style="margin-top:14px">${L("۲۰۰ خط آخر گزارش داخل کانتینر", "Last 200 log lines inside the container")}</div>${pre(d.journal?.output)}`;
+}
+function engineShell(p) { shellReauthSheet(p.pack_id); }
+async function engineAdminSettingsSheet(p) {
+  const name = p.manifest?.engine?.name || p.pack_id;
+  const cur = await api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/settings`).catch(() => ({}));
+  const w = cur.web || {};
+  const s = sheet({ title: L(`دستورهای وضعیت و رابط وب «${name}»`, `“${name}” status commands and web UI`),
+    body: `<p class="muted">${L("اینجا فقط تعیین می‌کنید مدیر چه چیزی از داخل کانتینر ببیند؛ روی نحوه بررسی فایل‌ها و آنتی‌ویروس‌های دیگر هیچ اثری ندارد. خالی گذاشتن یعنی همان چیزی که سازنده بسته تعریف کرده.", "This only sets what an administrator sees inside the container; it never changes how files are checked or any other engine. Leave it empty for what the engine's recipe declares.")}</p>
+      ${field(L("دستورهای وضعیت (هر خط یک دستور، حداکثر ۱۲)", "Status commands (one per line, at most 12)"), `<textarea class="input ltr mono" id="ea-diag" rows="6">${esc((cur.diag || []).join("\n"))}</textarea>`)}
+      <label class="check"><input type="checkbox" id="ea-web-on" ${w.port ? (w.enabled ? "checked" : "") : ""}/> ${L("این آنتی‌ویروس رابط وب دارد", "This engine has a web UI")}</label>
+      <div class="row wrap" style="gap:8px">${field(L("پروتکل", "Scheme"), `<select class="input" id="ea-web-scheme"><option value="https" ${w.scheme !== "http" ? "selected" : ""}>https</option><option value="http" ${w.scheme === "http" ? "selected" : ""}>http</option></select>`)}
+        ${field(L("پورت داخل کانتینر", "Port inside the container"), `<input class="input ltr" id="ea-web-port" inputmode="numeric" value="${esc(String(w.port || ""))}"/>`)}
+        ${field(L("مسیر", "Path"), `<input class="input ltr" id="ea-web-path" value="${esc(w.path || "/")}"/>`)}</div>
+      <div class="missing-line hidden" id="ea-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" id="ea-reset">${L("برگشت به تعریف سازنده", "Back to the recipe's definition")}</button><button type="button" class="btn btn-primary" id="ea-save">${L("ذخیره", "Save")}</button>` });
+  const save = (body) => busy($("#ea-save", s.el), L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/settings`, { method: "PUT", json: body }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); }
+    catch (err) { const e = $("#ea-err", s.el); e.textContent = err.message; e.classList.remove("hidden"); }
+  });
+  $("#ea-reset", s.el).addEventListener("click", () => save({ diag: null, web: null }));
+  $("#ea-save", s.el).addEventListener("click", () => {
+    const lines = val("ea-diag").split("\n").map((x) => x.trim()).filter(Boolean);
+    const port = Number(val("ea-web-port"));
+    save({ diag: lines.length ? lines : null, web: port ? { enabled: $("#ea-web-on", s.el).checked, port, scheme: val("ea-web-scheme"), path: val("ea-web-path") || "/" } : null });
+  });
+}
+// 2.10.1: one tidy list. Each engine is one row (name, state, one short line, at most one problem with one fix);
+// the technical details open in a sheet; container engines are the same row (their actions are in its ⋯ menu).
+function enginePackOf(e, ctr) {
+  const pid = e.engine_type === "pack" ? (e.config?.pack_id || e.runtime?.source_detail) : "";
+  return pid ? (ctr?.packs || []).find((p) => p.pack_id === pid) || null : null;
+}
+function engineWhere(e, p) {
+  const r = e.runtime || {};
+  if (p || r.runtime === "container") return L("در کانتینر جدا", "In a container");
+  if (r.runtime === "network") return L("سرور شبکه", "Network server");
+  return L("روی همین دستگاه", "On this machine");
+}
+function engineProblem(e, p) {
+  // the one thing to fix, most important first: [text, button-html]
+  if (p && !p.verified) return [L("امضای بسته این آنتی‌ویروس نامعتبر است؛ فایل‌ها با آن بررسی نمی‌شوند.", "This engine's bundle signature is invalid; files are not checked with it."), ""];
+  if (e.runtime?.source === "pack" && e.runtime && !e.runtime.verified) return [L(`این بسته آنتی‌ویروس قابل استفاده نیست: ${e.runtime.message || ""}`, `This Engine Pack cannot be used: ${e.runtime.message || ""}`), ""];
+  if (!e.enabled) return null;
+  if (esetNeedsExclusion(e)) return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eset-ex="${e.id}">${ic("shield", "ic-sm")}<span>${L("مستثنا کردن محل کار کیوسک", "Exclude the kiosk work area")}</span></button>`];
+  if (e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor") return [cdnBlockedText(e.update.last_result.until), `<button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button>`];
+  if (isStale(e)) return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی بانک ویروس", "Update database")}</span></button>`];
+  if (e.last_health_message && e.last_health_status !== "healthy") return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eng-chk="${e.id}">${ic("activity", "ic-sm")}<span>${L("بررسی دوباره", "Check again")}</span></button>`];
+  if (p && !p.running) return [L("کانتینر این آنتی‌ویروس متوقف است.", "This engine's container is stopped."), `<button type="button" class="btn btn-secondary btn-sm" data-ctr-start="${esc(p.pack_id)}">${ic("power", "ic-sm")}<span>${L("راه‌اندازی", "Start")}</span></button>`];
+  return null;
+}
+function engineRow(e, p, presets) {
+  const kind = e.enabled ? healthKind(e.last_health_status) || "neutral" : "neutral";
+  const prob = engineProblem(e, p);
+  const db = e.last_db_version || p?.manifest?.db?.version || "";
+  const type = (presets.find((x) => x.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || "";
+  return `<div class="item" data-eng-row="${e.id}" style="cursor:pointer">
+    <span class="item-icon ${kind}">${ic(p ? "package" : "bug", "ic-sm")}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row wrap"><span class="item-title">${esc(e.name)}</span>
+        ${e.enabled ? stateChip(healthKind(e.last_health_status), healthLabel(e.last_health_status)) : stateChip("", L("خاموش", "Off"))}
+        ${e.required ? "" : stateChip("", L("مشورتی", "Advisory"))}</div>
+      <div class="item-sub">${esc(engineWhere(e, p))}${type && !p ? ` · ${esc(type)}` : ""} · ${L("بانک ویروس", "Database")} <span class="mono">${esc(db || "—")}</span>${e.last_db_updated_at ? ` · ${esc(when(e.last_db_updated_at))}` : ""}</div>
+      ${prob ? `<div class="item-sub" style="color:var(--warn)">${ic("alert", "ic-sm")} ${esc(prob[0])}</div>${prob[1] ? `<div class="row wrap" style="margin-top:6px;gap:8px">${prob[1]}</div>` : ""}` : ""}
+    </div>
+    <span class="item-end">${manageBtn(`data-eng="${e.id}"`)}</span></div>`;
+}
+function orphanPackRow(p) {
+  const m = p.manifest || {};
+  return `<div class="item"><span class="item-icon ${p.running ? "ok" : "warn"}">${ic("package", "ic-sm")}</span><div class="grow" style="min-width:0">
+    <div class="row wrap"><span class="item-title">${esc(m.engine?.name || p.pack_id)}</span>${!p.verified ? stateChip("err", L("امضا نامعتبر", "Signature invalid")) : p.running ? stateChip("ok", L("در حال اجرا", "Running")) : stateChip("warn", L("متوقف", "Stopped"))}</div>
+    <div class="item-sub">${L("در کانتینر جدا", "In a container")} · ${L("بانک ویروس", "Database")} <span class="mono">${esc(m.db?.version || "—")}</span></div></div>
+    <span class="item-end">${manageBtn(`data-ctr="${esc(p.pack_id)}"`)}</span></div>`;
+}
+function engineDetailsSheet(e, p) {
+  const m = p?.manifest || {}, cur = p?.container || {};
+  const row = (k, v) => v ? `<div class="row" style="justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border)"><span class="muted">${k}</span><span style="text-align:end">${v}</span></div>` : "";
+  const r = e.runtime || {};
+  const src = (e.update?.sources || []).length > 1 ? esc((UPDATE_SOURCES(e.engine_type)[e.update.source] || [e.update.source])[0]) : "";
+  const s = sheet({ title: e.name, body: `
+    ${row(L("وضعیت", "State"), e.enabled ? `${stateChip(healthKind(e.last_health_status), healthLabel(e.last_health_status))}` : stateChip("", L("خاموش", "Off")))}
+    ${row(L("نقش", "Role"), e.required ? L("الزامی: تا سالم نباشد انتقال انجام نمی‌شود", "Required: no transfer until it is healthy") : L("مشورتی: نتیجه‌اش ثبت می‌شود ولی جلوی انتقال را نمی‌گیرد", "Advisory: its result is recorded but does not block"))}
+    ${row(L("محل اجرا", "Runs"), esc(engineWhere(e, p)))}
+    ${row(L("نسخه", "Version"), esc(r.version || m.engine?.version || ""))}
+    ${row(L("بانک ویروس", "Database"), `<span class="mono">${esc(e.last_db_version || m.db?.version || "—")}</span>${e.last_db_updated_at ? ` · ${esc(when(e.last_db_updated_at))}` : ""}`)}
+    ${row(L("منبع به‌روزرسانی", "Update source"), src + (e.update?.last_pack ? ` · «${esc(e.update.last_pack.label || "")}»` : ""))}
+    ${p ? row(L("بسته کانتینر", "Container bundle"), `${L("سریال", "serial")} ${num(m.serial)} · ${L("رم", "RAM")} ${num(cur.memory_mb || 0)} / ${num(cur.limit_mb || m.resources?.memory_mb || 0)} MB`) : ""}
+    ${p?.previous ? row(L("نسخه قبلی", "Previous version"), L(`سریال ${num(p.previous.serial)} برای برگشت نگه داشته شده`, `serial ${p.previous.serial} kept for rollback`)) : ""}
+    <div style="margin-top:10px">${engineRuntimeLine(e)}</div>
+    ${e.last_health_message ? `<p class="small muted" style="margin-top:10px">${esc(engineHealthText(e))}</p>` : ""}`,
+    foot: `${p ? `<button type="button" class="btn btn-secondary" id="ed-diag">${ic("activity")}<span>${L("عیب‌یابی کانتینر", "Troubleshoot the container")}</span></button>` : ""}<button type="button" class="btn btn-secondary" id="ed-set" data-eng-edit="${e.id}">${ic("sliders")}<span>${L("تنظیمات", "Settings")}</span></button><button type="button" class="btn btn-primary" data-close>${L("بستن", "Close")}</button>` });
+  const d = $("#ed-diag", s.el); if (d) d.addEventListener("click", () => { s.close(); engineDiagSheet(p); });
+  $("#ed-set", s.el).addEventListener("click", () => { s.close(); engineSheet(e); });
+}
+function containerMenuItems(p) {
+  return [
+    { label: L("جزئیات و عیب‌یابی کانتینر", "Container details and troubleshooting"), icon: "activity", run: () => engineDiagSheet(p) },
+    { label: L("ترمینال داخل کانتینر", "Terminal inside the container"), icon: "terminal", run: () => engineShell(p) },
+    { label: L("دستورهای وضعیت و رابط وب…", "Status commands and web UI…"), icon: "sliders", run: () => engineAdminSettingsSheet(p) },
+    { label: L("راه‌اندازی دوباره کانتینر", "Restart the container"), icon: "refresh", run: () => containerAction(p, "restart") },
+    ...(p.previous ? [{ label: L("برگشت به نسخه قبلی", "Go back to the previous version"), icon: "undo", run: () => containerAction(p, "rollback") }] : []),
+    ...(p.running ? [{ label: L("توقف کانتینر", "Stop the container"), icon: "power", run: () => containerAction(p, "stop") }] : [{ label: L("راه‌اندازی کانتینر", "Start the container"), icon: "power", run: () => containerAction(p, "start") }]),
+  ];
+}
 PAGES.engines = async (box) => {
   const [presets, engines, res, ctr] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners"), api("/api/scanners/resources").catch(() => null), api("/api/scanners/containers").catch(() => null)]);
   S.cache.presets = presets;
   const active = engines.filter((e) => e.enabled);
   const healthy = active.filter((e) => e.last_health_status === "healthy");
-  box.innerHTML = `${pageHead(L("آنتی‌ویروس‌ها", "Antivirus engines"), L("هر فایل پیش از انتقال با همه آنتی‌ویروس‌های روشن بررسی می‌شود. اینجا می‌توانید بدون برنامه‌نویسی آنتی‌ویروس اضافه یا حذف کنید.", "Every file is checked by every active engine before transfer. Add or remove engines without code."),
-    `<button type="button" class="btn btn-primary" id="add-engine">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}
-    ${memoryBanner(res)}
-    ${active.length && healthy.length < active.length ? `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L(`${num(active.length - healthy.length)} آنتی‌ویروس آماده نیست`, `${active.length - healthy.length} engine(s) not healthy`)}</div><div class="b-text">${L("تا وقتی همه آنتی‌ویروس‌های الزامی آماده نشوند، انتقال‌ها متوقف می‌مانند. «بررسی سلامت» یا «به‌روزرسانی بانک ویروس» را امتحان کنید.", "Transfers stay blocked until every required engine is healthy. Try “Check health” or “Update database”.")}</div></div></div>` : ""}
-    ${engines.length ? `<div class="group">${engines.map((e) => `
-      <div class="item">
-        <span class="item-icon ${e.enabled ? healthKind(e.last_health_status) || "neutral" : "neutral"}">${ic("bug", "ic-sm")}</span>
-        <div class="grow" style="min-width:0">
-          <div class="row wrap"><span class="item-title">${esc(e.name)}</span>
-            ${e.enabled ? stateChip(healthKind(e.last_health_status), healthLabel(e.last_health_status)) : stateChip("", L("خاموش", "Off"))}
-            ${e.required ? stateChip("tint", L("الزامی", "Required")) : stateChip("", L("مشورتی", "Advisory"))}</div>
-          <div class="item-sub">${esc((presets.find((p) => p.engine_type === e.engine_type) || {})[S.lang === "fa" ? "label_fa" : "label"] || e.engine_type)}
-            · ${L("بانک ویروس", "Database")} <span class="mono">${esc(e.last_db_version || "—")}</span>${e.last_db_updated_at ? ` · ${L("به‌روز شده", "updated")} ${esc(when(e.last_db_updated_at))}` : ""}</div>
-          ${engineRuntimeLine(e)}
-          ${e.last_health_message && e.last_health_status !== "healthy" ? `<div class="item-sub" style="color:var(--warn)">${esc(engineHealthText(e))}</div>` : ""}
-          ${e.enabled && e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor" ? `<div class="item-sub" style="color:var(--warn)">${ic("alert", "ic-sm")} ${esc(cdnBlockedText(e.update.last_result.until))}</div>` : ""}
-          ${esetNeedsExclusion(e) ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eset-ex="${e.id}">${ic("shield", "ic-sm")}<span>${L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection")}</span></button></div>` : ""}
-          ${e.enabled && isStale(e) && (e.update?.sources || []).length > 1 ? `<div class="row wrap" style="margin-top:6px;gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button><button type="button" class="btn btn-quiet btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی بانک ویروس", "Update database")}</span></button></div>` : ""}
-          ${(e.update?.sources || []).length > 1 ? `<div class="item-sub">${ic("download", "ic-sm")} ${L("منبع به‌روزرسانی", "Update source")}: ${esc((UPDATE_SOURCES(e.engine_type)[e.update.source] || [e.update.source])[0])}${e.update.last_pack ? ` · ${L("آخرین بسته", "last package")} «${esc(e.update.last_pack.label || "")}»` : ""}</div>` : ""}
-        </div>
-        <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-eng-edit="${e.id}">${ic("sliders", "ic-sm")}<span>${L("تنظیمات", "Settings")}</span></button>${manageBtn(`data-eng="${e.id}"`)}</span>
-      </div>`).join("")}</div>`
+  const packOf = (e) => enginePackOf(e, ctr);
+  const used = new Set(engines.map((e) => packOf(e)?.pack_id).filter(Boolean));
+  const orphans = (ctr?.packs || []).filter((p) => p.manifest && !used.has(p.pack_id));
+  box.innerHTML = `${pageHead(L("آنتی‌ویروس‌ها", "Antivirus engines"), L("هر فایل پیش از انتقال با همه آنتی‌ویروس‌های روشن بررسی می‌شود. روی هر ردیف بزنید تا جزئیاتش را ببینید؛ کارها در منوی ⋯ هستند.", "Every file is checked by every active engine before transfer. Tap a row for its details; actions are in its ⋯ menu."),
+    `<button type="button" class="btn btn-secondary" id="ctr-upload">${ic("arrow-up")}<span>${L("نصب بسته (.kmavengine)", "Install a bundle (.kmavengine)")}</span></button><button type="button" class="btn btn-primary" id="add-engine">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}
+    ${active.length && healthy.length < active.length ? `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L(`${num(active.length - healthy.length)} آنتی‌ویروس آماده نیست؛ انتقال‌ها متوقف می‌مانند`, `${active.length - healthy.length} engine(s) not healthy; transfers wait`)}</div><div class="b-text">${L("کنار هر آنتی‌ویروسِ ناآماده، علت و دکمه رفع آن آمده است.", "Each engine that is not ready shows why, with a button to fix it.")}</div></div></div>` : ""}
+    ${res && res.over ? memoryBanner(res) : ""}
+    ${engines.length ? `<div class="group">${engines.map((e) => engineRow(e, packOf(e), presets)).join("")}${orphans.map(orphanPackRow).join("")}</div>`
     : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("تا آنتی‌ویروسی اضافه نشود، هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}
-    ${engineContainersCard(ctr)}`;
+    <p class="muted small" style="margin-top:12px">${active.length ? L(`${num(healthy.length)} از ${num(active.length)} آنتی‌ویروس روشن آماده است.`, `${healthy.length} of ${active.length} active engines ready.`) : ""}${res && !res.over && res.total_mb ? ` ${L(`رم آزاد برای آنتی‌ویروس‌ها کافی است (${num(Math.round(res.engines_mb / 1024 * 10) / 10)} از ${num(Math.round(res.available_mb / 1024 * 10) / 10)} گیگابایت).`, `Enough memory for the engines (${Math.round(res.engines_mb / 1024 * 10) / 10} of ${Math.round(res.available_mb / 1024 * 10) / 10} GB).`)}` : ""}${ctr && !ctr.incus ? ` ${L("Incus نصب نیست؛ آنتی‌ویروس کانتینری نمی‌شود نصب کرد.", "Incus is not installed; engine containers cannot be installed.")}` : ""}</p>`;
   const cu = $("#ctr-upload", box); if (cu) cu.addEventListener("click", () => engineBundleSheet());
   $$("[data-ctr]", box).forEach((b) => b.addEventListener("click", () => {
     const p = (ctr?.packs || []).find((x) => x.pack_id === b.dataset.ctr);
     menu(b, [
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => containerAction(p, "selftest") },
-      { label: L("راه‌اندازی دوباره", "Restart"), icon: "refresh", run: () => containerAction(p, "restart") },
-      ...(p.previous ? [{ label: L("برگشت به نسخه قبلی", "Go back to the previous version"), icon: "undo", run: () => containerAction(p, "rollback") }] : []),
-      ...(p.running ? [{ label: L("توقف", "Stop"), icon: "power", run: () => containerAction(p, "stop") }] : [{ label: L("راه‌اندازی", "Start"), icon: "power", run: () => containerAction(p, "start") }]),
-      "-",
-      { label: L("حذف", "Remove"), icon: "trash", danger: true, run: () => containerAction(p, "remove") },
+      "-", ...containerMenuItems(p),
+      "-", { label: L("حذف", "Remove"), icon: "trash", danger: true, run: () => containerAction(p, "remove") },
     ]);
   }));
   $("#add-engine").addEventListener("click", () => engineSheet());
   const a2 = $("#add-engine-2"); if (a2) a2.addEventListener("click", () => engineSheet());
-  $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", () => updateSourceSheet(engines.find((x) => x.id === Number(b.dataset.engSrc)))));
-  $$("[data-eset-ex]", box).forEach((b) => b.addEventListener("click", () => esetExclusions(engines.find((x) => x.id === Number(b.dataset.esetEx)))));
-  $$("[data-eng-upd]", box).forEach((b) => b.addEventListener("click", () => engineAction(engines.find((x) => x.id === Number(b.dataset.engUpd)), "update-db")));
-  $$("[data-eng-edit]", box).forEach((b) => b.addEventListener("click", () => engineSheet(engines.find((x) => x.id === Number(b.dataset.engEdit)))));
-  $$("[data-eng]", box).forEach((b) => b.addEventListener("click", () => {
-    const e = engines.find((x) => x.id === Number(b.dataset.eng));
-    menu(b, [
-      { label: L("بررسی سلامت", "Check health"), icon: "activity", run: () => engineAction(e, "health") },
-      { label: L("به‌روزرسانی بانک ویروس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
-      ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
-      ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به بانک ویروس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : []),
-      { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => engineAction(e, "selftest") },
-      ...(e.engine_type === "eset" ? [{ label: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection"), icon: "shield", run: () => esetExclusions(e) }] : []),
-      { label: L("تنظیمات", "Settings"), icon: "sliders", run: () => engineSheet(e) },
-      { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
-        try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/scanners/${e.id}`, { method: "PUT", json: { enabled: !e.enabled } })); toast(e.enabled ? L("آنتی‌ویروس خاموش شد.", "Engine turned off.") : L("آنتی‌ویروس روشن شد.", "Engine turned on."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
-      } },
-      "-",
-      { label: L("حذف", "Delete"), icon: "trash", danger: true, run: async () => {
+  const byId = (v) => engines.find((x) => x.id === Number(v));
+  $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); updateSourceSheet(byId(b.dataset.engSrc)); }));
+  $$("[data-eset-ex]", box).forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); esetExclusions(byId(b.dataset.esetEx)); }));
+  $$("[data-eng-upd]", box).forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); engineAction(byId(b.dataset.engUpd), "update-db"); }));
+  $$("[data-eng-chk]", box).forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); engineAction(byId(b.dataset.engChk), "health"); }));
+  $$("[data-ctr-start]", box).forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); containerAction((ctr?.packs || []).find((x) => x.pack_id === b.dataset.ctrStart), "start"); }));
+  $$("[data-eng-row]", box).forEach((r) => r.addEventListener("click", (ev) => {
+    if (ev.target.closest("button, a, input")) return;
+    const e = byId(r.dataset.engRow);
+    engineDetailsSheet(e, packOf(e));
+  }));
+  $$("[data-eng]", box).forEach((b) => b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const e = byId(b.dataset.eng);
+    const p = packOf(e);
+    const toggle = { label: e.enabled ? L("خاموش کردن", "Turn off") : L("روشن کردن", "Turn on"), icon: "power", run: async () => {
+      try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/scanners/${e.id}`, { method: "PUT", json: { enabled: !e.enabled } })); toast(e.enabled ? L("آنتی‌ویروس خاموش شد.", "Engine turned off.") : L("آنتی‌ویروس روشن شد.", "Engine turned on."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+    } };
+    const del = p ? { label: L("حذف (همراه کانتینر)", "Delete (with its container)"), icon: "trash", danger: true, run: () => containerAction(p, "remove") }
+      : { label: L("حذف", "Delete"), icon: "trash", danger: true, run: async () => {
         if (!(await confirmSheet({ title: L(`«${e.name}» حذف شود؟`, `Delete “${e.name}”?`), text: L("فایل‌ها دیگر با این آنتی‌ویروس بررسی نمی‌شوند.", "Files will no longer be checked by this engine."), confirm: L("حذف آنتی‌ویروس", "Delete engine"), danger: true }))) return;
         try { await api(`/api/scanners/${e.id}`, { method: "DELETE" }); toast(L("آنتی‌ویروس حذف شد.", "Engine deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
-      } },
+      } };
+    menu(b, [
+      { label: L("جزئیات", "Details"), icon: "info", run: () => engineDetailsSheet(e, p) },
+      { label: L("بررسی سلامت", "Check health"), icon: "activity", run: () => engineAction(e, "health") },
+      { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => (p ? containerAction(p, "selftest") : engineAction(e, "selftest")) },
+      ...(p ? [] : ["-", { label: L("به‌روزرسانی بانک ویروس", "Update database"), icon: "refresh", run: () => engineAction(e, "update-db") },
+        ...((e.update?.sources || []).length > 1 ? [{ label: L("منبع به‌روزرسانی…", "Update source…"), icon: "download", run: () => updateSourceSheet(e) }] : []),
+        ...(e.runtime?.db_slots?.can_rollback ? [{ label: L("برگشت به بانک ویروس قبلی", "Use the previous database"), icon: "undo", run: () => rollbackDb(e) }] : [])]),
+      ...(p ? ["-", ...containerMenuItems(p)] : []),
+      "-",
+      { label: L("تنظیمات", "Settings"), icon: "sliders", run: () => engineSheet(e) },
+      ...(e.engine_type === "eset" ? [{ label: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection"), icon: "shield", run: () => esetExclusions(e) }] : []),
+      toggle,
+      "-",
+      del,
     ]);
   }));
 };
@@ -4344,7 +4449,7 @@ async function sysTerminal(box, top) {
   const o = $("#sh-open", box);
   if (o) o.addEventListener("click", () => shellReauthSheet());
 }
-function shellReauthSheet() {
+function shellReauthSheet(engine) {
   const s = sheet({
     title: L("تأیید دوباره هویت", "Confirm it's you"),
     body: `<p class="muted">${L("برای باز کردن ترمینال، رمز حساب مدیریتی خودتان را دوباره وارد کنید.", "To open the terminal, enter your admin password again.")}</p>
@@ -4356,7 +4461,7 @@ function shellReauthSheet() {
   const go2 = (e) => busy(e.currentTarget || $("#sh-go", s.el), L("در حال بررسی…", "Checking…"), async () => {
     try {
       const r = await api("/api/admin/system/shell/ticket", { method: "POST", json: { password: val("sh-pw"), otp: val("sh-otp").trim() || null } });
-      s.close(); openTerminal(r.ticket);
+      s.close(); openTerminal(r.ticket, engine);
     } catch (err) { const el = $("#sh-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
   });
   $("#sh-go", s.el).addEventListener("click", go2);
@@ -4374,11 +4479,11 @@ function loadXterm() {
   });
   return xtermLoader;
 }
-async function openTerminal(ticket) {
+async function openTerminal(ticket, engine) {
   if ($("#term-overlay")) return;
   const ov = document.createElement("div");
   ov.id = "term-overlay"; ov.className = "rv-overlay"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true");
-  ov.innerHTML = `<div class="rv-bar"><div class="rv-title">${ic("terminal", "ic-sm")} <span>${L("ترمینال مدیر", "Admin terminal")}</span><span class="chip" id="term-state">${L("در حال اتصال…", "Connecting…")}</span></div>
+  ov.innerHTML = `<div class="rv-bar"><div class="rv-title">${ic("terminal", "ic-sm")} <span>${engine ? L(`ترمینال داخل کانتینر ${esc(engine)}`, `Terminal inside the ${esc(engine)} container`) : L("ترمینال مدیر", "Admin terminal")}</span><span class="chip" id="term-state">${L("در حال اتصال…", "Connecting…")}</span></div>
     <button type="button" class="btn btn-danger btn-sm" id="term-close">${ic("x", "ic-sm")}<span>${L("بستن ترمینال", "Close the terminal")}</span></button></div>
     <div class="term-stage" id="term-stage" dir="ltr"></div>`;
   document.body.appendChild(ov);
@@ -4394,7 +4499,7 @@ async function openTerminal(ticket) {
   term.open($("#term-stage", ov));
   fit.fit();
   window.addEventListener("resize", onResize);
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/admin/system/shell/ws?ticket=${encodeURIComponent(ticket)}&rows=${term.rows}&cols=${term.cols}`;
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/admin/system/shell/ws?ticket=${encodeURIComponent(ticket)}&rows=${term.rows}&cols=${term.cols}${engine ? `&engine=${encodeURIComponent(engine)}` : ""}`;
   ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { state(L("وصل است", "Connected")); term.focus(); };
@@ -5974,10 +6079,50 @@ const AV_NAMES = { clamav: "ClamAV", kesl: "Kaspersky (KESL)", eset: "ESET" };
 const ENGINE_INPUTS = {
   clamav: () => L("بانک ویروس: از تصویر رسمی ClamAV در Docker Hub (پیشنهادی؛ بانک ویروس هر روز تازه است)، از فایل‌های .cvd که در صفحه «به‌روزرسانی آنتی‌ویروس» به کنسول داده‌اید، یا با بارگذاری main.cvd، daily.cvd و bytecode.cvd همین‌جا.", "Database: from the official ClamAV image on Docker Hub (recommended; refreshed daily), from the .cvd files you gave the console on “Antivirus updates”, or by uploading main.cvd, daily.cvd and bytecode.cvd here."),
   yara: () => L("قانون‌های YARA سازمان (فایل‌های .yar یا .yara). قانونی که کامپایل نشود ساخت را متوقف می‌کند. یک قانون آزمایشی EICAR همیشه اضافه می‌شود تا آزمایش سلامت کار کند.", "Your organisation's YARA rules (.yar or .yara). A rule that does not compile stops the build. An EICAR test rule is always added so the health test works."),
-  eset: () => L("بسته نصب ESET Server Security for Linux (فایل .bin از سایت ESET) و فایل لایسنس آفلاین (.lf). محافظت بلادرنگ و ماژول‌های دیگر در کانتینر خاموش می‌شوند؛ فقط اسکن درخواستی می‌ماند.", "The ESET Server Security for Linux installer (.bin from ESET) and an offline licence file (.lf). Real-time protection and the other modules are turned off in the container; only on-demand scanning stays."),
-  kesl: () => L("بسته نصب Kaspersky Endpoint Security for Linux (فایل .deb) و فایل کلید (.key). محافظت بلادرنگ (File Threat Protection) و ماژول‌های دیگر خاموش می‌شوند.", "The Kaspersky Endpoint Security for Linux package (.deb) and a key file (.key). File Threat Protection and the other modules are turned off."),
+  eset: () => L("بسته نصب ESET Server Security for Linux (فایل .bin از سایت ESET) و فایل لایسنس آفلاین (.lf)؛ اختیاری modules.tgz (ماژول‌های یک ESET به‌روز، راهنما) تا فقط تغییرات دانلود شود. محافظت بلادرنگ و ماژول‌های دیگر در کانتینر خاموش می‌شوند؛ فقط اسکن درخواستی می‌ماند.", "The ESET Server Security for Linux installer (.bin from ESET) and an offline licence file (.lf); optionally modules.tgz (the modules of an updated ESET, see the guide) so only the changes are downloaded. Real-time protection and the other modules are turned off in the container; only on-demand scanning stays."),
+  kesl: () => L("بسته نصب Kaspersky Endpoint Security for Linux (فایل .deb) و فایل کلید (.key)؛ اختیاری updates.tgz (بانک ویروس یک KESL به‌روز، راهنما) تا فقط تغییرات دانلود شود. محافظت بلادرنگ (File Threat Protection) و ماژول‌های دیگر خاموش می‌شوند.", "The Kaspersky Endpoint Security for Linux package (.deb) and a key file (.key); optionally updates.tgz (the databases of an updated KESL, see the guide) so only the changes are downloaded. File Threat Protection and the other modules are turned off."),
   mdatp: () => L("بسته mdatp (فایل .deb از Microsoft) و اسکریپت ورود به سازمان (MicrosoftDefenderATPOnboardingLinuxServer.py، از Microsoft Defender portal). حالت فقط-اسکن (passive) و بدون حسگر eBPF تنظیم می‌شود.", "The mdatp package (.deb from Microsoft) and the onboarding script (MicrosoftDefenderATPOnboardingLinuxServer.py from the Microsoft Defender portal). Set to scan-only (passive) without the eBPF sensor."),
 };
+// 2.10.1: what a running build is doing right now (so a long build never looks stuck)
+const BUILD_PHASES = [
+  [/^download the official ClamAV image/, () => L("دانلود تصویر رسمی ClamAV (بانک ویروس تازه)", "Downloading the official ClamAV image (fresh database)")],
+  [/^update the databases with freshclam/, () => L("تازه کردن بانک ویروس با freshclam", "Refreshing the database with freshclam")],
+  [/^launch /, () => L("راه‌اندازی کانتینر ساخت از Ubuntu 24.04", "Starting the build container from Ubuntu 24.04")],
+  [/^run the recipe/, () => L("نصب و آماده‌سازی آنتی‌ویروس داخل کانتینر", "Installing and preparing the engine in the container")],
+  [/^stop the build container/, () => L("بستن کانتینر ساخت", "Stopping the build container")],
+  [/^publish /, () => L("ساختن ایمیج از کانتینر", "Making the image from the container")],
+  [/^export the image file/, () => L("نوشتن فایل ایمیج", "Writing the image file")],
+  [/^sign and publish/, () => L("امضا و انتشار برای دستگاه‌ها", "Signing and publishing for the devices")],
+];
+function buildStepLabel(s) { const m = BUILD_PHASES.find(([re]) => re.test(s)); return m ? m[1]() : s; }
+function buildProgress(b) {
+  if (!b || b.state !== "building") return "";
+  const pr = b.progress || {};
+  const steps = pr.steps || [];
+  const since = b.started_at ? Math.max(0, Math.round((Date.now() - Date.parse(b.started_at)) / 1000)) : 0;
+  const mins = `${Math.floor(since / 60)}:${String(since % 60).padStart(2, "0")}`;
+  const list = steps.map((s, i) => {
+    const last = i === steps.length - 1;
+    const known = BUILD_PHASES.some(([re]) => re.test(s.text));
+    return `<div class="row" style="gap:8px;align-items:flex-start${known ? "" : ";padding-inline-start:22px"}">${last ? orb("solving", 16) : ic("check", "ic-sm")}<span class="${known ? "" : "small"}" ${known ? "" : 'dir="ltr"'}>${esc(buildStepLabel(s.text))}</span><span class="small muted mono" style="margin-inline-start:auto">${esc(s.at)}</span></div>`;
+  }).join("");
+  return `<div class="stack-sm" data-bprog style="border:1px solid var(--border);border-radius:10px;padding:10px">
+    <div class="row" style="justify-content:space-between"><b>${L("مراحل ساخت", "Build steps")}</b><span class="small muted">${L(`زمان سپری‌شده ${mins}`, `elapsed ${mins}`)}${pr.last_line_at ? ` · ${L("آخرین خروجی", "last output")} ${esc(pr.last_line_at)}` : ""}</span></div>
+    ${list || `<div class="wait-line">${orb("connecting", 16)}<span>${L("در حال آماده‌سازی…", "Getting ready…")}</span></div>`}
+    ${(pr.tail || []).length ? `<pre class="pre" dir="ltr" style="margin:0;max-height:180px;overflow:auto;font-size:11px">${esc(pr.tail.join("\n"))}</pre>` : ""}
+    <div class="small muted">${L("ساخت بسته به سرعت اینترنت کنسول از چند دقیقه تا بیش از یک ساعت طول می‌کشد (دانلود بانک ویروس سازنده). تا وقتی «آخرین خروجی» جلو می‌رود، کار در جریان است. می‌توانید از این صفحه بیرون بروید.", "Depending on the console's internet speed a build takes from a few minutes to over an hour (the vendor's database download). While “last output” keeps moving, the build is working. You can leave this page.")}</div></div>`;
+}
+function scheduleLine(e) {
+  const s = e.schedule || {};
+  const auto = e.pack_id === "clamav" || e.pack_id === "yara";
+  const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(s.hour) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
+  return `<div class="stack-sm" style="border-top:1px solid var(--border);padding-top:8px">
+    <label class="row" style="gap:8px"><input type="checkbox" data-es-on="${esc(e.pack_id)}" ${s.enabled ? "checked" : ""} ${!auto && !(e.kept_inputs || []).length ? "disabled" : ""}><span>${L("ساخت خودکار با بانک ویروس تازه", "Rebuild automatically with a fresh database")}</span></label>
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}">${hrs}</select>
+      <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, `${n} day(s)`)}</option>`).join("")}</select>
+      ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
+    <div class="small muted">${e.pack_id === "clamav" ? L("اگر بانک ویروس عوض نشده باشد نسخه جدیدی منتشر نمی‌شود.", "Nothing is published when the database did not change.") : auto ? "" : (e.kept_inputs || []).length ? L(`با فایل‌های آخرین ساخت: ${(e.kept_inputs || []).join("، ")}`, `Uses the files of the last build: ${(e.kept_inputs || []).join(", ")}`) : L("یک بار دستی بسازید؛ ساخت خودکار فایل‌های همان ساخت را دوباره به کار می‌برد.", "Build it once by hand; the automatic build reuses that build's files.")}${s.last_run ? ` · ${L("آخرین اجرای خودکار", "last automatic run")} ${esc(when(s.last_run))}` : ""}</div></div>`;
+}
 PAGES.enginectr = async (box) => {
   const d = await api("/api/central/engines");
   const nm = (e) => e.engine?.name || e.pack_id;
@@ -5990,17 +6135,40 @@ PAGES.enginectr = async (box) => {
         <div class="small muted">${p ? esc(`${L("سریال", "Serial")} ${p.serial} · ${p.engine?.version || ""} · ${L("بانک", "db")} ${p.db?.version || "—"} · ${when(p.published_at)} · ${bytes(p.size)} · ${p.actor}`) : L("هنوز ساخته نشده", "Not built yet")}</div>
         <div class="small muted">${L(`${num(e.devices.length)} دستگاه این آنتی‌ویروس را در کانتینر اجرا می‌کنند`, `${e.devices.length} device(s) run this engine in a container`)}${e.devices.length ? ": " + esc(e.devices.map((x) => `${x.device} (${x.serial ?? "?"})`).join("، ")) : ""}</div>
         ${b && b.state === "failed" ? `<div class="small" style="color:var(--danger)">${esc(b.message)}</div>` : ""}
+        ${b && b.state === "done" && b.unchanged ? `<div class="small muted">${L("ساخت خودکار: بانک ویروس عوض نشده بود؛ چیزی منتشر نشد.", "Automatic build: the database had not changed; nothing was published.")}</div>` : ""}
         <div class="hint">${ENGINE_INPUTS[e.pack_id] ? ENGINE_INPUTS[e.pack_id]() : ""}</div></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-eb="${esc(e.pack_id)}" ${b?.state === "building" ? "disabled" : ""}>${ic("package", "ic-sm")}<span>${L("ساختن", "Build")}</span></button>
         ${p ? `<a class="btn btn-secondary btn-sm" href="/api/central/engines/${esc(e.pack_id)}/download">${ic("download", "ic-sm")}<span>${L("دانلود (.kmavengine)", "Download (.kmavengine)")}</span></a>` : ""}</div></div>
       ${p ? `<label class="row" style="gap:8px"><input type="checkbox" data-ea="${esc(e.pack_id)}" ${p.auto_install ? "checked" : ""}><span>${L("روی همه دستگاه‌های متصل هم نصب شود (دستگاه‌هایی که این آنتی‌ویروس را دارند همیشه نسخه جدید را می‌گیرند)", "Also install on every connected device (devices that already run this engine always get the new version)")}</span></label>` : ""}
-      ${b && b.log ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
+      ${buildProgress(b)}
+      ${scheduleLine(e)}
+      ${b && b.log && b.state !== "building" ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
     </div>`; }).join("")}</div>`;
   $$("[data-ea]", box).forEach((c) => c.addEventListener("change", async () => {
     try { await api(`/api/central/engines/${c.dataset.ea}/auto-install`, { method: "PUT", json: { on: c.checked } }); toast(L("ذخیره شد.", "Saved."), "ok"); } catch (err) { toast(err.message, "err"); c.checked = !c.checked; }
   }));
   $$("[data-eb]", box).forEach((b) => b.addEventListener("click", () => engineBuildSheet(d.engines.find((x) => x.pack_id === b.dataset.eb))));
-  if (d.engines.some((e) => e.build?.state === "building")) setTimeout(() => { if (S.admin === "enginectr") drawPage(); }, 8000);
+  const saveSched = async (pid) => {
+    const g = (k) => $(`[data-es-${k}="${pid}"]`, box);
+    try {
+      await api(`/api/central/engines/${encodeURIComponent(pid)}/schedule`, { method: "PUT", json: { enabled: g("on").checked, hour: Number(g("hour").value), every_days: Number(g("days").value), source: g("src") ? g("src").value : "official" } });
+      toast(L("ذخیره شد.", "Saved."), "ok");
+    } catch (err) { toast(err.message, "err"); drawPage(); }
+  };
+  $$("[data-es-on],[data-es-hour],[data-es-days],[data-es-src]", box).forEach((c) => c.addEventListener("change", () => saveSched(c.dataset.esOn || c.dataset.esHour || c.dataset.esDays || c.dataset.esSrc)));
+  if (d.engines.some((e) => e.build?.state === "building")) {
+    // refresh only the progress boxes every 4 s; redraw the page once a build ends
+    const tickP = async () => {
+      if (S.admin !== "enginectr" || !document.body.contains(box)) return;
+      let n;
+      try { n = await api("/api/central/engines"); } catch { setTimeout(tickP, 8000); return; }
+      if (n.engines.some((e, i) => (e.build?.state || "") !== (d.engines[i]?.build?.state || ""))) { drawPage(); return; }
+      $$("[data-bprog]", box).forEach((el, i) => { const e = n.engines.filter((x) => x.build?.state === "building")[i]; if (e) el.outerHTML = buildProgress(e.build); });
+      startOrbs(box);
+      setTimeout(tickP, 4000);
+    };
+    setTimeout(tickP, 4000);
+  }
 };
 function engineBuildSheet(e) {
   const clam = e.pack_id === "clamav";

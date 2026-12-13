@@ -1281,6 +1281,25 @@ class AutoInstallIn(BaseModel):
     on: bool
 
 
+class EngineScheduleIn(BaseModel):
+    enabled: bool
+    hour: int = 3
+    every_days: int = 1
+    source: str = "official"
+
+
+@router.put("/engines/{pack_id}/schedule")
+def api_engine_schedule(pack_id: str, payload: EngineScheduleIn, admin: CurrentUser = Depends(central_admin)):
+    """2.10.1: rebuild this engine on a schedule (fresh database), reusing the files of the last build."""
+    try:
+        s = engines.set_schedule(pack_id, payload.enabled, payload.hour, payload.every_days, payload.source)
+    except engines.BuildRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    record_audit(action="central.engine_schedule", actor=admin.username, severity="WARNING", resource_type="engine_pack",
+                 resource_id=pack_id, details={k: s[k] for k in ("enabled", "hour", "every_days", "source")})
+    return s
+
+
 @router.put("/engines/{pack_id}/auto-install")
 def api_engine_auto_install(pack_id: str, payload: AutoInstallIn, admin: CurrentUser = Depends(central_admin)):
     try:
