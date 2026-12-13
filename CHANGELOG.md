@@ -12,6 +12,14 @@ troubleshooting, command and web; nothing hard-coded for one vendor, and the eng
 - Each recipe declares `diag` (status commands) and an optional `web` (scheme, port, path); the build writes them to
   `/etc/kmav/engine.json` in the image. Per engine, the administrator can replace them (**⋯ › Status commands and web
   UI…**); stored next to the engine row, never touching scan settings. Opening a vendor web UI in the panel follows.
+**A tidy Antivirus engines page** (Saeed, 2026-12-13: the kiosk's engines page was cluttered and confusing)
+- One list, one row per engine: name, state, an Advisory label when not required, one short line (where it runs,
+  database, when updated) and only when something is wrong one orange line with one button that fixes it.
+- Tap a row for **Details** (role, runtime, version, database, update source, container serial and RAM, previous
+  version, digest, database slots). The ⋯ menu is grouped: check/test, database, container, settings, delete.
+- Container engines are no longer listed twice (the separate "Engine containers" section is gone; bundles without an
+  engine row still show in the list). **Install a bundle (.kmavengine)** moved to the page header.
+
 **Build progress and automatic builds** (Saeed, 2026-12-13: a manual build must show its steps so it never looks stuck;
 agreed to scheduled builds)
 - `kiosk-mav-engine` writes `<folder>/.progress.log` as it goes (its own steps, the recipe's `KMAV-STEP` lines and every

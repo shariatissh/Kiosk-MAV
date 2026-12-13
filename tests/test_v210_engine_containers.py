@@ -430,7 +430,7 @@ def test_routes_exist():
 
 def test_ui_and_nginx():
     app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    for needle in ("function engineContainersCard", "/api/scanners/containers/upload", "PAGES.enginectr", '"enginectr", "server"',
+    for needle in ("function engineRow", "function enginePackOf", "containerMenuItems(p)", "/api/scanners/containers/upload", "PAGES.enginectr", '"enginectr", "server"',
                    "/api/central/engines/", "auto-install", "آنتی‌ویروس‌های کانتینری", "Engine containers"):
         assert needle in app, needle
     ngx = (ROOT / "system" / "nginx" / "kiosk-mav.conf").read_text(encoding="utf-8")
