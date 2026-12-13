@@ -355,6 +355,12 @@ class Monitor:
                 db.rollback()
             finally:
                 db.close()
+            try:  # 2.10.1: scheduled engine container builds
+                from backend.app.central import engines
+
+                engines.tick()
+            except Exception:
+                log.exception("scheduled engine build check failed")
 
 
 monitor = Monitor()

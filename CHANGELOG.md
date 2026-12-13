@@ -12,6 +12,17 @@ troubleshooting, command and web; nothing hard-coded for one vendor, and the eng
 - Each recipe declares `diag` (status commands) and an optional `web` (scheme, port, path); the build writes them to
   `/etc/kmav/engine.json` in the image. Per engine, the administrator can replace them (**⋯ › Status commands and web
   UI…**); stored next to the engine row, never touching scan settings. Opening a vendor web UI in the panel follows.
+**Build progress and automatic builds** (Saeed, 2026-12-13: a manual build must show its steps so it never looks stuck;
+agreed to scheduled builds)
+- `kiosk-mav-engine` writes `<folder>/.progress.log` as it goes (its own steps, the recipe's `KMAV-STEP` lines and every
+  line the vendor installer prints, streamed). The console's engine page shows **Build steps** live (every 4 s):
+  finished steps, the running one, elapsed time, the time of the last output and the last lines.
+- **Rebuild automatically with a fresh database**: per engine, an hour (console clock) and an interval (1-14 days).
+  ESET, Kaspersky and Defender reuse the files of the last manual build (kept under `central/engines/inputs/<pack>`,
+  0600, replaced by each manual build, removed with the engine). A scheduled ClamAV build whose daily database did not
+  change publishes nothing.
+- KESL in a system container: setup no longer refuses (its fanotify checker answers "available" only during setup);
+  File Threat Protection stays stopped and off at start; databases are checked before the image is made.
 - Builds: the build folders are handed back to the service so they are cleaned up; ESET's module update has a time
   limit, and an optional modules.tgz (ESET's signed em*_64.dat from any updated ESET for Linux) seeds the
   modules so the build fetches only the changes instead of ~500 MB; a build without a detection engine fails clearly; KESL autoinstall gets `GROUP_CLEAN` and server mode. Guide (fa/en) updated.

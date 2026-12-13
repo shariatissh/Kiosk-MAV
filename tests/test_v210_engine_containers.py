@@ -543,3 +543,86 @@ def test_engine_troubleshooting_routes_and_ui():
     assert "privileged.open_console(rows, cols, engine=engine) if engine" in sr
     g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
     assert "Details and troubleshooting" in g and "جزئیات و عیب‌یابی" in g and "Terminal inside the container" in g
+
+# ------------------------------------------------------------------------------------------ 2.10.1: build progress, schedule
+def test_build_progress_is_read_live(env_ctx, tmp_path):
+    from backend.app.central import engines
+
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / ".progress.log").write_text("10:00:01 KMAV-STEP launch kmav-build-x from images:ubuntu/24.04\n"
+                                        "10:00:09 KMAV-STEP run the recipe\n10:00:10 KMAV-STEP install ESET Server Security\n"
+                                        "10:01:00 Setting up efs (13.2.53.0) ...\n10:02:00 Activation completed successfully.\n")
+    pr = engines._progress({"work": str(work), "input": ""})
+    assert [s["text"] for s in pr["steps"]][-1] == "install ESET Server Security"
+    assert pr["tail"][-1].endswith("Activation completed successfully.") and pr["last_line_at"] == "10:02:00"
+    tool = (ROOT / "system" / "libexec" / "kiosk-mav-engine").read_text(encoding="utf-8")
+    assert "def run_streamed" in tool and '.progress.log' in tool and 'not f.name.startswith(".")' in tool
+    for pack in ("clamav", "yara", "eset", "kesl", "mdatp"):
+        assert "KMAV-STEP " in (ROOT / "system" / "engines" / pack / "build.sh").read_text(encoding="utf-8"), pack
+
+
+def test_build_schedule_and_kept_inputs(env_ctx, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.central import engines
+
+    with pytest.raises(engines.BuildRejected, match="once by hand"):
+        engines.set_schedule("eset", True, 3, 1, "kept")
+    f = tmp_path / "efs.x86_64.bin"
+    f.write_bytes(b"x")
+    d = engines.save_inputs("eset", [("efs.x86_64.bin", f)])
+    assert engines.kept_inputs("eset") == ["efs.x86_64.bin"] and (d / "efs.x86_64.bin").exists()
+    s = engines.set_schedule("eset", True, 3, 2, "x")
+    assert s["enabled"] and s["every_days"] == 2 and s["source"] == "kept"
+    for bad in ((24, 1), (3, 0), (3, 31)):
+        with pytest.raises(engines.BuildRejected):
+            engines.set_schedule("eset", True, *bad, "kept")
+    with pytest.raises(engines.BuildRejected):
+        engines.set_schedule("clamav", True, 3, 1, "upload")
+    tz = timezone.utc
+    at3 = datetime(2026, 12, 14, 3, 5, tzinfo=tz)
+    assert engines._due(engines.schedule("eset"), at3) and not engines._due(engines.schedule("eset"), at3.replace(hour=4))
+    started = []
+    monkeypatch.setattr(engines, "start_build", lambda pid, inp, src, actor: started.append((pid, sorted(p.name for p in inp.iterdir()) if inp else None, src, actor)))
+    assert engines.tick(at3) == ["eset"]
+    assert started == [("eset", ["efs.x86_64.bin"], "kept", "schedule")]
+    assert engines.tick(at3 + timedelta(minutes=1)) == []           # once per run
+    assert engines.tick(at3 + timedelta(days=1)) == []              # every 2 days
+    assert engines.tick(at3 + timedelta(days=2)) == ["eset"]
+    engines.remove("eset")
+    assert engines.kept_inputs("eset") == [] and not engines.schedule("eset")["enabled"]
+
+
+def test_scheduled_clamav_without_new_database_publishes_nothing(env_ctx, monkeypatch):
+    from backend.app import privileged
+    from backend.app.central import engines
+
+    def fake(op, args, timeout=60, stdin=None):
+        if op == "engine.fetch-clamav":
+            for n in ("main", "daily", "bytecode"):
+                (Path(args[0]) / f"{n}.cvd").write_bytes(b"ClamAV-VDB:13 Dec 2026 04-15 +0000:27850:2000000:90:sig:x:" + b"\0" * 600)
+            return privileged.HelperResult(0, "", "")
+        raise AssertionError(op)
+
+    monkeypatch.setattr(privileged, "run_privileged", fake)
+    engines.root().mkdir(parents=True, exist_ok=True)
+    (engines.root() / "clamav.json").write_text(json.dumps({"pack_id": "clamav", "serial": 4, "db": {"version": "27850"}}))
+    engines.start_build("clamav", None, "official", "schedule")
+    engines._running["clamav"].join(30)
+    job = {e["pack_id"]: e for e in engines.status()}["clamav"]["build"]
+    assert job["state"] == "done" and job.get("unchanged") and "nothing to publish" in job["message"]
+    assert "input" not in job and "work" not in job
+
+
+def test_build_progress_and_schedule_ui_and_guide():
+    from backend.app.central.console import router
+
+    assert any(getattr(r, "path", "") == "/api/central/engines/{pack_id}/schedule" for r in router.routes)
+    app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
+    for needle in ("function buildProgress", "function scheduleLine", "data-es-on", "/schedule`", "data-bprog"):
+        assert needle in app, needle
+    g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
+    assert "مراحل ساخت" in g and "Build steps" in g and "ساخت خودکار" in g and "Automatic build" in g
+    mon = (ROOT / "backend" / "app" / "central" / "monitor.py").read_text(encoding="utf-8")
+    assert "engines.tick()" in mon

@@ -2,17 +2,23 @@
 # Kiosk-MAV engine recipe: Kaspersky Endpoint Security for Linux 12.x, scan-only.
 # Input (/root/kmav-input): kesl_*.deb and the licence: a key file (*.key) or key.txt with an activation code.
 # Set up with Kaspersky's own automatic initial configuration (autoinstall.ini): EULA and privacy policy
-# accepted by the organisation that supplied the licence, KSN off, protection components and scan tasks off
-# (DISABLE_PROTECTION), no file interception (a container has neither fanotify nor a kernel module: KESL falls back to its
-# limited mode, which still scans on demand), no disinfection or deletion (Kiosk-MAV only needs the verdict). Needs the internet during
-# the build (Kaspersky's update servers) for the first databases.
+# accepted by the organisation that supplied the licence, KSN off, no disinfection or deletion (Kiosk-MAV only
+# needs the verdict). Needs the internet during the build (Kaspersky's update servers) for the databases.
+#
+# A system container shares the host's kernel and may not use fanotify or load a kernel module, so KESL's setup
+# refuses to finish ("Failed to configure the system event interception mechanism") although on-demand scanning
+# needs neither. Only for the setup step, KESL's own fanotify checker is replaced by one that answers "available";
+# the original goes back right after. File Threat Protection (the only task that intercepts files) stays stopped
+# and is never started: the container only scans the files the kiosk hands it.
 set -euo pipefail
 IN=/root/kmav-input
+B=/opt/kaspersky/kesl/bin
+echo "KMAV-STEP install the Kaspersky package"
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends python3-minimal perl ca-certificates >/dev/null
 deb=""; for f in "$IN"/kesl*.deb; do [ -f "$f" ] && deb=$f; done
 [ -n "$deb" ] || { echo "missing the Kaspersky package (kesl_*.deb)" >&2; exit 2; }
-apt-get -qq install -y --no-install-recommends "$deb" >/dev/null
+apt-get -qq install -y --no-install-recommends "$deb" >/dev/null 2>&1
 key=""; for f in "$IN"/*.key; do [ -f "$f" ] && key=$f; done
 [ -n "$key" ] || { [ -f "$IN/key.txt" ] && key=$(tr -d ' \r\n' < "$IN/key.txt"); }
 [ -n "$key" ] || { echo "missing the Kaspersky licence (*.key or key.txt)" >&2; exit 2; }
@@ -22,29 +28,26 @@ PRIVACY_POLICY_AGREED=yes
 USE_KSN=no
 INSTALL_LICENSE=$key
 UPDATER_SOURCE=KLServers
-UPDATE_EXECUTE=yes
-KERNEL_SRCS_INSTALL=yes
+UPDATE_EXECUTE=no
 GROUP_CLEAN=no
 LOCALE=en_US.utf8
 SERVER_MODE=yes
-INTERCEPTOR_MODE=UseUpdatableKernelModule
-INTERCEPTOR_APPLY_STRATEGY=RestartServiceManually
-INTERCEPTOR_FALLBACK_STRATEGY=FallbackToLimitedMode
 USE_GUI=no
-DISABLE_PROTECTION=yes
 DISABLE_FILEAV_ACTIONS=yes
 EOF
-# KESL's setup insists on an interception mechanism. A container has no fanotify, so give setup what it needs to
-# compile its kernel module for the build host's kernel; the module never loads in a container, and at run time
-# KESL falls back to its limited mode (no real-time interception, on-demand scanning works). The tools go again.
-KV=$(uname -r)
-apt-get -qq install -y --no-install-recommends make gcc "linux-headers-$KV" >/dev/null 2>&1 \
-  || echo "kmav: kernel headers for $KV are not in the archive; setup may refuse" >&2
-/opt/kaspersky/kesl/bin/kesl-setup.pl --autoinstall=/root/autoinstall.ini
-rm -f /root/autoinstall.ini
-apt-get -qq purge -y make gcc "linux-headers-$KV" >/dev/null 2>&1 || true
-apt-get -qq autoremove -y --purge >/dev/null 2>&1 || true
-/opt/kaspersky/kesl/bin/kesl-control --app-info 2>&1 | grep -iE 'interception|module|limited|status' || true
+echo "KMAV-STEP initial configuration and licence activation"
+cp $B/fanotify-checker /root/fanotify-checker.orig
+printf '#!/bin/sh\nexit 0\n' > $B/fanotify-checker
+set +e; $B/kesl-setup.pl --autoinstall=/root/autoinstall.ini; rc=$?; set -e
+cp /root/fanotify-checker.orig $B/fanotify-checker; rm -f /root/fanotify-checker.orig /root/autoinstall.ini
+[ $rc -eq 0 ] || { echo "KESL initial configuration failed (exit $rc)" >&2; exit 3; }
+# scan-only: real-time protection stopped and off at start; the other protection tasks stay stopped
+$B/kesl-control --stop-task 1 >/dev/null 2>&1 || true
+$B/kesl-control --set-settings 1 --set-autostart no >/dev/null 2>&1 || true
+echo "KMAV-STEP download the Kaspersky databases (several hundred MB on the first build)"
+timeout 3000 $B/kesl-control --start-task 6 -W || true
+$B/kesl-control --app-info 2>&1 | grep -qiE 'databases loaded:\s*Yes' || { echo "KESL has no databases yet (the download did not finish in time)" >&2; exit 4; }
+echo "KMAV-STEP write the scan adapter"
 install -d -m 1777 /var/tmp/kmav
 cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I

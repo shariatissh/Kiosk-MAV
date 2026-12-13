@@ -70,8 +70,63 @@ class EngineError(Exception):
     pass
 
 
+PROGRESS: Path | None = None  # 2.10.1: <out>/.progress.log, read by the console while a build runs
+
+
+def progress(line: str) -> None:
+    if PROGRESS is None:
+        return
+    try:
+        new = not PROGRESS.exists()
+        with PROGRESS.open("a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%H:%M:%S ") + line.rstrip()[:400] + "\n")
+        if new:
+            os.chmod(PROGRESS, 0o640)
+            shutil.chown(PROGRESS, SERVICE_GROUP, SERVICE_GROUP)
+    except (OSError, LookupError):
+        pass
+
+
+def start_progress(out: Path) -> None:
+    global PROGRESS
+    PROGRESS = out / ".progress.log"
+    try:
+        shutil.chown(out, SERVICE_GROUP, SERVICE_GROUP)  # the console reads the log while the build runs
+    except (OSError, LookupError):
+        pass
+
+
 def say(msg: str) -> None:
     print(msg, flush=True)
+    if msg.startswith("KMAV-STEP "):
+        progress(msg)
+
+
+def run_streamed(argv: list[str], timeout: int) -> tuple[int, str, str]:
+    """Runs a long step (the recipe) and copies every line it prints to the progress log as it comes."""
+    import threading
+
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=ENV)
+    bufs: dict[str, list[str]] = {"out": [], "err": []}
+
+    def pump(stream, key: str) -> None:
+        for line in stream:
+            bufs[key].append(line)
+            progress(line)
+
+    th = [threading.Thread(target=pump, args=(p.stdout, "out"), daemon=True),
+          threading.Thread(target=pump, args=(p.stderr, "err"), daemon=True)]
+    for x in th:
+        x.start()
+    try:
+        rc = p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        raise EngineError(f"the recipe did not finish within {timeout // 60} minutes") from None
+    for x in th:
+        x.join(10)
+    return rc, "".join(bufs["out"]), "".join(bufs["err"])
 
 
 def incus(*args: str, check: bool = True, timeout: int = 900, stdin: bytes | None = None) -> str:
@@ -246,6 +301,7 @@ def cmd_fetch_clamav(out_dir: str) -> int:
     (database.clamav.net) refuses the connection but Docker Hub is reachable."""
     out = _under(out_dir, CENTRAL_ENGINES)
     out.mkdir(parents=True, exist_ok=True)
+    start_progress(out)
     ensure_incus()
     ver = str((json.loads(incus("query", "/1.0") or "{}").get("environment") or {}).get("server_version", "0"))
     if tuple(int(x) for x in re.findall(r"\d+", ver)[:2]) < (6, 3) or not shutil.which("skopeo") or not shutil.which("umoci"):
@@ -266,7 +322,7 @@ def cmd_fetch_clamav(out_dir: str) -> int:
             if f.is_file() and re.match(r"^(main|daily|bytecode)\.(cvd|cld)(\.sign)?$", f.name):
                 f.rename(out / f.name)
         shutil.rmtree(got, ignore_errors=True)
-        names = sorted(p.name for p in out.iterdir())
+        names = sorted(p.name for p in out.iterdir() if not p.name.startswith("."))
         if not {"main", "daily", "bytecode"} <= {n.split(".")[0] for n in names}:
             raise EngineError(f"the image did not contain all three databases ({', '.join(names)})")
         say("KMAV-CLAMAV-DB " + " ".join(names))
@@ -287,6 +343,7 @@ def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
     if out.exists() and any(out.iterdir()):
         raise EngineError("the output folder must be empty")
     out.mkdir(parents=True, exist_ok=True)
+    start_progress(out)
     ensure_incus()
     ensure_build_bridge()
     ensure_build_network()
@@ -314,16 +371,16 @@ def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
         if input_dir:
             src = Path(input_dir)
             for f in sorted(src.iterdir()):
-                if f.is_file() and not f.is_symlink():
+                if f.is_file() and not f.is_symlink() and not f.name.startswith("."):
                     incus("file", "push", str(f), f"{name}/root/kmav-input/{f.name}", timeout=1800)
         say("KMAV-STEP run the recipe")
-        p = subprocess.run([INCUS, "exec", name, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "bash", "/root/kmav-build.sh"],
-                           capture_output=True, text=True, timeout=3600, env=ENV)
-        sys.stdout.write(p.stdout[-20000:])
-        if p.returncode != 0:
-            raise EngineError(f"recipe {rid} failed (exit {p.returncode}): {p.stderr.strip()[-800:]}")
+        rc, rout, rerr = run_streamed([INCUS, "exec", name, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "bash",
+                                       "/root/kmav-build.sh"], timeout=3600)
+        sys.stdout.write(rout[-20000:])
+        if rc != 0:
+            raise EngineError(f"recipe {rid} failed (exit {rc}): {rerr.strip()[-800:]}")
         facts: dict[str, str] = {}
-        for line in p.stdout.splitlines():
+        for line in rout.splitlines():
             m = KMAV_LINE.match(line.strip())
             if m:
                 facts[m.group(1)] = m.group(2).strip()
@@ -332,12 +389,14 @@ def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
         incus("exec", name, "--", "sh", "-c",
               "rm -rf /root/kmav-input /root/kmav-build.sh /var/lib/apt/lists/* /var/cache/apt/*.bin; apt-get clean; "
               "systemctl enable kmav-shim.service; truncate -s0 /etc/machine-id; rm -f /var/lib/dbus/machine-id")
+        say("KMAV-STEP stop the build container")
         incus("stop", name, timeout=300)
         alias = f"kmav-engine-{rid}-{time.strftime('%Y%m%d%H%M%S')}"
         say(f"KMAV-STEP publish {alias}")
         incus("publish", name, "--alias", alias, timeout=3600)
         info = json.loads(incus("image", "list", alias, "-f", "json"))[0]
         fp = info["fingerprint"]
+        say("KMAV-STEP export the image file")
         incus("image", "export", fp, str(out / "image"), timeout=3600)
         tars = [p for p in out.iterdir() if p.name.startswith("image") and p.is_file()]
         if len(tars) != 1:

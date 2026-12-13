@@ -6,6 +6,7 @@
 # off in the product too. Needs the internet during the build (activation, detection modules).
 set -euo pipefail
 IN=/root/kmav-input
+echo "KMAV-STEP install ESET Server Security"
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends python3-minimal ca-certificates libc6 openssl >/dev/null
 bin=""; for f in "$IN"/efs*.bin "$IN"/*.bin; do [ -f "$f" ] && { bin=$f; break; }; done
@@ -14,6 +15,7 @@ chmod 0755 "$bin"
 "$bin" -y -f -g </dev/null || sh "$bin" -y -f -g </dev/null
 E=/opt/eset/efs
 [ -x $E/sbin/cls/cls ] || { echo "ESET was not installed (no $E/sbin/cls/cls)" >&2; exit 3; }
+echo "KMAV-STEP activate the licence"
 lf=""; for f in "$IN"/*.lf; do [ -f "$f" ] && lf=$f; done
 if [ -n "$lf" ]; then $E/sbin/lic -f "$lf"
 elif [ -f "$IN/key.txt" ]; then $E/sbin/lic -k "$(tr -d ' \r\n' < "$IN/key.txt")"
@@ -21,7 +23,8 @@ else echo "missing the ESET licence (*.lf or key.txt)" >&2; exit 2; fi
 # Optional seed: ESET's detection modules (em*.dat, signed by ESET) copied from any updated ESET for Linux
 # (/var/opt/eset/efs/lib), packed as modules.tgz or put in modules/. The first full download is about 500 MB and
 # can take hours on a slow line; with a seed the update below only fetches what changed since.
-seed=""; [ -f "$IN/modules.tgz" ] && { seed=$(mktemp -d); tar -xzf "$IN/modules.tgz" -C "$seed"; }
+seed=""; [ -f "$IN/modules.tgz" ] && echo "KMAV-STEP copy the detection modules given with the build"
+[ -f "$IN/modules.tgz" ] && { seed=$(mktemp -d); tar -xzf "$IN/modules.tgz" -C "$seed"; }
 [ -z "$seed" ] && [ -d "$IN/modules" ] && seed="$IN/modules"
 if [ -n "$seed" ] && ls "$seed"/em*_64.dat >/dev/null 2>&1; then
   systemctl stop efs || true
@@ -29,6 +32,7 @@ if [ -n "$seed" ] && ls "$seed"/em*_64.dat >/dev/null 2>&1; then
   systemctl start efs; sleep 15
   echo "seeded $(ls "$seed"/em*_64.dat | wc -l) ESET modules"
 fi
+echo "KMAV-STEP update the detection modules from ESET (about 500 MB without a seed)"
 timeout 2400 $E/bin/upd --update || true  # a slow ESET server must not hold the build for ever
 $E/bin/upd -l | grep -q '^EM002' || { echo "ESET has no detection engine yet (the module download did not finish); give modules.tgz from an updated ESET (guide: Engine containers)" >&2; exit 4; }
 # real-time file system protection off (scan-only engine)
@@ -36,6 +40,7 @@ if [ -x $E/sbin/cfg ]; then
   $E/sbin/cfg --export-xml=/root/efs.xml >/dev/null 2>&1 && \
   sed -i 's|<ITEM NAME="Enable" VALUE="1"/>|<ITEM NAME="Enable" VALUE="0"/>|' /root/efs.xml 2>/dev/null || true
 fi
+echo "KMAV-STEP turn real-time protection off and write the scan adapter"
 install -d -m 1777 /var/tmp/kmav
 cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I

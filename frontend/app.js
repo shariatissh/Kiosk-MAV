@@ -6031,6 +6031,45 @@ const ENGINE_INPUTS = {
   kesl: () => L("بسته نصب Kaspersky Endpoint Security for Linux (فایل .deb) و فایل کلید (.key). محافظت بلادرنگ (File Threat Protection) و ماژول‌های دیگر خاموش می‌شوند.", "The Kaspersky Endpoint Security for Linux package (.deb) and a key file (.key). File Threat Protection and the other modules are turned off."),
   mdatp: () => L("بسته mdatp (فایل .deb از Microsoft) و اسکریپت ورود به سازمان (MicrosoftDefenderATPOnboardingLinuxServer.py، از Microsoft Defender portal). حالت فقط-اسکن (passive) و بدون حسگر eBPF تنظیم می‌شود.", "The mdatp package (.deb from Microsoft) and the onboarding script (MicrosoftDefenderATPOnboardingLinuxServer.py from the Microsoft Defender portal). Set to scan-only (passive) without the eBPF sensor."),
 };
+// 2.10.1: what a running build is doing right now (so a long build never looks stuck)
+const BUILD_PHASES = [
+  [/^download the official ClamAV image/, () => L("دانلود تصویر رسمی ClamAV (بانک ویروس تازه)", "Downloading the official ClamAV image (fresh database)")],
+  [/^launch /, () => L("راه‌اندازی کانتینر ساخت از Ubuntu 24.04", "Starting the build container from Ubuntu 24.04")],
+  [/^run the recipe/, () => L("نصب و آماده‌سازی آنتی‌ویروس داخل کانتینر", "Installing and preparing the engine in the container")],
+  [/^stop the build container/, () => L("بستن کانتینر ساخت", "Stopping the build container")],
+  [/^publish /, () => L("ساختن ایمیج از کانتینر", "Making the image from the container")],
+  [/^export the image file/, () => L("نوشتن فایل ایمیج", "Writing the image file")],
+  [/^sign and publish/, () => L("امضا و انتشار برای دستگاه‌ها", "Signing and publishing for the devices")],
+];
+function buildStepLabel(s) { const m = BUILD_PHASES.find(([re]) => re.test(s)); return m ? m[1]() : s; }
+function buildProgress(b) {
+  if (!b || b.state !== "building") return "";
+  const pr = b.progress || {};
+  const steps = pr.steps || [];
+  const since = b.started_at ? Math.max(0, Math.round((Date.now() - Date.parse(b.started_at)) / 1000)) : 0;
+  const mins = `${Math.floor(since / 60)}:${String(since % 60).padStart(2, "0")}`;
+  const list = steps.map((s, i) => {
+    const last = i === steps.length - 1;
+    const known = BUILD_PHASES.some(([re]) => re.test(s.text));
+    return `<div class="row" style="gap:8px;align-items:flex-start${known ? "" : ";padding-inline-start:22px"}">${last ? orb("solving", 16) : ic("check", "ic-sm")}<span class="${known ? "" : "small"}" ${known ? "" : 'dir="ltr"'}>${esc(buildStepLabel(s.text))}</span><span class="small muted mono" style="margin-inline-start:auto">${esc(s.at)}</span></div>`;
+  }).join("");
+  return `<div class="stack-sm" data-bprog style="border:1px solid var(--border);border-radius:10px;padding:10px">
+    <div class="row" style="justify-content:space-between"><b>${L("مراحل ساخت", "Build steps")}</b><span class="small muted">${L(`زمان سپری‌شده ${mins}`, `elapsed ${mins}`)}${pr.last_line_at ? ` · ${L("آخرین خروجی", "last output")} ${esc(pr.last_line_at)}` : ""}</span></div>
+    ${list || `<div class="wait-line">${orb("connecting", 16)}<span>${L("در حال آماده‌سازی…", "Getting ready…")}</span></div>`}
+    ${(pr.tail || []).length ? `<pre class="pre" dir="ltr" style="margin:0;max-height:180px;overflow:auto;font-size:11px">${esc(pr.tail.join("\n"))}</pre>` : ""}
+    <div class="small muted">${L("ساخت بسته به سرعت اینترنت کنسول از چند دقیقه تا بیش از یک ساعت طول می‌کشد (دانلود بانک ویروس سازنده). تا وقتی «آخرین خروجی» جلو می‌رود، کار در جریان است. می‌توانید از این صفحه بیرون بروید.", "Depending on the console's internet speed a build takes from a few minutes to over an hour (the vendor's database download). While “last output” keeps moving, the build is working. You can leave this page.")}</div></div>`;
+}
+function scheduleLine(e) {
+  const s = e.schedule || {};
+  const auto = e.pack_id === "clamav" || e.pack_id === "yara";
+  const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(s.hour) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
+  return `<div class="stack-sm" style="border-top:1px solid var(--border);padding-top:8px">
+    <label class="row" style="gap:8px"><input type="checkbox" data-es-on="${esc(e.pack_id)}" ${s.enabled ? "checked" : ""} ${!auto && !(e.kept_inputs || []).length ? "disabled" : ""}><span>${L("ساخت خودکار با بانک ویروس تازه", "Rebuild automatically with a fresh database")}</span></label>
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}">${hrs}</select>
+      <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, `${n} day(s)`)}</option>`).join("")}</select>
+      ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
+    <div class="small muted">${e.pack_id === "clamav" ? L("اگر بانک ویروس عوض نشده باشد نسخه جدیدی منتشر نمی‌شود.", "Nothing is published when the database did not change.") : auto ? "" : (e.kept_inputs || []).length ? L(`با فایل‌های آخرین ساخت: ${(e.kept_inputs || []).join("، ")}`, `Uses the files of the last build: ${(e.kept_inputs || []).join(", ")}`) : L("یک بار دستی بسازید؛ ساخت خودکار فایل‌های همان ساخت را دوباره به کار می‌برد.", "Build it once by hand; the automatic build reuses that build's files.")}${s.last_run ? ` · ${L("آخرین اجرای خودکار", "last automatic run")} ${esc(when(s.last_run))}` : ""}</div></div>`;
+}
 PAGES.enginectr = async (box) => {
   const d = await api("/api/central/engines");
   const nm = (e) => e.engine?.name || e.pack_id;
@@ -6043,17 +6082,40 @@ PAGES.enginectr = async (box) => {
         <div class="small muted">${p ? esc(`${L("سریال", "Serial")} ${p.serial} · ${p.engine?.version || ""} · ${L("بانک", "db")} ${p.db?.version || "—"} · ${when(p.published_at)} · ${bytes(p.size)} · ${p.actor}`) : L("هنوز ساخته نشده", "Not built yet")}</div>
         <div class="small muted">${L(`${num(e.devices.length)} دستگاه این آنتی‌ویروس را در کانتینر اجرا می‌کنند`, `${e.devices.length} device(s) run this engine in a container`)}${e.devices.length ? ": " + esc(e.devices.map((x) => `${x.device} (${x.serial ?? "?"})`).join("، ")) : ""}</div>
         ${b && b.state === "failed" ? `<div class="small" style="color:var(--danger)">${esc(b.message)}</div>` : ""}
+        ${b && b.state === "done" && b.unchanged ? `<div class="small muted">${L("ساخت خودکار: بانک ویروس عوض نشده بود؛ چیزی منتشر نشد.", "Automatic build: the database had not changed; nothing was published.")}</div>` : ""}
         <div class="hint">${ENGINE_INPUTS[e.pack_id] ? ENGINE_INPUTS[e.pack_id]() : ""}</div></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-eb="${esc(e.pack_id)}" ${b?.state === "building" ? "disabled" : ""}>${ic("package", "ic-sm")}<span>${L("ساختن", "Build")}</span></button>
         ${p ? `<a class="btn btn-secondary btn-sm" href="/api/central/engines/${esc(e.pack_id)}/download">${ic("download", "ic-sm")}<span>${L("دانلود (.kmavengine)", "Download (.kmavengine)")}</span></a>` : ""}</div></div>
       ${p ? `<label class="row" style="gap:8px"><input type="checkbox" data-ea="${esc(e.pack_id)}" ${p.auto_install ? "checked" : ""}><span>${L("روی همه دستگاه‌های متصل هم نصب شود (دستگاه‌هایی که این آنتی‌ویروس را دارند همیشه نسخه جدید را می‌گیرند)", "Also install on every connected device (devices that already run this engine always get the new version)")}</span></label>` : ""}
-      ${b && b.log ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
+      ${buildProgress(b)}
+      ${scheduleLine(e)}
+      ${b && b.log && b.state !== "building" ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
     </div>`; }).join("")}</div>`;
   $$("[data-ea]", box).forEach((c) => c.addEventListener("change", async () => {
     try { await api(`/api/central/engines/${c.dataset.ea}/auto-install`, { method: "PUT", json: { on: c.checked } }); toast(L("ذخیره شد.", "Saved."), "ok"); } catch (err) { toast(err.message, "err"); c.checked = !c.checked; }
   }));
   $$("[data-eb]", box).forEach((b) => b.addEventListener("click", () => engineBuildSheet(d.engines.find((x) => x.pack_id === b.dataset.eb))));
-  if (d.engines.some((e) => e.build?.state === "building")) setTimeout(() => { if (S.admin === "enginectr") drawPage(); }, 8000);
+  const saveSched = async (pid) => {
+    const g = (k) => $(`[data-es-${k}="${pid}"]`, box);
+    try {
+      await api(`/api/central/engines/${encodeURIComponent(pid)}/schedule`, { method: "PUT", json: { enabled: g("on").checked, hour: Number(g("hour").value), every_days: Number(g("days").value), source: g("src") ? g("src").value : "official" } });
+      toast(L("ذخیره شد.", "Saved."), "ok");
+    } catch (err) { toast(err.message, "err"); drawPage(); }
+  };
+  $$("[data-es-on],[data-es-hour],[data-es-days],[data-es-src]", box).forEach((c) => c.addEventListener("change", () => saveSched(c.dataset.esOn || c.dataset.esHour || c.dataset.esDays || c.dataset.esSrc)));
+  if (d.engines.some((e) => e.build?.state === "building")) {
+    // refresh only the progress boxes every 4 s; redraw the page once a build ends
+    const tickP = async () => {
+      if (S.admin !== "enginectr" || !document.body.contains(box)) return;
+      let n;
+      try { n = await api("/api/central/engines"); } catch { setTimeout(tickP, 8000); return; }
+      if (n.engines.some((e, i) => (e.build?.state || "") !== (d.engines[i]?.build?.state || ""))) { drawPage(); return; }
+      $$("[data-bprog]", box).forEach((el, i) => { const e = n.engines.filter((x) => x.build?.state === "building")[i]; if (e) el.outerHTML = buildProgress(e.build); });
+      startOrbs(box);
+      setTimeout(tickP, 4000);
+    };
+    setTimeout(tickP, 4000);
+  }
 };
 function engineBuildSheet(e) {
   const clam = e.pack_id === "clamav";
