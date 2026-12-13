@@ -230,7 +230,7 @@ def test_helper_accepts_only_known_update_modes():
     assert h.check_request("av.update", ["clamav", "--mirror", "http://m/"], None) is None
     assert h.check_request("av.update", ["kesl", "--from-dir", "/var/lib/kiosk-mav/av-packs/kesl/x"], None) is None
     assert h.check_request("av.update", ["clamav", "--config-file", "/tmp/x"], None)
-    assert h.check_request("av.update", ["eset"], None)
+    assert h.check_request("av.update", ["yara"], None)  # 2.9.2: eset has update sources too (test_v292_eset_updates)
     src = (ROOT / "system" / "bin" / "kiosk-mav-av-update").read_text()
     assert "sigtool --info" in src and "valid_pack_dir" in src and "SCServer" in src
     assert json.dumps(updates.ENGINE_SOURCES)

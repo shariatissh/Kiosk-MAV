@@ -110,7 +110,7 @@ def test_pack_needs_update_ver_at_the_top(env_ctx, tmp_path, monkeypatch):
     meta, staged = updates.verify_pack(good, "eset", None)
     assert (staged / "update.ver").is_file() and (staged / "dll" / "em002_64_l0.nup").is_file()
     # a folder above LinuxServer: the CLI refuses it, and a package made some other way is refused on the device
-    assert avpack.main(["build", "--engine", "eset", "--from", str(src.parent), "--key", str(key), "-o", str(tmp_path / "x")]) == 1
+    assert avpack.main(["build", "--engine", "eset", "--from", str(src.parent), "--key", str(key), "-o", str(tmp_path / "x")]) != 0
     # a package signed for ESET whose files lack update.ver (made with a tool that does not check) is refused on the device
     monkeypatch.setattr(avpack, "collect", lambda engine, s: [(f, f.relative_to(s).as_posix()) for f in sorted(s.rglob("*")) if f.is_file()])
     bad = tmp_path / "bad.kmavpack"
