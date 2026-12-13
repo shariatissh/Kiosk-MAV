@@ -2561,6 +2561,55 @@ async function containerAction(p, op) {
     drawPage();
   } catch (err) { toast(err.message, "err"); }
 }
+// 2.10.1: troubleshooting one engine container (status, log, the engine's own status commands, a shell inside it)
+async function engineDiagSheet(p) {
+  const name = p.manifest?.engine?.name || p.pack_id;
+  const s = sheet({ title: L(`جزئیات «${name}»`, `“${name}” details`), wide: true,
+    body: `<p class="muted">${L("در حال خواندن وضعیت از داخل کانتینر… (تا یک دقیقه)", "Reading the state inside the container… (up to a minute)")}</p>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("بستن", "Close")}</button>` });
+  let d;
+  try { d = await api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/diag`); }
+  catch (err) { s.el.querySelector(".sheet-body").innerHTML = `<div class="banner err">${ic("alert")}<div class="b-body"><div class="b-text">${esc(err.message)}</div></div></div>`; return; }
+  const pre = (t) => `<pre class="mono small" dir="ltr" style="white-space:pre-wrap;max-height:260px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px">${esc(t || "")}</pre>`;
+  const h = d.health || {};
+  const web = d.declared?.web;
+  const net = (d.network || []).filter((n) => n !== "lo");
+  s.el.querySelector(".sheet-body").innerHTML = `
+    <div class="row wrap" style="gap:8px;margin-bottom:10px">${h.healthy ? stateChip("ok", L("سالم", "Healthy")) : stateChip("err", L("آماده نیست", "Not ready"))}
+      ${stateChip(d.status === "Running" ? "ok" : "warn", esc(d.status || ""))}${net.length ? stateChip("err", L("کارت شبکه دارد!", "Has a network card!")) : stateChip("ok", L("بدون شبکه", "No network"))}</div>
+    <div class="item-sub">${esc(h.message || "")}</div>
+    <div class="item-sub">${L("کانتینر", "Container")} <span class="mono">${esc(d.name)}</span> · ${L("سریال", "Serial")} ${num(d.serial)} · ${L("رم", "RAM")} ${num(d.memory_mb)} MB / ${esc(d.limits?.["limits.memory"] || "")} · CPU ${esc(String(d.cpu_seconds))} s · ${L("پردازه", "processes")} ${num(d.processes)}</div>
+    ${web ? `<div class="item-sub">${ic("globe", "ic-sm")} ${L(`این آنتی‌ویروس رابط وب دارد (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). باز کردن آن از پنل در نسخه بعدی می‌آید؛ تا آن زمان از ترمینال داخل کانتینر استفاده کنید.`, `This engine has a web UI (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). Opening it from the panel comes in the next version; until then use the terminal inside the container.`)}</div>` : ""}
+    <div class="section-title" style="margin-top:14px">${L("دستورهای وضعیت", "Status commands")}${d.own_commands ? ` <span class="chip">${L("فهرست خودتان", "your own list")}</span>` : ""}</div>
+    ${(d.commands || []).map((c) => `<div class="item-sub mono" dir="ltr">$ ${esc(c.command)} ${c.rc ? `<span style="color:var(--warn)">(rc ${c.rc})</span>` : ""}</div>${pre(c.output)}`).join("") || `<p class="muted small">${L("دستوری تعریف نشده.", "No command defined.")}</p>`}
+    <div class="section-title" style="margin-top:14px">${L("سرویس رابط کیوسک (kmav-shim)", "Kiosk adapter service (kmav-shim)")}</div>${pre(d.shim?.output)}
+    <div class="section-title" style="margin-top:14px">${L("۲۰۰ خط آخر گزارش داخل کانتینر", "Last 200 log lines inside the container")}</div>${pre(d.journal?.output)}`;
+}
+function engineShell(p) { shellReauthSheet(p.pack_id); }
+async function engineAdminSettingsSheet(p) {
+  const name = p.manifest?.engine?.name || p.pack_id;
+  const cur = await api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/settings`).catch(() => ({}));
+  const w = cur.web || {};
+  const s = sheet({ title: L(`دستورهای وضعیت و رابط وب «${name}»`, `“${name}” status commands and web UI`),
+    body: `<p class="muted">${L("اینجا فقط تعیین می‌کنید مدیر چه چیزی از داخل کانتینر ببیند؛ روی نحوه بررسی فایل‌ها و آنتی‌ویروس‌های دیگر هیچ اثری ندارد. خالی گذاشتن یعنی همان چیزی که سازنده بسته تعریف کرده.", "This only sets what an administrator sees inside the container; it never changes how files are checked or any other engine. Leave it empty for what the engine's recipe declares.")}</p>
+      ${field(L("دستورهای وضعیت (هر خط یک دستور، حداکثر ۱۲)", "Status commands (one per line, at most 12)"), `<textarea class="input ltr mono" id="ea-diag" rows="6">${esc((cur.diag || []).join("\n"))}</textarea>`)}
+      <label class="check"><input type="checkbox" id="ea-web-on" ${w.port ? (w.enabled ? "checked" : "") : ""}/> ${L("این آنتی‌ویروس رابط وب دارد", "This engine has a web UI")}</label>
+      <div class="row wrap" style="gap:8px">${field(L("پروتکل", "Scheme"), `<select class="input" id="ea-web-scheme"><option value="https" ${w.scheme !== "http" ? "selected" : ""}>https</option><option value="http" ${w.scheme === "http" ? "selected" : ""}>http</option></select>`)}
+        ${field(L("پورت داخل کانتینر", "Port inside the container"), `<input class="input ltr" id="ea-web-port" inputmode="numeric" value="${esc(String(w.port || ""))}"/>`)}
+        ${field(L("مسیر", "Path"), `<input class="input ltr" id="ea-web-path" value="${esc(w.path || "/")}"/>`)}</div>
+      <div class="missing-line hidden" id="ea-err" role="alert"></div>`,
+    foot: `<button type="button" class="btn btn-quiet" id="ea-reset">${L("برگشت به تعریف سازنده", "Back to the recipe's definition")}</button><button type="button" class="btn btn-primary" id="ea-save">${L("ذخیره", "Save")}</button>` });
+  const save = (body) => busy($("#ea-save", s.el), L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/settings`, { method: "PUT", json: body }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); }
+    catch (err) { const e = $("#ea-err", s.el); e.textContent = err.message; e.classList.remove("hidden"); }
+  });
+  $("#ea-reset", s.el).addEventListener("click", () => save({ diag: null, web: null }));
+  $("#ea-save", s.el).addEventListener("click", () => {
+    const lines = val("ea-diag").split("\n").map((x) => x.trim()).filter(Boolean);
+    const port = Number(val("ea-web-port"));
+    save({ diag: lines.length ? lines : null, web: port ? { enabled: $("#ea-web-on", s.el).checked, port, scheme: val("ea-web-scheme"), path: val("ea-web-path") || "/" } : null });
+  });
+}
 PAGES.engines = async (box) => {
   const [presets, engines, res, ctr] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners"), api("/api/scanners/resources").catch(() => null), api("/api/scanners/containers").catch(() => null)]);
   S.cache.presets = presets;
@@ -2594,6 +2643,10 @@ PAGES.engines = async (box) => {
   $$("[data-ctr]", box).forEach((b) => b.addEventListener("click", () => {
     const p = (ctr?.packs || []).find((x) => x.pack_id === b.dataset.ctr);
     menu(b, [
+      { label: L("جزئیات و عیب‌یابی", "Details and troubleshooting"), icon: "activity", run: () => engineDiagSheet(p) },
+      { label: L("ترمینال داخل کانتینر", "Terminal inside the container"), icon: "terminal", run: () => engineShell(p) },
+      { label: L("دستورهای وضعیت و رابط وب…", "Status commands and web UI…"), icon: "sliders", run: () => engineAdminSettingsSheet(p) },
+      "-",
       { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => containerAction(p, "selftest") },
       { label: L("راه‌اندازی دوباره", "Restart"), icon: "refresh", run: () => containerAction(p, "restart") },
       ...(p.previous ? [{ label: L("برگشت به نسخه قبلی", "Go back to the previous version"), icon: "undo", run: () => containerAction(p, "rollback") }] : []),
@@ -4344,7 +4397,7 @@ async function sysTerminal(box, top) {
   const o = $("#sh-open", box);
   if (o) o.addEventListener("click", () => shellReauthSheet());
 }
-function shellReauthSheet() {
+function shellReauthSheet(engine) {
   const s = sheet({
     title: L("تأیید دوباره هویت", "Confirm it's you"),
     body: `<p class="muted">${L("برای باز کردن ترمینال، رمز حساب مدیریتی خودتان را دوباره وارد کنید.", "To open the terminal, enter your admin password again.")}</p>
@@ -4356,7 +4409,7 @@ function shellReauthSheet() {
   const go2 = (e) => busy(e.currentTarget || $("#sh-go", s.el), L("در حال بررسی…", "Checking…"), async () => {
     try {
       const r = await api("/api/admin/system/shell/ticket", { method: "POST", json: { password: val("sh-pw"), otp: val("sh-otp").trim() || null } });
-      s.close(); openTerminal(r.ticket);
+      s.close(); openTerminal(r.ticket, engine);
     } catch (err) { const el = $("#sh-err", s.el); el.textContent = err.message; el.classList.remove("hidden"); }
   });
   $("#sh-go", s.el).addEventListener("click", go2);
@@ -4374,11 +4427,11 @@ function loadXterm() {
   });
   return xtermLoader;
 }
-async function openTerminal(ticket) {
+async function openTerminal(ticket, engine) {
   if ($("#term-overlay")) return;
   const ov = document.createElement("div");
   ov.id = "term-overlay"; ov.className = "rv-overlay"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true");
-  ov.innerHTML = `<div class="rv-bar"><div class="rv-title">${ic("terminal", "ic-sm")} <span>${L("ترمینال مدیر", "Admin terminal")}</span><span class="chip" id="term-state">${L("در حال اتصال…", "Connecting…")}</span></div>
+  ov.innerHTML = `<div class="rv-bar"><div class="rv-title">${ic("terminal", "ic-sm")} <span>${engine ? L(`ترمینال داخل کانتینر ${esc(engine)}`, `Terminal inside the ${esc(engine)} container`) : L("ترمینال مدیر", "Admin terminal")}</span><span class="chip" id="term-state">${L("در حال اتصال…", "Connecting…")}</span></div>
     <button type="button" class="btn btn-danger btn-sm" id="term-close">${ic("x", "ic-sm")}<span>${L("بستن ترمینال", "Close the terminal")}</span></button></div>
     <div class="term-stage" id="term-stage" dir="ltr"></div>`;
   document.body.appendChild(ov);
@@ -4394,7 +4447,7 @@ async function openTerminal(ticket) {
   term.open($("#term-stage", ov));
   fit.fit();
   window.addEventListener("resize", onResize);
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/admin/system/shell/ws?ticket=${encodeURIComponent(ticket)}&rows=${term.rows}&cols=${term.cols}`;
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/admin/system/shell/ws?ticket=${encodeURIComponent(ticket)}&rows=${term.rows}&cols=${term.cols}${engine ? `&engine=${encodeURIComponent(engine)}` : ""}`;
   ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { state(L("وصل است", "Connected")); term.focus(); };

@@ -23,7 +23,7 @@ USE_KSN=no
 INSTALL_LICENSE=$key
 UPDATER_SOURCE=KLServers
 UPDATE_EXECUTE=yes
-KERNEL_SRCS_INSTALL=no
+KERNEL_SRCS_INSTALL=yes
 GROUP_CLEAN=no
 LOCALE=en_US.utf8
 SERVER_MODE=yes
@@ -34,8 +34,17 @@ USE_GUI=no
 DISABLE_PROTECTION=yes
 DISABLE_FILEAV_ACTIONS=yes
 EOF
+# KESL's setup insists on an interception mechanism. A container has no fanotify, so give setup what it needs to
+# compile its kernel module for the build host's kernel; the module never loads in a container, and at run time
+# KESL falls back to its limited mode (no real-time interception, on-demand scanning works). The tools go again.
+KV=$(uname -r)
+apt-get -qq install -y --no-install-recommends make gcc "linux-headers-$KV" >/dev/null 2>&1 \
+  || echo "kmav: kernel headers for $KV are not in the archive; setup may refuse" >&2
 /opt/kaspersky/kesl/bin/kesl-setup.pl --autoinstall=/root/autoinstall.ini
 rm -f /root/autoinstall.ini
+apt-get -qq purge -y make gcc "linux-headers-$KV" >/dev/null 2>&1 || true
+apt-get -qq autoremove -y --purge >/dev/null 2>&1 || true
+/opt/kaspersky/kesl/bin/kesl-control --app-info 2>&1 | grep -iE 'interception|module|limited|status' || true
 install -d -m 1777 /var/tmp/kmav
 cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I
