@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -1036,97 +1036,16 @@ def _transfer_view(t: Any, devs: dict[int, CentralDevice], with_files: bool = Fa
     return v
 
 
-def _availability(db: Session, devices: list[CentralDevice], hours: int) -> dict[int, float | None]:
-    """Share of the expected check-ins that arrived (the device was on and could reach the console)."""
-    from sqlalchemy import func
-
-    now = _now()
-    start = now - timedelta(hours=hours)
-    every = max(1, get_config_manager().config.central.checkin_minutes) * 60
-    counts = dict(db.query(CentralCheckin.device_pk, func.count(CentralCheckin.id))
-                  .filter(CentralCheckin.at >= start).group_by(CentralCheckin.device_pk).all())
-    out: dict[int, float | None] = {}
-    for d in devices:
-        since = max(start, _aware(d.enrolled_at) or start)
-        expected = (now - since).total_seconds() / every
-        out[d.id] = None if expected < 1 else round(min(100.0, 100.0 * counts.get(d.id, 0) / expected), 1)
-    return out
-
-
 @router.get("/monitoring")
-def api_monitoring(tz: int = 0, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
-    """The fleet dashboard: who is up, what happened, availability and transfer reports. ``tz`` is the browser's
-    ``getTimezoneOffset()`` (minutes), so the days of the chart are the viewer's own days."""
-    from sqlalchemy import func
+def api_monitoring(range_: str = Query("24h", alias="range"), group: int = 0, tz: int = 0,
+                   _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """2.9.1: the fleet dashboard (central/dashboard.py): state now, availability over the chosen period
+    (24h / 7d / 30d) without planned shutdowns, outages, unexpected shutdowns and transfers, with the period
+    before for comparison. ``group`` 0 = every device, -1 = devices without a group. ``tz`` is the browser's
+    ``getTimezoneOffset()`` (minutes), so hours and days are the viewer's own."""
+    from backend.app.central import dashboard
 
-    from backend.app.db import CentralEvent, CentralTransfer
-
-    cfg = get_config_manager().config.central
-    now = _now()
-    devices = db.query(CentralDevice).filter(CentralDevice.status == "active").order_by(CentralDevice.name).all()
-    devs = {d.id: d for d in devices}
-    groups = {g.id: g for g in db.query(CentralGroup).all()}
-    states = {"online": 0, "offline": 0, "off": 0, "never": 0}
-    for d in devices:
-        s = monitor.device_state(d, now)
-        states[s] = states.get(s, 0) + 1
-    a24, a7 = _availability(db, devices, 24), _availability(db, devices, 24 * 7)
-    week = now - timedelta(days=7)
-    ev7 = (db.query(CentralEvent).filter(CentralEvent.at >= week, CentralEvent.device_pk.in_(list(devs) or [-1]))
-           .order_by(CentralEvent.at.desc()).all())
-    unexpected = [e for e in ev7 if e.kind == "startup" and json.loads(e.detail_json or "{}").get("previous") == "unexpected"]
-    crashes = [e for e in ev7 if e.kind == "service_start" and json.loads(e.detail_json or "{}").get("previous") == "service_crash"]
-    last_ev: dict[int, Any] = {}
-    for e in ev7:
-        last_ev.setdefault(e.device_pk, e)
-    tq = db.query(CentralTransfer).filter(CentralTransfer.finished_at >= now - timedelta(days=14))
-    tlist = tq.all()
-    off = timedelta(minutes=-max(-840, min(840, tz)))
-    days: dict[str, dict[str, int]] = {}
-    for i in range(14):
-        days[(now + off - timedelta(days=13 - i)).strftime("%Y-%m-%d")] = {"transfers": 0, "threats": 0, "files": 0}
-    day24 = {"count": 0, "files": 0, "infected": 0, "blocked": 0, "bytes": 0, "failed": 0}
-    per_dev: dict[int, dict[str, int]] = {}
-    for t in tlist:
-        fa = _aware(t.finished_at)
-        if fa is None:
-            continue
-        k = (fa + off).strftime("%Y-%m-%d")
-        threat = t.status in THREAT_STATUSES or t.infected_files > 0
-        if k in days:
-            days[k]["transfers"] += 1
-            days[k]["threats"] += 1 if threat else 0
-            days[k]["files"] += t.clean_files
-        pd = per_dev.setdefault(t.device_pk, {"transfers_24h": 0, "threats_7d": 0})
-        if fa >= week and threat:
-            pd["threats_7d"] += 1
-        if fa >= now - timedelta(hours=24):
-            pd["transfers_24h"] += 1
-            day24["count"] += 1
-            day24["files"] += t.clean_files
-            day24["infected"] += t.infected_files
-            day24["blocked"] += t.blocked_files
-            day24["bytes"] += t.transferred_bytes
-            day24["failed"] += 1 if t.status in ("failed", "aborted_user") else 0
-    sev = {"critical": 0, "warning": 0, "info": 0}
-    for (s, n) in db.query(CentralAlert.severity, func.count(CentralAlert.id)).filter(CentralAlert.status == "open").group_by(CentralAlert.severity).all():
-        sev[s] = n
-    rows = []
-    for d in devices:
-        le = last_ev.get(d.id)
-        g = groups.get(d.group_id or -1)
-        rows.append({"id": d.id, "name": d.name, "group": g.name if g else "", "role": d.role,
-                     "state": monitor.device_state(d, now), "last_seen": _iso(d.last_seen_at),
-                     "avail_24h": a24.get(d.id), "avail_7d": a7.get(d.id),
-                     "unexpected_7d": sum(1 for x in unexpected if x.device_pk == d.id),
-                     "crashes_7d": sum(1 for x in crashes if x.device_pk == d.id),
-                     "last_event": _event_view(le, devs) if le else None, **per_dev.get(d.id, {"transfers_24h": 0, "threats_7d": 0})})
-    return {"states": states, "devices": len(devices), "alerts": sev, "unexpected_7d": len(unexpected),
-            "crashes_7d": len(crashes), "transfers_24h": day24,
-            "days": [{"day": k, **v} for k, v in days.items()], "rows": rows,
-            "recent_events": [_event_view(e, devs) for e in ev7[:25]],
-            "transfer_reports": cfg.transfer_reports, "report_days": cfg.report_days,
-            "offline_after_minutes": cfg.offline_after_minutes}
+    return dashboard.build(db, range_ if isinstance(range_, str) else "24h", group, tz)
 
 
 @router.get("/events")

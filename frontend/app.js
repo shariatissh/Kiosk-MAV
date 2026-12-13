@@ -4763,8 +4763,6 @@ async function downloadCsv(url, name) {
   const blob = await res.blob();
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-function availText(v) { return v == null ? "—" : L(`${num(v)}٪`, `${v}%`); }
-function availKind(v) { return v == null ? "" : v >= 99 ? "ok" : v >= 90 ? "warn" : "err"; }
 /* the transfers list with its filters: the Monitoring tab, and the device page (dev = its id) */
 async function transfersBlock(box, dev) {
   const f = S.cache.trF || (S.cache.trF = { status: "", q: "", days: 30 });
@@ -4946,7 +4944,189 @@ async function deviceSupportBlock(box, d) {
       if ($("#dsp-remote", box)) $("#dsp-remote", box).addEventListener("click", () => consoleRemoteSheet({ id: d.id, name: d.name, address: d.last_ip }, null));
     },
   };
-}PAGES.monitoring = async (box) => {
+}
+
+/* ---------------------------------------------------------------- central: monitoring dashboard (2.9.1) */
+const MON_RANGES = () => [["24h", L("۲۴ ساعت", "24 hours")], ["7d", L("۷ روز", "7 days")], ["30d", L("۳۰ روز", "30 days")]];
+/* what each slice of the status history means (central/dashboard.py) */
+const MON_SLICE = () => ({ up: ["ok", L("در ارتباط", "In contact")], degraded: ["warn", L("در ارتباط ولی آماده کار نبود", "In contact, not ready")], partial: ["partial", L("بخشی از زمان قطع بود", "Partly out of contact")], down: ["err", L("قطع بود", "Out of contact")], off: ["off", L("خاموش عادی", "Shut down on purpose")], none: ["none", L("هنوز وصل نشده بود", "Not connected yet")] });
+const MON_STATE = () => ({ online: ["ok", L("آنلاین و آماده", "Online and ready")], degraded: ["warn", L("آنلاین، آماده کار نیست", "Online, not ready")], offline: ["err", L("قطع", "Offline")], off: ["off", L("خاموش", "Shut down")], never: ["none", L("هنوز وصل نشده", "Not yet seen")] });
+function pct(v, digits = 1) { return v == null ? "—" : L(`${num(v, { maximumFractionDigits: digits })}٪`, `${num(v, { maximumFractionDigits: digits })}%`); }
+const fmtHM = (d) => d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hour12: false });
+const fmtDay = (d, long) => d.toLocaleDateString(locale(), long ? { weekday: "long", day: "numeric", month: "long" } : { day: "numeric", month: "short" });
+function sliceLabel(iso, sec) {
+  const a = new Date(iso); const b = new Date(a.getTime() + sec * 1000);
+  return sec >= 86400 ? fmtDay(a, true) : `${fmtDay(a, true)}${L("، ", ", ")}${fmtHM(a)}–${fmtHM(b)}`;
+}
+/* "▲ 3 vs the period before"; good = which direction is good news (null: neither) */
+function monDelta(cur, prev, good, isPct) {
+  if (cur == null || prev == null) return `<span class="delta">${L("دوره قبل داده‌ای ندارد", "no data for the period before")}</span>`;
+  const d = isPct ? Math.round((cur - prev) * 100) / 100 : cur - prev;
+  if (!d) return `<span class="delta">${L("مثل دوره قبل", "same as the period before")}</span>`;
+  const cls = good == null ? "" : (d > 0) === (good === "up") ? "good" : "bad";
+  const v = isPct ? L(`${num(Math.abs(d), { maximumFractionDigits: 2 })} واحد درصد`, `${Math.abs(d)} pt`) : num(Math.abs(d));
+  return `<span class="delta ${cls}">${d > 0 ? "▲" : "▼"} ${v} <span class="muted">${L("نسبت به دوره قبل", "vs the period before")}</span></span>`;
+}
+function sparkline(vals) {
+  const pts = vals.map((v, i) => [i, v]).filter(([, v]) => v != null);
+  if (pts.length < 2) return "";
+  const lo = Math.min(90, ...pts.map((p) => p[1])); const W = 120; const H = 30;
+  const x = (i) => (i * W) / Math.max(1, vals.length - 1); const y = (v) => H - 2 - ((v - lo) / Math.max(1, 100 - lo)) * (H - 4);
+  let prev = -2;
+  const d = pts.map(([i, v]) => { const s = `${i === prev + 1 ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`; prev = i; return s; }).join("");
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" dir="ltr" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+/* the tick labels under the status history and the chart: [index, text] */
+function monTicks(starts, sec) {
+  const n = starts.length; const every = sec === 3600 ? 4 : sec === 4 * 3600 ? 6 : sec === 86400 && n > 10 ? 5 : 1;
+  const out = [];
+  for (let i = 0; i < n; i += every) {
+    const d = new Date(starts[i]);
+    out.push([i, sec < 4 * 3600 ? fmtHM(d) : fmtDay(d, false)]);
+  }
+  return out;
+}
+function monChart(m) {
+  const data = m.chart; const n = data.length;
+  if (!data.some((b) => b.clean + b.failed + b.threats)) return `<div class="mon-empty">${ic("file-text")}<div>${m.transfer_reports === "off" ? L("گزارش انتقال‌ها در «تنظیمات» کنسول خاموش است.", "Transfer reports are off in the console's Settings.") : L("در این دوره انتقالی گزارش نشده است.", "No transfers were reported in this period.")}</div></div>`;
+  const W = 640; const H = 240; const P = { l: 46, r: 8, t: 12, b: 32 };
+  const max = Math.max(1, ...data.map((b) => b.clean + b.failed + b.threats));
+  const mag = 10 ** Math.floor(Math.log10(max / 4 || 1)); const step = [1, 2, 5, 10].map((k) => k * mag).find((s) => s * 4 >= max) || mag * 10;
+  const top = Math.max(step, Math.ceil(max / step) * step);
+  const iw = W - P.l - P.r; const ih = H - P.t - P.b; const cw = iw / n; const bw = Math.max(3, cw * 0.62);
+  const y = (v) => P.t + ih - (v / top) * ih;
+  let g = "";
+  for (let v = 0; v <= top; v += step) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${P.l - 8}" y="${y(v) + 5}" text-anchor="end">${num(v)}</text>`;
+  const bars = data.map((b, i) => {
+    const x = P.l + i * cw + (cw - bw) / 2; let base = 0; let out = "";
+    const tip = esc(`${sliceLabel(b.start, m.bar_seconds)}\n${L(`${num(b.clean + b.failed + b.threats)} انتقال: ${num(b.clean)} بدون مشکل، ${num(b.threats)} با فایل خطرناک، ${num(b.failed)} ناموفق`, `${b.clean + b.failed + b.threats} transfers: ${b.clean} clean, ${b.threats} with a threat, ${b.failed} failed`)}`);
+    for (const k of ["clean", "failed", "threats"]) {
+      if (!b[k]) continue;
+      out += `<rect class="c-${k}" x="${x.toFixed(1)}" y="${y(base + b[k]).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y(base) - y(base + b[k])).toFixed(1)}" rx="2"/>`;
+      base += b[k];
+    }
+    return `<g data-tip="${tip}"><rect class="hit" x="${(P.l + i * cw).toFixed(1)}" y="${P.t}" width="${cw.toFixed(1)}" height="${ih}"/>${out}</g>`;
+  }).join("");
+  const labels = monTicks(data.map((b) => b.start), m.bar_seconds).map(([i, t]) => `<text x="${(P.l + i * cw + cw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(t)}</text>`).join("");
+  return `<svg class="mon-svg" viewBox="0 0 ${W} ${H}" dir="ltr" role="img" aria-label="${L("نمودار انتقال‌ها", "Transfers chart")}"><g class="grid">${g}</g>${bars}${labels}</svg>`;
+}
+function monHistory(m, filter) {
+  const S1 = MON_SLICE(); const ST = MON_STATE(); const n = m.slices.length;
+  const rows = m.rows.filter((r) => !filter || r.state === filter);
+  const ticks = monTicks(m.slices, m.slice_seconds).map(([i, t]) => `<span style="left:${((i + 0.5) * 100) / n}%">${esc(t)}</span>`).join("");
+  const unit = { 3600: L("یک ساعت", "one hour"), 14400: L("چهار ساعت", "four hours"), 86400: L("یک روز", "one day") }[m.slice_seconds];
+  const show = S.cache.monAll ? rows : rows.slice(0, 40);
+  return `<div class="card mon-hist">
+    <div class="mon-card-head"><div><h2 class="mon-h">${L("تاریخچه وضعیت دستگاه‌ها", "Device status history")}</h2>
+      <div class="muted small">${L(`هر خانه ${unit} است؛ نشانگر را روی خانه نگه دارید تا جزئیاتش را ببینید. دستگاه‌های پرمشکل بالاترند.`, `Each cell is ${unit}; hover a cell for its details. Devices with problems come first.`)}</div></div>
+      <div class="mon-key">${["up", "degraded", "partial", "down", "off", "none"].map((k) => `<span><i class="sw st-${S1[k][0]}"></i>${esc(S1[k][1])}</span>`).join("")}</div></div>
+    ${filter ? `<div class="banner info mon-filter">${ic("info")}<div class="b-body"><div class="b-text">${L(`فقط دستگاه‌های «${ST[filter][1]}»: ${num(rows.length)} از ${num(m.rows.length)}`, `Only “${ST[filter][1]}” devices: ${rows.length} of ${m.rows.length}`)}</div></div><button type="button" class="btn btn-quiet btn-sm" data-mon-state="">${L("نمایش همه", "Show all")}</button></div>` : ""}
+    ${rows.length ? `<div class="mon-rows">
+      <div class="mon-row mon-axis" aria-hidden="true"><span></span><span class="mon-ticks" dir="ltr">${ticks}<span class="now">${L("الان", "now")}</span></span><span class="small muted">${L("دسترس‌پذیری", "Availability")}</span></div>
+      ${show.map((r) => { const [k, l] = ST[r.state] || ["none", r.state]; const inc = r.outages + r.unexpected + r.crashes;
+        const cells = r.slices.map((c, i) => c.s === "future" ? `<i class="st-future"></i>` : `<i class="st-${(S1[c.s] || S1.none)[0]}" data-tip="${esc([sliceLabel(m.slices[i], m.slice_seconds), (S1[c.s] || S1.none)[1], c.up != null && c.s !== "off" ? L(`در ارتباط: ${pct(c.up, 0)} از زمان روشن بودن`, `in contact ${pct(c.up, 0)} of the time it was on`) : "", c.off ? L(`خاموش عادی: ${pct(c.off, 0)} از این بازه`, `shut down on purpose ${pct(c.off, 0)} of it`) : "", c.nr ? L(`${num(c.nr)} گزارش «آماده نیست»`, `${c.nr} "not ready" report(s)`) : ""].filter(Boolean).join("\n"))}"></i>`).join("");
+        return `<div class="mon-row" role="button" tabindex="0" data-dev="${r.id}">
+          <span class="mon-name"><i class="dot st-${k}" title="${esc(l)}"></i><span class="grow"><b>${esc(r.name)}</b><small>${esc([r.group, l].filter(Boolean).join(" · "))}</small></span></span>
+          <span class="mon-strip" dir="ltr">${cells}</span>
+          <span class="mon-av"><b class="${r.availability == null ? "" : r.availability >= 99 ? "ok" : r.availability >= 95 ? "warn" : "err"}">${pct(r.availability, r.availability != null && r.availability < 99.95 ? 1 : 0)}</b><small>${inc ? L(`${num(inc)} رخداد`, `${inc} incident(s)`) : r.downtime_seconds ? L(`${durText(r.downtime_seconds)} قطع`, `${durText(r.downtime_seconds)} out`) : L("بدون رخداد", "no incident")}</small></span></div>`; }).join("")}
+      ${rows.length > show.length ? `<div class="mon-more"><button type="button" class="btn btn-quiet btn-sm" id="mon-all">${L(`نمایش همه ${num(rows.length)} دستگاه`, `Show all ${rows.length} devices`)}</button></div>` : ""}
+    </div>` : emptyState("monitor", m.devices ? L("دستگاهی با این وضعیت نیست", "No device in this state") : L("هنوز دستگاهی وصل نشده", "No device is connected yet"))}
+  </div>`;
+}
+function monFeed(m) {
+  if (!m.problems.length) return `<div class="mon-empty ok">${ic("check-circle")}<div>${L("در این دوره هیچ قطع ارتباط، خاموشی ناگهانی یا توقف ناگهانی سرویسی ثبت نشده است.", "No outage, unexpected shutdown or service crash in this period.")}</div></div>`;
+  return `<div class="mon-feed">${m.problems.map((e) => { const [t, sub, k, icn] = eventText(e); return `<button type="button" class="mon-ev" data-dev="${e.device_id || ""}"><span class="item-icon ${k || "neutral"}">${ic(icn, "ic-sm")}</span>
+    <span class="grow"><span class="item-title">${esc(t)}</span><span class="item-sub"><b>${esc(e.device)}</b> · ${esc(when(e.at))}</span>${sub ? `<span class="item-sub mon-ev-more">${esc(sub)}</span>` : ""}</span></button>`; }).join("")}</div>`;
+}
+function monBody(m) {
+  const sm = m.summary; const st = m.states; const tr = sm.transfers; const ST = MON_STATE();
+  const f = S.cache.mon || {};
+  const contact = st.online + st.degraded;
+  const order = ["online", "degraded", "offline", "off", "never"];
+  return `<div class="mon-top">
+      <div class="card mon-now">
+        <div><div class="k-label">${L("وضعیت الان", "Right now")}</div>
+          <div class="mon-big">${num(contact)}<small> / ${num(m.devices)}</small></div>
+          <div class="small muted">${L("دستگاه با کنسول در ارتباط است", "devices are in contact with the console")}</div></div>
+        <div class="mon-stack" role="img" aria-label="${esc(order.map((k) => `${ST[k][1]}: ${st[k]}`).join(", "))}">${order.filter((k) => st[k]).map((k) => `<span class="st-${ST[k][0]}" style="flex:${st[k]}"></span>`).join("") || `<span class="st-none" style="flex:1"></span>`}</div>
+        <div class="mon-legend">${order.map((k) => `<button type="button" data-mon-state="${k}" aria-pressed="${f.state === k}" ${st[k] ? "" : "disabled"}><i class="dot st-${ST[k][0]}"></i><span>${esc(ST[k][1])}</span><span class="n">${num(st[k])}</span></button>`).join("")}</div>
+      </div>
+      <div class="kpi"><div class="k-label">${L("دسترس‌پذیری", "Availability")}</div><div class="k-value ${sm.availability == null ? "" : sm.availability >= 99 ? "ok" : sm.availability >= 95 ? "warn" : "err"}">${pct(sm.availability, 2)}</div>
+        ${sparkline(sm.availability_series)}<div class="k-hint">${monDelta(sm.availability, sm.availability_prev, "up", true)}</div></div>
+      <div class="kpi"><div class="k-label">${L("قطع ارتباط", "Outages")}</div><div class="k-value ${sm.outages ? "err" : ""}">${num(sm.outages)}</div>
+        <div class="k-hint">${sm.downtime_seconds >= 60 ? L(`مجموع زمان قطعی: ${durText(sm.downtime_seconds)}`, `total time out of contact: ${durText(sm.downtime_seconds)}`) : L("زمان قطعی نداشته‌اند", "no time out of contact")}</div><div class="k-hint">${monDelta(sm.outages, sm.outages_prev, "down")}</div></div>
+      <div class="kpi"><div class="k-label">${L("خاموشی یا توقف ناگهانی", "Unexpected shutdowns")}</div><div class="k-value ${sm.unexpected ? "warn" : ""}">${num(sm.unexpected)}</div>
+        <div class="k-hint">${L("قطع برق، ری‌ست سخت، هنگ یا توقف ناگهانی سرویس", "power cut, hard reset, freeze or service crash")}</div><div class="k-hint">${monDelta(sm.unexpected, sm.unexpected_prev, "down")}</div></div>
+      <div class="kpi"><div class="k-label">${L("انتقال فایل", "Transfers")}</div><div class="k-value">${num(tr.count)}</div>
+        <div class="k-hint">${tr.threats ? `<span class="chip err">${L(`${num(tr.threats)} با فایل خطرناک`, `${tr.threats} with a threat`)}</span> ` : ""}${L(`${num(tr.files)} فایل · ${bytes(tr.bytes)}`, `${tr.files} files · ${bytes(tr.bytes)}`)}</div><div class="k-hint">${monDelta(tr.count, sm.transfers_prev.count, null)}</div></div>
+    </div>
+    ${monHistory(m, f.state)}
+    <div class="mon-cols">
+      <div class="card mon-chart"><div class="mon-card-head"><div><h2 class="mon-h">${L("انتقال‌ها", "Transfers")}</h2><div class="muted small">${m.bar_seconds === 3600 ? L("هر ستون یک ساعت", "one bar per hour") : L("هر ستون یک روز", "one bar per day")}</div></div>
+        <div class="mon-key"><span><i class="sw st-tint"></i>${L("بدون مشکل", "Clean")}</span><span><i class="sw st-warn"></i>${L("ناموفق", "Failed")}</span><span><i class="sw st-err"></i>${L("با فایل خطرناک", "With a threat")}</span></div></div>
+        ${monChart(m)}</div>
+      <div class="card"><div class="mon-card-head"><div><h2 class="mon-h">${L("رخدادهای این دوره", "Incidents in this period")}</h2><div class="muted small">${L("قطع ارتباط، خاموشی ناگهانی و توقف سرویس؛ تازه‌ترین بالا", "Outages, unexpected shutdowns and service crashes; newest first")}</div></div>
+        <button type="button" class="btn btn-quiet btn-sm" id="mo-all">${L("همه رویدادها", "All events")}</button></div>
+        ${monFeed(m)}</div>
+    </div>
+    <p class="muted small mon-note">${L(`دسترس‌پذیری یعنی چه سهمی از زمانی که دستگاه روشن بوده با کنسول در ارتباط بوده است. زمانی که دستگاه عمداً خاموش شده (مثلاً شب‌ها) حساب نمی‌شود، ولی قطع برق و قطع شبکه حساب می‌شود. هر دستگاه هر ${num(m.checkin_minutes)} دقیقه به کنسول خبر می‌دهد و بعد از ${num(m.offline_after_minutes)} دقیقه بی‌خبری «قطع» حساب می‌شود.`, `Availability is the share of the time a device was on that it was in contact with the console. Time it was shut down on purpose (at night, say) does not count against it; power cuts and network outages do. Devices check in every ${m.checkin_minutes} minutes and count as offline after ${m.offline_after_minutes} silent minutes.`)}</p>`;
+}
+/* one tooltip for every [data-tip] in the dashboard */
+function monTips(box) {
+  let tip = $("#mon-tip");
+  if (!tip) { tip = document.createElement("div"); tip.id = "mon-tip"; tip.className = "mon-tip hidden"; tip.setAttribute("role", "tooltip"); document.body.appendChild(tip); }
+  const hide = () => tip.classList.add("hidden");
+  box.addEventListener("mouseover", (ev) => {
+    const t = ev.target.closest("[data-tip]");
+    if (!t || !box.contains(t)) { hide(); return; }
+    tip.textContent = t.dataset.tip; tip.classList.remove("hidden");
+  });
+  box.addEventListener("mousemove", (ev) => {
+    if (tip.classList.contains("hidden")) return;
+    const r = tip.getBoundingClientRect(); const x = Math.min(window.innerWidth - r.width - 8, Math.max(8, ev.clientX - r.width / 2));
+    const y = ev.clientY - r.height - 14 < 8 ? ev.clientY + 18 : ev.clientY - r.height - 14;
+    tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+  });
+  box.addEventListener("mouseleave", hide);
+  window.addEventListener("scroll", hide, { passive: true, once: true });
+}
+async function monitoringDashboard(box, head, tabsHtml) {
+  const f = S.cache.mon || (S.cache.mon = { range: "24h", group: 0, state: "" });
+  const load = () => api(`/api/central/monitoring?range=${f.range}&group=${f.group}&tz=${new Date().getTimezoneOffset()}`);
+  let m = await load();
+  if (f.state && !m.states[f.state]) f.state = "";
+  const gsel = () => `<select class="select" id="mon-group" aria-label="${L("گروه", "Group")}"><option value="0">${L("همه دستگاه‌ها", "All devices")}</option>${m.groups.map((g) => `<option value="${g.id}" ${f.group === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}<option value="-1" ${f.group === -1 ? "selected" : ""}>${L("بدون گروه", "No group")}</option></select>`;
+  box.innerHTML = `${head}${tabsHtml}<div class="mon-toolbar">
+      <div class="seg" role="group" aria-label="${L("بازه زمانی", "Period")}">${MON_RANGES().map(([k, l]) => `<button type="button" data-mon-range="${k}" aria-pressed="${f.range === k}">${esc(l)}</button>`).join("")}</div>
+      ${gsel()}
+      <span class="mon-updated small muted"><span id="mon-at">${L(`به‌روز: ${fmtHM(new Date(m.generated_at))}`, `Updated ${fmtHM(new Date(m.generated_at))}`)}</span> · ${L("هر دقیقه خودکار", "refreshes every minute")}
+        <button type="button" class="btn btn-quiet btn-sm" id="mon-refresh" aria-label="${L("به‌روز کردن", "Refresh")}">${ic("refresh", "ic-sm")}</button></span>
+    </div><div id="mon-body">${monBody(m)}</div>`;
+  bindTabs(box, "monitoring");
+  const body = $("#mon-body", box);
+  const bindBody = () => {
+    $$("[data-dev]", body).forEach((b) => { const open = () => { if (b.dataset.dev) deviceSheet(Number(b.dataset.dev)); }; b.addEventListener("click", open); b.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } }); });
+    $$("[data-mon-state]", body).forEach((b) => b.addEventListener("click", () => { f.state = f.state === b.dataset.monState ? "" : b.dataset.monState; S.cache.monAll = false; redraw(); }));
+    const all = $("#mon-all", body); if (all) all.addEventListener("click", () => { S.cache.monAll = true; redraw(); });
+    $("#mo-all", body).addEventListener("click", () => { S.adminTab = { ...(S.adminTab || {}), monitoring: "events" }; drawPage(); });
+  };
+  const redraw = () => { body.innerHTML = monBody(m); bindBody(); };
+  const refresh = async () => {
+    try { m = await load(); if (f.state && !m.states[f.state]) f.state = ""; redraw(); $("#mon-at", box).textContent = L(`به‌روز: ${fmtHM(new Date(m.generated_at))}`, `Updated ${fmtHM(new Date(m.generated_at))}`); } catch { /* keep what is shown; the next minute tries again */ }
+  };
+  bindBody();
+  monTips(body);
+  $$("[data-mon-range]", box).forEach((b) => b.addEventListener("click", () => { f.range = b.dataset.monRange; drawPage(); }));
+  $("#mon-group", box).addEventListener("change", (ev) => { f.group = Number(ev.target.value) || 0; f.state = ""; drawPage(); });
+  $("#mon-refresh", box).addEventListener("click", refresh);
+  clearInterval(S.timers.mon);
+  S.timers.mon = setInterval(() => {
+    if (!document.body.contains(body)) { clearInterval(S.timers.mon); return; }
+    if (!document.hidden && !sheetStack.length) refresh();
+  }, 60000);
+}
+
+PAGES.monitoring = async (box) => {
   const t = tabs("monitoring", [["dashboard", L("داشبورد", "Dashboard")], ["events", L("رویدادها", "Events")], ["transfers", L("گزارش انتقال‌ها", "Transfer reports")]]);
   const head = pageHead(L("پایش", "Monitoring"), L("روشن و خاموش شدن، قطع برق، قطع ارتباط و انتقال‌های همه دستگاه‌ها در یک جا", "Power, outages, contact and transfers of every device in one place"));
   if (t.cur === "events" || t.cur === "transfers") {
@@ -4955,37 +5135,7 @@ async function deviceSupportBlock(box, d) {
     bindTabs(box, "monitoring"); b.bind();
     return;
   }
-  const m = await api(`/api/central/monitoring?tz=${new Date().getTimezoneOffset()}`);
-  const st = m.states; const t24 = m.transfers_24h;
-  const maxDay = Math.max(1, ...m.days.map((d) => d.transfers));
-  const dayName = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(S.lang === "fa" ? "fa-IR" : "en-GB", { weekday: "short", day: "numeric" });
-  box.innerHTML = `${head}${t.html}<div class="stack">
-    <div class="kpis">
-      <div class="kpi ${st.offline ? "err" : ""}"><div class="k-label">${L("آنلاین", "Online")}</div><div class="k-value">${num(st.online)} / ${num(m.devices)}</div><div class="k-hint">${[st.offline ? L(`${num(st.offline)} قطع`, `${st.offline} offline`) : "", st.off ? L(`${num(st.off)} خاموش`, `${st.off} shut down`) : "", st.never ? L(`${num(st.never)} هنوز وصل نشده`, `${st.never} not yet seen`) : ""].filter(Boolean).join(" · ") || L("همه وصل‌اند", "All in contact")}</div></div>
-      <div class="kpi ${m.unexpected_7d ? "warn" : ""}"><div class="k-label">${L("خاموشی ناگهانی در ۷ روز", "Unexpected shutdowns, 7 days")}</div><div class="k-value">${num(m.unexpected_7d)}</div><div class="k-hint">${L("قطع برق، ری‌ست سخت یا هنگ", "power cut, hard reset or freeze")}${m.crashes_7d ? L(` · ${num(m.crashes_7d)} توقف ناگهانی سرویس`, ` · ${m.crashes_7d} service crash(es)`) : ""}</div></div>
-      <div class="kpi"><div class="k-label">${L("انتقال در ۲۴ ساعت", "Transfers, 24 h")}</div><div class="k-value">${num(t24.count)}</div><div class="k-hint">${L(`${num(t24.files)} فایل · ${bytes(t24.bytes)}`, `${t24.files} files · ${bytes(t24.bytes)}`)}</div></div>
-      <div class="kpi ${t24.infected ? "err" : ""}"><div class="k-label">${L("فایل آلوده در ۲۴ ساعت", "Infected files, 24 h")}</div><div class="k-value">${num(t24.infected)}</div><div class="k-hint">${L(`${num(t24.blocked)} مسدود · ${num(t24.failed)} انتقال ناموفق`, `${t24.blocked} blocked · ${t24.failed} failed`)}</div></div>
-    </div>
-    ${m.transfer_reports === "off" ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("گزارش انتقال‌ها در «تنظیمات» کنسول خاموش است؛ عددهای انتقال فقط از شمارش خود دستگاه‌ها می‌آید.", "Transfer reports are off in the console's Settings; the transfer numbers come only from the devices' own counts.")}</div></div></div>` : ""}
-    <div class="card"><div class="section-title" style="margin-top:0">${L("انتقال‌ها در ۱۴ روز گذشته", "Transfers in the last 14 days")}</div>
-      <div class="bars" role="img" aria-label="${L("نمودار انتقال‌ها", "Transfers chart")}">${m.days.map((d) => `<div class="bar-col" title="${esc(`${d.day}: ${d.transfers} / ${d.threats}`)}"><div class="bar-stack"><div class="bar" style="height:${Math.round((100 * d.transfers) / maxDay)}%"></div>${d.threats ? `<div class="bar bar-err" style="height:${Math.max(4, Math.round((100 * d.threats) / maxDay))}%"></div>` : ""}</div><div class="bar-num">${num(d.transfers)}</div><div class="bar-label">${esc(dayName(d.day))}</div></div>`).join("")}</div>
-      <div class="small muted"><span class="legend-dot"></span> ${L("انتقال", "transfers")} · <span class="legend-dot err"></span> ${L("انتقال با فایل خطرناک", "with a threat")}</div></div>
-    <div class="section-title">${L("دسترس‌پذیری دستگاه‌ها", "Device availability")}</div>
-    ${m.rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("در دسترس ۲۴ ساعت", "Available 24 h")}</th><th>${L("۷ روز", "7 days")}</th><th>${L("خاموشی ناگهانی (۷ روز)", "Unexpected (7 d)")}</th><th>${L("انتقال ۲۴ ساعت", "Transfers 24 h")}</th><th>${L("آخرین رویداد", "Last event")}</th></tr></thead><tbody>
-      ${m.rows.map((d) => { const le = d.last_event ? eventText(d.last_event) : null; return `<tr class="clickable" data-dev="${d.id}"><td><div class="item-title">${esc(d.name)}</div><div class="small muted">${esc(d.group || "—")}</div></td>
-        <td>${deviceStateChip(d.state)}</td><td>${stateChip(availKind(d.avail_24h), availText(d.avail_24h))}</td><td>${stateChip(availKind(d.avail_7d), availText(d.avail_7d))}</td>
-        <td>${d.unexpected_7d || d.crashes_7d ? stateChip("warn", num(d.unexpected_7d + d.crashes_7d)) : `<span class="muted">—</span>`}</td>
-        <td class="small">${num(d.transfers_24h)}${d.threats_7d ? ` <span style="color:var(--err)">· ${L(`${num(d.threats_7d)} با فایل خطرناک (۷ روز)`, `${d.threats_7d} with threats (7 d)`)}</span>` : ""}</td>
-        <td class="small">${le ? `${esc(le[0])}<div class="muted">${esc(when(d.last_event.at))}</div>` : `<span class="muted">—</span>`}</td></tr>`; }).join("")}
-      </tbody></table></div></div>
-      <p class="muted small">${L(`«در دسترس» یعنی سهم ارتباط‌هایی که از دستگاه رسیده نسبت به آنچه باید می‌رسید؛ زمانی که دستگاه خاموش بوده یا به کنسول نمی‌رسیده کم می‌شود. دستگاهی که ${num(m.offline_after_minutes)} دقیقه خبری نداشته باشد «قطع» حساب می‌شود، مگر خودش گفته باشد که خاموش می‌شود.`, `“Available” is the share of expected check-ins that arrived; it drops while the device is off or cannot reach the console. A device silent for ${m.offline_after_minutes} minutes is offline, unless it said it was shutting down.`)}</p>`
-      : `<div class="card">${emptyState("monitor", L("هنوز دستگاهی وصل نشده", "No device is connected yet"))}</div>`}
-    <div class="row wrap" style="justify-content:space-between;align-items:center"><div class="section-title" style="margin:0">${L("آخرین رویدادها", "Latest events")}</div><button type="button" class="btn btn-quiet btn-sm" id="mo-all">${L("همه رویدادها", "All events")}</button></div>
-    ${eventsTable(m.recent_events, true)}
-  </div>`;
-  bindTabs(box, "monitoring");
-  $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
-  $("#mo-all", box).addEventListener("click", () => { S.adminTab = { ...(S.adminTab || {}), monitoring: "events" }; drawPage(); });
+  await monitoringDashboard(box, head, t.html);
 };
 
 /* ---------------------------------------------------------------- central: devices */
@@ -6504,6 +6654,9 @@ const SEARCH_INDEX = () => {
       : ["settings", "central", L("کنسول مرکزی", "Central console"), "central console vcenter connect code lockdown fleet agent کنسول مرکزی اتصال قفل کد اتصال"],
     isMav() ? ["settings", "mav", L("بررسی فایل", "File checks"), "mav upload size limit history حجم فایل سقف"] : null,
     ["devices", "codes", L("کدهای اتصال", "Connect codes"), "connect code enroll token کد اتصال"],
+    ["monitoring", "dashboard", L("داشبورد پایش", "Monitoring dashboard"), "dashboard availability uptime status history outage downtime period 24 hours 7 days 30 days trend داشبورد دسترس پذیری آپتایم تاریخچه وضعیت قطعی قطع ارتباط بازه روند"],
+    ["monitoring", "events", L("رویدادهای دستگاه‌ها", "Device events"), "events power cut shutdown reboot restart timeline رویداد قطع برق خاموشی ری استارت"],
+    ["monitoring", "transfers", L("گزارش انتقال‌ها", "Transfer reports"), "transfer report csv export user project threat گزارش انتقال خروجی کاربر پروژه"],
     ["security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "osv cve vulnerability database feed all.zip ubuntu debian pypi بانک آسیب پذیری فید"],
     ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
     ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
