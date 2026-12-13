@@ -1,7 +1,43 @@
 {
- "pack_id": "mdatp",
- "engine": {"name": "Microsoft Defender for Endpoint", "vendor": "Microsoft"},
- "needs": {"files": ["MicrosoftDefenderATPOnboardingLinuxServer.py (onboarding script)", "mdatp_*.deb (optional; otherwise from packages.microsoft.com)"], "licence": true},
- "shim_args": ["--driver", "command", "--command", "[\"/usr/local/bin/kmav-scan\",\"{path}\"]", "--clean-codes", "0", "--infected-codes", "1", "--threat-regex", "^MATCH (.+)$", "--scratch", "/var/tmp/kmav", "--timeout", "900"],
- "resources": {"memory_mb": 2048, "cpus": 1.0, "tmpfs_mb": 64, "max_scan_mb": 4000, "concurrency": 1}
+  "pack_id": "mdatp",
+  "engine": {
+    "name": "Microsoft Defender for Endpoint",
+    "vendor": "Microsoft"
+  },
+  "needs": {
+    "files": [
+      "MicrosoftDefenderATPOnboardingLinuxServer.py (onboarding script)",
+      "mdatp_*.deb (optional; otherwise from packages.microsoft.com)"
+    ],
+    "licence": true
+  },
+  "shim_args": [
+    "--driver",
+    "command",
+    "--command",
+    "[\"/usr/local/bin/kmav-scan\",\"{path}\"]",
+    "--clean-codes",
+    "0",
+    "--infected-codes",
+    "1",
+    "--threat-regex",
+    "^MATCH (.+)$",
+    "--scratch",
+    "/var/tmp/kmav",
+    "--timeout",
+    "900"
+  ],
+  "resources": {
+    "memory_mb": 2048,
+    "cpus": 1.0,
+    "tmpfs_mb": 64,
+    "max_scan_mb": 4000,
+    "concurrency": 1
+  },
+  "diag": [
+    "mdatp health",
+    "mdatp version",
+    "mdatp threat list",
+    "systemctl --no-pager --lines=0 status mdatp"
+  ]
 }

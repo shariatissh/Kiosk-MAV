@@ -1,7 +1,49 @@
 {
- "pack_id": "eset",
- "engine": {"name": "ESET Server Security", "vendor": "ESET"},
- "needs": {"files": ["efs*.bin (ESET Server Security for Linux installer)", "*.lf (offline licence) or key.txt (licence key)"], "licence": true},
- "shim_args": ["--driver", "command", "--command", "[\"/usr/local/bin/kmav-scan\",\"{path}\"]", "--clean-codes", "0", "--infected-codes", "1", "--threat-regex", "^MATCH (.+)$", "--scratch", "/var/tmp/kmav", "--timeout", "900"],
- "resources": {"memory_mb": 2048, "cpus": 1.0, "tmpfs_mb": 64, "max_scan_mb": 4000, "concurrency": 1}
+  "pack_id": "eset",
+  "engine": {
+    "name": "ESET Server Security",
+    "vendor": "ESET"
+  },
+  "needs": {
+    "files": [
+      "efs*.bin (ESET Server Security for Linux installer)",
+      "*.lf (offline licence) or key.txt (licence key)"
+    ],
+    "licence": true
+  },
+  "shim_args": [
+    "--driver",
+    "command",
+    "--command",
+    "[\"/usr/local/bin/kmav-scan\",\"{path}\"]",
+    "--clean-codes",
+    "0",
+    "--infected-codes",
+    "1",
+    "--threat-regex",
+    "^MATCH (.+)$",
+    "--scratch",
+    "/var/tmp/kmav",
+    "--timeout",
+    "900"
+  ],
+  "resources": {
+    "memory_mb": 2048,
+    "cpus": 1.0,
+    "tmpfs_mb": 64,
+    "max_scan_mb": 4000,
+    "concurrency": 1
+  },
+  "diag": [
+    "/opt/eset/efs/sbin/lic -s",
+    "/opt/eset/efs/bin/upd -l",
+    "/opt/eset/efs/sbin/cls/cls --version",
+    "systemctl --no-pager --lines=0 status efs"
+  ],
+  "web": {
+    "port": 9443,
+    "scheme": "https",
+    "path": "/",
+    "note": "ESET web interface: turn it on inside the container with /opt/eset/efs/sbin/setgui -gre (it asks for a password)"
+  }
 }
