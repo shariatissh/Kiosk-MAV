@@ -34,7 +34,7 @@ if [ -n "$seed" ] && ls "$seed"/em*_64.dat >/dev/null 2>&1; then
 fi
 echo "KMAV-STEP update the detection modules from ESET (about 500 MB without a seed)"
 timeout 2400 $E/bin/upd --update || true  # a slow ESET server must not hold the build for ever
-$E/bin/upd -l | grep -q '^EM002' || { echo "ESET has no detection engine yet (the module download did not finish); give modules.tgz from an updated ESET (guide: Engine containers)" >&2; exit 4; }
+$E/bin/upd -l 2>/dev/null | grep '^EM002' >/dev/null || { echo "ESET has no detection engine yet (the module download did not finish); give modules.tgz from an updated ESET (guide: Engine containers)" >&2; exit 4; }
 # real-time file system protection off (scan-only engine)
 if [ -x $E/sbin/cfg ]; then
   $E/sbin/cfg --export-xml=/root/efs.xml >/dev/null 2>&1 && \

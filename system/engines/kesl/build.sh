@@ -64,7 +64,8 @@ echo "KMAV-STEP update the Kaspersky databases (several hundred MB without a see
 timeout 2400 $B/kesl-control --start-task 6 -W || true
 $B/kesl-control --stop-task 6 >/dev/null 2>&1 || true
 ok=""; for _ in $(seq 1 36); do  # the new databases load a little after the update ends
-  $B/kesl-control --app-info 2>&1 | grep -qiE 'databases loaded:[[:space:]]*Yes' && { ok=1; break; }; sleep 5; done
+  ai=$($B/kesl-control --app-info 2>&1 || true)  # not piped into grep -q: with pipefail its early exit fails the pipe
+  echo "$ai" | grep -iE 'databases loaded:[[:space:]]*Yes' >/dev/null && { ok=1; break; }; sleep 5; done
 [ -n "$ok" ] || { $B/kesl-control --app-info 2>&1 | grep -iE 'databases|status' >&2; echo "KESL has no databases yet (the download did not finish in time)" >&2; exit 4; }
 echo "KMAV-STEP write the scan adapter"
 install -d -m 1777 /var/tmp/kmav
