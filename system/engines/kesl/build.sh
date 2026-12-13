@@ -86,7 +86,7 @@ print(out[-400:], file=sys.stderr); sys.exit(2)
 EOF
 chmod 0755 /usr/local/bin/kmav-scan
 info=$(/opt/kaspersky/kesl/bin/kesl-control --app-info 2>&1 || true)
-echo "KMAV-ENGINE-VERSION $(echo "$info" | sed -n 's/^Version:\s*//p' | head -1)"
-db=$(echo "$info" | sed -n 's/^Anti-virus databases release date:\s*//p;s/^Databases release date:\s*//p' | head -1)
+echo "KMAV-ENGINE-VERSION $(echo "$info" | sed -n 's/^Version:[[:space:]]*//p' | head -1 | sed 's/[[:space:]]*$//')"
+db=$(echo "$info" | sed -n 's/^Last release date of databases:[[:space:]]*//p;s/^Anti-virus databases release date:[[:space:]]*//p;s/^Databases release date:[[:space:]]*//p' | head -1 | sed 's/[[:space:]]*$//')  # KESL 12.5 says "Last release date of databases"
 [ -n "$db" ] && echo "KMAV-DB-VERSION $db" && echo "KMAV-DB-BUILT $(date -u -d "$db" +%Y-%m-%dT%H:%M:%S+00:00 2>/dev/null || true)"
 true
