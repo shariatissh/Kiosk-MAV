@@ -59,7 +59,8 @@ if p.returncode == 0 and det and tot and int(tot.group(2)) >= 1:
 print(out[-400:], file=sys.stderr); sys.exit(2)
 EOF
 chmod 0755 /usr/local/bin/kmav-scan
-v=$($E/sbin/cls/cls --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 || true)
+v=$(dpkg-query -W -f='${Version}' efs 2>/dev/null || true)  # the product version (cls --version is the scanner's own)
+[ -n "$v" ] || v=$($E/sbin/cls/cls --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -1 || true)
 m=$(printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > /var/tmp/kmav/e; $E/sbin/cls/cls --clean-mode=none --no-quarantine /var/tmp/kmav/e 2>&1 | grep -oE 'Module scanner, version [0-9.]+ \([0-9]{8}\)' | head -1 || true); rm -f /var/tmp/kmav/e
 echo "KMAV-ENGINE-VERSION ${v:-unknown}"
 dv=$(echo "$m" | grep -oE 'version [0-9.]+' | cut -d' ' -f2); dd=$(echo "$m" | grep -oE '[0-9]{8}')
