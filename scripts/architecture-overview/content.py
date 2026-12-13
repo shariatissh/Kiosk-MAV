@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Single source of the text for the HTML and the Markdown version. Facts come from the repository (see 'src')."""
-VERSION = "2.10.1"
+VERSION = "2.10.2"
 
 SECTIONS = [
 dict(id="roles", title="۱. یک بسته، سه نقش", diagram=None, src="docs/CENTRAL.md · backend/app/config.py (DeploymentConfig)",

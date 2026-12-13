@@ -11,6 +11,12 @@ the central console, the link between them, data flows, network, engine containe
 - `docs/ARCHITECTURE.md` and `docs/README.md` point to it; `ARCHITECTURE.md` no longer says the engine runtime is Podman.
 - Documentation only: no behaviour, screen or setting changed, so the in-app guide needs no change.
 
+## 2.10.2
+
+- Central console, engines: the automatic build hour shows the console's time zone (servers often run UTC). Guide (fa/en) updated.
+- Engine details (kiosk): the command and log outputs were squeezed to a single clipped line in the sheet; every
+  block in a sheet now keeps its height and the sheet itself scrolls.
+
 ## 2.10.1
 
 **Troubleshooting engine containers from the panel** (Saeed, 2026-12-13: a way into each engine for status and
