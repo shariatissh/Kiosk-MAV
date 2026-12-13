@@ -15,6 +15,14 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.9.1
+
+- Central console only: **Monitoring › Dashboard** is new (period, group, status history, availability without
+  planned shutdowns). No migration and no setting. `GET /api/central/monitoring` answers in a new shape
+  (`range`, `group`, `summary`, `rows[].slices`, `chart`); a script that read the 2.8.8 fields must be adapted.
+- Availability now leaves out time a device was shut down on purpose, so kiosks switched off at night show higher
+  (truer) figures than in 2.8.8 / 2.9.0.
+
 # Upgrading to 2.9.0
 
 - Central console: **Antivirus updates › Build a package** builds a signed `.kmavpack` in the panel. The upgrade

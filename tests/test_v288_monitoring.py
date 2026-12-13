@@ -174,9 +174,10 @@ def test_console_transfers_respect_the_report_level(env_ctx):
     assert console.agent_transfers(console.TransfersIn(transfers=[{**t, "uid": "s3"}]), dev=dev, db=db)["stored"] == 0
     get_config_manager().update_section("central", {"transfer_reports": "full"})
     # the dashboard and the lists
-    m = console.api_monitoring(tz=-210, _admin=None, db=db)
-    assert m["transfers_24h"]["count"] == 2 and m["transfers_24h"]["infected"] == 2 and len(m["days"]) == 14
-    assert m["rows"][0]["name"] == "Lobby" and m["rows"][0]["threats_7d"] == 2
+    m = console.api_monitoring(tz=-210, _admin=None, db=db)  # 2.9.1: central/dashboard.py
+    tr = m["summary"]["transfers"]
+    assert tr["count"] == 2 and tr["infected"] == 2 and tr["threats"] == 2 and len(m["chart"]) == 24
+    assert m["rows"][0]["name"] == "Lobby" and m["rows"][0]["threats"] == 2
     r = console.api_transfers(device=None, status="threats", q="eicar", days=30, limit=100, offset=0, format="json", _admin=None, db=db)
     assert r["total"] == 2
     csv = console.api_transfers(device=dev.id, status="", q="", days=30, limit=100, offset=0, format="csv", _admin=None, db=db)
@@ -241,8 +242,8 @@ def test_end_to_end_events_and_transfer_reports(central, kiosk):
     assert ag.run_once().get("transfers_sent", 0) == 0  # nothing new: the cursor moved on
     st = kiosk["client"].get("/api/admin/agent", headers=kiosk["headers"]).json()
     assert st["transfer_reports"] == "full" and st["pending_events"] == 0
-    m = central.ok("GET", "/api/central/monitoring?tz=-210")
-    assert m["unexpected_7d"] >= 1 and m["states"]["online"] >= 1
+    m = central.ok("GET", "/api/central/monitoring?range=7d&tz=-210")
+    assert m["summary"]["unexpected"] >= 1 and m["states"]["online"] + m["states"]["degraded"] >= 1
 
 
 def test_migration_panel_and_guide(env_ctx, tmp_path):

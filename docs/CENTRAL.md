@@ -105,10 +105,19 @@ API: `GET /api/central/devices/{id}/settings`, `PUT …/settings {key, mode: val
 
 ## Monitoring: power, availability and transfer reports (2.8.8)
 
-**Monitoring** (side menu) has three tabs: **Dashboard** (devices online / offline / shut down / not yet seen,
-unexpected shutdowns of 7 days, transfers and infected files of 24 hours, a 14-day transfers chart, availability per
-device over 24 h and 7 days, latest events), **Events** (the timeline of every device, filterable) and **Transfer
-reports** (search, filters, details, CSV export). The device page has the same **Events** and **Transfers** tabs.
+**Monitoring** (side menu) has three tabs: **Dashboard**, **Events** (the timeline of every device, filterable) and
+**Transfer reports** (search, filters, details, CSV export). The device page has the same **Events** and **Transfers** tabs.
+
+**Dashboard (2.9.1, `central/dashboard.py`).** A period (24 hours, 7 days, 30 days) and a group filter (all, one
+group, no group) on top; it refreshes every minute. **Right now**: devices in contact out of all, and the split
+online and ready / online but not ready (the device's own `ready` is false) / offline / shut down / not yet seen; a
+tap filters the history below. Four cards for the period, each with the difference to the period of the same length
+before it: fleet availability (with a trend line), outages (console `offline` events, total time out of contact),
+unexpected shutdowns and service crashes, transfers (with the number that had a threat). **Device status history**: one
+strip per device, oldest left to **now** right, one cell per hour (24 h), 4 hours (7 days) or day (30 days), cut at
+the viewer's own hours and days (`tz` = the browser's `getTimezoneOffset`); devices with problems first; hovering a
+cell gives its time and shares. Below: a stacked transfers chart (one bar per hour or day: clean / failed / with a
+threat) and the incidents of the period.
 
 **Power events** (`central/power.py` on the device). A device cannot report a power cut while it happens, so it is
 found at the next start, as Windows does with event 6008:
@@ -127,8 +136,14 @@ The console adds `offline`, `powered_off` and `online` (with the time it was awa
 that went to `reboot` and did not come back is offline. Events wait on the device (`pending_events`, at most 100) and
 are sent after each check-in to `POST /api/agent/v1/events`; every event has a uid, repeats are ignored.
 
-**Availability** is the share of expected check-ins (one per `checkin_minutes`) that arrived in the window, since
-the device was connected.
+**Availability** = time in contact / (time since connected − time shut down on purpose). Each check-in in a slice
+counts as `checkin_minutes` in contact (at most the slice); the current slice also counts the time since the last
+check-in while the device is online. "Shut down on purpose" runs from a `shutdown` event to the next `startup` /
+`service_start`; for `reboot` and `service_stop` only up to `offline_after_minutes` (one that does not come back is
+an outage, as for the device state). A slice is **up** (≥ 75 % in contact; **not ready** when the device said not
+ready in most check-ins), **partial**, **down** (≤ 15 %), **off** (half or more shut down on purpose) or **none**
+(not connected yet). Check-ins are counted per slice in SQL, and kept `central.history_days` (30) days, so the 30-day
+view is complete only with the default or more.
 
 **Transfer reports** (`central/reports.py`). The check-in answer carries `transfer_reports` (console setting
 `central.transfer_reports`): `full` (user, project, destination, drive, counts, sizes, and for each stopped file its
@@ -137,7 +152,7 @@ if a device sends them) or `off`. The device sends what finished since `transfer
 `POST /api/agent/v1/transfers`, in batches of 100. File contents are never sent. File check servers (role `mav`)
 send none. Events and reports are kept `central.report_days` (180) days.
 
-Admin API: `GET /api/central/monitoring?tz=`, `GET /api/central/events?device=&kind=&days=`,
+Admin API: `GET /api/central/monitoring?range=24h|7d|30d&group=&tz=`, `GET /api/central/events?device=&kind=&days=`,
 `GET /api/central/transfers?device=&status=threats|completed|failed&q=&days=&limit=&offset=&format=csv`,
 `GET /api/central/transfers/{id}`.
 

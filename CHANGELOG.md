@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.9.1
+
+**Central console: a new monitoring dashboard** (Saeed, 2026-12-13: the 2.8.8 dashboard was hard to read and not
+useful; a clear, professional one)
+- **Monitoring › Dashboard** rebuilt (`central/dashboard.py`): period **24 hours / 7 days / 30 days** and a group
+  filter, refreshed every minute.
+- **Right now**: devices in contact out of all, with online and ready / online but not ready / offline / shut down /
+  not yet seen; each one filters the list below.
+- Four cards for the period, each compared with the period before: availability (with a trend line), outages and
+  total time out of contact, unexpected shutdowns and service crashes, transfers and transfers with a threat.
+- **Device status history**: one strip per device, one cell per hour / 4 hours / day in the viewer's own clock
+  (in contact, not ready, partly out, out, shut down on purpose, not connected yet), details on hover, devices with
+  problems first.
+- Availability no longer counts time a device was shut down on purpose (a reboot or service stop only up to the
+  offline delay); check-ins are counted per slice in SQL.
+- A stacked transfers chart with axes and details on hover, and the incidents of the period.
+- Fixed: a merge-conflict marker left in `styles.css` since 2.8.0 dropped three CSS rules (the old dashboard's chart,
+  the live panel card and the risky-format chip); a test now refuses conflict markers anywhere.
+- Guide (fa/en) "Monitoring" rewritten for the new dashboard (steps, availability, example, troubleshooting);
+  admin search finds the dashboard, events and transfer reports tabs. Docs: CENTRAL, UPGRADE, STATUS.
+
 ## 2.9.0
 
 **Central console: build antivirus update packages in the panel** (Saeed, 2026-12-12: build `.kmavpack` from the
