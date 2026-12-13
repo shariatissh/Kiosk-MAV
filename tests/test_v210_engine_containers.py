@@ -457,5 +457,89 @@ def test_docs_and_deploy():
     assert "/usr/local/libexec/kiosk-mav/kiosk-mav-engine" in ctl
     from backend.app import __version__
 
-    assert __version__ == "2.10.0"
+    assert __version__.startswith("2.10.")
     assert "## 2.10.0" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+# ------------------------------------------------------------------------------------------ 2.10.1: troubleshooting
+def test_helper_engine_diag_and_engine_shell(helperd, tmp_path, monkeypatch):
+    ok = helperd.check_request
+    assert ok("engine.diag", ["clamav"], None) is None
+    assert ok("engine.diag", ["eset", json.dumps({"commands": ["/opt/eset/efs/sbin/lic -s"]})], None) is None
+    for args in (["Bad!"], ["clamav", "not json"], ["clamav", json.dumps({"commands": ["x"] * 13})],
+                 ["clamav", json.dumps({"commands": ["a" * 401]})], ["clamav", json.dumps(["ls"])]):
+        assert ok("engine.diag", args, None) is not None, args
+    flag = tmp_path / "flag"
+    flag.write_text("on")
+    monkeypatch.setattr(helperd, "SHELL_FLAG", str(flag))
+    monkeypatch.setattr(helperd, "LOGIN_BIN", "/bin/sh")
+    assert helperd.check_console(["30", "100"]) is None
+    assert helperd.check_console(["30", "100", "clamav"]) is None
+    assert helperd.check_console(["30", "100", "../x"]) is not None
+    assert helperd.check_console(["30", "100", "clamav", "x"]) is not None
+
+
+def test_engine_admin_settings_validation_and_roundtrip(env_ctx):
+    from backend.app.db import ScannerEngine, get_session_factory
+
+    clean = containers.clean_admin_settings([" lic -s ", ""], {"port": "9443", "scheme": "https", "path": "/"})
+    assert clean == {"diag": ["lic -s"], "web": {"enabled": True, "port": 9443, "scheme": "https", "path": "/"}}
+    for diag, web in ((["x"] * 13, None), (["a\nb"], None), (None, {"port": 0}), (None, {"port": 80, "scheme": "ftp"}),
+                      (None, {"port": 80, "path": "no-slash"}), (None, {"port": 80, "path": "/a b"})):
+        with pytest.raises(containers.BundleRejected):
+            containers.clean_admin_settings(diag, web)
+    with pytest.raises(containers.BundleRejected, match="not installed"):
+        containers.save_admin_settings("eset", ["lic -s"], None, "admin")
+    man = contract.parse_manifest(json.dumps(_manifest(b"x", pack_id="eset", engine={"name": "ESET", "version": "13"})).encode())
+    rid = containers.ensure_engine_row(man)
+    assert containers.admin_settings("eset") == {"diag": None, "web": None}
+    containers.save_admin_settings("eset", ["lic -s"], {"port": 9443, "scheme": "https", "path": "/", "enabled": False}, "admin")
+    got = containers.admin_settings("eset")
+    assert got["diag"] == ["lic -s"] and got["web"]["enabled"] is False
+    db = get_session_factory()()
+    cfg = json.loads(db.get(ScannerEngine, rid).config_json)
+    db.close()
+    assert cfg["pack_id"] == "eset" and cfg["runtime"] == "container"  # the scan settings stay as they were
+
+
+def test_engine_diag_uses_own_commands(env_ctx, monkeypatch):
+    from backend.app import privileged
+
+    calls: list[list[str]] = []
+
+    def fake(op, args, timeout=60, stdin=None):
+        calls.append([op, *args])
+        return privileged.HelperResult(0, json.dumps({"name": "kmav-yara-1-aaaa", "commands": []}) + "\n", "")
+
+    monkeypatch.setattr(privileged, "run_privileged", fake)
+    assert containers.diagnose("yara", "admin")["own_commands"] is False
+    assert calls[-1] == ["engine.diag", "yara"]
+    man = contract.parse_manifest(json.dumps(_manifest(b"x", pack_id="yara", engine={"name": "YARA", "version": "4"})).encode())
+    containers.ensure_engine_row(man)
+    containers.save_admin_settings("yara", ["yara --version"], None, "admin")
+    assert containers.diagnose("yara", "admin")["own_commands"] is True
+    assert calls[-1] == ["engine.diag", "yara", json.dumps({"commands": ["yara --version"]})]
+
+
+def test_recipes_declare_diag_and_optional_web():
+    for pack in ("clamav", "yara", "eset", "kesl", "mdatp"):
+        r = json.loads((ROOT / "system" / "engines" / pack / "recipe.json").read_text(encoding="utf-8"))
+        assert 1 <= len(r["diag"]) <= 12 and all(isinstance(c, str) and len(c) <= 400 for c in r["diag"])
+        if "web" in r:
+            assert containers.clean_admin_settings(None, r["web"])["web"]["port"] == r["web"]["port"]
+    tool = (ROOT / "system" / "libexec" / "kiosk-mav-engine").read_text(encoding="utf-8")
+    assert "/etc/kmav/engine.json" in tool and "def cmd_diag" in tool and '"--", "/bin/bash", "-l"' in (ROOT / "system" / "bin" / "kiosk-mav-helperd").read_text(encoding="utf-8")
+
+
+def test_engine_troubleshooting_routes_and_ui():
+    from backend.app.scanners.router import router
+
+    paths = {(r.path, tuple(sorted(r.methods))) for r in router.routes if hasattr(r, "methods")}
+    assert ("/api/scanners/containers/{pack_id}/diag", ("GET",)) in paths
+    assert ("/api/scanners/containers/{pack_id}/settings", ("PUT",)) in paths
+    app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
+    for needle in ("function engineDiagSheet", "function engineAdminSettingsSheet", "shellReauthSheet(p.pack_id)", "&engine=${encodeURIComponent(engine)}"):
+        assert needle in app, needle
+    sr = (ROOT / "backend" / "app" / "system_router.py").read_text(encoding="utf-8")
+    assert "open_console(rows, cols, engine=engine)" in sr
+    g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
+    assert "Details and troubleshooting" in g and "جزئیات و عیب‌یابی" in g and "Terminal inside the container" in g

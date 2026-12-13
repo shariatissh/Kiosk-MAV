@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.10.1
+
+**Troubleshooting engine containers from the panel** (Saeed, 2026-12-13: a way into each engine for status and
+troubleshooting, command and web; nothing hard-coded for one vendor, and the engines' settings must stay consistent)
+- **⋯ › Details and troubleshooting**: health, RAM/CPU/processes, no network card, the kmav-shim service, the last 200
+  log lines and the engine's own status commands, read inside the container (`kiosk-mav-engine diag`, helper op
+  `engine.diag`).
+- **⋯ › Terminal inside the container**: the admin terminal (same gates: root's flag, kiosk screen only, password again,
+  audited) opens `incus exec <container> -- bash -l` instead of a login prompt.
+- Each recipe declares `diag` (status commands) and an optional `web` (scheme, port, path); the build writes them to
+  `/etc/kmav/engine.json` in the image. Per engine, the administrator can replace them (**⋯ › Status commands and web
+  UI…**); stored next to the engine row, never touching scan settings. Opening a vendor web UI in the panel follows.
+- Builds: the build folders are handed back to the service so they are cleaned up; ESET's module update has a time
+  limit; KESL autoinstall gets `GROUP_CLEAN` and server mode. Guide (fa/en) updated.
+
 ## 2.10.0
 
 **Antivirus engine containers with Incus, phase 1: ClamAV, YARA, ESET, Kaspersky, Microsoft Defender** (Saeed,
