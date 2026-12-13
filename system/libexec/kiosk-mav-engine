@@ -316,6 +316,17 @@ def cmd_fetch_clamav(out_dir: str) -> int:
     incus("launch", "docker:clamav/clamav:stable", name, "-c", "environment.CLAMAV_NO_CLAMD=true",
           "-c", "environment.CLAMAV_NO_FRESHCLAMD=true", timeout=3600)
     try:
+        # 2.10.1: the image is pushed on releases, not daily, so its bundled databases can be weeks old. Where the
+        # ClamAV mirror answers, freshclam inside the image brings them up to date; where it refuses (some
+        # countries), the image's own databases are used as before.
+        say("KMAV-STEP update the databases with freshclam (kept as they are when the ClamAV mirror refuses)")
+        try:
+            p = subprocess.run([INCUS, "exec", name, "--", "freshclam", "--stdout", "--no-warnings"], capture_output=True,
+                               text=True, errors="replace", timeout=900, env=ENV)
+            for line in (p.stdout + p.stderr).splitlines()[-8:]:
+                progress(line)
+        except subprocess.TimeoutExpired:
+            progress("freshclam did not finish in 15 minutes; the image's databases are used")
         incus("file", "pull", "-r", f"{name}/var/lib/clamav", str(out), timeout=1800)
         got = out / "clamav"
         for f in got.iterdir():

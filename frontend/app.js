@@ -6086,6 +6086,7 @@ const ENGINE_INPUTS = {
 // 2.10.1: what a running build is doing right now (so a long build never looks stuck)
 const BUILD_PHASES = [
   [/^download the official ClamAV image/, () => L("دانلود تصویر رسمی ClamAV (بانک ویروس تازه)", "Downloading the official ClamAV image (fresh database)")],
+  [/^update the databases with freshclam/, () => L("تازه کردن بانک ویروس با freshclam", "Refreshing the database with freshclam")],
   [/^launch /, () => L("راه‌اندازی کانتینر ساخت از Ubuntu 24.04", "Starting the build container from Ubuntu 24.04")],
   [/^run the recipe/, () => L("نصب و آماده‌سازی آنتی‌ویروس داخل کانتینر", "Installing and preparing the engine in the container")],
   [/^stop the build container/, () => L("بستن کانتینر ساخت", "Stopping the build container")],

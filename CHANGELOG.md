@@ -29,6 +29,8 @@ agreed to scheduled builds)
   ESET, Kaspersky and Defender reuse the files of the last manual build (kept under `central/engines/inputs/<pack>`,
   0600, replaced by each manual build, removed with the engine). A scheduled ClamAV build whose daily database did not
   change publishes nothing.
+- ClamAV from the official image: the image is pushed on releases, so its databases were two weeks old; freshclam now
+  runs inside it first (the image's databases stay when the ClamAV mirror refuses).
 - KESL in a system container: setup no longer refuses (its fanotify checker answers "available" only during setup);
   File Threat Protection stays stopped and off at start; databases are checked before the image is made.
 - Builds: the build folders are handed back to the service so they are cleaned up; ESET's module update has a time
