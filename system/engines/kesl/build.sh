@@ -72,9 +72,14 @@ install -d -m 1777 /var/tmp/kmav
 cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I
 # exit 0 = clean (code 0, at least one object scanned, 0 detected), 1 = detected ("MATCH <name>"), 2 = error
-import re, subprocess, sys
-p = subprocess.run(["/opt/kaspersky/kesl/bin/kesl-control", "--scan-file", sys.argv[1]], capture_output=True, text=True, timeout=900)
-out = p.stdout + p.stderr
+import re, subprocess, sys, time
+# right after the container starts KESL needs a little while (longer on a slow kiosk) before it answers
+for _ in range(90):
+    p = subprocess.run(["/opt/kaspersky/kesl/bin/kesl-control", "--scan-file", sys.argv[1]], capture_output=True, text=True, timeout=900)
+    out = p.stdout + p.stderr
+    if "Could not connect" not in out:
+        break
+    time.sleep(2)
 det = max([int(x) for x in re.findall(r"(?:Total detected objects|Detected threats)\s*:\s*(\d+)", out)] or [0])
 name = re.search(r"(?:Threat name|DetectName|Detected)\s*[:=]\s*([^\r\n]+)", out)
 if det > 0 or (name and name.group(1).strip() not in ("0", "")) or "EICAR-Test-File" in out:
