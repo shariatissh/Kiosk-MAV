@@ -8,11 +8,13 @@ admin panel (Antivirus › engine › Update source › Upload package) or publi
 
   kiosk-mav-avpack build --engine clamav --from /var/lib/clamav --key org.pem -o clamav.kmavpack
   kiosk-mav-avpack build --engine kesl --from /srv/kesl-updates --key org.pem --label "KESL 2026-12-01"
+  kiosk-mav-avpack build --engine eset --from /srv/mirror/eset_upd/LinuxServer --key org.pem
   kiosk-mav-avpack verify clamav.kmavpack --pubkey <base64 or PEM file>
 
 ClamAV packages carry main/daily/bytecode .cvd/.cld/.cud files; KESL packages carry an update folder made by
-Kaspersky Update Utility or a Kaspersky Security Center share. Both vendors' own signatures are checked again
-on the kiosk.
+Kaspersky Update Utility or a Kaspersky Security Center share; ESET packages (2.9.2) carry the folder ESET Mirror
+Tool makes for ESET Server Security for Linux (mirror/eset_upd/LinuxServer, update.ver at its top). The vendors' own
+signatures are checked again on the kiosk.
 """
 
 from __future__ import annotations
@@ -99,6 +101,8 @@ def collect(engine: str, src: Path) -> list[tuple[Path, str]]:
                     out.append((f, f.relative_to(src).as_posix()))
         if not out:
             raise ValueError("the update folder is empty")
+        if engine == "eset" and not any(rel == "update.ver" for _, rel in out):
+            raise ValueError("no update.ver at the top of the folder: give the Mirror Tool's mirror/eset_upd/LinuxServer folder")
     return out
 
 
@@ -163,8 +167,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Kiosk-MAV signed antivirus update packages.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("build")
-    p.add_argument("--engine", choices=["clamav", "kesl"], required=True)
-    p.add_argument("--from", dest="src", required=True, help="ClamAV database folder or KESL update folder")
+    p.add_argument("--engine", choices=["clamav", "kesl", "eset"], required=True)
+    p.add_argument("--from", dest="src", required=True, help="ClamAV database folder, KESL update folder or ESET LinuxServer folder")
     p.add_argument("--key", required=True, help="organisation Ed25519 private key (PEM)")
     p.add_argument("--label", default="")
     p.add_argument("-o", "--out")

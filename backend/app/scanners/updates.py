@@ -2,7 +2,8 @@
 
 * ``vendor``  – the engine's own servers (ClamAV freshclam / Kaspersky servers), as before;
 * ``mirror``  – an internal HTTP(S) mirror (ClamAV PrivateMirror, KESL custom source);
-* ``console`` – Kaspersky Security Center, the administration server the kiosk is managed by (KESL only);
+* ``console`` – the vendor's management server the kiosk is registered with: Kaspersky Security Center (KESL) or
+  ESET PROTECT (ESET, 2.9.2: Kiosk-MAV only gives ESET its own update server setting back, the policy decides);
 * ``offline`` – a signed update package uploaded in the admin panel;
 * ``central`` – the same signed package, pulled from the central management (fleet) server.
 
@@ -20,6 +21,13 @@ pack.json, purpose ``kiosk-mav-avpack-v1``, a key in ``fleet.trusted_public_keys
 It is applied only if the signature is trusted, every file matches its hash, nothing else is in it, the engine
 matches and it is newer than the last applied package (anti-rollback). The engines then check the vendor's
 own signatures as well (ClamAV ``sigtool``, Kaspersky's updater).
+
+2.9.2: ESET for Linux (``eset``) has the same five sources. Its package carries the folder ESET Mirror Tool makes for
+ESET Server Security for Linux (``mirror/eset_upd/LinuxServer``, ``update.ver`` at the top). ESET for Linux updates only
+from an HTTP server, so the root helper (eset-wrapper) copies the verified folder to ``/var/lib/kiosk-mav-eset``, which
+nginx serves on ``http://127.0.0.1:8447/eset`` (loopback only), and sets ESET's update server there; ESET checks its own
+signatures on every module. Choosing the vendor or console source again gives ESET back the update server setting
+it had before Kiosk-MAV changed it.
 """
 
 from __future__ import annotations
@@ -43,6 +51,7 @@ SOURCES = ("vendor", "mirror", "console", "offline", "central")
 ENGINE_SOURCES: dict[str, tuple[str, ...]] = {
     "clamav": ("vendor", "mirror", "offline", "central"),
     "kesl": ("vendor", "mirror", "console", "offline", "central"),
+    "eset": ("vendor", "mirror", "console", "offline", "central"),  # 2.9.2
 }
 PACK_PURPOSE = "kiosk-mav-avpack-v1"
 PACK_SCHEMA = "kiosk-mav-avpack/1"
@@ -232,6 +241,9 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
                         out.write(chunk)
                 if h.hexdigest() != want_sha:
                     raise PackRejected(f"اثر انگشت {name[:80]} با فهرست امضاشده جور نیست (فایل تغییر کرده است).")
+            if engine_type == "eset" and not (stage / "update.ver").is_file():
+                raise PackRejected("این بسته به‌روزرسانی ESET نیست: فایل update.ver باید در بالای بسته باشد (پوشه "
+                                   "LinuxServer خروجی ESET Mirror Tool).")
             final = root / pack_id
             if final.exists():
                 shutil.rmtree(final, ignore_errors=True)
@@ -482,6 +494,8 @@ def apply_cvd_files(row: Any, files: list[tuple[str, Path]], actor: str) -> dict
 # --------------------------------------------------------------------------------- result reading
 def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
     """Recognises the failures an admin can act on. Returns {"code": ..., "until": ..., "message": ...} or {}."""
+    if engine_type == "eset":
+        return _classify_eset(out or "")
     if engine_type != "clamav" or ok and "KMAV-CDN-BLOCKED" not in out:
         return {}
     text = out or ""
@@ -515,6 +529,26 @@ def classify_output(engine_type: str, ok: bool, out: str) -> dict[str, Any]:
                        "برخی کشورها، از جمله ایران، را بسته‌اند و تلاش دوباره فایده‌ای ندارد. منبع به‌روزرسانی را روی "
                        "«سرور به‌روزرسانی داخلی سازمان (آینه)» یا «بسته آفلاین» (فایل‌های رسمی .cvd) بگذارید."
                        + (f" freshclam تا {until} (به وقت کیوسک) دوباره تلاش نمی‌کند." if until else "")}
+
+
+def _classify_eset(text: str) -> dict[str, Any]:
+    """2.9.2: the lines eset-wrapper prints when it could not change or use the update source."""
+    if "KMAV-ESET-LOCAL-MIRROR-DOWN" in text:
+        return {"code": "local_mirror_down", "until": "",
+                "message": "فایل‌های بسته روی کیوسک آماده شد ولی نشانی داخلی که ESET از آن به‌روز می‌شود (nginx روی "
+                           "127.0.0.1:8447) جواب نداد؛ ESET دست نخورد. روی کیوسک sudo kiosk-mav-ctl harden را اجرا کنید یا "
+                           "Kiosk-MAV را دوباره ارتقا دهید."}
+    if "KMAV-ESET-PACK-FAILED" in text:
+        return {"code": "pack_refused", "until": "",
+                "message": "ESET فایل‌های این بسته را نپذیرفت (معمولاً بسته برای محصول یا نسخه دیگری از ESET ساخته شده، یا "
+                           "لایسنس ESET روی کیوسک فعال نیست). ESET با ماژول‌های قبلی‌اش کار می‌کند. خروجی ESET را در جزئیات ببینید."}
+    m = re.search(r"KMAV-ESET-SOURCE-FAILED (.*)", text)
+    if m:
+        return {"code": "source_failed", "until": "",
+                "message": "نشانی سرور به‌روزرسانی ESET عوض نشد و ESET به‌روز نشد. اگر کیوسک زیر مدیریت ESET PROTECT است، "
+                           "منبع «کنسول مدیریت» را انتخاب کنید یا سرور به‌روزرسانی را در سیاست ESET PROTECT تنظیم کنید. "
+                           f"علت: {m.group(1).strip()[:300]}"}
+    return {}
 
 
 # ------------------------------------------------------------------------------------------ running

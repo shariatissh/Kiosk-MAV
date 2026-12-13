@@ -13,8 +13,8 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 # 2.8.3: ports the central console's device port must never use: SSH, the web panel (80/443) and the
-# service's own loopback port behind nginx (8440)
-RESERVED_AGENT_PORTS = frozenset({22, 80, 443, 8440})
+# service's own loopback port behind nginx (8440); 2.9.2: nginx's loopback ESET update address (8447)
+RESERVED_AGENT_PORTS = frozenset({22, 80, 443, 8440, 8447})
 
 
 def check_agent_port(port: int) -> int:

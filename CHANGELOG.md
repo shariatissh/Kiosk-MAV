@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.9.2
+
+**ESET for Linux: update sources and update packages** (Saeed, 2026-12-12: build `.kmavpack` for ESET like ClamAV and
+Kaspersky)
+- ESET gets the five update sources: vendor servers, company mirror (ESET Mirror Tool / ESET Bridge), ESET PROTECT,
+  offline package, central console. The root helper changes ESET's own update server setting
+  (`Updated/Servers/Primary|Secondary`) through `cfg --import-xml`, reads it back, and keeps ESET's original values to
+  put them back when vendor or ESET PROTECT is chosen again (`/var/lib/kiosk-mav-eset/source.json`).
+- ESET for Linux updates only over HTTP, so an offline or central package is copied to `/var/lib/kiosk-mav-eset` and
+  served by nginx on `http://127.0.0.1:8447/eset` (loopback only); if ESET refuses it, the previous package is served
+  again. Port 8447 is reserved (not usable as the console's agent port).
+- Packages: `update.ver` must be at the top (Mirror Tool's `mirror/eset_upd/LinuxServer`). `kiosk-mav-avpack build
+  --engine eset`, and **Antivirus updates › ESET › Build a package** on the console, which finds the LinuxServer folder
+  in a whole Mirror Tool output.
+- Clear messages for: ESET refused the package, the local update address does not answer, ESET kept its setting (ESET
+  PROTECT policy). `uninstall.sh` gives ESET its own update server back.
+- Guide (fa/en): "ESET for Linux", "Antivirus update source" and "Antivirus updates from the console". Docs: AV-UPDATES,
+  UPGRADE, STATUS.
+
 ## 2.9.1
 
 **Central console: a new monitoring dashboard** (Saeed, 2026-12-13: the 2.8.8 dashboard was hard to read and not

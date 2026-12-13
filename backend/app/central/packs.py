@@ -27,7 +27,7 @@ from typing import Any
 from backend.app.config import get_config_manager
 from backend.app.scanners import updates
 
-ENGINES = ("clamav", "kesl")
+ENGINES = ("clamav", "kesl", "eset")  # 2.9.2: eset
 
 
 def root() -> Path:

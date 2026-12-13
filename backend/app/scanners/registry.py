@@ -133,6 +133,10 @@ def run_engine_db_update(engine_id: int, db: Session | None = None, actor: str =
 
             t0 = _time.monotonic()
             ok, out = updates.run_source_update(row, actor=actor)
+            if row.engine_type == "eset":  # 2.9.2: ESET's module versions are cached for the health check
+                from backend.app.scanners.eset_scanner import clear_info_cache
+
+                clear_info_cache()
             h = scanner.check_health()
             src = updates.load_settings(row.update_json).get("source", "vendor")
             known = updates.classify_output(row.engine_type, ok, out)
