@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from content import SECTIONS, GLOSSARY, VERSION
@@ -14,7 +13,7 @@ out = [f'''# معماری Kiosk-MAV — شمای کامل (نسخه {VERSION})
 ## فهرست
 
 ''']
-import re, sys, os, pathlib
+import sys, os, pathlib
 for s in SECTIONS:
     out.append(f'- [{s["title"]}](#{s["id"]})')
 out.append('- [واژه‌نامه](#glossary)\n')

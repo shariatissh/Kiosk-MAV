@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Single source of the text for the HTML and the Markdown version. Facts come from the repository (see 'src')."""
 VERSION = "2.10.2"
 

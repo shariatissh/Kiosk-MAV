@@ -1,6 +1,9 @@
 """Tiny SVG helper for the architecture diagrams (theme classes live in the HTML CSS)."""
 from html import escape as esc
 
+DASH7 = ' stroke-dasharray="7 5"'
+DASH6 = ' stroke-dasharray="6 4"'
+
 class Svg:
     def __init__(self, w, h, label):
         self.w, self.h, self.label, self.parts = w, h, label, []
@@ -8,7 +11,7 @@ class Svg:
     def box(self, x, y, w, h, title, sub=None, sub2=None, c="blue", big=False, dash=False):
         if sub2 in ("gray","blue","green","amber","violet","teal","red"): c, sub2 = sub2, None
         ty = y + (h/2 - (9 if sub else 0) - (9 if sub2 else 0)) + 5
-        self.raw(f'<rect class="bx c-{c}"{" stroke-dasharray=\"6 4\"" if dash else ""} x="{x}" y="{y}" width="{w}" height="{h}" rx="12"/>')
+        self.raw(f'<rect class="bx c-{c}"{DASH6 if dash else ""} x="{x}" y="{y}" width="{w}" height="{h}" rx="12"/>')
         self.raw(f'<text class="t1" x="{x+w/2}" y="{ty}" text-anchor="middle">{esc(title)}</text>')
         if sub: self.raw(f'<text class="t2" x="{x+w/2}" y="{ty+19}" text-anchor="middle">{esc(sub)}</text>')
         if sub2: self.raw(f'<text class="t2" x="{x+w/2}" y="{ty+37}" text-anchor="middle">{esc(sub2)}</text>')
@@ -21,7 +24,7 @@ class Svg:
         d = "M" + " L".join(f"{x},{y}" for x, y in pts)
         me = f' marker-end="url(#ah-{c})"'
         ms = f' marker-start="url(#as-{c})"' if both else ""
-        self.raw(f'<path class="ar a-{c}"{" stroke-dasharray=\"7 5\"" if dash else ""} d="{d}" fill="none"{me}{ms}/>')
+        self.raw(f'<path class="ar a-{c}"{DASH7 if dash else ""} d="{d}" fill="none"{me}{ms}/>')
         if label:
             if lx is None:
                 (x1, y1), (x2, y2) = pts[len(pts)//2-1], pts[len(pts)//2]

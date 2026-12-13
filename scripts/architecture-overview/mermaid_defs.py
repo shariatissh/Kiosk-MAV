@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 M = {}
 M["overview"] = '''flowchart LR
   U["کاربر + فلش USB"] -->|فقط‌خواندنی| K
