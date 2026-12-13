@@ -18,7 +18,7 @@ lf=""; for f in "$IN"/*.lf; do [ -f "$f" ] && lf=$f; done
 if [ -n "$lf" ]; then $E/sbin/lic -f "$lf"
 elif [ -f "$IN/key.txt" ]; then $E/sbin/lic -k "$(tr -d ' \r\n' < "$IN/key.txt")"
 else echo "missing the ESET licence (*.lf or key.txt)" >&2; exit 2; fi
-$E/bin/upd --update || $E/bin/upd -u || true
+timeout 2400 $E/bin/upd --update || true  # a slow ESET server must not hold the build for ever
 # real-time file system protection off (scan-only engine)
 if [ -x $E/sbin/cfg ]; then
   $E/sbin/cfg --export-xml=/root/efs.xml >/dev/null 2>&1 && \

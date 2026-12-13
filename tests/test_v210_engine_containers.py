@@ -177,7 +177,7 @@ def test_tool_container_model(tool):
     for needle in ('"--no-profiles"', "limits.memory.enforce=hard", "limits.memory.swap=false", "security.privileged=false",
                    "security.nesting=false", "limits.processes=1024", "path=/kmav/sock", "shift=true",
                    "volatile.base_image", "KMAV_IMAGE_DIGEST=sha256:", "O_NOFOLLOW", "contract.verify_manifest",
-                   "contract.check_newer", "DOCKER-USER", "boot.autostart"):
+                   "contract.check_newer", "DOCKER-USER", "boot.autostart", "_give_to_service(out)"):
         assert needle in src, needle
     assert "--socket-mode\", \"0666\"" in tool.SHIM_LAUNCHER
     assert "ExecStart=/usr/bin/python3 -I /opt/kmav-shim/kmav-shim.py" in tool.SHIM_UNIT

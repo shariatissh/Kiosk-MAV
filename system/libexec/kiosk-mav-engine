@@ -232,6 +232,14 @@ def ensure_build_bridge() -> None:
         incus("profile", "device", "add", "default", "root", "disk", "path=/", f"pool={POOL}", check=False)
 
 
+def _give_to_service(d: Path) -> None:
+    """The console's own folders: the web service deletes them after publishing (or after a failure)."""
+    if d.is_dir():
+        for p in [d, *d.rglob("*")]:
+            if not p.is_symlink():
+                shutil.chown(p, SERVICE_GROUP, SERVICE_GROUP)
+
+
 def cmd_fetch_clamav(out_dir: str) -> int:
     """Central console: the newest official ClamAV databases from the official ClamAV image on Docker Hub
     (``clamav/clamav``, built daily by Cisco Talos with fresh databases). For sites where the ClamAV mirror
@@ -264,6 +272,7 @@ def cmd_fetch_clamav(out_dir: str) -> int:
         say("KMAV-CLAMAV-DB " + " ".join(names))
         return 0
     finally:
+        _give_to_service(out)
         incus("delete", "-f", name, check=False)
         for img in json.loads(incus("image", "list", "-f", "json") or "[]"):
             if "clamav/clamav" in (img.get("properties") or {}).get("description", ""):
@@ -343,6 +352,7 @@ def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
         say("KMAV-BUILD " + json.dumps(build))
         return 0
     finally:
+        _give_to_service(out)
         incus("delete", "-f", name, check=False)
 
 
