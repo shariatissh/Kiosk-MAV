@@ -7,7 +7,8 @@
   "needs": {
     "files": [
       "kesl_*.deb (Kaspersky Endpoint Security for Linux 12.x)",
-      "*.key (key file) or key.txt (activation code)"
+      "*.key (key file) or key.txt (activation code)",
+      "optional updates.tgz: the updates folder of an updated KESL of the same version, so the build fetches only the changes"
     ],
     "licence": true
   },

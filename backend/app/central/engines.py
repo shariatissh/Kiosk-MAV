@@ -198,7 +198,7 @@ def _progress(job: dict[str, Any]) -> dict[str, Any]:
     steps = [ln.split("KMAV-STEP ", 1)[1].strip() for ln in lines if "KMAV-STEP " in ln]
     at = [ln[:8] for ln in lines if "KMAV-STEP " in ln]
     tail = [ln for ln in lines if ln.strip() and "KMAV-STEP " not in ln][-15:]
-    return {"steps": [{"text": s, "at": a} for s, a in zip(steps, at)][-30:], "tail": tail,
+    return {"steps": [{"text": s, "at": a} for s, a in zip(steps, at, strict=False)][-30:], "tail": tail,
             "last_line_at": lines[-1][:8] if lines else ""}
 
 

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Kiosk-MAV engine recipe: Kaspersky Endpoint Security for Linux 12.x, scan-only.
-# Input (/root/kmav-input): kesl_*.deb and the licence: a key file (*.key) or key.txt with an activation code.
+# Input (/root/kmav-input): kesl_*.deb, the licence: a key file (*.key) or key.txt with an activation code,
+# and optionally updates.tgz (see below).
 # Set up with Kaspersky's own automatic initial configuration (autoinstall.ini): EULA and privacy policy
 # accepted by the organisation that supplied the licence, KSN off, no disinfection or deletion (Kiosk-MAV only
 # needs the verdict). Needs the internet during the build (Kaspersky's update servers) for the databases.
@@ -44,8 +45,24 @@ cp /root/fanotify-checker.orig $B/fanotify-checker; rm -f /root/fanotify-checker
 # scan-only: real-time protection stopped and off at start; the other protection tasks stay stopped
 $B/kesl-control --stop-task 1 >/dev/null 2>&1 || true
 $B/kesl-control --set-settings 1 --set-autostart no >/dev/null 2>&1 || true
-echo "KMAV-STEP download the Kaspersky databases (several hundred MB on the first build)"
-timeout 3000 $B/kesl-control --start-task 6 -W || true
+# Optional seed: the databases of an updated KESL of the same version (its private/updates folder, packed as
+# updates.tgz: see the guide). The first full download is several hundred MB and can take hours on a slow line;
+# with a seed the update below only fetches what changed since.
+if [ -f "$IN/updates.tgz" ]; then
+  echo "KMAV-STEP copy the databases given with the build"
+  P=$(ls -d /var/opt/kaspersky/kesl/*_*/var/opt/kaspersky/kesl/private 2>/dev/null | head -1)
+  [ -n "$P" ] && [ -d "$P/updates" ] || { echo "KESL's database folder was not found" >&2; exit 5; }
+  systemctl stop kesl
+  mv "$P/updates" "$P/updates.orig"
+  tar -xzf "$IN/updates.tgz" -C "$P"
+  [ -d "$P/updates/avbases" ] || { echo "updates.tgz does not hold KESL's updates folder" >&2; exit 5; }
+  chown -R --reference="$P/updates.orig" "$P/updates"; rm -rf "$P/updates.orig"
+  systemctl start kesl
+  for _ in $(seq 1 30); do $B --app-info >/dev/null 2>&1 && break; sleep 2; done
+fi
+echo "KMAV-STEP update the Kaspersky databases (several hundred MB without a seed)"
+timeout 2400 $B/kesl-control --start-task 6 -W || true
+$B/kesl-control --stop-task 6 >/dev/null 2>&1 || true
 $B/kesl-control --app-info 2>&1 | grep -qiE 'databases loaded:\s*Yes' || { echo "KESL has no databases yet (the download did not finish in time)" >&2; exit 4; }
 echo "KMAV-STEP write the scan adapter"
 install -d -m 1777 /var/tmp/kmav

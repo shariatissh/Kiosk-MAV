@@ -299,7 +299,7 @@ def test_recipes_turn_realtime_off():
     assert "systemctl mask clamav-freshclam.service" in (eng / "clamav" / "build.sh").read_text(encoding="utf-8")
     assert "EnableVersionCommand true" in (eng / "clamav" / "build.sh").read_text(encoding="utf-8")
     kesl = (eng / "kesl" / "build.sh").read_text(encoding="utf-8")
-    assert "DISABLE_PROTECTION=yes" in kesl and "USE_KSN=no" in kesl
+    assert "USE_KSN=no" in kesl and "--stop-task 1" in kesl and "fanotify-checker.orig $B/fanotify-checker" in kesl
     mde = (eng / "mdatp" / "build.sh").read_text(encoding="utf-8")
     assert '"enforcementLevel": "passive"' in mde and "ebpf-supplementary-event-provider --value disabled" in mde
     eset = (eng / "eset" / "build.sh").read_text(encoding="utf-8")
