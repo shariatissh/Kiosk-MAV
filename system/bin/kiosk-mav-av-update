@@ -6,6 +6,8 @@
 #   kiosk-mav-av-update <clamav|kesl>                       vendor servers (default, as before)
 #   kiosk-mav-av-update <clamav|kesl> --mirror <http(s)-url> internal mirror
 #   kiosk-mav-av-update kesl --console                      Kaspersky Security Center (administration server)
+#   kiosk-mav-av-update eset <mode> ...                     2.9.2: ESET for Linux, the same modes (--console = ESET
+#                                                           PROTECT); done by /usr/local/libexec/kiosk-mav/eset-wrapper
 #   kiosk-mav-av-update <clamav|kesl> --from-dir <dir>      verified offline / central package, staged by
 #                                                           the backend under /var/lib/kiosk-mav/av-packs
 #
@@ -420,8 +422,19 @@ case "$ENGINE" in
     "$KESL" --start-task 6 -W || "$KESL" --start-task Update -W
     exit $?
     ;;
+  eset)
+    # 2.9.2: ESET for Linux; its own restricted helper changes the update server and runs upd (see eset-wrapper)
+    case "$MODE" in
+      --vendor|--console) exec /usr/local/libexec/kiosk-mav/eset-wrapper --update "$MODE" ;;
+      --mirror) valid_url "$VALUE" || die "invalid mirror URL" 2
+        exec /usr/local/libexec/kiosk-mav/eset-wrapper --update --mirror "$VALUE" ;;
+      --from-dir) dir="$(valid_pack_dir "$VALUE")" || die "package folder is not under $PACK_ROOT/eset" 2
+        exec /usr/local/libexec/kiosk-mav/eset-wrapper --update --from-dir "$dir" ;;
+      *) die "unknown mode $MODE for eset" 1 ;;
+    esac
+    ;;
   *)
-    echo "Usage: $0 <clamav|kesl> [--vendor | --mirror URL | --console | --from-dir DIR] | $0 clamav [--rollback | --init-slots | --undo-slots]" >&2
+    echo "Usage: $0 <clamav|kesl|eset> [--vendor | --mirror URL | --console | --from-dir DIR] | $0 clamav [--rollback | --init-slots | --undo-slots]" >&2
     exit 1
     ;;
 esac

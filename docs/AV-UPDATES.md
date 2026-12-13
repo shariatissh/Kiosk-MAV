@@ -7,13 +7,13 @@ Transfers stop when an engine's signatures are older than **72 hours** and *fail
 
 **Antivirus engines › engine › Manage › Update source…**
 
-| Source | ClamAV | KESL | How it works |
-| :--- | :---: | :---: | :--- |
-| Vendor servers | ✓ | ✓ | freshclam / Kaspersky servers. Needs internet and a country the vendor does not block. |
-| Company mirror | ✓ | ✓ | an internal HTTP(S) mirror (ClamAV private mirror, KESL custom source). Automatic every N hours (4 suggested, at least 1; 0 = by hand). |
-| Kaspersky Security Center | | ✓ | the KSC administration server the kiosk is managed by (TCP 13000/14000). |
-| Offline package | ✓ | ✓ | upload a signed `.kmavpack`, or (ClamAV only, 2.3.3) the official `.cvd` files without an organisation key. |
-| From central management | ✓ | ✓ | the signed package from the central console this device is connected to (2.5, mutual TLS), or from the older fleet server (`fleet.avpack_url`). |
+| Source | ClamAV | KESL | ESET | How it works |
+| :--- | :---: | :---: | :---: | :--- |
+| Vendor servers | ✓ | ✓ | ✓ | freshclam / Kaspersky / ESET servers. Needs internet and a country the vendor does not block. |
+| Company mirror | ✓ | ✓ | ✓ | an internal HTTP(S) mirror (ClamAV private mirror, KESL custom source, ESET Mirror Tool / ESET Bridge). Automatic every N hours (4 suggested, at least 1; 0 = by hand). |
+| Management console | | ✓ | ✓ | the vendor's management server the kiosk is registered with: Kaspersky Security Center (TCP 13000/14000) or ESET PROTECT. |
+| Offline package | ✓ | ✓ | ✓ | upload a signed `.kmavpack`, or (ClamAV only, 2.3.3) the official `.cvd` files without an organisation key. |
+| From central management | ✓ | ✓ | ✓ | the signed package from the central console this device is connected to (2.5, mutual TLS), or from the older fleet server (`fleet.avpack_url`). |
 
 With a mirror, package or central source, ClamAV's own vendor updates are turned off so they do not overwrite the
 organisation's database. Every source change and every accepted or refused package is audited
@@ -58,13 +58,14 @@ type as fleet policy bundles):
 kiosk-mav-policy keygen org.pem                 # once: Ed25519 key (0600), prints the base64 public key
 kiosk-mav-avpack build --engine clamav --from /var/lib/clamav --key org.pem -o clamav.kmavpack
 kiosk-mav-avpack build --engine kesl --from /srv/kesl-updates --key org.pem --label "KESL 2026-12-01"
+kiosk-mav-avpack build --engine eset --from /srv/mirror/eset_upd/LinuxServer --key org.pem
 kiosk-mav-avpack verify clamav.kmavpack --pubkey <base64 public key or PEM file>
 ```
 
 The kiosk trusts only keys in `fleet.trusted_public_keys` (set in `config.yaml` on the appliance, never from the web).
 A package is applied only if the signature is trusted, every file matches the SHA-256 in `pack.json`, nothing else is
 in it, the engine matches and it is newer than the last one applied. ClamAV files are checked again with `sigtool`,
-KESL with Kaspersky's own updater. Upload it under **Offline package**, or give it to the central console.
+KESL with Kaspersky's own updater, ESET with ESET's own updater (`upd`). Upload it under **Offline package**, or give it to the central console.
 
 ### D. From the central console (2.5)
 
@@ -72,6 +73,41 @@ Upload `.cvd` files or a `.kmavpack` once under **Antivirus updates** on the con
 with its own key; devices in groups with *antivirus updates from this console* switch their engines to the
 **central** source and fetch it over mutual TLS, trusting the console key they pinned at enrolment. See
 [CENTRAL.md](CENTRAL.md#antivirus-packages-from-the-console).
+
+## ESET for Linux (2.9.2)
+
+ESET for Linux takes updates only from an HTTP server (ESET's Mirror Tool documentation: Linux products can be
+updated remotely "only using HTTP"); a plain folder path is refused ("Bad link to update server", tried on ESET Server
+Security 13.2.58). Kiosk-MAV therefore changes ESET's own update server setting, `Updated/Servers/Primary` and
+`Secondary` (`UseAutomatically`, `Url`), through ESET's `cfg --export-xml` / `--import-xml`, and reads it back.
+
+| Source | What the root helper (`eset-wrapper --update …`) does |
+| :--- | :--- |
+| Vendor servers | puts back ESET's values from before Kiosk-MAV's first change (kept in `/var/lib/kiosk-mav-eset/source.json`; normally `AUTOSELECT`), then `upd --update`. If Kiosk-MAV never changed it, nothing is changed. |
+| Company mirror | the full address of the folder that holds `update.ver`, e.g. `http://av-mirror.corp.local/mirror/eset_upd/LinuxServer` (ESET Mirror Tool) or ESET Bridge; then `upd --update`. ESET asks for `<address>/update.ver`. |
+| ESET PROTECT | like *vendor*: gives ESET its own setting back; the ESET PROTECT policy decides. |
+| Offline package / central | the verified package (``update.ver`` at its top) is copied to `/var/lib/kiosk-mav-eset/m-*`; `current` is switched to it in one step; nginx serves it on **`http://127.0.0.1:8447/eset`** (loopback only, GET/HEAD, `kiosk-mav.conf`); ESET is pointed there; `upd --update`. If `upd` fails, `current` goes back to the previous package and ESET keeps its modules. |
+
+Making the package (on a computer with internet access):
+
+```bash
+sudo ./MirrorTool --mirrorType regular --intermediateUpdateDirectory /tmp/mt \
+  --offlineLicenseFilename offline.lf \
+  --updateServer http://update.eset.com/eset_upd/serverlinux --outputDirectory /srv/mirror
+# -> /srv/mirror/eset_upd/LinuxServer (update.ver at its top)
+kiosk-mav-avpack build --engine eset --from /srv/mirror/eset_upd/LinuxServer --key org.pem
+```
+
+Mirror Tool needs an offline licence file (`.lf`, ESET Business Account with *Include Username and Password*, or ESET
+PROTECT Hub). On the central console, **Antivirus updates › ESET › Build a package** takes the LinuxServer folder or the
+whole Mirror Tool output (folder or one archive) and keeps the folder that holds `update.ver` (`LinuxServer` when there
+are several). ESET checks its own signature on every module it downloads.
+
+Markers the helper prints: `KMAV-ESET-SOURCE <source> <url>` (done), `KMAV-ESET-SOURCE-FAILED <why>` (ESET kept its
+setting, e.g. an ESET PROTECT policy locks it), `KMAV-ESET-LOCAL-MIRROR-DOWN` (nginx does not answer on 8447: run
+`sudo kiosk-mav-ctl harden` or upgrade again), `KMAV-ESET-PACK-FAILED` (ESET did not take the files). Not verified with
+real Mirror Tool output yet: the update path (`HEAD <url>/update.ver`) and the setting change were checked on a kiosk with
+ESET Server Security 13.2.58; a full update from a Mirror Tool folder needs an offline licence file.
 
 ## Atomic switch and rollback (2.6)
 

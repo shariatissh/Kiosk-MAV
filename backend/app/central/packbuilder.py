@@ -5,7 +5,10 @@ What ``kiosk-mav-avpack build`` does on the command line, from files the adminis
 * **ClamAV**: the database files (``main``/``daily``/``bytecode`` ``.cvd``/``.cld``/``.cud``, for example the
   contents of ``/var/lib/clamav`` or a cvdupdate folder); a ``.cvd``/``.cld`` must have a ClamAV header;
 * **Kaspersky (KESL)**: an update folder made by Kaspersky Update Utility or a Kaspersky Security Center share, as a
-  folder (picked in the browser) or as one ``.zip`` / ``.tar`` / ``.tar.gz`` archive.
+  folder (picked in the browser) or as one ``.zip`` / ``.tar`` / ``.tar.gz`` archive;
+* **ESET** (2.9.2): the folder ESET Mirror Tool makes for ESET Server Security for Linux
+  (``mirror/eset_upd/LinuxServer``), or the whole Mirror Tool output, as a folder or one archive. The package holds the
+  folder that has ``update.ver`` (``LinuxServer`` when the output has several), with ``update.ver`` at its top.
 
 The package is signed with the console's own key (purpose ``kiosk-mav-avpack-v1``, the key connected devices
 pinned). It can be **published** to the connected devices at once (``packs.build``) and/or kept for **download**, to be
@@ -140,6 +143,8 @@ def check_files(engine: str, items: list[tuple[list[str], Path]]) -> list[tuple[
         seen.add(rel.lower())
         total += path.stat().st_size
         out.append((rel, path))
+    if engine == "eset":
+        out = eset_folder(out)
     if len(out) > updates.MAX_PACK_FILES:
         raise BuildError(f"بیشتر از {updates.MAX_PACK_FILES} فایل در یک بسته جا نمی‌شود.")
     if total > updates.MAX_PACK_BYTES:
@@ -147,6 +152,25 @@ def check_files(engine: str, items: list[tuple[list[str], Path]]) -> list[tuple[
     if engine == "clamav" and not any(r.startswith("daily.") for r, _ in out):
         raise BuildError("daily.cvd یا daily.cld در فایل‌ها نیست؛ این پوشه بانک ویروس ClamAV نیست.")
     return out
+
+
+def eset_folder(files: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
+    """2.9.2: keeps the ESET Mirror Tool folder that has ``update.ver`` and makes it the top of the package (ESET is
+    given the address of that folder; the files it lists are found relative to it)."""
+    dirs = sorted({r.rsplit("/", 1)[0] if "/" in r else "" for r, _ in files if r.rsplit("/", 1)[-1].lower() == "update.ver"})
+    if not dirs:
+        raise BuildError("فایل update.ver در فایل‌ها نیست؛ این پوشه خروجی ESET Mirror Tool برای ESET Server Security for "
+                         "Linux (mirror/eset_upd/LinuxServer) نیست.")
+    if len(dirs) > 1:
+        linux = [d for d in dirs if d.rsplit("/", 1)[-1].lower() == "linuxserver"]
+        if len(linux) != 1:
+            raise BuildError("در فایل‌ها چند پوشه به‌روزرسانی ESET هست و پوشه LinuxServer معلوم نیست. فقط پوشه "
+                             "mirror/eset_upd/LinuxServer را بفرستید.")
+        dirs = linux
+    top = dirs[0]
+    pre = top + "/" if top else ""
+    # update.ver itself is not parsed here (its format is ESET's); ESET checks it and every module on the device
+    return [(r[len(pre):], p) for r, p in files if r.startswith(pre)]
 
 
 def _stage(files: list[tuple[str, Path]], dest: Path) -> Path:
@@ -185,7 +209,7 @@ def build(engine: str, items: list[tuple[list[str], Path]], label: str, publish:
         raise BuildError("دست‌کم یکی را انتخاب کنید: فرستادن به دستگاه‌ها یا نگه‌داشتن برای دانلود.")
     files = check_files(engine, items)
     if not label.strip():
-        label = f"{'ClamAV' if engine == 'clamav' else 'KESL'} {datetime.now(timezone.utc):%Y-%m-%d %H:%M}"
+        label = f"{ {'clamav': 'ClamAV', 'kesl': 'KESL', 'eset': 'ESET'}[engine]} {datetime.now(timezone.utc):%Y-%m-%d %H:%M}"
     label = label.strip()[:120]
     src = _stage(files, work / "src")
     result: dict[str, Any] = {"engine": engine, "label": label, "files": len(files),

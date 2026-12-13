@@ -1135,7 +1135,7 @@ def api_updates(_admin: CurrentUser = Depends(central_admin), db: Session = Depe
     from backend.app.signing import key_id, load_private_key
 
     devices = db.query(CentralDevice).filter(CentralDevice.status == "active").all()
-    use: dict[str, int] = {"clamav": 0, "kesl": 0}
+    use: dict[str, int] = {e: 0 for e in packs.ENGINES}
     for d in devices:
         for e in json.loads(d.facts_json or "{}").get("engines") or []:
             if e.get("type") in use and e.get("update_source") == "central":
@@ -1767,7 +1767,7 @@ async def api_build_pack(request: Request, admin: CurrentUser = Depends(central_
     try:
         engine = str(form.get("engine") or "")
         if engine not in packs.ENGINES:
-            raise HTTPException(status_code=400, detail="آنتی‌ویروس را انتخاب کنید (ClamAV یا کسپرسکی).")
+            raise HTTPException(status_code=400, detail="آنتی‌ویروس را انتخاب کنید (ClamAV، کسپرسکی یا ESET).")
         files = [f for f in form.getlist("files") if hasattr(f, "file")]
         paths = [str(p) for p in form.getlist("paths")]
         if not files:

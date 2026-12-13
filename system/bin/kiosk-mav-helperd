@@ -60,7 +60,7 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "sys.power": (["/usr/local/sbin/kiosk-mav-netctl", "power"], 1, 1, 30),
     "sys.journal": (["/usr/local/sbin/kiosk-mav-netctl", "journal"], 0, 0, 120),
 }
-ARG_RULES = {"av.update": {"clamav", "kesl"}, "sys.power": {"reboot", "poweroff"}, "eset.exclusions": {"apply", "remove"}}
+ARG_RULES = {"av.update": {"clamav", "kesl", "eset"}, "sys.power": {"reboot", "poweroff"}, "eset.exclusions": {"apply", "remove"}}
 # 2.3: strict shapes for the system console (checked here AND again by kiosk-mav-netctl)
 _IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")

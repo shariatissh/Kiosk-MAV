@@ -103,6 +103,15 @@ done
 for ld in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '/dislocker-file/ {print $1}'); do losetup -d "$ld" >/dev/null 2>&1 || true; done
 say "done"
 
+# --------------------------------------------------------------------------------------------- ESET (2.9.2)
+# ESET may be updating from the kiosk's own loopback address (an offline or central package): give ESET back the
+# update server setting it had before Kiosk-MAV, while the helper and nginx are still here
+if [ -e /var/lib/kiosk-mav-eset/source.json ] && [ -x /usr/local/libexec/kiosk-mav/eset-wrapper ]; then
+  step "ESET update server"
+  if /usr/local/libexec/kiosk-mav/eset-wrapper --update --vendor >/dev/null 2>&1; then say "ESET's own update server setting restored"
+  else say "could not restore ESET's update server setting; set it in ESET (Update > Primary server) yourself"; fi
+fi
+
 # --------------------------------------------------------------------------------------------- web server
 step "Web server"
 rm -f /etc/nginx/sites-enabled/kiosk-mav /etc/nginx/sites-enabled/kiosk-mav.conf /etc/nginx/sites-available/kiosk-mav \
@@ -135,7 +144,7 @@ for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kios
   rm -f "/usr/local/bin/$b"
 done
 rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl
-rm -rf /var/lib/kiosk-mav-netctl
+rm -rf /var/lib/kiosk-mav-netctl /var/lib/kiosk-mav-eset
 rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote
 rm -rf /opt/kiosk-mav /opt/kiosk-mav.v1-*
 rm -rf /etc/kiosk-mav /var/lib/kiosk-mav

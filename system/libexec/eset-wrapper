@@ -9,7 +9,21 @@ helper does the few things that need root, and nothing else:
                               whether Kiosk-MAV's work area is excluded from ESET real-time protection
   --exclusions apply|remove   adds (or removes) the Kiosk-MAV work-area "performance exclusions" through
                               ESET's own cfg --export-xml / --import-xml; every other ESET setting is kept
-  --update                    ESET module update (upd --update)
+  --update                    ESET module update (upd --update) from whatever server ESET is set to
+  --update --vendor|--console ESET's own update server again (2.9.2): the update server setting Kiosk-MAV
+                              changed is put back as it was (normally AUTOSELECT); with ESET PROTECT the
+                              management policy decides; then upd --update
+  --update --mirror URL       the company's HTTP mirror (ESET Mirror Tool / ESET Bridge), then upd --update
+  --update --from-dir DIR     a verified offline / central package (staged by the backend under
+                              /var/lib/kiosk-mav/av-packs/eset): the folder is copied to /var/lib/kiosk-mav-eset,
+                              which nginx serves on http://127.0.0.1:8447/eset (this machine only), ESET is
+                              pointed there and updated; ESET checks its own signatures on every module
+
+2.9.2, why HTTP on localhost: ESET for Linux takes updates only from an HTTP server (ESET's Mirror Tool documentation:
+"You can update them remotely only using HTTP"); a plain folder path is refused ("Bad link to update server", tried
+on ESET Server Security 13.2). The update server setting is Updated/Servers/Primary and Secondary (UseAutomatically,
+Url), changed through cfg --export-xml / --import-xml like the exclusions; ESET's values before the first change are
+kept in /var/lib/kiosk-mav-eset/source.json and restored for --vendor / --console.
 
 Why the exclusions: ESET real-time file system protection cleans (deletes) a detected file the moment it is
 created or opened. In the kiosk work area that removed the files before Kiosk-MAV could scan, quarantine
@@ -28,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from datetime import date
 
@@ -47,6 +62,14 @@ BACKUP_DIR = "/var/backups/kiosk-mav"
 BACKUP_FILE = os.path.join(BACKUP_DIR, "eset-config-before-kiosk-mav.xml")
 AGENT_PATHS = ("/opt/eset/RemoteAdministrator/Agent", "/opt/eset/eraagent")
 _SAFE_DIR = re.compile(r"^/[A-Za-z0-9._/-]+$")
+# 2.9.2: update sources
+PACK_ROOT = os.path.join(os.environ.get("KIOSK_MAV_AVPACK_ROOT", "/var/lib/kiosk-mav/av-packs"), "eset")
+MIRROR_ROOT = os.environ.get("KIOSK_MAV_ESET_MIRROR", "/var/lib/kiosk-mav-eset")
+STATE_FILE = os.path.join(MIRROR_ROOT, "source.json")
+LOCAL_URL = os.environ.get("KIOSK_MAV_ESET_LOCAL_URL", "http://127.0.0.1:8447/eset")  # nginx: kiosk-mav.conf
+_URL_RE = re.compile(r"^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?(/[A-Za-z0-9._~%/+-]*)?$")
+SERVERS = ("Primary", "Secondary")
+UP_TO_DATE = re.compile(r"update is not necessary|modules are up to date", re.IGNORECASE)
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
 
 
@@ -231,14 +254,206 @@ def cmd_info() -> int:
     return 0
 
 
-def cmd_update() -> int:
+# ------------------------------------------------------------------------------- 2.9.2: update source
+def server_nodes(tree: ET.ElementTree) -> dict[str, tuple[ET.Element, ET.Element]]:
+    """Updated/Servers/<Primary|Secondary>: (UseAutomatically node, Url node)."""
+    out = {}
+    for which in SERVERS:
+        n = tree.getroot().find(f".//ITEM[@NAME='Updated']/ITEM[@NAME='Servers']/ITEM[@NAME='{which}']")
+        auto = n.find("NODE[@NAME='UseAutomatically']") if n is not None else None
+        url = n.find("NODE[@NAME='Url']") if n is not None else None
+        if auto is None or url is None:
+            raise RuntimeError("this ESET version has no Updated/Servers/Primary|Secondary UseAutomatically/Url setting")
+        out[which] = (auto, url)
+    return out
+
+
+def read_servers(tree: ET.ElementTree) -> dict[str, dict[str, str]]:
+    return {w: {"auto": a.get("VALUE", ""), "url": u.get("VALUE", "")} for w, (a, u) in server_nodes(tree).items()}
+
+
+def load_state() -> dict | None:
+    try:
+        with open(STATE_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) and isinstance(data.get("original"), dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(state: dict) -> None:
+    os.makedirs(MIRROR_ROOT, mode=0o755, exist_ok=True)
+    tmp = STATE_FILE + ".new"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, STATE_FILE)
+
+
+def set_servers(root: str, values: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """Writes the update server setting through ESET's cfg and returns what ESET keeps (read back)."""
+    tmp = tempfile.mkdtemp(prefix="kmav-eset-")
+    try:
+        os.chmod(tmp, 0o700)
+        tree = export_xml(root, tmp)
+        nodes = server_nodes(tree)
+        if read_servers(tree) == values:
+            return values
+        for which, (auto, url) in nodes.items():
+            auto.set("VALUE", values[which]["auto"])
+            url.set("VALUE", values[which]["url"])
+        new = os.path.join(tmp, "import.xml")
+        tree.write(new, xml_declaration=True, encoding="utf-8")
+        rc, out = run([os.path.join(root, "sbin/cfg"), f"--import-xml={new}"])
+        if rc != 0:
+            raise RuntimeError(f"ESET cfg --import-xml failed (rc={rc}): {out.strip()[:300]}")
+        return read_servers(export_xml(root, tmp))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def point_to(root: str, url: str, why: str) -> None:
+    """ESET's update server -> url; ESET's own values are remembered the first time."""
+    tmp = tempfile.mkdtemp(prefix="kmav-eset-")
+    try:
+        os.chmod(tmp, 0o700)
+        before = read_servers(export_xml(root, tmp))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    state = load_state() or {"original": before}
+    state.update({"source": why, "url": url})
+    save_state(state)  # before the change: a crash after it still knows what to put back
+    want = {w: {"auto": "0", "url": url} for w in SERVERS}
+    if set_servers(root, want) != want:
+        raise RuntimeError("ESET did not keep the update server setting (an ESET PROTECT policy may lock it)")
+    print(f"KMAV-ESET-SOURCE {why} {url}")
+
+
+def restore_source(root: str, why: str) -> None:
+    state = load_state()
+    if state is None:
+        print(f"KMAV-ESET-SOURCE {why} (ESET's own update server setting, unchanged)")
+        return
+    orig = state["original"]
+    want = {w: {"auto": str(orig.get(w, {}).get("auto", "1")), "url": str(orig.get(w, {}).get("url", "AUTOSELECT"))}
+            for w in SERVERS}
+    if set_servers(root, want) != want:
+        raise RuntimeError("ESET did not take back its own update server setting")
+    os.unlink(STATE_FILE)
+    print(f"KMAV-ESET-SOURCE {why} (update server restored to {want['Primary']['url'] or 'AUTOSELECT'})")
+
+
+def valid_pack_dir(value: str) -> str | None:
+    real = os.path.realpath(value)
+    base = os.path.realpath(PACK_ROOT)
+    if os.path.islink(value) or not os.path.isdir(real) or not real.startswith(base + os.sep):
+        return None
+    return real
+
+
+def install_mirror(src: str) -> tuple[str, str | None]:
+    """Copies a staged package into MIRROR_ROOT/m-<n>, switches MIRROR_ROOT/current to it in one step and returns
+    (new folder, previous folder). Only files and folders are copied; links are refused."""
+    if not os.path.isfile(os.path.join(src, "update.ver")):
+        raise RuntimeError("the package has no update.ver at its top (not an ESET Mirror Tool LinuxServer folder)")
+    os.makedirs(MIRROR_ROOT, mode=0o755, exist_ok=True)
+    os.chmod(MIRROR_ROOT, 0o755)
+    need = sum(os.path.getsize(os.path.join(d, f)) for d, _s, fs in os.walk(src) for f in fs)
+    if shutil.disk_usage(MIRROR_ROOT).free < need + 100 * 1024 * 1024:
+        raise RuntimeError(f"not enough disk space for the ESET update files ({need // 1048576} MB + 100 MB)")
+    new = tempfile.mkdtemp(prefix=f"m-{int(time.time())}-", dir=MIRROR_ROOT)  # never an existing copy
+    os.chmod(new, 0o755)
+    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        rel = os.path.relpath(dirpath, src)
+        os.makedirs(os.path.join(new, rel), mode=0o755, exist_ok=True)
+        for name in dirnames + filenames:
+            if os.path.islink(os.path.join(dirpath, name)):
+                shutil.rmtree(new, ignore_errors=True)
+                raise RuntimeError(f"a link in the package: {name[:80]}")
+        for fn in filenames:
+            dest = os.path.join(new, rel, fn)
+            shutil.copyfile(os.path.join(dirpath, fn), dest)
+            os.chmod(dest, 0o644)
+    cur = os.path.join(MIRROR_ROOT, "current")
+    prev = os.path.realpath(cur) if os.path.islink(cur) else None
+    switch_current(new)
+    for name in os.listdir(MIRROR_ROOT):  # keep the new copy and the one before it
+        p = os.path.join(MIRROR_ROOT, name)
+        if name.startswith("m-") and p not in (new, prev) and os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p, ignore_errors=True)
+    return new, prev
+
+
+def switch_current(target: str) -> None:
+    link = os.path.join(MIRROR_ROOT, ".current.new")
+    if os.path.lexists(link):
+        os.unlink(link)
+    os.symlink(os.path.basename(target), link)
+    os.replace(link, os.path.join(MIRROR_ROOT, "current"))
+
+
+def local_mirror_answers() -> bool:
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(LOCAL_URL + "/update.ver", method="HEAD")
+        with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310 - fixed loopback URL
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def run_upd(root: str) -> int:
+    rc, out = run([os.path.join(root, "bin/upd"), "--update"], timeout=840)
+    print(out.strip()[-4000:])
+    # upd exits non-zero when there is nothing to download; that is a successful update check
+    return 0 if rc == 0 or UP_TO_DATE.search(out) else (rc or 1)
+
+
+def cmd_update(mode: str | None = None, value: str = "") -> int:
     prod = product()
     if prod is None:
         print("ESET for Linux (efs or eea) is not installed", file=sys.stderr)
         return 2
-    rc, out = run([os.path.join(prod[1], "bin/upd"), "--update"], timeout=840)
-    print(out.strip()[-4000:])
-    return rc
+    root = prod[1]
+    if mode is None:
+        rc, out = run([os.path.join(root, "bin/upd"), "--update"], timeout=840)
+        print(out.strip()[-4000:])
+        return rc
+    try:
+        if mode in ("--vendor", "--console"):
+            restore_source(root, "vendor" if mode == "--vendor" else "console")
+            return run_upd(root)
+        if mode == "--mirror":
+            if not _URL_RE.match(value):
+                print("invalid mirror URL", file=sys.stderr)
+                return 2
+            point_to(root, value.rstrip("/"), "mirror")
+            return run_upd(root)
+        if mode == "--from-dir":
+            src = valid_pack_dir(value)
+            if src is None:
+                print(f"package folder is not under {PACK_ROOT}", file=sys.stderr)
+                return 2
+            new, prev = install_mirror(src)
+            if not local_mirror_answers():
+                if prev:
+                    switch_current(prev)
+                print("KMAV-ESET-LOCAL-MIRROR-DOWN the local update address (nginx, 127.0.0.1:8447) does not answer; "
+                      "run sudo kiosk-mav-ctl harden or upgrade Kiosk-MAV again")
+                return 32
+            point_to(root, LOCAL_URL, "package")
+            rc = run_upd(root)
+            if rc != 0 and prev:
+                switch_current(prev)  # ESET keeps the modules it had; the previous package is served again
+                shutil.rmtree(new, ignore_errors=True)
+                print("KMAV-ESET-PACK-FAILED ESET did not take the update files of this package")
+            return rc
+    except (RuntimeError, ET.ParseError, OSError) as exc:
+        print(f"KMAV-ESET-SOURCE-FAILED {str(exc)[:400]}")
+        return 1
+    print("refused", file=sys.stderr)
+    return 64
 
 
 def main(argv: list[str]) -> int:
@@ -251,6 +466,10 @@ def main(argv: list[str]) -> int:
         return cmd_exclusions(argv[1])
     if argv == ["--update"]:
         return cmd_update()
+    if len(argv) == 2 and argv[0] == "--update" and argv[1] in ("--vendor", "--console"):
+        return cmd_update(argv[1])
+    if len(argv) == 3 and argv[0] == "--update" and argv[1] in ("--mirror", "--from-dir"):
+        return cmd_update(argv[1], argv[2])
     print("refused", file=sys.stderr)
     return 64
 

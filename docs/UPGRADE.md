@@ -15,6 +15,16 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.9.2
+
+- ESET for Linux gets update sources (vendor, mirror, ESET PROTECT, offline package, central). Nothing changes for ESET
+  until you choose a source: until then the kiosk leaves ESET's own update server setting alone, as before.
+- The nginx site (`kiosk-mav.conf`) gets a second server on **127.0.0.1:8447** (loopback only) that serves ESET update
+  files from a package. Port 8447 can no longer be the central console's agent port. The files live in
+  `/var/lib/kiosk-mav-eset`; `uninstall.sh` gives ESET its own update server setting back and removes it.
+- Rolling back to a version older than 2.9.2: first choose **Vendor servers** (or ESET PROTECT) as ESET's update source,
+  so ESET does not keep pointing at 127.0.0.1:8447, which the older nginx site does not serve.
+
 # Upgrading to 2.9.1
 
 - Central console only: **Monitoring › Dashboard** is new (period, group, status history, availability without

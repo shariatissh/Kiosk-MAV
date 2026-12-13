@@ -292,7 +292,9 @@ files sent from the administrator's browser (`POST /api/central/updates/build`, 
 
 * ClamAV: `main`/`daily`/`bytecode` `.cvd`/`.cld`/`.cud` (a `.cvd`/`.cld` must have a ClamAV header; `daily` is
   required); KESL: a Kaspersky Update Utility / KSC update folder, picked as a folder or sent as one `.zip`,
-  `.tar` or `.tar.gz`;
+  `.tar` or `.tar.gz`; ESET (2.9.2): the ESET Mirror Tool output for ESET Server Security for Linux, folder or archive;
+  the folder that holds `update.ver` becomes the package's top (`LinuxServer` when there are several), see
+  [AV-UPDATES.md](AV-UPDATES.md#eset-for-linux-292);
 * checked by the kiosk's own package rules before anything is signed (safe names, depth 8, at most 50,000 files and
   3 GB; no links, special files, absolute paths or `..`, also inside an archive); the folder's own name is dropped;
 * signed with the console key (purpose `kiosk-mav-avpack-v1`), then **published** to the devices (as an upload
