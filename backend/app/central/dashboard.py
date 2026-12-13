@@ -163,7 +163,7 @@ def availability(db: Session, devices: list[CentralDevice], start: float, n: int
             off = min(length, sum(_overlap(a, b, s0, s1) for a, b in offs))
             live = length - off
             got, nr = counts.get((d.id, i), (0, 0))
-            credit = got * every
+            credit = float(got * every)
             if s1 >= now_s - 1 and states.get(d.id) == "online" and seen is not None:
                 credit += min(every, now_s - seen)  # the next check-in is not due yet
             up = min(live, credit)
@@ -285,10 +285,12 @@ def build(db: Session, range_key: str = "24h", group: int = 0, tz_minutes: int =
 
     # the transfer chart: bars of the viewer's hours or days
     bstart = start + span - bars * bar
-    chart = [{"start": _iso(datetime.fromtimestamp(bstart + i * bar, timezone.utc)), "clean": 0, "threats": 0, "failed": 0,
-              "files": 0} for i in range(bars)]
+    chart: list[dict[str, Any]] = [{"start": _iso(datetime.fromtimestamp(bstart + i * bar, timezone.utc)), "clean": 0,
+                                    "threats": 0, "failed": 0, "files": 0} for i in range(bars)]
     per_dev_tr: dict[int, dict[str, int]] = {}
     for t in trs:
+        if t.finished_at is None:
+            continue
         threat = t.status in THREAT_STATUSES or t.infected_files > 0
         i = int((_epoch(t.finished_at) - bstart) // bar)
         if 0 <= i < bars:
