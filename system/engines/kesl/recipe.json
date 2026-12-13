@@ -1,0 +1,7 @@
+{
+ "pack_id": "kesl",
+ "engine": {"name": "Kaspersky Endpoint Security for Linux", "vendor": "Kaspersky"},
+ "needs": {"files": ["kesl_*.deb (Kaspersky Endpoint Security for Linux 12.x)", "*.key (key file) or key.txt (activation code)"], "licence": true},
+ "shim_args": ["--driver", "command", "--command", "[\"/usr/local/bin/kmav-scan\",\"{path}\"]", "--clean-codes", "0", "--infected-codes", "1", "--threat-regex", "^MATCH (.+)$", "--scratch", "/var/tmp/kmav", "--timeout", "900"],
+ "resources": {"memory_mb": 2048, "cpus": 1.0, "tmpfs_mb": 64, "max_scan_mb": 4000, "concurrency": 1}
+}

@@ -102,6 +102,16 @@ class ClamdDriver(Driver):
             v = self._cmd(b"VERSION")
         except OSError as exc:
             return {"healthy": False, "status": "error", "message": f"clamd unreachable: {exc}", "db_version": ""}
+        if v.startswith("COMMAND UNAVAILABLE"):
+            # clamd.conf has EnableVersionCommand off (Ubuntu's 1.5 default): alive, but the version is unknown
+            try:
+                pong = self._cmd(b"PING")
+            except OSError as exc:
+                return {"healthy": False, "status": "error", "message": f"clamd unreachable: {exc}", "db_version": ""}
+            if pong == "PONG":
+                return {"healthy": True, "status": "healthy", "message": "clamd answers (VERSION is disabled in clamd.conf)",
+                        "db_version": ""}
+            return {"healthy": False, "status": "error", "message": f"clamd: {pong[:200]}", "db_version": ""}
         if not v.startswith("ClamAV "):
             return {"healthy": False, "status": "error", "message": f"clamd: {v[:200]}", "db_version": ""}
         parts = v.split("/")
@@ -262,7 +272,10 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     allow_reuse_address = True
 
 
-def make_server(socket_path: str, shim: Shim) -> socketserver.UnixStreamServer:
+def make_server(socket_path: str, shim: Shim, mode: int = 0o660) -> socketserver.UnixStreamServer:
+    """``mode`` 0660 (default): the kiosk service group may connect, nobody else. 2.10 engine containers use
+    0666 because the socket sits in a host folder that only root and the kiosk service group can enter
+    (``/run/kiosk-mav-engines/<pack>``, 0750 root:kiosk-mav): the folder is the access control there."""
     class Handler(socketserver.BaseRequestHandler):
         def handle(self) -> None:
             self.request.settimeout(600)
@@ -272,11 +285,13 @@ def make_server(socket_path: str, shim: Shim) -> socketserver.UnixStreamServer:
         os.unlink(socket_path)
     except FileNotFoundError:
         pass
-    old = os.umask(0o117)  # socket 0660: the kiosk service group may connect, nobody else
+    old = os.umask(0o777 & ~mode)
     try:
-        return _Server(socket_path, Handler)
+        server = _Server(socket_path, Handler)
     finally:
         os.umask(old)
+    os.chmod(socket_path, mode)
+    return server
 
 
 def build_driver(args: argparse.Namespace) -> Driver:
@@ -304,12 +319,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--threat-regex", default="")
     ap.add_argument("--scratch", default=tempfile.gettempdir())
     ap.add_argument("--timeout", type=float, default=300.0)
+    ap.add_argument("--socket-mode", default="0660", choices=("0660", "0666"))
     args = ap.parse_args(argv)
     manifest: dict[str, Any] = {}
     if args.manifest:
         manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     shim = Shim(build_driver(args), manifest)
-    server = make_server(args.socket, shim)
+    server = make_server(args.socket, shim, int(args.socket_mode, 8))
     print(f"kmav-shim listening on {args.socket}", file=sys.stderr, flush=True)
     try:
         server.serve_forever()

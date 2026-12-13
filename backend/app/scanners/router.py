@@ -586,6 +586,58 @@ def api_engine_packs(_admin: CurrentUser = Depends(require_admin)):
     return [p.to_dict() for p in list_installed()]
 
 
+# ------------------------------------------------------------------------------- 2.10: engine containers
+@router.get("/containers")
+def api_engine_containers(_admin: CurrentUser = Depends(require_admin)):
+    """2.10: antivirus engine containers (Incus) on this kiosk: each pack, its running and previous container."""
+    from backend.app.enginepack import containers
+
+    return containers.status()
+
+
+@router.post("/containers/upload")
+def api_engine_container_upload(file: UploadFile = File(...), admin: CurrentUser = Depends(require_admin),
+                                db: Session = Depends(get_db)):
+    """2.10: installs a signed engine bundle (.kmavengine) by hand, for kiosks without a central console."""
+    from backend.app.enginepack import containers
+
+    inc = containers.incoming_root()
+    inc.mkdir(parents=True, exist_ok=True, mode=0o750)
+    tmp = inc / f".upload-{secrets.token_hex(6)}{containers.BUNDLE_SUFFIX}"
+    total = 0
+    try:
+        with tmp.open("wb") as out:
+            while chunk := file.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > containers.MAX_BUNDLE:
+                    raise HTTPException(status_code=413, detail="بسته موتور بزرگ‌تر از حد مجاز است.")
+                out.write(chunk)
+        try:
+            res = containers.install_bundle(tmp, admin.username)
+        except containers.BundleRejected as exc:
+            raise HTTPException(status_code=400, detail=f"بسته موتور پذیرفته نشد: {exc}") from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    if res.get("engine_id"):
+        try:
+            res["health"] = refresh_engine_health(res["engine_id"], db=db).to_dict()
+        except Exception as exc:
+            res["health"] = {"status": "error", "message": str(exc)[:200]}
+    return res
+
+
+@router.post("/containers/{pack_id}/{op}")
+def api_engine_container_action(pack_id: str, op: Literal["start", "stop", "restart", "selftest", "rollback", "remove"],
+                                admin: CurrentUser = Depends(require_admin)):
+    """2.10: start / stop / restart / self-test / back to the previous container / remove one engine container."""
+    from backend.app.enginepack import containers
+
+    try:
+        return containers.action(pack_id, op, admin.username)
+    except containers.BundleRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/{engine_id}/rollback-db")
 def api_rollback_db(engine_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     """2.6: ClamAV back to the previous database (the other A/B slot), with the same live test as an update."""

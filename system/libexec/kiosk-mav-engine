@@ -1,0 +1,659 @@
+#!/usr/bin/python3 -I
+"""Kiosk-MAV antivirus engine containers (2.10): every antivirus engine runs in its own Incus system container.
+
+Root-only. The web service reaches it through kiosk-mav-helperd (``engine.*`` operations); the central console's
+builder also calls ``build`` through the helper. Nothing is ever passed through a shell.
+
+    kiosk-mav-engine build   <recipe-id> <out-dir> [<input-dir>]   central console: build an engine image
+    kiosk-mav-engine fetch-clamav-db <out-dir>                      central console: official ClamAV databases
+    kiosk-mav-engine install <bundle-dir>                           kiosk: import a verified pack and start it
+    kiosk-mav-engine rollback <pack-id>                             back to the previous engine container
+    kiosk-mav-engine start|stop|restart|remove <pack-id>
+    kiosk-mav-engine status                                         JSON: every engine container
+    kiosk-mav-engine selftest <pack-id>                             EICAR + clean file through the engine's socket
+
+The container model (same for every engine, see docs/ENGINE-CONTAINERS.md):
+
+* an Incus *system container* (Ubuntu 24.04 + systemd) holding the vendor's own, unmodified package, with
+  real-time protection, firewall, web/network protection and every other module off: it only scans what the
+  kiosk hands it;
+* **no network device at all**, unprivileged (user namespace), memory/CPU/process limits from the signed manifest;
+* the only thing shared with the host is ``/run/kiosk-mav-engines/<pack>`` (mounted at ``/kmav/sock``) holding
+  the shim's socket (``kmav-shim/1``): files are streamed to the engine, never mounted into it;
+* the image is pinned: the kiosk only imports an image whose SHA-256 equals the ``image.digest`` of the signed
+  manifest (an Incus image fingerprint is the SHA-256 of its unified tarball), and tells the shim the fingerprint
+  of the image the container was actually created from (``volatile.base_image``) so the health check compares
+  the running image with the signed one;
+* engine and database are one unit: a newer database is a newer image built on the central console; the
+  previous container is kept (stopped) and is switched back to automatically if the new one fails its health
+  check, or by hand (``rollback``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+INCUS = os.environ.get("KMAV_INCUS", "incus")
+APP_ROOT = Path(os.environ.get("KMAV_APP_ROOT", "/opt/kiosk-mav/current"))
+RECIPES = Path(os.environ.get("KMAV_ENGINE_RECIPES", str(APP_ROOT / "system" / "engines")))
+DATA_DIR = Path(os.environ.get("KMAV_DATA_DIR", "/var/lib/kiosk-mav"))
+PACKS = DATA_DIR / "engine-packs"
+INCOMING = PACKS / ".incoming"                  # written by the web service
+CENTRAL_ENGINES = DATA_DIR / "central" / "engines"  # central console: builds
+STAGE = Path(os.environ.get("KMAV_ENGINE_STAGE", "/var/lib/kiosk-mav-engines"))  # root only
+MAX_IMAGE = 8 * 1024 ** 3
+SOCK_ROOT = Path(os.environ.get("KIOSK_MAV_ENGINE_SOCKET_DIR", "/run/kiosk-mav-engines"))
+SERVICE_GROUP = os.environ.get("KIOSK_MAV_SERVICE_USER", "kiosk-mav")
+BASE_IMAGE = os.environ.get("KMAV_ENGINE_BASE", "images:ubuntu/24.04")
+POOL = os.environ.get("KMAV_INCUS_POOL", "default")
+PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+KMAV_LINE = re.compile(r"^KMAV-(ENGINE-VERSION|DB-VERSION|DB-BUILT) (.{1,200})$")
+SHIM_FILES = ("backend/app/__init__.py", "backend/app/enginepack/__init__.py", "backend/app/enginepack/protocol.py",
+              "backend/app/enginepack/shim.py")
+EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "HOME": "/root"}
+
+
+class EngineError(Exception):
+    pass
+
+
+def say(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def incus(*args: str, check: bool = True, timeout: int = 900, stdin: bytes | None = None) -> str:
+    try:
+        p = subprocess.run([INCUS, *args], input=stdin, capture_output=True, timeout=timeout, env=ENV)
+    except subprocess.TimeoutExpired:
+        raise EngineError(f"incus {args[0]} timed out") from None
+    out = p.stdout.decode("utf-8", "replace")
+    if check and p.returncode != 0:
+        raise EngineError(f"incus {' '.join(args[:3])}: {p.stderr.decode('utf-8', 'replace').strip()[-500:]}")
+    return out
+
+
+def instance_exists(name: str) -> bool:
+    return bool(json.loads(incus("list", f"^{re.escape(name)}$", "-f", "json") or "[]"))
+
+
+def instances() -> list[dict]:
+    return [i for i in json.loads(incus("list", "^kmav-", "-f", "json") or "[]") if not i["name"].startswith("kmav-build-")]
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def ensure_incus() -> None:
+    """A kiosk only needs a storage pool: no bridge, no network for engines."""
+    if not shutil.which(INCUS):
+        raise EngineError("Incus is not installed (sudo apt install incus)")
+    pools = json.loads(incus("storage", "list", "-f", "json") or "[]")
+    if not any(p.get("name") == POOL for p in pools):
+        incus("storage", "create", POOL, "dir")
+
+
+# ------------------------------------------------------------------------------------------------- socket client
+def shim_call(sock_path: Path, op: str, payload: bytes | None = None, timeout: float = 60.0) -> dict:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(str(sock_path))
+        req = {"op": op, "id": secrets.token_hex(4)}
+        if payload is not None:
+            req.update(size=len(payload), name="selftest")
+        s.sendall(json.dumps(req).encode() + b"\n")
+        if payload is not None:
+            if payload:
+                s.sendall(struct.pack("!I", len(payload)) + payload)
+            s.sendall(struct.pack("!I", 0))
+        buf = b""
+        while not buf.endswith(b"\n"):
+            b = s.recv(65536)
+            if not b:
+                break
+            buf += b
+        return json.loads(buf.decode("utf-8"))
+    finally:
+        s.close()
+
+
+def wait_healthy(pack: str, seconds: int = 240) -> dict:
+    sock = SOCK_ROOT / pack / "engine.sock"
+    deadline = time.monotonic() + seconds
+    last: dict = {"message": "the engine's socket did not appear"}
+    while time.monotonic() < deadline:
+        if sock.exists():
+            try:
+                h = shim_call(sock, "health", timeout=30)
+                if h.get("healthy"):
+                    return h
+                last = h
+            except (OSError, ValueError) as exc:
+                last = {"message": f"socket: {exc}"}
+        time.sleep(3)
+    raise EngineError(f"engine {pack} is not healthy: {str(last.get('message', ''))[:300]}")
+
+
+def selftest(pack: str) -> dict:
+    sock = SOCK_ROOT / pack / "engine.sock"
+    clean = shim_call(sock, "scan", b"Kiosk-MAV clean self-test payload.\n", timeout=300)
+    bad = shim_call(sock, "scan", EICAR, timeout=300)
+    ok = clean.get("verdict") == "clean" and bad.get("verdict") == "infected"
+    return {"ok": ok, "clean": clean, "eicar": bad}
+
+
+# ------------------------------------------------------------------------------------------------- build (console)
+def load_recipe(rid: str) -> dict:
+    if not PACK_ID_RE.match(rid):
+        raise EngineError("invalid recipe id")
+    d = RECIPES / rid
+    r = json.loads((d / "recipe.json").read_text(encoding="utf-8"))
+    if r.get("pack_id") != rid or not (d / "build.sh").is_file():
+        raise EngineError(f"recipe {rid} is incomplete")
+    return r
+
+
+SHIM_LAUNCHER = """import json, sys
+sys.path.insert(0, "/opt/kmav-shim")
+from backend.app.enginepack.shim import main
+args = json.load(open("/etc/kmav/shim-args.json", encoding="utf-8"))
+sys.exit(main(["--socket", "/kmav/sock/engine.sock", "--socket-mode", "0666", "--manifest", "/etc/kmav/manifest.json"] + args))
+"""
+SHIM_UNIT = ("[Unit]\nDescription=Kiosk-MAV engine shim (kmav-shim/1)\n\n[Service]\nEnvironmentFile=-/etc/kmav/shim.env\n"
+             "Environment=PYTHONDONTWRITEBYTECODE=1\nExecStart=/usr/bin/python3 -I /opt/kmav-shim/kmav-shim.py\n"
+             "Restart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n")
+
+
+def _push_text(name: str, text: str, dest: str, mode: str = "0644") -> None:
+    tmp = Path(f"/run/kmav-push-{secrets.token_hex(4)}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        incus("file", "push", "--create-dirs", "--mode", mode, str(tmp), f"{name}{dest}")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+def _under(path: str, root: Path) -> Path:
+    """``path`` must be a real folder below ``root`` (no symlink anywhere on the way)."""
+    p = Path(path)
+    if not p.is_absolute() or ".." in p.parts:
+        raise EngineError("invalid folder")
+    try:
+        rel = p.relative_to(root)
+    except ValueError:
+        raise EngineError(f"the folder must be below {root}") from None
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise EngineError("symbolic links are not allowed")
+    return p
+
+
+def ensure_build_network() -> None:
+    """Build containers need the internet (apt). Docker sets the FORWARD policy to DROP, which also drops the
+    Incus bridge; the Incus documentation's fix is to accept that bridge in DOCKER-USER. Engine containers on
+    kiosks have no network device at all and never need this."""
+    if not shutil.which("iptables"):
+        return
+    if subprocess.run(["iptables", "-S", "DOCKER-USER"], capture_output=True, env=ENV).returncode != 0:
+        return
+    for rule in (["-i", "incusbr0", "-j", "ACCEPT"],
+                 ["-o", "incusbr0", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"]):
+        if subprocess.run(["iptables", "-C", "DOCKER-USER", *rule], capture_output=True, env=ENV).returncode != 0:
+            subprocess.run(["iptables", "-I", "DOCKER-USER", *rule], capture_output=True, env=ENV)
+
+
+def ensure_build_bridge() -> None:
+    nets = json.loads(incus("network", "list", "-f", "json") or "[]")
+    if not any(n.get("name") == "incusbr0" for n in nets):
+        incus("network", "create", "incusbr0")
+    profile = incus("profile", "show", "default")
+    if "incusbr0" not in profile:
+        incus("profile", "device", "add", "default", "eth0", "nic", "network=incusbr0", "name=eth0", check=False)
+    if "pool:" not in profile:
+        incus("profile", "device", "add", "default", "root", "disk", "path=/", f"pool={POOL}", check=False)
+
+
+def cmd_fetch_clamav(out_dir: str) -> int:
+    """Central console: the newest official ClamAV databases from the official ClamAV image on Docker Hub
+    (``clamav/clamav``, built daily by Cisco Talos with fresh databases). For sites where the ClamAV mirror
+    (database.clamav.net) refuses the connection but Docker Hub is reachable."""
+    out = _under(out_dir, CENTRAL_ENGINES)
+    out.mkdir(parents=True, exist_ok=True)
+    ensure_incus()
+    ver = str((json.loads(incus("query", "/1.0") or "{}").get("environment") or {}).get("server_version", "0"))
+    if tuple(int(x) for x in re.findall(r"\d+", ver)[:2]) < (6, 3) or not shutil.which("skopeo") or not shutil.which("umoci"):
+        raise EngineError(f"taking images from Docker Hub needs Incus 6.3 or newer with skopeo and umoci (this console has "
+                          f"Incus {ver}); install Incus from the Zabbly repository, or upload the ClamAV databases instead")
+    ensure_build_bridge()
+    remotes = json.loads(incus("remote", "list", "-f", "json") or "{}")
+    if "docker" not in remotes:
+        incus("remote", "add", "docker", "https://docker.io", "--protocol=oci")
+    name = f"kmav-build-cvd-{secrets.token_hex(3)}"
+    say("KMAV-STEP download the official ClamAV image")
+    incus("launch", "docker:clamav/clamav:stable", name, "-c", "environment.CLAMAV_NO_CLAMD=true",
+          "-c", "environment.CLAMAV_NO_FRESHCLAMD=true", timeout=3600)
+    try:
+        incus("file", "pull", "-r", f"{name}/var/lib/clamav", str(out), timeout=1800)
+        got = out / "clamav"
+        for f in got.iterdir():
+            if f.is_file() and re.match(r"^(main|daily|bytecode)\.(cvd|cld)(\.sign)?$", f.name):
+                f.rename(out / f.name)
+        shutil.rmtree(got, ignore_errors=True)
+        names = sorted(p.name for p in out.iterdir())
+        if not {"main", "daily", "bytecode"} <= {n.split(".")[0] for n in names}:
+            raise EngineError(f"the image did not contain all three databases ({', '.join(names)})")
+        say("KMAV-CLAMAV-DB " + " ".join(names))
+        return 0
+    finally:
+        incus("delete", "-f", name, check=False)
+        for img in json.loads(incus("image", "list", "-f", "json") or "[]"):
+            if "clamav/clamav" in (img.get("properties") or {}).get("description", ""):
+                incus("image", "delete", img["fingerprint"], check=False)
+
+
+def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
+    recipe = load_recipe(rid)
+    out = _under(out_dir, CENTRAL_ENGINES)
+    if input_dir:
+        _under(input_dir, CENTRAL_ENGINES)
+    if out.exists() and any(out.iterdir()):
+        raise EngineError("the output folder must be empty")
+    out.mkdir(parents=True, exist_ok=True)
+    ensure_incus()
+    ensure_build_bridge()
+    ensure_build_network()
+    name = f"kmav-build-{rid}-{secrets.token_hex(3)}"
+    say(f"KMAV-STEP launch {name} from {BASE_IMAGE}")
+    incus("launch", BASE_IMAGE, name, timeout=1800)
+    try:
+        for _ in range(60):  # wait for the network (apt inside the build container)
+            if subprocess.run([INCUS, "exec", name, "--", "getent", "hosts", "archive.ubuntu.com"], capture_output=True, env=ENV).returncode == 0:
+                break
+            time.sleep(2)
+        incus("exec", name, "--", "mkdir", "-p", "/opt/kmav-shim/backend/app/enginepack", "/etc/kmav", "/kmav/sock", "/root/kmav-input")
+        for rel in SHIM_FILES:
+            incus("file", "push", str(APP_ROOT / rel), f"{name}/opt/kmav-shim/{rel}")
+        args = recipe.get("shim_args", [])
+        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+            raise EngineError("recipe shim_args must be a list of strings")
+        _push_text(name, SHIM_LAUNCHER, "/opt/kmav-shim/kmav-shim.py")
+        _push_text(name, json.dumps(args), "/etc/kmav/shim-args.json")
+        _push_text(name, SHIM_UNIT, "/etc/systemd/system/kmav-shim.service")
+        incus("file", "push", str(RECIPES / rid / "build.sh"), f"{name}/root/kmav-build.sh")
+        if input_dir:
+            src = Path(input_dir)
+            for f in sorted(src.iterdir()):
+                if f.is_file() and not f.is_symlink():
+                    incus("file", "push", str(f), f"{name}/root/kmav-input/{f.name}", timeout=1800)
+        say("KMAV-STEP run the recipe")
+        p = subprocess.run([INCUS, "exec", name, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "bash", "/root/kmav-build.sh"],
+                           capture_output=True, text=True, timeout=3600, env=ENV)
+        sys.stdout.write(p.stdout[-20000:])
+        if p.returncode != 0:
+            raise EngineError(f"recipe {rid} failed (exit {p.returncode}): {p.stderr.strip()[-800:]}")
+        facts: dict[str, str] = {}
+        for line in p.stdout.splitlines():
+            m = KMAV_LINE.match(line.strip())
+            if m:
+                facts[m.group(1)] = m.group(2).strip()
+        if "ENGINE-VERSION" not in facts:
+            raise EngineError("the recipe did not report the engine version")
+        incus("exec", name, "--", "sh", "-c",
+              "rm -rf /root/kmav-input /root/kmav-build.sh /var/lib/apt/lists/* /var/cache/apt/*.bin; apt-get clean; "
+              "systemctl enable kmav-shim.service; truncate -s0 /etc/machine-id; rm -f /var/lib/dbus/machine-id")
+        incus("stop", name, timeout=300)
+        alias = f"kmav-engine-{rid}-{time.strftime('%Y%m%d%H%M%S')}"
+        say(f"KMAV-STEP publish {alias}")
+        incus("publish", name, "--alias", alias, timeout=3600)
+        info = json.loads(incus("image", "list", alias, "-f", "json"))[0]
+        fp = info["fingerprint"]
+        incus("image", "export", fp, str(out / "image"), timeout=3600)
+        tars = [p for p in out.iterdir() if p.name.startswith("image") and p.is_file()]
+        if len(tars) != 1:
+            raise EngineError("expected one unified image file")
+        img = tars[0].rename(out / "image.tar.gz") if tars[0].name != "image.tar.gz" else tars[0]
+        if sha256_file(img) != fp:
+            raise EngineError("the exported image does not match its fingerprint")
+        incus("image", "delete", fp, check=False)  # the console keeps the file, not a second copy in Incus
+        build = {"pack_id": rid, "engine": {"name": recipe["engine"]["name"], "vendor": recipe["engine"].get("vendor", ""),
+                                             "version": facts["ENGINE-VERSION"]},
+                 "db": {"version": facts.get("DB-VERSION", ""), "built_at": facts.get("DB-BUILT", "")},
+                 "image": {"ref": alias, "digest": "sha256:" + fp}, "runtimes": ["container"],
+                 "resources": recipe.get("resources", {}), "size": img.stat().st_size}
+        (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
+        say("KMAV-BUILD " + json.dumps(build))
+        return 0
+    finally:
+        incus("delete", "-f", name, check=False)
+
+
+# ------------------------------------------------------------------------------------------------- install (kiosk)
+def _manifest(bundle: Path) -> dict:
+    m = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+    if not PACK_ID_RE.match(str(m.get("pack_id", ""))) or not DIGEST_RE.match(str((m.get("image") or {}).get("digest", ""))):
+        raise EngineError("the manifest has no valid pack id or image digest")
+    if "container" not in (m.get("runtimes") or []):
+        raise EngineError("this pack does not run in a container")
+    return m
+
+
+def _socket_dir(pack: str) -> Path:
+    d = SOCK_ROOT / pack
+    SOCK_ROOT.mkdir(mode=0o755, exist_ok=True)
+    d.mkdir(mode=0o750, exist_ok=True)
+    try:
+        shutil.chown(d, "root", SERVICE_GROUP)
+    except (LookupError, PermissionError):
+        pass
+    os.chmod(d, 0o750)
+    return d
+
+
+def _create(pack: str, name: str, fingerprint: str, m: dict) -> None:
+    res = m.get("resources") or {}
+    mem = int(res.get("memory_mb", 1024))
+    cpus = max(1, int(-(-float(res.get("cpus", 1.0)) // 1)))
+    incus("init", fingerprint, name, "--no-profiles", "-s", POOL,
+          "-c", f"limits.memory={mem}MB", "-c", "limits.memory.enforce=hard", "-c", "limits.memory.swap=false",
+          "-c", f"limits.cpu={cpus}", "-c", "limits.processes=1024", "-c", "security.privileged=false",
+          "-c", "security.nesting=false", "-c", "security.syscalls.intercept.mknod=false", "-c", "boot.autostart=false",
+          "-c", f"user.kmav.pack={pack}", "-c", "user.kmav.role=candidate", "-c", f"user.kmav.serial={int(m.get('serial', 0))}",
+          timeout=1800)
+    incus("config", "device", "add", name, "kmavsock", "disk", f"source={_socket_dir(pack)}", "path=/kmav/sock", "shift=true")
+    # the fingerprint of the image this container really was created from: the shim reports it ("version")
+    base = incus("config", "get", name, "volatile.base_image").strip()
+    _push_text(name, json.dumps(m), "/etc/kmav/manifest.json")
+    _push_text(name, f"KMAV_IMAGE_DIGEST=sha256:{base}\nKMAV_PACK_ID={pack}\n", "/etc/kmav/shim.env")
+
+
+def members(pack: str) -> dict[str, str]:
+    """role -> container name for one pack (current, previous, candidate)."""
+    out: dict[str, str] = {}
+    for i in instances():
+        cfg = i.get("config") or {}
+        if cfg.get("user.kmav.pack") == pack:
+            out.setdefault(cfg.get("user.kmav.role", "?"), i["name"])
+    return out
+
+
+def _role(name: str, role: str) -> None:
+    incus("config", "set", name, f"user.kmav.role={role}", f"boot.autostart={'true' if role == 'current' else 'false'}")
+
+
+def _save_manifest(pack: str, bundle: Path) -> None:
+    dest = PACKS / pack
+    prev = PACKS / ".previous" / pack
+    if dest.is_dir():
+        shutil.rmtree(prev, ignore_errors=True)
+        prev.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(dest, prev)
+    stage = PACKS / f".{pack}.{secrets.token_hex(3)}"
+    stage.mkdir(parents=True)
+    for f in ("manifest.json", "manifest.sig"):
+        shutil.copyfile(bundle / f, stage / f)
+        os.chmod(stage / f, 0o644)
+    if dest.exists():
+        shutil.rmtree(dest)
+    stage.rename(dest)
+    os.chmod(dest, 0o755)
+
+
+def _cleanup_images() -> None:
+    used = set()
+    for i in instances():
+        cfg = i.get("config") or {}
+        if cfg.get("volatile.base_image"):
+            used.add(cfg["volatile.base_image"])
+    for img in json.loads(incus("image", "list", "-f", "json") or "[]"):
+        names = [a.get("name", "") for a in img.get("aliases") or []]
+        if any(n.startswith("kmav-engine-") for n in names) and img["fingerprint"] not in used:
+            incus("image", "delete", img["fingerprint"], check=False)
+
+
+def _switch_to(pack: str, new: str, old: str | None) -> None:
+    """Stops ``old``, starts ``new`` and proves it works (health + EICAR/clean self-test). On failure ``new``
+    is stopped, ``old`` started again and EngineError raised: a kiosk is never left without its engine."""
+    if old:
+        incus("stop", "-f", old, check=False)
+    (SOCK_ROOT / pack / "engine.sock").unlink(missing_ok=True)
+    try:
+        incus("start", new)
+        wait_healthy(pack)
+        st = selftest(pack)
+        if not st["ok"]:
+            raise EngineError(f"self-test failed: clean={st['clean'].get('verdict')} eicar={st['eicar'].get('verdict')} "
+                              f"{str(st['eicar'].get('details', ''))[:200]}")
+    except EngineError:
+        incus("stop", "-f", new, check=False)
+        if old:
+            (SOCK_ROOT / pack / "engine.sock").unlink(missing_ok=True)
+            incus("start", old, check=False)
+        raise
+
+
+def _stage(bundle_dir: str) -> Path:
+    """Copies the bundle the web service unpacked into a folder only root can write, without following links,
+    so nothing can change between the checks below and the import (time-of-check/time-of-use)."""
+    src = _under(bundle_dir, INCOMING)
+    STAGE.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(STAGE, 0o700)
+    dst = STAGE / f"stage-{secrets.token_hex(4)}"
+    dst.mkdir(mode=0o700)
+    limits = {"manifest.json": 64 * 1024, "manifest.sig": 16 * 1024, "image.tar.gz": MAX_IMAGE}
+    for name, limit in limits.items():
+        try:
+            fd = os.open(src / name, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError as exc:
+            shutil.rmtree(dst, ignore_errors=True)
+            raise EngineError(f"bundle file {name}: {exc.strerror}") from None
+        with os.fdopen(fd, "rb") as fh, open(dst / name, "wb") as out:
+            total = 0
+            while b := fh.read(1 << 20):
+                total += len(b)
+                if total > limit:
+                    shutil.rmtree(dst, ignore_errors=True)
+                    raise EngineError(f"bundle file {name} is too large")
+                out.write(b)
+    return dst
+
+
+VERIFY_CODE = """
+import base64, json, sys
+from pathlib import Path
+import yaml
+sys.path.insert(0, sys.argv[1])
+from backend.app.enginepack import contract
+stage, packs, data_dir = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+# the same keys the web service trusts, read without loading the whole configuration (its secrets are not ours):
+# fleet.trusted_public_keys, and the key of the central console this device is connected to
+cfg = yaml.safe_load(open("/etc/kiosk-mav/config.yaml", encoding="utf-8")) or {}
+keys = [base64.b64decode(k) for k in ((cfg.get("fleet") or {}).get("trusted_public_keys") or []) if k]
+try:
+    st = json.load(open(data_dir / "agent" / "state.json", encoding="utf-8"))
+    if st.get("state_key") and st.get("device_id") and not st.get("revoked"):
+        keys.append(base64.b64decode(st["state_key"]))
+except (OSError, ValueError):
+    pass
+data = (stage / "manifest.json").read_bytes()
+sig = json.loads((stage / "manifest.sig").read_text(encoding="utf-8"))
+man, kid = contract.verify_manifest(data, sig, keys)
+inst = contract.load_installed(man.pack_id, root=packs, keys=keys)
+contract.check_newer(man, inst.manifest.serial if inst.verified and inst.manifest else None)
+print("KMAV-SIGNED-BY " + kid)
+"""
+
+def _verify_signature(stage: Path) -> None:
+    """The root side checks the signature itself too (the web service already did): a trusted key, the pack
+    purpose, and a serial newer than the installed one. Uses the application's own Python environment."""
+    py = APP_ROOT / ".venv" / "bin" / "python"
+    if not py.exists():
+        raise EngineError("the application's Python environment was not found; the signature cannot be checked")
+    p = subprocess.run([str(py), "-I", "-c", VERIFY_CODE, str(APP_ROOT), str(stage), str(PACKS), str(DATA_DIR)], capture_output=True, text=True,
+                       timeout=120, env=ENV)
+    if p.returncode != 0 or "KMAV-SIGNED-BY" not in p.stdout:
+        raise EngineError(f"signature check failed: {(p.stderr.strip().splitlines() or ['?'])[-1][:300]}")
+    say(p.stdout.strip().splitlines()[-1])
+
+
+def cmd_install(bundle_dir: str) -> int:
+    bundle = _stage(bundle_dir)
+    try:
+        _verify_signature(bundle)
+        return _install(bundle)
+    finally:
+        shutil.rmtree(bundle, ignore_errors=True)
+
+
+def _install(bundle: Path) -> int:
+    m = _manifest(bundle)
+    pack = m["pack_id"]
+    digest = m["image"]["digest"].split(":", 1)[1]
+    img = bundle / "image.tar.gz"
+    say(f"KMAV-STEP verify the image of {pack}")
+    if sha256_file(img) != digest:
+        raise EngineError("the image does not match the signed digest: refused")
+    ensure_incus()
+    serial = int(m.get("serial", 0))
+    alias = f"kmav-engine-{pack}-{serial}"
+    known = {i["fingerprint"] for i in json.loads(incus("image", "list", "-f", "json") or "[]")}
+    if digest not in known:
+        incus("image", "import", str(img), timeout=3600)
+    # the alias is only a label for people; containers are always created from the exact fingerprint
+    aliases = {a.get("name"): a.get("target") for a in json.loads(incus("image", "alias", "list", "-f", "json") or "[]")}
+    if aliases.get(alias) != digest:
+        if alias in aliases:
+            incus("image", "alias", "delete", alias)
+        incus("image", "alias", "create", alias, digest)
+    mem = members(pack)
+    if "candidate" in mem:
+        incus("delete", "-f", mem.pop("candidate"), check=False)
+    new = f"kmav-{pack}-{serial}-{secrets.token_hex(2)}"
+    say(f"KMAV-STEP create {new}")
+    _create(pack, new, digest, m)
+    cur = mem.get("current")
+    try:
+        _switch_to(pack, new, cur)
+    except EngineError as exc:
+        incus("delete", "-f", new, check=False)
+        say(f"KMAV-ENGINE-FAILED {exc}")
+        if cur:
+            say("KMAV-ENGINE-KEPT the previous engine container is running again")
+        _cleanup_images()
+        return 3
+    if mem.get("previous"):
+        incus("delete", "-f", mem["previous"], check=False)
+    if cur:
+        _role(cur, "previous")
+    _role(new, "current")
+    _save_manifest(pack, bundle)
+    _cleanup_images()
+    say(f"KMAV-ENGINE-INSTALLED {pack} serial {serial} digest {m['image']['digest']} container {new}")
+    return 0
+
+
+def cmd_rollback(pack: str) -> int:
+    mem = members(pack)
+    prev, cur = mem.get("previous"), mem.get("current")
+    if not prev or not (PACKS / ".previous" / pack).is_dir():
+        raise EngineError("there is no previous engine container to go back to")
+    _switch_to(pack, prev, cur)
+    if cur:
+        _role(cur, "previous")
+    _role(prev, "current")
+    # swap the manifests too, so the kiosk checks the running engine against its own signed manifest
+    tmp = PACKS / f".swap-{secrets.token_hex(3)}"
+    (PACKS / ".previous" / pack).rename(tmp)
+    if (PACKS / pack).is_dir():
+        (PACKS / pack).rename(PACKS / ".previous" / pack)
+    tmp.rename(PACKS / pack)
+    say(f"KMAV-ENGINE-ROLLED-BACK {pack} container {prev}")
+    return 0
+
+
+def cmd_status() -> int:
+    out = []
+    for i in instances():
+        st = i.get("state") or {}
+        mem = (st.get("memory") or {}).get("usage", 0)
+        cfg = i.get("config") or {}
+        out.append({"name": i["name"], "pack": cfg.get("user.kmav.pack", ""), "role": cfg.get("user.kmav.role", ""),
+                    "serial": cfg.get("user.kmav.serial", ""), "status": i.get("status"),
+                    "image": cfg.get("volatile.base_image", ""), "memory_mb": round(mem / 1048576) if mem else 0,
+                    "limit_mb": int(cfg.get("limits.memory", "0MB").rstrip("MB") or 0)})
+    print(json.dumps({"incus": bool(shutil.which(INCUS)), "containers": out}))
+    return 0
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0:
+        print("kiosk-mav-engine must run as root", file=sys.stderr)
+        return 77
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 64
+    cmd, rest = argv[0], argv[1:]
+    try:
+        if cmd == "build" and len(rest) in (2, 3):
+            return cmd_build(*rest)
+        if cmd == "fetch-clamav-db" and len(rest) == 1:
+            return cmd_fetch_clamav(rest[0])
+        if cmd == "install" and len(rest) == 1:
+            return cmd_install(rest[0])
+        if cmd == "status" and not rest:
+            return cmd_status()
+        if len(rest) == 1 and PACK_ID_RE.match(rest[0]):
+            pack = rest[0]
+            if cmd == "rollback":
+                return cmd_rollback(pack)
+            if cmd == "selftest":
+                st = selftest(pack)
+                print(json.dumps(st))
+                return 0 if st["ok"] else 3
+            if cmd in ("start", "stop", "restart"):
+                cur = members(pack).get("current")
+                if not cur:
+                    raise EngineError(f"engine {pack} is not installed")
+                if cmd != "start":
+                    incus("stop", "-f", cur, check=False)
+                if cmd != "stop":
+                    (SOCK_ROOT / pack / "engine.sock").unlink(missing_ok=True)
+                    incus("start", cur)
+                return 0
+            if cmd == "remove":
+                for n in members(pack).values():
+                    incus("delete", "-f", n, check=False)
+                shutil.rmtree(PACKS / pack, ignore_errors=True)
+                shutil.rmtree(PACKS / ".previous" / pack, ignore_errors=True)
+                shutil.rmtree(SOCK_ROOT / pack, ignore_errors=True)
+                _cleanup_images()
+                return 0
+    except EngineError as exc:
+        print(f"KMAV-ENGINE-ERROR {exc}")
+        return 1
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"KMAV-ENGINE-ERROR {exc.__class__.__name__}: {exc}")
+        return 1
+    print("invalid arguments", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

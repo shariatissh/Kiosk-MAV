@@ -36,15 +36,15 @@ echo "================================================================"
 if [ -f /etc/os-release ]; then
   # read it in a subshell: os-release defines VERSION too, which must never overwrite the Kiosk-MAV version
   echo "[INFO] OS: $(. /etc/os-release && echo "${PRETTY_NAME:-unknown}")"
-  # 2.6: Ubuntu 24.04 LTS or newer (26.04). The antivirus engine containers need Podman 4.9+ with Quadlet,
-  # which 22.04 does not have. --allow-unsupported-os installs anyway (testing only, no support).
+  # 2.6: Ubuntu 24.04 LTS or newer (26.04). 2.10: the antivirus engine containers run with Incus (from the Ubuntu
+  # archive, or Zabbly), which 22.04 does not package. --allow-unsupported-os installs anyway (testing only, no support).
   OS_ID="$(. /etc/os-release && echo "${ID:-}")"; OS_VER="$(. /etc/os-release && echo "${VERSION_ID:-0}")"
   if [ "$OS_ID" = ubuntu ] && [ "$(printf '%s\n' "$OS_VER" 24.04 | sort -V | head -1)" != 24.04 ]; then
     if [[ " $* " == *" --allow-unsupported-os "* ]]; then
       echo "[WARN] Ubuntu $OS_VER is not supported (24.04 or 26.04 LTS is required); installing anyway (--allow-unsupported-os)."
     else
       echo "[ERROR] Kiosk-MAV $VERSION needs Ubuntu 24.04 LTS or 26.04 LTS; this machine has Ubuntu $OS_VER." >&2
-      echo "        Ubuntu 22.04 lacks the Podman version the separated antivirus engines need. Install Ubuntu 24.04 or 26.04 first." >&2
+      echo "        Ubuntu 22.04 has no Incus package for the antivirus engine containers. Install Ubuntu 24.04 or 26.04 first." >&2
       exit 1
     fi
   elif [ "$OS_ID" != ubuntu ]; then

@@ -2511,8 +2511,58 @@ function memoryBanner(res) {
   if (res.over) return `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("حافظه (رم) این دستگاه برای این تعداد آنتی‌ویروس کافی نیست", "Not enough memory for all these engines")}</div><div class="b-text">${L(`آنتی‌ویروس‌های روشن روی هم حدود ${gb(res.engines_mb)} گیگابایت رم لازم دارند، ولی از ${gb(res.total_mb)} گیگابایت رم این دستگاه فقط ${gb(res.available_mb)} گیگابایت برای آن‌ها می‌ماند. ممکن است اسکن کند شود یا یکی از آنتی‌ویروس‌ها از کار بیفتد (در این حالت فایل رد می‌شود، نه اینکه بی‌بررسی قبول شود). یک آنتی‌ویروس را خاموش کنید یا رم دستگاه را بیشتر کنید.`, `The enabled engines need about ${gb(res.engines_mb)} GB of RAM, but of this machine's ${gb(res.total_mb)} GB only ${gb(res.available_mb)} GB is left for engines. Scans may slow down or an engine may fail (which holds the file back, never passes it). Turn an engine off or add memory.`)}</div></div></div>`;
   return `<p class="muted small" style="margin:-4px 0 14px">${ic("activity", "ic-sm")} ${L(`رم: آنتی‌ویروس‌ها حدود ${gb(res.engines_mb)} گیگابایت از ${gb(res.available_mb)} گیگابایت آزاد را مصرف می‌کنند (کل رم: ${gb(res.total_mb)} گیگابایت). هر فایل هم‌زمان با حداکثر ${num(res.parallel)} آنتی‌ویروس بررسی می‌شود و بقیه نوبتی.`, `Memory: engines use about ${gb(res.engines_mb)} of the ${gb(res.available_mb)} GB available (${gb(res.total_mb)} GB in total). Each file is checked by up to ${res.parallel} engines at once, the rest one after another.`)}</p>`;
 }
+// 2.10: antivirus engine containers (Incus): each engine in its own container without a network
+function engineContainersCard(c) {
+  if (!c) return "";
+  const packs = (c.packs || []).filter((p) => p.manifest);
+  const head = `<div class="section-title" style="margin-top:22px">${ic("package", "ic-sm")} ${L("آنتی‌ویروس‌های کانتینری", "Engine containers")}</div>
+    <p class="muted small" style="margin:-4px 0 12px">${L("هر آنتی‌ویروس در یک کانتینر جدا و بدون شبکه اجرا می‌شود؛ فایل فقط برای بررسی به آن داده می‌شود و جواب برمی‌گردد. نسخه جدید هر آنتی‌ویروس را کنسول مرکزی می‌سازد و امضا می‌کند؛ کیوسک بدون کنسول، فایل بسته (.kmavengine) را با دکمه زیر نصب می‌کند.", "Each engine runs in its own container without a network; it only gets a file to check and gives back the answer. The central console builds and signs each engine; a kiosk without a console installs the bundle file (.kmavengine) with the button below.")}</p>`;
+  const noIncus = !c.incus ? `<div class="banner warn" style="margin-bottom:12px">${ic("alert")}<div class="b-body"><div class="b-title">${L("Incus روی این دستگاه نصب نیست", "Incus is not installed on this machine")}</div><div class="b-text">${L("برای آنتی‌ویروس‌های کانتینری، Incus لازم است: sudo apt install incus (راهنما، بخش «آنتی‌ویروس‌های کانتینری»).", "Engine containers need Incus: sudo apt install incus (guide, “Engine containers”).")}</div></div></div>` : "";
+  const rows = packs.map((p) => {
+    const m = p.manifest, cur = p.container || {};
+    const st = !p.verified ? stateChip("err", L("امضا نامعتبر", "Signature invalid")) : p.running ? stateChip("ok", L("در حال اجرا", "Running")) : stateChip("warn", L("متوقف", "Stopped"));
+    return `<div class="item"><span class="item-icon ${p.running ? "ok" : "warn"}">${ic("package", "ic-sm")}</span><div class="grow" style="min-width:0">
+      <div class="row wrap"><span class="item-title">${esc(m.engine?.name || p.pack_id)} ${esc(m.engine?.version || "")}</span>${st}</div>
+      <div class="item-sub">${L("بانک ویروس", "Database")} <span class="mono">${esc(m.db?.version || "—")}</span> · ${L("سریال", "Serial")} ${num(m.serial)} · ${L("رم", "RAM")} ${num(cur.memory_mb || 0)} / ${num(cur.limit_mb || m.resources?.memory_mb || 0)} MB${p.previous ? ` · ${L(`نسخه قبلی (سریال ${num(p.previous.serial)}) برای برگشت نگه داشته شده`, `previous version (serial ${p.previous.serial}) kept for rollback`)}` : ""}</div>
+      <div class="item-sub mono" style="font-size:11px">${esc(m.image?.digest || "")}</div></div>
+      <span class="item-end">${manageBtn(`data-ctr="${esc(p.pack_id)}"`)}</span></div>`;
+  }).join("");
+  return `${head}${noIncus}${rows ? `<div class="group">${rows}</div>` : ""}
+    <div class="row wrap" style="margin-top:10px;gap:8px"><button type="button" class="btn btn-secondary" id="ctr-upload">${ic("arrow-up")}<span>${L("نصب بسته آنتی‌ویروس (.kmavengine)…", "Install an engine bundle (.kmavengine)…")}</span></button></div>`;
+}
+function engineBundleSheet() {
+  const s = sheet({ title: L("نصب بسته آنتی‌ویروس کانتینری", "Install an engine bundle"),
+    body: `<p class="muted">${L("فایل .kmavengine را که کنسول مرکزی ساخته (صفحه «آنتی‌ویروس‌های کانتینری» در کنسول، دکمه «دانلود») انتخاب کنید. امضای آن بررسی می‌شود، کانتینر جدید کنار نسخه فعلی راه می‌افتد و فقط اگر با فایل آزمایشی EICAR درست کار کرد جایگزین می‌شود؛ وگرنه نسخه قبلی سر جایش می‌ماند. نصب حدود یک دقیقه طول می‌کشد.", "Choose the .kmavengine file the central console built (console page “Engine containers”, “Download”). Its signature is checked, the new container starts next to the current one and replaces it only when it handles the EICAR test file correctly; otherwise the current version stays. Installing takes about a minute.")}</p>
+      <div class="field"><input type="file" id="ctr-file" accept=".kmavengine"></div><div class="field-error" id="ctr-err" hidden></div>`,
+    foot: `<button type="button" class="btn btn-primary" id="ctr-go">${ic("arrow-up")}<span>${L("بررسی و نصب", "Check and install")}</span></button>` });
+  const err = (m) => { const el = $("#ctr-err", s.el); el.textContent = m; el.hidden = false; };
+  $("#ctr-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی امضا و راه‌اندازی کانتینر…", "Checking the signature and starting the container…"), async () => {
+    const f = $("#ctr-file", s.el).files[0];
+    if (!f) { err(L("فایل بسته را انتخاب کنید.", "Choose the bundle file.")); return; }
+    try {
+      const r = await uploadForm("/api/scanners/containers/upload", f);
+      s.close();
+      toast(r.ok ? L(`«${r.engine} ${r.version}» نصب شد و با فایل آزمایشی درست کار کرد.`, `“${r.engine} ${r.version}” installed and passed its test.`)
+        : L(`نصب نشد و نسخه قبلی سر جایش ماند: ${r.message}`, `Not installed; the current version stays: ${r.message}`), r.ok ? "ok" : "warn");
+      drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+}
+async function containerAction(p, op) {
+  const titles = { selftest: L("آزمایش با فایل EICAR…", "Testing with EICAR…"), restart: L("راه‌اندازی دوباره…", "Restarting…"), rollback: L("برگشت به نسخه قبلی…", "Going back to the previous version…"), stop: L("توقف…", "Stopping…"), start: L("راه‌اندازی…", "Starting…"), remove: L("حذف…", "Removing…") };
+  if (op === "remove" && !(await confirmSheet({ title: L(`آنتی‌ویروس کانتینری «${p.manifest?.engine?.name || p.pack_id}» حذف شود؟`, `Remove the “${p.manifest?.engine?.name || p.pack_id}” engine container?`), text: L("کانتینر، نسخه قبلی آن و آنتی‌ویروس مربوط در فهرست بالا حذف می‌شوند و فایل‌ها دیگر با آن بررسی نمی‌شوند.", "The container, its previous version and its engine in the list above are removed; files are no longer checked by it."), confirm: L("حذف", "Remove"), danger: true }))) return;
+  if (op === "rollback" && !(await confirmSheet({ title: L("برگشت به نسخه قبلی؟", "Go back to the previous version?"), text: L("کانتینر فعلی متوقف و نسخه قبلی (همراه بانک ویروس قبلی) راه‌اندازی می‌شود. نسخه فعلی برای برگشت دوباره نگه داشته می‌شود.", "The current container stops and the previous version (with its previous database) starts. The current one is kept, so you can switch back."), confirm: L("برگشت", "Go back") }))) return;
+  try {
+    const r = await withPending(titles[op], () => api(`/api/scanners/containers/${encodeURIComponent(p.pack_id)}/${op}`, { method: "POST" }));
+    if (op === "selftest") {
+      const st = r.selftest || {};
+      toast(st.ok ? L(`آزمایش موفق: فایل سالم سالم و EICAR شناخته شد (${st.eicar?.threat || ""}).`, `Test passed: the clean file passed and EICAR was caught (${st.eicar?.threat || ""}).`) : L("آزمایش رد شد؛ آنتی‌ویروس فایل آزمایشی را درست تشخیص نداد.", "The test failed; the engine did not classify the test file correctly."), st.ok ? "ok" : "err");
+    } else toast(r.ok ? L("انجام شد.", "Done.") : (r.message || L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err");
+    drawPage();
+  } catch (err) { toast(err.message, "err"); }
+}
 PAGES.engines = async (box) => {
-  const [presets, engines, res] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners"), api("/api/scanners/resources").catch(() => null)]);
+  const [presets, engines, res, ctr] = await Promise.all([api("/api/scanners/presets"), api("/api/scanners"), api("/api/scanners/resources").catch(() => null), api("/api/scanners/containers").catch(() => null)]);
   S.cache.presets = presets;
   const active = engines.filter((e) => e.enabled);
   const healthy = active.filter((e) => e.last_health_status === "healthy");
@@ -2538,7 +2588,20 @@ PAGES.engines = async (box) => {
         </div>
         <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-eng-edit="${e.id}">${ic("sliders", "ic-sm")}<span>${L("تنظیمات", "Settings")}</span></button>${manageBtn(`data-eng="${e.id}"`)}</span>
       </div>`).join("")}</div>`
-    : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("تا آنتی‌ویروسی اضافه نشود، هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}`;
+    : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("تا آنتی‌ویروسی اضافه نشود، هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}
+    ${engineContainersCard(ctr)}`;
+  const cu = $("#ctr-upload", box); if (cu) cu.addEventListener("click", () => engineBundleSheet());
+  $$("[data-ctr]", box).forEach((b) => b.addEventListener("click", () => {
+    const p = (ctr?.packs || []).find((x) => x.pack_id === b.dataset.ctr);
+    menu(b, [
+      { label: L("آزمایش با فایل EICAR", "Test with EICAR"), icon: "flask", run: () => containerAction(p, "selftest") },
+      { label: L("راه‌اندازی دوباره", "Restart"), icon: "refresh", run: () => containerAction(p, "restart") },
+      ...(p.previous ? [{ label: L("برگشت به نسخه قبلی", "Go back to the previous version"), icon: "undo", run: () => containerAction(p, "rollback") }] : []),
+      ...(p.running ? [{ label: L("توقف", "Stop"), icon: "power", run: () => containerAction(p, "stop") }] : [{ label: L("راه‌اندازی", "Start"), icon: "power", run: () => containerAction(p, "start") }]),
+      "-",
+      { label: L("حذف", "Remove"), icon: "trash", danger: true, run: () => containerAction(p, "remove") },
+    ]);
+  }));
   $("#add-engine").addEventListener("click", () => engineSheet());
   const a2 = $("#add-engine-2"); if (a2) a2.addEventListener("click", () => engineSheet());
   $$("[data-eng-src]", box).forEach((b) => b.addEventListener("click", () => updateSourceSheet(engines.find((x) => x.id === Number(b.dataset.engSrc)))));
@@ -4572,7 +4635,7 @@ function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")], ["enginectr", "server", L("آنتی‌ویروس‌های کانتینری", "Engine containers")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
@@ -5907,6 +5970,69 @@ PAGES.security = async (box) => {
 /* ---------------------------------------------------------------- central: antivirus updates */
 // 2.9.2: ESET joins ClamAV and Kaspersky
 const AV_NAMES = { clamav: "ClamAV", kesl: "Kaspersky (KESL)", eset: "ESET" };
+// 2.10: the central console builds every antivirus engine as a container image and hands it to the devices
+const ENGINE_INPUTS = {
+  clamav: () => L("بانک ویروس: از تصویر رسمی ClamAV در Docker Hub (پیشنهادی؛ بانک ویروس هر روز تازه است)، از فایل‌های .cvd که در صفحه «به‌روزرسانی آنتی‌ویروس» به کنسول داده‌اید، یا با بارگذاری main.cvd، daily.cvd و bytecode.cvd همین‌جا.", "Database: from the official ClamAV image on Docker Hub (recommended; refreshed daily), from the .cvd files you gave the console on “Antivirus updates”, or by uploading main.cvd, daily.cvd and bytecode.cvd here."),
+  yara: () => L("قانون‌های YARA سازمان (فایل‌های .yar یا .yara). قانونی که کامپایل نشود ساخت را متوقف می‌کند. یک قانون آزمایشی EICAR همیشه اضافه می‌شود تا آزمایش سلامت کار کند.", "Your organisation's YARA rules (.yar or .yara). A rule that does not compile stops the build. An EICAR test rule is always added so the health test works."),
+  eset: () => L("بسته نصب ESET Server Security for Linux (فایل .bin از سایت ESET) و فایل لایسنس آفلاین (.lf). محافظت بلادرنگ و ماژول‌های دیگر در کانتینر خاموش می‌شوند؛ فقط اسکن درخواستی می‌ماند.", "The ESET Server Security for Linux installer (.bin from ESET) and an offline licence file (.lf). Real-time protection and the other modules are turned off in the container; only on-demand scanning stays."),
+  kesl: () => L("بسته نصب Kaspersky Endpoint Security for Linux (فایل .deb) و فایل کلید (.key). محافظت بلادرنگ (File Threat Protection) و ماژول‌های دیگر خاموش می‌شوند.", "The Kaspersky Endpoint Security for Linux package (.deb) and a key file (.key). File Threat Protection and the other modules are turned off."),
+  mdatp: () => L("بسته mdatp (فایل .deb از Microsoft) و اسکریپت ورود به سازمان (MicrosoftDefenderATPOnboardingLinuxServer.py، از Microsoft Defender portal). حالت فقط-اسکن (passive) و بدون حسگر eBPF تنظیم می‌شود.", "The mdatp package (.deb from Microsoft) and the onboarding script (MicrosoftDefenderATPOnboardingLinuxServer.py from the Microsoft Defender portal). Set to scan-only (passive) without the eBPF sensor."),
+};
+PAGES.enginectr = async (box) => {
+  const d = await api("/api/central/engines");
+  const nm = (e) => e.engine?.name || e.pack_id;
+  const state = (b) => !b ? "" : b.state === "building" ? stateChip("tint", L("در حال ساخت…", "Building…")) : b.state === "failed" ? stateChip("err", L("ساخت ناموفق", "Build failed")) : stateChip("ok", L("ساخته شد", "Built"));
+  box.innerHTML = `${pageHead(L("آنتی‌ویروس‌های کانتینری", "Engine containers"), L("کنسول هر آنتی‌ویروس را همراه بانک ویروسش در یک کانتینر Incus بدون شبکه می‌سازد، با کلید خودش امضا می‌کند و به دستگاه‌ها می‌دهد. دستگاه نسخه جدید را کنار نسخه فعلی راه می‌اندازد و فقط اگر با فایل آزمایشی EICAR درست کار کرد جایگزین می‌کند.", "The console builds each engine with its database in an Incus container without a network, signs it with its own key and hands it to the devices. A device starts the new version next to the current one and switches only when it handles the EICAR test file correctly."))}
+    ${d.incus ? "" : `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("Incus روی کنسول نصب نیست", "Incus is not installed on the console")}</div><div class="b-text">${L("برای ساختن آنتی‌ویروس‌ها Incus لازم است (راهنما، بخش «آنتی‌ویروس‌های کانتینری»).", "Building engines needs Incus (guide, “Engine containers”).")}</div></div></div>`}
+    <div class="stack">${d.engines.map((e) => { const p = e.published, b = e.build; return `<div class="card stack-sm">
+      <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div style="min-width:0">
+        <div class="row wrap"><span class="item-title">${esc(nm(e))}</span>${state(b)}</div>
+        <div class="small muted">${p ? esc(`${L("سریال", "Serial")} ${p.serial} · ${p.engine?.version || ""} · ${L("بانک", "db")} ${p.db?.version || "—"} · ${when(p.published_at)} · ${bytes(p.size)} · ${p.actor}`) : L("هنوز ساخته نشده", "Not built yet")}</div>
+        <div class="small muted">${L(`${num(e.devices.length)} دستگاه این آنتی‌ویروس را در کانتینر اجرا می‌کنند`, `${e.devices.length} device(s) run this engine in a container`)}${e.devices.length ? ": " + esc(e.devices.map((x) => `${x.device} (${x.serial ?? "?"})`).join("، ")) : ""}</div>
+        ${b && b.state === "failed" ? `<div class="small" style="color:var(--danger)">${esc(b.message)}</div>` : ""}
+        <div class="hint">${ENGINE_INPUTS[e.pack_id] ? ENGINE_INPUTS[e.pack_id]() : ""}</div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-eb="${esc(e.pack_id)}" ${b?.state === "building" ? "disabled" : ""}>${ic("package", "ic-sm")}<span>${L("ساختن", "Build")}</span></button>
+        ${p ? `<a class="btn btn-secondary btn-sm" href="/api/central/engines/${esc(e.pack_id)}/download">${ic("download", "ic-sm")}<span>${L("دانلود (.kmavengine)", "Download (.kmavengine)")}</span></a>` : ""}</div></div>
+      ${p ? `<label class="row" style="gap:8px"><input type="checkbox" data-ea="${esc(e.pack_id)}" ${p.auto_install ? "checked" : ""}><span>${L("روی همه دستگاه‌های متصل هم نصب شود (دستگاه‌هایی که این آنتی‌ویروس را دارند همیشه نسخه جدید را می‌گیرند)", "Also install on every connected device (devices that already run this engine always get the new version)")}</span></label>` : ""}
+      ${b && b.log ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
+    </div>`; }).join("")}</div>`;
+  $$("[data-ea]", box).forEach((c) => c.addEventListener("change", async () => {
+    try { await api(`/api/central/engines/${c.dataset.ea}/auto-install`, { method: "PUT", json: { on: c.checked } }); toast(L("ذخیره شد.", "Saved."), "ok"); } catch (err) { toast(err.message, "err"); c.checked = !c.checked; }
+  }));
+  $$("[data-eb]", box).forEach((b) => b.addEventListener("click", () => engineBuildSheet(d.engines.find((x) => x.pack_id === b.dataset.eb))));
+  if (d.engines.some((e) => e.build?.state === "building")) setTimeout(() => { if (S.admin === "enginectr") drawPage(); }, 8000);
+};
+function engineBuildSheet(e) {
+  const clam = e.pack_id === "clamav";
+  const s = sheet({ title: L(`ساختن ${e.engine?.name || e.pack_id}`, `Build ${e.engine?.name || e.pack_id}`), wide: true,
+    body: `<p class="muted">${ENGINE_INPUTS[e.pack_id] ? ENGINE_INPUTS[e.pack_id]() : ""}</p>
+      ${clam ? `<div class="field"><label>${L("منبع بانک ویروس", "Database source")}</label><select class="select" id="eb-src">
+        <option value="official">${L("تصویر رسمی ClamAV در Docker Hub", "Official ClamAV image on Docker Hub")}</option>
+        <option value="console">${L("فایل‌های .cvd که کنسول دارد", "The .cvd files the console holds")}</option>
+        <option value="upload">${L("بارگذاری فایل‌های .cvd", "Upload .cvd files")}</option></select></div>` : ""}
+      <div class="field" id="eb-files-f"><label>${L("فایل‌ها", "Files")}</label><input type="file" id="eb-files" multiple></div>
+      <p class="small muted">${L("ساخت روی کنسول چند دقیقه طول می‌کشد و به اینترنت نیاز دارد (بسته‌های Ubuntu و تصویر پایه). در این مدت می‌توانید از این صفحه بیرون بروید.", "A build takes a few minutes on the console and needs the internet (Ubuntu packages and the base image). You can leave this page meanwhile.")}</p>
+      <div class="field-error" id="eb-err" hidden></div>`,
+    foot: `<button type="button" class="btn btn-primary" id="eb-go">${ic("package")}<span>${L("شروع ساخت", "Start the build")}</span></button>` });
+  const src = $("#eb-src", s.el);
+  const sync = () => { $("#eb-files-f", s.el).hidden = clam && src.value !== "upload"; };
+  if (src) { src.addEventListener("change", sync); sync(); }
+  const err = (m) => { const el = $("#eb-err", s.el); el.textContent = m; el.hidden = false; };
+  $("#eb-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ارسال…", "Sending…"), async () => {
+    const files = [...($("#eb-files", s.el).files || [])];
+    const source = clam ? src.value : "upload";
+    if (source === "upload" && !files.length && e.pack_id !== "yara") { err(L("فایل‌های لازم را انتخاب کنید.", "Choose the required files.")); return; }
+    const fd = new FormData();
+    fd.append("source", source);
+    if (source === "upload") files.forEach((f) => fd.append("files", f));
+    try {
+      const res = await fetch(`/api/central/engines/${encodeURIComponent(e.pack_id)}/build`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+      const txt = await res.text(); let data = {}; try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+      s.close(); toast(L("ساخت شروع شد؛ وضعیتش همین‌جا به‌روز می‌شود.", "The build started; its state updates here."), "ok"); drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+}
 PAGES.avupdates = async (box) => {
   const u = await api("/api/central/updates");
   const NAMES = AV_NAMES;
@@ -6716,6 +6842,7 @@ const SEARCH_INDEX = () => {
     set(L("گروه تازه و تنظیمات آن", "New group and settings profile"), "groups", null, null, "#gr-add", "group profile lockdown strict normal exception users گروه پروفایل قفل"),
     set(L("فایل‌های رسمی ClamAV برای دستگاه‌ها", "Official ClamAV files for the devices"), "avupdates", null, null, "[data-cvd]", "cvd main.cvd daily.cvd clamav update offline آپدیت"),
     set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
+    set(L("ساختن آنتی‌ویروس کانتینری", "Build an engine container"), "enginectr", null, null, "[data-eb]", "incus container engine build kmavengine clamav yara eset kaspersky defender کانتینر ساخت موتور"),
     set(L("بارگذاری فایل بانک آسیب‌پذیری (OSV)", "Send a vulnerability database file (OSV)"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-up", "osv all.zip upload cve offline بانک آسیب پذیری آفلاین"),
     set(L("بررسی دوره‌ای آسیب‌پذیری", "Periodic vulnerability check"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-hours", "periodic interval hours vulnerability scan دوره ای"),
     set(L("به‌روزرسانی بانک آسیب‌پذیری از اینترنت", "Vulnerability database updates from the internet"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "[data-umode]", "online refresh download internet mirror automatic notify progress دریافت اینترنت آینه خودکار خبر بده دانلود پیشرفت"),

@@ -6,7 +6,7 @@ behind a small "shim" that speaks one fixed protocol over a Unix socket (``kmav-
 (``backend/app/scanners/pack_scanner.py``), whether the pack runs as a process on the host or inside a
 Podman container (``runtime.py``). Every pack is described by a signed manifest (``contract.py``).
 
-2.6.0 ships the contract, the shim, the client, the adapter and the runtime abstraction. Starting packs in
-Podman (helper operations, Quadlet units, seccomp/AppArmor) is 2.6.1; building images on the central
-console is 2.6.2.
+2.6.0 shipped the contract, the shim, the client, the adapter and the runtime abstraction. 2.10 runs container
+packs with Incus (``containers.py``, ``system/libexec/kiosk-mav-engine``) and builds them on the central console
+(``backend/app/central/engines.py``); see docs/ENGINE-CONTAINERS.md. ``render_quadlet`` stays only for reference.
 """

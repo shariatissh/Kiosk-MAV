@@ -10,8 +10,8 @@
 service), engine version and a digest (the image digest of a pack, or the SHA-256 of the engine program on
 this machine, so an admin can see which build actually scans).
 
-2.6.0 renders the Quadlet unit and talks to the pack's socket; starting and stopping containers through the
-root helper (and rootless Podman details) is 2.6.1.
+2.10: containers run with Incus (``kiosk-mav-engine`` through the root helper, see containers.py); the socket path
+is the same. The Quadlet renderer below is the earlier Podman design, kept for reference only.
 """
 
 from __future__ import annotations

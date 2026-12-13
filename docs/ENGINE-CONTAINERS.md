@@ -1,0 +1,121 @@
+# Antivirus engine containers (Incus), 2.10
+
+Every antivirus engine can run in its own **Incus system container**: Ubuntu 24.04 with systemd, the vendor's own
+unmodified package, real-time protection, firewall, web protection and every other module off. The kiosk hands it a
+file and gets the verdict back. One model for all engines: ClamAV, YARA, ESET Server Security for Linux, Kaspersky
+Endpoint Security for Linux and Microsoft Defender for Endpoint.
+
+Why: engines cannot interfere with each other (kernel modules, real-time hooks, shared libraries, update agents),
+they all look the same to the kiosk, and an engine together with its database is one signed, versioned unit that is
+switched atomically and rolled back with one action.
+
+## How it fits the 2.6 Engine Pack contract
+
+| Piece | Where | Unchanged from 2.6 |
+|---|---|---|
+| Manifest `kiosk-mav-enginepack/1`, Ed25519, purpose `kiosk-mav-enginepack-v1`, serial anti-rollback | `backend/app/enginepack/contract.py` | yes |
+| Shim protocol `kmav-shim/1` over a Unix socket, file streamed, fail-closed | `protocol.py`, `shim.py` | yes (`--socket-mode`, clamd `VERSION` fallback) |
+| Kiosk adapter `engine_type: "pack"`, `runtime: "container"`, digest check | `scanners/pack_scanner.py` | yes |
+| Container runtime | **Incus** (`system/libexec/kiosk-mav-engine`) | replaces the planned Podman/Quadlet runtime |
+| Engine bundle `.kmavengine` (manifest + signature + image) | `enginepack/containers.py` | new |
+| Recipes | `system/engines/<pack>/recipe.json` + `build.sh` | new |
+| Console builder | `central/engines.py`, page **Devices › Engine containers** | new |
+
+## The container
+
+Created by `kiosk-mav-engine install` with `--no-profiles`, so it has:
+
+* **no network device** (only `lo`);
+* unprivileged (user namespace), `security.nesting=false`, no mknod interception;
+* `limits.memory` (hard, no swap), `limits.cpu`, `limits.processes=1024` from the signed manifest;
+* one disk device: `/run/kiosk-mav-engines/<pack>` → `/kmav/sock` (`shift=true`). The host folder is
+  `0750 root:kiosk-mav`, so only root and the kiosk service reach the socket (the socket itself is 0666 inside);
+* labels `user.kmav.pack`, `user.kmav.role` (`current` | `previous` | `candidate`), `user.kmav.serial`;
+  only `current` has `boot.autostart=true`.
+
+The shim (`kmav-shim.service` inside) gets `KMAV_IMAGE_DIGEST=sha256:<volatile.base_image>` from
+`/etc/kmav/shim.env`: the fingerprint of the image the container really was created from. An Incus image
+fingerprint is the SHA-256 of its unified tarball, which is exactly `image.digest` in the manifest, so
+`PackScanner` compares the running image with the signed one on every health check.
+
+## Install, upgrade, rollback (kiosk)
+
+1. The web service unpacks the `.kmavengine` (exactly three regular files, size limits) into
+   `/var/lib/kiosk-mav/engine-packs/.incoming/<id>`, checks the signature, `runtimes`, newer serial and the image
+   SHA-256 (`containers.verify_dir`).
+2. Root helper `engine.install` → `kiosk-mav-engine install`: copies the three files with `O_NOFOLLOW` into
+   `/var/lib/kiosk-mav-engines/stage-*` (0700 root) and checks the **signature again** with the application's Python
+   (`/opt/kiosk-mav/current/.venv`), reading the trusted keys from `config.yaml` (`fleet.trusted_public_keys`) and the
+   pinned console key from `<data_dir>/agent/state.json`, plus the newer serial.
+3. `incus image import` (only when that fingerprint is not there), a new container `kmav-<pack>-<serial>-<rand>`
+   (role `candidate`), stop the current one, start the new one, wait for `health`, then the self-test: a clean
+   payload must come back `clean` and EICAR `infected`.
+4. Success: the old `previous` is deleted, `current` becomes `previous` (stopped), the new one `current`; the
+   manifest is written to `<data_dir>/engine-packs/<pack>/` (the old one to `.previous/<pack>`); unused
+   `kmav-engine-*` images are deleted. Failure: the new container is deleted and the current one started again
+   (`KMAV-ENGINE-KEPT`).
+5. A scan engine row `engine_type: "pack"`, `config {"pack_id", "runtime": "container"}` is created once
+   (`max_db_age_hours` 168, YARA 0).
+
+`kiosk-mav-engine rollback <pack>` swaps `current` and `previous` (with the same health check) and swaps the
+manifests; running it twice switches back. Measured on the test VM (4 vCPU, no KVM): ClamAV 1.5.5 upgrade 35 s,
+rollback 19 s, ~1 GB RAM; YARA 4.5 31 MB RAM.
+
+Helper operations (`kiosk-mav-helperd`): `engine.install <dir>`, `engine.rollback <pack>`,
+`engine.ctl start|stop|restart|selftest|remove <pack>`, `engine.status`, `engine.build <pack> <out> [<in>]`,
+`engine.fetch-clamav <out>`. Directory arguments must be below `/var/lib/kiosk-mav/engine-packs/.incoming/` or
+`/var/lib/kiosk-mav/central/engines/`; the tool re-checks every path (no symlinks).
+
+## Build (central console)
+
+`kiosk-mav-engine build <pack> <out> [<in>]`:
+
+1. `incus launch images:ubuntu/24.04 kmav-build-*` (default profile: the `incusbr0` bridge, created if missing).
+   If Docker's `DOCKER-USER` chain exists, the bridge is accepted there (Incus documentation, "Prevent connectivity
+   issues with Incus and Docker"); Docker sets FORWARD to DROP.
+2. Pushes the shim (`backend/app/enginepack/{protocol,shim}.py`), `/etc/kmav/shim-args.json` from the recipe, the
+   `kmav-shim.service` unit, the recipe's `build.sh` and the inputs (`/root/kmav-input`).
+3. Runs `build.sh`; it prints `KMAV-ENGINE-VERSION`, `KMAV-DB-VERSION`, `KMAV-DB-BUILT`.
+4. Removes the inputs, apt lists and the machine-id, enables the shim, stops, `incus publish`, `incus image export`
+   (one unified tarball), verifies the tarball's SHA-256 equals the fingerprint, deletes the local image.
+
+The console then writes the manifest (serial = last + 1; a counter file `<pack>.serial` keeps serials growing
+after a removal), signs it with its own key and writes `<data_dir>/central/engines/<pack>.kmavengine`. Check-in
+answers carry `engines: [{pack_id, serial, sha256, size, auto_install}]`; a device downloads
+`GET /api/agent/v1/engines/<pack>` (mutual TLS) when the serial is newer and it already runs that engine in a
+container, or `auto_install` is on.
+
+### Recipes
+
+| Pack | Inputs | Scan | Notes |
+|---|---|---|---|
+| `clamav` | `main`, `daily`, `bytecode` (`.cvd`/`.cld`, optional `.sign`) | clamd `INSTREAM` (no file on disk) | Ubuntu's clamd.conf has `EnableVersionCommand false` and `FIPSCryptoHashLimits true`; the recipe turns VERSION on and FIPS limits off when no `.sign` files exist (the `.cvd` RSA signature is still checked). |
+| `yara` | `*.yar` / `*.yara` | `yara -C` on compiled rules | An EICAR rule is always added for the self-test. A rule that does not compile fails the build. |
+| `eset` | `efs*.bin`, `*.lf` or `key.txt` | `cls --clean-mode=none --no-quarantine` | Needs the internet at build time for activation and modules. The `eset_rtp` kernel module cannot load in an unprivileged container; on-demand scanning does not need it. |
+| `kesl` | `kesl*.deb`, `*.key` or `key.txt` | `kesl-control --scan-file` | `kesl-setup.pl --autoinstall` with `DISABLE_PROTECTION=yes`, `DISABLE_FILEAV_ACTIONS=yes`, `USE_KSN=no`. KESL wants `kernel.yama.ptrace_scope=0`, a host-wide setting: check it on the kiosk. |
+| `mdatp` | `MicrosoftDefenderATPOnboardingLinuxServer.py`, optional `mdatp*.deb` | `mdatp scan custom --path` | `enforcementLevel: passive`, eBPF sensor off, no sample submission. Each mdatp version is supported for 9 months. Containers from one image may show as one device in the portal. |
+
+The ESET, Kaspersky and Defender recipes follow the vendors' documentation and are validated on a real installer
+before they are recommended; ClamAV and YARA were built, installed, upgraded and rolled back on the test VM.
+
+ClamAV databases: `kiosk-mav-engine fetch-clamav-db <out>` launches `docker:clamav/clamav:stable` (OCI) with
+`CLAMAV_NO_CLAMD` and `CLAMAV_NO_FRESHCLAMD`, pulls `/var/lib/clamav` and deletes the container and image. It needs
+**Incus 6.3+ with skopeo and umoci**. Useful where `database.clamav.net` answers 403 but Docker Hub is reachable.
+
+## Installing Incus
+
+`install-system.sh` installs `incus` from the Ubuntu archive when it is missing (24.04: 6.0 LTS), plus `skopeo` and
+`umoci` on a central console, and creates `/var/lib/kiosk-mav-engines` (0700 root) and
+`/var/lib/kiosk-mav/engine-packs/.incoming`. A kiosk needs no `incus admin init`: the tool creates a `dir` storage
+pool named `default` when there is none, and kiosks never get a bridge.
+
+For OCI images on the console, install Incus from Zabbly (official upstream packages):
+
+```
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://pkgs.zabbly.com/key.asc -o /etc/apt/keyrings/zabbly.asc
+printf 'Enabled: yes\nTypes: deb\nURIs: https://pkgs.zabbly.com/incus/lts-7.0\nSuites: noble\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/zabbly.asc\n' | sudo tee /etc/apt/sources.list.d/zabbly-incus-lts-7.0.sources
+sudo apt update && sudo apt install incus skopeo umoci
+```
+
+`uninstall.sh` removes the engine containers and their images; Incus stays installed.

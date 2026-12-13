@@ -316,6 +316,9 @@ def collect_facts() -> dict[str, Any]:
                 "health": e.last_health_status, "db_version": e.last_db_version,
                 "db_age_hours": round((_now() - upd).total_seconds() / 3600, 1) if upd else None,
                 "max_db_age_hours": e.max_db_age_hours, "update_source": source,
+                # 2.10: which engine container (pack) and serial runs here
+                "pack_id": rt.get("source_detail", "") if e.engine_type == "pack" else "",
+                "serial": rt.get("serial") if e.engine_type == "pack" else None,
             })
         tx = db.query(TransferSession).filter(TransferSession.started_at >= since)
         transfers = tx.count()
@@ -725,6 +728,17 @@ def run_once() -> dict[str, Any]:
             if s.get("transfer_reports") != "off":  # nothing is kept for later: reports start again from now
                 s.update(transfer_reports="off", transfer_cursor=_iso(_now()))
                 save_state(s)
+        # 2.10: antivirus engine containers the console publishes (a console older than 2.10 sends none)
+        offers = body.get("engines")
+        if isinstance(offers, list) and offers:
+            try:
+                from backend.app.enginepack import containers
+
+                synced = containers.sync_from_console(offers)
+                if synced:
+                    result["engines"] = synced
+            except Exception as exc:
+                log.warning("engine containers not synced: %s", exc.__class__.__name__)
         s = load_state()
         s["last_checkin"] = _iso(_now())
         if result["status"] != "rejected":
@@ -736,6 +750,12 @@ def run_once() -> dict[str, Any]:
 def download_pack(engine_type: str, dest: Path, max_bytes: int) -> int:
     """GET the console's current antivirus package for ``engine_type`` (mutual TLS). Returns the HTTP status."""
     code, _ = _call("GET", f"/api/agent/v1/avpacks/{engine_type}", stream_to=dest, max_bytes=max_bytes)
+    return code
+
+
+def download_engine(pack_id: str, dest: Path, max_bytes: int) -> int:
+    """2.10: GET the console's engine bundle (.kmavengine) for ``pack_id`` (mutual TLS). Returns the HTTP status."""
+    code, _ = _call("GET", f"/api/agent/v1/engines/{pack_id}", stream_to=dest, max_bytes=max_bytes, timeout=3600)
     return code
 
 

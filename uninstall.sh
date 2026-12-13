@@ -62,8 +62,13 @@ systemctl disable kiosk-mav-net-guard.service >/dev/null 2>&1 || true
 if [ -x /usr/local/libexec/kiosk-mav/eset-wrapper ] && { [ -d /opt/eset/efs ] || [ -d /opt/eset/eea ]; }; then
   /usr/local/libexec/kiosk-mav/eset-wrapper --exclusions remove >/dev/null 2>&1 && say "ESET real-time exclusions of the kiosk work area removed" || true
 fi
+# 2.10: the antivirus engine containers (and their images) Kiosk-MAV created; Incus itself stays installed
+if [ -x /usr/local/libexec/kiosk-mav/kiosk-mav-engine ] && command -v incus >/dev/null 2>&1; then
+  for p in $(incus list -f csv -c n 2>/dev/null | sed -n 's/^kmav-\([a-z0-9-]*\)-[0-9]*-[0-9a-f]*$/\1/p' | sort -u); do
+    /usr/local/libexec/kiosk-mav/kiosk-mav-engine remove "$p" >/dev/null 2>&1 && say "engine container $p removed" || true
+  done
+fi
 say "services stopped"
-
 # --------------------------------------------------------------------------------------------- final backup
 if [ "$BACKUP" = 1 ]; then
   step "Final backup -> $FINAL_BACKUP"
@@ -145,7 +150,7 @@ for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kios
 done
 rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl
 rm -rf /var/lib/kiosk-mav-netctl /var/lib/kiosk-mav-eset
-rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote
+rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote /run/kiosk-mav-engines /var/lib/kiosk-mav-engines
 rm -rf /opt/kiosk-mav /opt/kiosk-mav.v1-*
 rm -rf /etc/kiosk-mav /var/lib/kiosk-mav
 if [ "$PURGE_BACKUPS" = 1 ]; then rm -rf /var/backups/kiosk-mav; say "upgrade backups removed"; \

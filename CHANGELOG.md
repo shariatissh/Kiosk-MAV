@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.10.0
+
+**Antivirus engine containers with Incus, phase 1: ClamAV, YARA, ESET, Kaspersky, Microsoft Defender** (Saeed,
+2026-12-13: every engine containerised for no interference, one structure and unified management; real-time
+protection not needed, the kiosk hands the engine a file and gets the answer; Incus)
+- Each engine runs in its own Incus system container (Ubuntu 24.04 + systemd + the vendor's own package, real-time
+  protection and every other module off): no network device, unprivileged, memory/CPU/process limits from the signed
+  manifest, only the socket folder shared. The 2.6 Engine Pack contract, `kmav-shim/1` and `PackScanner` are reused;
+  Incus replaces the planned Podman/Quadlet runtime.
+- New root tool `kiosk-mav-engine` (helper ops `engine.install|rollback|ctl|status|build|fetch-clamav`): imports an
+  image only when its SHA-256 equals the signed digest, checks the signature again as root, starts the new container
+  next to the current one and switches only after health + EICAR/clean self-test, otherwise starts the current one
+  again; keeps the previous container for one-click rollback. The shim reports the fingerprint the container was
+  really created from.
+- Engine bundle `.kmavengine` (manifest + signature + image). Kiosk: **Antivirus engines › Engine containers**
+  (install by hand, self-test, restart, rollback, stop/start, remove); the engine row is created automatically.
+- Central console: **Devices › Engine containers** builds each engine from its recipe (`system/engines/<pack>`) in the
+  background with a build log, signs it, offers it after each check-in (devices that run it; optionally every
+  device), and lets it be downloaded. ClamAV databases from the official `clamav/clamav` image on Docker Hub (Incus
+  6.3+), from the console's .cvd files, or uploaded. Recipes for ESET (installer + .lf/key), Kaspersky (.deb +
+  key, autoinstall with protection off) and Defender (onboarding script, passive, no eBPF).
+- Shim: `--socket-mode`; the clamd driver falls back to `PING` when clamd's `VERSION` is disabled.
+- Install: Incus from the Ubuntu archive when missing (skopeo, umoci on a console); uninstall removes the engine
+  containers; nginx allows the large uploads.
+- Tested on the test VM (Incus 7.0 LTS): ClamAV 1.5.5 and YARA 4.5 built, installed, upgraded (35 s), rolled back
+  (19 s); EICAR caught, clean file clean, no network in the containers. ESET, Kaspersky and Defender recipes wait for
+  their installers and licences to be validated.
+- Guide (fa/en): new "Engine containers (Incus)", "Building engine containers", "An engine container does not install
+  or run"; "Engine Packs" updated. Docs: ENGINE-CONTAINERS.
+
 ## 2.9.2
 
 **ESET for Linux: update sources and update packages** (Saeed, 2026-12-12: build `.kmavpack` for ESET like ClamAV and
