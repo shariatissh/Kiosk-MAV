@@ -68,6 +68,9 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "engine.status": ([ENGINE_TOOL, "status"], 0, 0, 60),
     "engine.build": ([ENGINE_TOOL, "build"], 2, 3, 3600),
     "engine.fetch-clamav": ([ENGINE_TOOL, "fetch-clamav-db"], 1, 1, 3600),
+    # 2.10.1: what an administrator sees inside one engine container (the commands its recipe declares, or the
+    # administrator's own list as JSON; they run inside the unprivileged container, never on the host)
+    "engine.diag": ([ENGINE_TOOL, "diag"], 1, 2, 900),
 }
 ARG_RULES = {"av.update": {"clamav", "kesl", "eset"}, "sys.power": {"reboot", "poweroff"}, "eset.exclusions": {"apply", "remove"},
              "engine.ctl": {"start", "stop", "restart", "selftest", "remove"}}
@@ -83,6 +86,7 @@ _NETVAL_RE = re.compile(r"^(-|[0-9a-fA-F.:/,]{1,200})$")
 # service never starts a shell and never gets more rights than a login prompt on a local console.
 SHELL_FLAG = os.environ.get("KIOSK_MAV_SHELL_FLAG", "/etc/kiosk-mav/allow-admin-shell")
 LOGIN_BIN = "/bin/login"
+INCUS_BIN = "/usr/bin/incus"
 MAX_CONSOLES = 1
 _consoles: set[int] = set()
 # 2.2: the update source (the helper re-validates the URL / package folder itself)
@@ -104,6 +108,16 @@ def _allowed_uids() -> set[int]:
     except KeyError:
         pass
     return uids
+
+
+def _diag_ok(raw: str) -> bool:
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return False
+    cmds = doc.get("commands") if isinstance(doc, dict) else None
+    return (isinstance(cmds, list) and len(cmds) <= 12
+            and all(isinstance(c, str) and 0 < len(c) <= 400 and "\x00" not in c for c in cmds))
 
 
 def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
@@ -129,9 +143,11 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
         return "argument not allowed"
     if op == "net.ping" and not (args[1].isdigit() and 1 <= int(args[1]) <= 10):
         return "argument not allowed"
-    if op in ("engine.rollback", "engine.build") and not _PACK_RE.match(args[0]):
+    if op in ("engine.rollback", "engine.build", "engine.diag") and not _PACK_RE.match(args[0]):
         return "argument not allowed"
     if op == "engine.ctl" and not _PACK_RE.match(args[1]):
+        return "argument not allowed"
+    if op == "engine.diag" and len(args) == 2 and not _diag_ok(args[1]):
         return "argument not allowed"
     engine_dirs = {"engine.install": args, "engine.build": args[1:], "engine.fetch-clamav": args}.get(op, [])
     if any(not _ENGINE_DIR_RE.match(a) or "/../" in a or a.endswith("/..") for a in engine_dirs):
@@ -207,12 +223,14 @@ class Handler(socketserver.StreamRequestHandler):
             return
         rows, cols = int(args[0]), int(args[1])
         try:
-            master, child = open_login_pty(rows, cols)
+            argv = engine_shell_argv(args[2]) if len(args) == 3 else None
+            master, child = open_login_pty(rows, cols, argv)
         except Exception as exc:  # noqa: BLE001
             self._reply(1, stderr=f"console failed: {exc}")
             return
         _consoles.add(child)
-        syslog.syslog(syslog.LOG_WARNING, f"op=console.open uid={uid} pid={pid} login_pid={child}")
+        syslog.syslog(syslog.LOG_WARNING, f"op=console.open uid={uid} pid={pid} login_pid={child}"
+                      + (f" engine={args[2]}" if len(args) == 3 else ""))
         payload = json.dumps({"rc": 0, "stdout": f"pid={child}\n", "stderr": ""}).encode("utf-8") + b"\n"
         try:
             socket.send_fds(self.request, [payload], [master])
@@ -235,7 +253,8 @@ def _alive(pid: int) -> bool:
 def check_console(args: list[str]) -> str | None:
     if not os.path.exists(SHELL_FLAG):
         return "the admin terminal is off (sudo kiosk-mav-ctl admin-shell on)"
-    if len(args) != 2 or not all(a.isdigit() and 1 <= int(a) <= 500 for a in args):
+    if (len(args) not in (2, 3) or not all(a.isdigit() and 1 <= int(a) <= 500 for a in args[:2])
+            or (len(args) == 3 and not _PACK_RE.match(args[2]))):
         return "invalid arguments"
     for p in list(_consoles):
         if not _alive(p):
@@ -247,7 +266,18 @@ def check_console(args: list[str]) -> str | None:
     return None
 
 
-def open_login_pty(rows: int, cols: int) -> tuple[int, int]:
+def engine_shell_argv(pack: str) -> list[str]:
+    """2.10.1: a shell inside the engine container of `pack` (root of an unprivileged container, no network),
+    for troubleshooting from the admin terminal. Same gates as the login prompt: root's flag, one terminal."""
+    p = subprocess.run([ENGINE_TOOL, "name", pack], capture_output=True, text=True, timeout=60,
+                       env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
+    name = p.stdout.strip()
+    if p.returncode != 0 or not re.match(r"^kmav-[a-z0-9-]{1,60}$", name):
+        raise RuntimeError((p.stdout + p.stderr).strip()[-300:] or f"engine {pack} is not installed")
+    return [INCUS_BIN, "exec", name, "--env", "TERM=xterm-256color", "--", "/bin/bash", "-l"]
+
+
+def open_login_pty(rows: int, cols: int, argv: list[str] | None = None) -> tuple[int, int]:
     """Returns (master fd, pid of /bin/login). Double fork: login is re-parented to init, the helper never waits."""
     master, slave = os.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -266,7 +296,8 @@ def open_login_pty(rows: int, cols: int) -> tuple[int, int]:
                 if slave > 2:
                     os.close(slave)
                 os.close(w)
-                os.execve(LOGIN_BIN, [LOGIN_BIN], {"TERM": "xterm-256color", "LANG": "C.UTF-8",
+                prog = argv or [LOGIN_BIN]
+                os.execve(prog[0], prog, {"TERM": "xterm-256color", "LANG": "C.UTF-8", "HOME": "/root",
                                                    "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
             os.write(w, str(second).encode())
         finally:

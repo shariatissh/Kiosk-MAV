@@ -234,6 +234,97 @@ def action(pack_id: str, op: str, actor: str) -> dict[str, Any]:
     return out
 
 
+# ------------------------------------------------------------------------- 2.10.1: troubleshooting an engine
+WEB_SCHEMES = ("http", "https")
+
+
+def _row_cfg(db: Any, pack_id: str) -> tuple[Any, dict[str, Any]]:
+    from backend.app.db import ScannerEngine
+
+    for row in db.query(ScannerEngine).filter(ScannerEngine.engine_type == "pack").all():
+        try:
+            cfg = json.loads(row.config_json or "{}")
+        except ValueError:
+            continue
+        if cfg.get("pack_id") == pack_id:
+            return row, cfg
+    return None, {}
+
+
+def admin_settings(pack_id: str) -> dict[str, Any]:
+    """The administrator's own diagnostic commands and vendor web UI for one engine; ``None`` means "as the engine's
+    recipe declares". Nothing here changes how files are checked: the scan settings stay the kiosk's."""
+    from backend.app.db import get_session_factory
+
+    db = get_session_factory()()
+    try:
+        _row, cfg = _row_cfg(db, pack_id)
+    finally:
+        db.close()
+    adm = cfg.get("admin") if isinstance(cfg.get("admin"), dict) else {}
+    return {"diag": adm.get("diag"), "web": adm.get("web")}
+
+
+def clean_admin_settings(diag: list[str] | None, web: dict[str, Any] | None) -> dict[str, Any]:
+    if diag is not None:
+        diag = [c.strip() for c in diag if isinstance(c, str) and c.strip()]
+        if len(diag) > 12 or any(len(c) > 400 or "\x00" in c or "\n" in c for c in diag):
+            raise BundleRejected("diagnostic commands: at most 12, one line each, at most 400 characters")
+    if web is not None:
+        try:
+            port = int(web.get("port", 0))
+        except (TypeError, ValueError):
+            port = 0
+        scheme, path = str(web.get("scheme", "https")), str(web.get("path", "/") or "/")
+        if not 1 <= port <= 65535 or scheme not in WEB_SCHEMES or not path.startswith("/") or len(path) > 200 \
+                or any(ch in path for ch in " \"'<>\\\x00\n"):
+            raise BundleRejected("web interface: port 1-65535, http or https, a path that starts with /")
+        web = {"enabled": bool(web.get("enabled", True)), "port": port, "scheme": scheme, "path": path}
+    return {"diag": diag, "web": web}
+
+
+def save_admin_settings(pack_id: str, diag: list[str] | None, web: dict[str, Any] | None, actor: str) -> dict[str, Any]:
+    from backend.app.audit import record_audit
+    from backend.app.db import get_session_factory
+
+    clean = clean_admin_settings(diag, web)
+    db = get_session_factory()()
+    try:
+        row, cfg = _row_cfg(db, pack_id)
+        if row is None:
+            raise BundleRejected(f"engine {pack_id} is not installed")
+        cfg["admin"] = clean
+        row.config_json = json.dumps(cfg)
+        db.commit()
+    finally:
+        db.close()
+    record_audit(action="engine.container_settings", actor=actor, severity="WARNING", resource_type="engine_pack",
+                 resource_id=pack_id, details=clean)
+    return clean
+
+
+def diagnose(pack_id: str, actor: str) -> dict[str, Any]:
+    """Resources, the engine's service and log inside its container, and its own status commands."""
+    from backend.app.audit import record_audit
+    from backend.app.privileged import run_privileged
+
+    if not contract.PACK_ID_RE.match(pack_id or ""):
+        raise BundleRejected("invalid engine")
+    own = admin_settings(pack_id).get("diag")
+    args = [pack_id] + ([json.dumps({"commands": own})] if own is not None else [])
+    res = run_privileged("engine.diag", args, timeout=900)
+    record_audit(action="engine.container_diag", actor=actor, resource_type="engine_pack", resource_id=pack_id,
+                 details={"ok": res.ok})
+    try:
+        doc = json.loads(res.stdout.strip().splitlines()[-1]) if res.ok else None
+    except (ValueError, IndexError):
+        doc = None
+    if not isinstance(doc, dict):
+        raise BundleRejected(parse_output(res.stdout).get("engine_error") or (res.stderr or res.stdout or "no answer").strip()[-300:])
+    doc["own_commands"] = own is not None
+    return doc
+
+
 def remove_engine_rows(pack_id: str) -> None:
     from backend.app.db import ScannerEngine, get_session_factory
 

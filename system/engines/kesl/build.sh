@@ -3,7 +3,8 @@
 # Input (/root/kmav-input): kesl_*.deb and the licence: a key file (*.key) or key.txt with an activation code.
 # Set up with Kaspersky's own automatic initial configuration (autoinstall.ini): EULA and privacy policy
 # accepted by the organisation that supplied the licence, KSN off, protection components and scan tasks off
-# (DISABLE_PROTECTION), no disinfection or deletion (Kiosk-MAV only needs the verdict). Needs the internet during
+# (DISABLE_PROTECTION), no file interception (a container has neither fanotify nor a kernel module: KESL falls back to its
+# limited mode, which still scans on demand), no disinfection or deletion (Kiosk-MAV only needs the verdict). Needs the internet during
 # the build (Kaspersky's update servers) for the first databases.
 set -euo pipefail
 IN=/root/kmav-input
@@ -26,7 +27,8 @@ KERNEL_SRCS_INSTALL=no
 GROUP_CLEAN=no
 LOCALE=en_US.utf8
 SERVER_MODE=yes
-INTERCEPTOR_MODE=UseFanotify
+INTERCEPTOR_MODE=UseUpdatableKernelModule
+INTERCEPTOR_APPLY_STRATEGY=RestartServiceManually
 INTERCEPTOR_FALLBACK_STRATEGY=FallbackToLimitedMode
 USE_GUI=no
 DISABLE_PROTECTION=yes
