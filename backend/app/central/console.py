@@ -1244,7 +1244,10 @@ def api_engines(_admin: CurrentUser = Depends(central_admin), db: Session = Depe
     items = engines.status()
     for it in items:
         it["devices"] = running.get(it["pack_id"], [])
-    return {"engines": items, "incus": bool(_sh.which("incus"))}
+    from datetime import datetime as _dt
+
+    # 2.10.2: the schedule hour is the console's clock; the page says which zone that is
+    return {"engines": items, "incus": bool(_sh.which("incus")), "tz": _dt.now().astimezone().strftime("%Z (UTC%z)")}
 
 
 @router.post("/engines/{pack_id}/build")

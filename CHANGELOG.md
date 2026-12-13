@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.10.2
+
+- Central console, engines: the automatic build hour shows the console's time zone (servers often run UTC). Guide (fa/en) updated.
+
 ## 2.10.1
 
 **Troubleshooting engine containers from the panel** (Saeed, 2026-12-13: a way into each engine for status and
