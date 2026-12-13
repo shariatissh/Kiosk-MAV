@@ -666,3 +666,8 @@ def test_schedule_hour_shows_console_time_zone():
     assert '"tz": _dt.now().astimezone().strftime("%Z (UTC%z)")' in src
     guide = (ROOT / "backend/app/admin_guide.js").read_text(encoding="utf-8")
     assert "its time zone is shown next to the hour" in guide and "منطقه زمانی کنسول کنار ساعت" in guide
+
+
+def test_sheet_blocks_do_not_shrink():
+    css = (ROOT / "frontend/styles.css").read_text(encoding="utf-8")
+    assert ".sheet-body > * { flex-shrink: 0; }" in css
