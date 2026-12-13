@@ -657,3 +657,17 @@ def test_build_progress_and_schedule_ui_and_guide():
     assert "مراحل ساخت" in g and "Build steps" in g and "ساخت خودکار" in g and "Automatic build" in g
     mon = (ROOT / "backend" / "app" / "central" / "monitor.py").read_text(encoding="utf-8")
     assert "engines.tick()" in mon
+
+
+def test_schedule_hour_shows_console_time_zone():
+    ui = (ROOT / "frontend/app.js").read_text(encoding="utf-8")
+    assert "function scheduleLine(e, tz)" in ui and "scheduleLine(e, d.tz)" in ui
+    src = (ROOT / "backend/app/central/console.py").read_text(encoding="utf-8")
+    assert '"tz": _dt.now().astimezone().strftime("%Z (UTC%z)")' in src
+    guide = (ROOT / "backend/app/admin_guide.js").read_text(encoding="utf-8")
+    assert "its time zone is shown next to the hour" in guide and "منطقه زمانی کنسول کنار ساعت" in guide
+
+
+def test_sheet_blocks_do_not_shrink():
+    css = (ROOT / "frontend/styles.css").read_text(encoding="utf-8")
+    assert ".sheet-body > * { flex-shrink: 0; }" in css

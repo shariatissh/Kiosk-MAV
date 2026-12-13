@@ -6112,13 +6112,13 @@ function buildProgress(b) {
     ${(pr.tail || []).length ? `<pre class="pre" dir="ltr" style="margin:0;max-height:180px;overflow:auto;font-size:11px">${esc(pr.tail.join("\n"))}</pre>` : ""}
     <div class="small muted">${L("ساخت بسته به سرعت اینترنت کنسول از چند دقیقه تا بیش از یک ساعت طول می‌کشد (دانلود بانک ویروس سازنده). تا وقتی «آخرین خروجی» جلو می‌رود، کار در جریان است. می‌توانید از این صفحه بیرون بروید.", "Depending on the console's internet speed a build takes from a few minutes to over an hour (the vendor's database download). While “last output” keeps moving, the build is working. You can leave this page.")}</div></div>`;
 }
-function scheduleLine(e) {
+function scheduleLine(e, tz) {
   const s = e.schedule || {};
   const auto = e.pack_id === "clamav" || e.pack_id === "yara";
   const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(s.hour) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
   return `<div class="stack-sm" style="border-top:1px solid var(--border);padding-top:8px">
     <label class="row" style="gap:8px"><input type="checkbox" data-es-on="${esc(e.pack_id)}" ${s.enabled ? "checked" : ""} ${!auto && !(e.kept_inputs || []).length ? "disabled" : ""}><span>${L("ساخت خودکار با بانک ویروس تازه", "Rebuild automatically with a fresh database")}</span></label>
-    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}">${hrs}</select>
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}">${hrs}</select>${tz ? `<span class="small muted">${L(`به ساعت کنسول، ${esc(tz)}`, `console time, ${esc(tz)}`)}</span>` : ""}
       <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, `${n} day(s)`)}</option>`).join("")}</select>
       ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
     <div class="small muted">${e.pack_id === "clamav" ? L("اگر بانک ویروس عوض نشده باشد نسخه جدیدی منتشر نمی‌شود.", "Nothing is published when the database did not change.") : auto ? "" : (e.kept_inputs || []).length ? L(`با فایل‌های آخرین ساخت: ${(e.kept_inputs || []).join("، ")}`, `Uses the files of the last build: ${(e.kept_inputs || []).join(", ")}`) : L("یک بار دستی بسازید؛ ساخت خودکار فایل‌های همان ساخت را دوباره به کار می‌برد.", "Build it once by hand; the automatic build reuses that build's files.")}${s.last_run ? ` · ${L("آخرین اجرای خودکار", "last automatic run")} ${esc(when(s.last_run))}` : ""}</div></div>`;
@@ -6141,7 +6141,7 @@ PAGES.enginectr = async (box) => {
         ${p ? `<a class="btn btn-secondary btn-sm" href="/api/central/engines/${esc(e.pack_id)}/download">${ic("download", "ic-sm")}<span>${L("دانلود (.kmavengine)", "Download (.kmavengine)")}</span></a>` : ""}</div></div>
       ${p ? `<label class="row" style="gap:8px"><input type="checkbox" data-ea="${esc(e.pack_id)}" ${p.auto_install ? "checked" : ""}><span>${L("روی همه دستگاه‌های متصل هم نصب شود (دستگاه‌هایی که این آنتی‌ویروس را دارند همیشه نسخه جدید را می‌گیرند)", "Also install on every connected device (devices that already run this engine always get the new version)")}</span></label>` : ""}
       ${buildProgress(b)}
-      ${scheduleLine(e)}
+      ${scheduleLine(e, d.tz)}
       ${b && b.log && b.state !== "building" ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
     </div>`; }).join("")}</div>`;
   $$("[data-ea]", box).forEach((c) => c.addEventListener("change", async () => {

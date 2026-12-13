@@ -489,6 +489,8 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; color: var(--tint
 .sheet-head .sh-sub { color: var(--label-2); font-size: 14px; margin-top: 2px; }
 .sheet-head .icon-btn { margin-inline-start: auto; }
 .sheet-body { padding: 4px 20px 20px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 16px; }
+/* 2.10.2: the body scrolls, its children keep their own height (a scrolling <pre> used to shrink to one line) */
+.sheet-body > * { flex-shrink: 0; }
 .sheet-foot { display: flex; align-items: center; gap: 12px; padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 0.5px solid var(--line); }
 .sheet-foot .btn-primary, .sheet-foot .btn-danger { margin-inline-start: auto; min-width: 140px; }
 .pre { background: var(--fill-2); border-radius: 12px; padding: 12px 14px; font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; direction: ltr; text-align: left; max-height: 360px; overflow: auto; margin: 0; }
