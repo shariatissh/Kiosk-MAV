@@ -163,6 +163,23 @@ if [ "$ROLE" != central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt
   fi
 fi
 
+# 2a-2. 2.10: Incus for the antivirus engine containers (every engine in its own system container without a
+# network). A kiosk only runs them; the central console also builds them (it needs the internet for that, and
+# Incus 6.3 or newer with skopeo + umoci to take the ClamAV databases from the official image on Docker Hub).
+# An Incus already installed (for example the newer LTS from the Zabbly repository) is kept as it is.
+if [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1 && ! command -v incus >/dev/null 2>&1; then
+  say "installing Incus (antivirus engine containers; log: $APT_LOG)..."
+  if apt_try incus; then say "    installed incus $(incus --version 2>/dev/null)"
+  else echo "  ! Incus is not installed: antivirus engine containers are unavailable until it is (sudo apt install incus)" >&2; fi
+fi
+if [ "$ROLE" = central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v incus >/dev/null 2>&1; then
+  for pkg in skopeo umoci; do
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || apt_try "$pkg" || true
+  done
+fi
+install -d -m 0700 -o root -g root /var/lib/kiosk-mav-engines
+install -d -m 0750 -o kiosk-mav -g kiosk-mav /var/lib/kiosk-mav/engine-packs /var/lib/kiosk-mav/engine-packs/.incoming
+
 # 2b. kernel exploit-hardening sysctls -------------------------------------------------------------------
 install -m 0644 "$REL/system/sysctl/80-kiosk-mav-hardening.conf" /etc/sysctl.d/80-kiosk-mav-hardening.conf
 sysctl -q -p /etc/sysctl.d/80-kiosk-mav-hardening.conf 2>/dev/null || true
@@ -184,6 +201,7 @@ install -d -m 0700 -o root -g root /var/lib/kiosk-mav-netctl
 install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper
+install -m 0755 -o root -g root "$REL/system/libexec/kiosk-mav-engine" /usr/local/libexec/kiosk-mav/kiosk-mav-engine
 if [ -f "$REL/system/udev/99-kiosk-mav-usb.rules" ] && [ -d /etc/udev/rules.d ]; then
   install -m 0644 "$REL/system/udev/99-kiosk-mav-usb.rules" /etc/udev/rules.d/99-kiosk-mav-usb.rules
   udevadm control --reload-rules 2>/dev/null || true

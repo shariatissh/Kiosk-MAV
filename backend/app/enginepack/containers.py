@@ -1,0 +1,286 @@
+"""Antivirus engine containers (2.10): every engine in its own Incus system container, one model for all.
+
+An *engine bundle* (``<pack>.kmavengine``) is a plain tar with exactly three files:
+
+* ``manifest.json`` – the Engine Pack manifest (``kiosk-mav-enginepack/1``, see ``contract.py``) with
+  ``runtimes: ["container"]`` and ``image.digest`` = SHA-256 of the image file;
+* ``manifest.sig`` – its Ed25519 signature (purpose ``kiosk-mav-enginepack-v1``) by a key this kiosk trusts:
+  the central console it is connected to, or a key in ``fleet.trusted_public_keys``;
+* ``image.tar.gz`` – the Incus image (unified tarball) the central console built from the engine's recipe
+  (``system/engines/<pack>/``): Ubuntu 24.04 + the vendor's own package + the shim, real-time protection,
+  firewall and every other module off, the signature database inside.
+
+The web service unpacks and checks a bundle (signature, newer serial, image digest), then the root helper
+(``engine.install`` → ``kiosk-mav-engine install``) copies it to a root-only folder, checks the signature again,
+imports the image, starts a *new* container next to the running one, and keeps it only when it is healthy and
+detects EICAR while passing a clean file; otherwise the previous container is started again (automatic
+rollback). The kiosk then scans through ``PackScanner`` exactly as through every other engine.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import shutil
+import tarfile
+from pathlib import Path
+from typing import Any
+
+from backend.app.enginepack import contract
+
+BUNDLE_SUFFIX = ".kmavengine"
+BUNDLE_FILES = {"manifest.json": 64 * 1024, "manifest.sig": 16 * 1024, "image.tar.gz": 8 * 1024 ** 3}
+MAX_BUNDLE = sum(BUNDLE_FILES.values()) + 1024 * 1024
+ACTIONS = ("start", "stop", "restart", "selftest", "remove")
+_LINE = re.compile(r"^(KMAV-[A-Z-]+) ?(.*)$")
+# default policy of the scan engine row created for a newly installed container pack
+ROW_DEFAULTS: dict[str, dict[str, Any]] = {
+    "clamav": {"priority": 10, "max_db_age_hours": 168},
+    "yara": {"priority": 50, "max_db_age_hours": 0},
+    "eset": {"priority": 20, "max_db_age_hours": 168},
+    "kesl": {"priority": 20, "max_db_age_hours": 168},
+    "mdatp": {"priority": 20, "max_db_age_hours": 168},
+}
+
+
+class BundleRejected(ValueError):
+    pass
+
+
+def incoming_root() -> Path:
+    return contract.packs_root() / ".incoming"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while b := fh.read(1024 * 1024):
+            h.update(b)
+    return h.hexdigest()
+
+
+def unpack(bundle: Path, dest: Path) -> None:
+    """Exactly the three bundle files, regular files only, each within its size limit."""
+    seen: set[str] = set()
+    try:
+        with tarfile.open(bundle, "r:") as tf:
+            for ti in tf:
+                if ti.name not in BUNDLE_FILES or ti.name in seen:
+                    raise BundleRejected(f"unexpected entry in the engine bundle: {ti.name[:80]}")
+                if not ti.isreg():
+                    raise BundleRejected(f"{ti.name} is not a regular file")
+                if ti.size > BUNDLE_FILES[ti.name]:
+                    raise BundleRejected(f"{ti.name} is too large")
+                seen.add(ti.name)
+                src = tf.extractfile(ti)
+                assert src is not None
+                with (dest / ti.name).open("wb") as out:
+                    shutil.copyfileobj(src, out, 1024 * 1024)
+    except tarfile.TarError as exc:
+        raise BundleRejected(f"not an engine bundle ({exc.__class__.__name__})") from None
+    missing = set(BUNDLE_FILES) - seen
+    if missing:
+        raise BundleRejected(f"the engine bundle has no {', '.join(sorted(missing))}")
+
+
+def verify_dir(d: Path, keys: list[bytes] | None = None, installed_serial: int | None = -1) -> tuple[contract.Manifest, str]:
+    """Signature (trusted key, pack purpose), container runtime, newer serial, and the image digest."""
+    data = (d / "manifest.json").read_bytes()
+    try:
+        sig = json.loads((d / "manifest.sig").read_text(encoding="utf-8"))
+        man, kid = contract.verify_manifest(data, sig, contract.trusted_keys() if keys is None else keys)
+    except (ValueError, contract.ManifestError) as exc:
+        raise BundleRejected(str(exc)) from None
+    if "container" not in man.runtimes:
+        raise BundleRejected("this Engine Pack does not run in a container")
+    if installed_serial == -1:
+        inst = contract.load_installed(man.pack_id, keys=keys)
+        installed_serial = inst.manifest.serial if inst.verified and inst.manifest else None
+    try:
+        contract.check_newer(man, installed_serial)
+    except contract.ManifestError as exc:
+        raise BundleRejected(str(exc)) from None
+    if "sha256:" + sha256_file(d / "image.tar.gz") != man.image_digest:
+        raise BundleRejected("the engine image does not match the signed digest")
+    return man, kid
+
+
+def parse_output(text: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"steps": []}
+    for line in (text or "").splitlines():
+        m = _LINE.match(line.strip())
+        if not m:
+            continue
+        tag, rest = m.groups()
+        if tag == "KMAV-STEP":
+            out["steps"].append(rest)
+        else:
+            out[tag[5:].lower().replace("-", "_")] = rest
+    return out
+
+
+def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
+    """Checks and installs one bundle. Returns {"ok", "pack_id", "serial", "message", ...}; raises BundleRejected
+    for a bundle that is not acceptable (nothing was changed then)."""
+    from backend.app.audit import record_audit
+    from backend.app.privileged import run_privileged
+
+    inc = incoming_root()
+    inc.mkdir(parents=True, exist_ok=True, mode=0o750)
+    work = inc / secrets.token_hex(6)
+    work.mkdir(mode=0o750)
+    try:
+        unpack(bundle, work)
+        man, kid = verify_dir(work)
+        for p in work.iterdir():
+            p.chmod(0o640)
+        res = run_privileged("engine.install", [str(work)], timeout=3600)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    info = parse_output(res.stdout)
+    ok = res.ok and "engine_installed" in info
+    message = (info.get("engine_installed") if ok else
+               info.get("engine_failed") or info.get("engine_error") or (res.stderr or res.stdout).strip()[-300:] or "failed")
+    record_audit(action="engine.container_installed" if ok else "engine.container_install_failed", actor=actor,
+                 severity="WARNING" if ok else "ERROR", resource_type="engine_pack", resource_id=man.pack_id,
+                 details={"serial": man.serial, "digest": man.image_digest, "key_id": kid, "engine": man.engine_name,
+                          "version": man.engine_version, "db": man.db_version, "message": str(message)[:300],
+                          "kept_previous": "engine_kept" in info})
+    row_id = ensure_engine_row(man) if ok else None
+    return {"ok": ok, "pack_id": man.pack_id, "serial": man.serial, "engine": man.engine_name,
+            "version": man.engine_version, "db_version": man.db_version, "message": str(message)[:500],
+            "kept_previous": "engine_kept" in info, "steps": info["steps"], "engine_id": row_id}
+
+
+def ensure_engine_row(man: contract.Manifest) -> int | None:
+    """A scan engine row for the pack (engine_type "pack", runtime container), created once. An engine of the
+    same kind installed on the host keeps running until the admin turns it off (the guide says how)."""
+    from backend.app.db import ScannerEngine, get_session_factory
+
+    db = get_session_factory()()
+    try:
+        for row in db.query(ScannerEngine).filter(ScannerEngine.engine_type == "pack").all():
+            try:
+                cfg = json.loads(row.config_json or "{}")
+            except ValueError:
+                cfg = {}
+            if cfg.get("pack_id") == man.pack_id:
+                if cfg.get("runtime") != "container":
+                    cfg["runtime"] = "container"
+                    row.config_json = json.dumps(cfg)
+                    db.commit()
+                return row.id
+        d = ROW_DEFAULTS.get(man.pack_id, {"priority": 30, "max_db_age_hours": 168})
+        name = f"{man.engine_name} (container)"[:120]
+        if db.query(ScannerEngine).filter(ScannerEngine.name == name).first():
+            name = f"{name} {man.pack_id}"[:128]
+        row = ScannerEngine(name=name, engine_type="pack", enabled=True, required=True,
+                            priority=d["priority"], timeout_seconds=600, max_db_age_hours=d["max_db_age_hours"],
+                            config_json=json.dumps({"pack_id": man.pack_id, "runtime": "container"}))
+        db.add(row)
+        db.commit()
+        return row.id
+    finally:
+        db.close()
+
+
+def status() -> dict[str, Any]:
+    """Every engine container (from the root helper) next to every installed, verified pack."""
+    from backend.app.privileged import run_privileged
+
+    res = run_privileged("engine.status", [], timeout=60)
+    try:
+        doc = json.loads(res.stdout or "{}") if res.ok else {}
+    except ValueError:
+        doc = {}
+    containers = doc.get("containers") or []
+    packs = []
+    for p in contract.list_installed():
+        if p.pack_id.startswith("."):
+            continue
+        mine = [c for c in containers if c.get("pack") == p.pack_id]
+        cur = next((c for c in mine if c.get("role") == "current"), None)
+        prev = next((c for c in mine if c.get("role") == "previous"), None)
+        packs.append({**p.to_dict(), "container": cur, "previous": prev,
+                      "running": bool(cur and cur.get("status") == "Running")})
+    return {"incus": bool(doc.get("incus")), "helper_ok": res.ok, "message": "" if res.ok else (res.stderr or "")[-300:],
+            "packs": packs, "containers": containers}
+
+
+def action(pack_id: str, op: str, actor: str) -> dict[str, Any]:
+    from backend.app.audit import record_audit
+    from backend.app.privileged import run_privileged
+
+    if not contract.PACK_ID_RE.match(pack_id or "") or op not in ACTIONS + ("rollback",):
+        raise BundleRejected("invalid engine or action")
+    if op == "rollback":
+        res = run_privileged("engine.rollback", [pack_id], timeout=900)
+    else:
+        res = run_privileged("engine.ctl", [op, pack_id], timeout=900)
+    info = parse_output(res.stdout)
+    record_audit(action=f"engine.container_{op}", actor=actor, severity="WARNING" if op in ("rollback", "remove", "stop") else "INFO",
+                 resource_type="engine_pack", resource_id=pack_id, details={"ok": res.ok, "rc": res.returncode})
+    out: dict[str, Any] = {"ok": res.ok, "message": info.get("engine_error") or info.get("engine_rolled_back") or
+                           (res.stderr or "").strip()[-300:]}
+    if op == "selftest":
+        try:
+            out["selftest"] = json.loads(res.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            out["selftest"] = None
+    if op == "remove" and res.ok:
+        remove_engine_rows(pack_id)
+    return out
+
+
+def remove_engine_rows(pack_id: str) -> None:
+    from backend.app.db import ScannerEngine, get_session_factory
+
+    db = get_session_factory()()
+    try:
+        for row in db.query(ScannerEngine).filter(ScannerEngine.engine_type == "pack").all():
+            try:
+                if json.loads(row.config_json or "{}").get("pack_id") == pack_id:
+                    db.delete(row)
+            except ValueError:
+                continue
+        db.commit()
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------------- from the central console
+def sync_from_console(offers: list[dict[str, Any]], actor: str = "central") -> list[dict[str, Any]]:
+    """Called after a check-in: installs every engine the console publishes that is newer than the one here,
+    for engines this kiosk already runs in a container, or that the console installs on every device."""
+    from backend.app.central import agent
+
+    done = []
+    for o in offers or []:
+        pack_id = str(o.get("pack_id") or "")
+        if not contract.PACK_ID_RE.match(pack_id):
+            continue
+        inst = contract.load_installed(pack_id)
+        have = inst.manifest.serial if inst.verified and inst.manifest else None
+        if have is not None and int(o.get("serial") or 0) <= have:
+            continue
+        if have is None and not o.get("auto_install"):
+            continue
+        tmp = incoming_root() / f".dl-{secrets.token_hex(6)}{BUNDLE_SUFFIX}"
+        tmp.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+        try:
+            code = agent.download_engine(pack_id, tmp, MAX_BUNDLE)
+            if code != 200:
+                done.append({"pack_id": pack_id, "ok": False, "message": f"console answered {code}"})
+                continue
+            if o.get("sha256") and sha256_file(tmp) != o["sha256"]:
+                done.append({"pack_id": pack_id, "ok": False, "message": "download does not match the console's checksum"})
+                continue
+            r = install_bundle(tmp, actor)
+            done.append({"pack_id": pack_id, "ok": r["ok"], "serial": r["serial"], "message": r["message"]})
+        except BundleRejected as exc:
+            done.append({"pack_id": pack_id, "ok": False, "message": str(exc)[:300]})
+        finally:
+            tmp.unlink(missing_ok=True)
+    return done

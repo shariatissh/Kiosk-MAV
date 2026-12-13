@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
-from backend.app.central import inherit, monitor, packs, profile, vulnscan
+from backend.app.central import engines, inherit, monitor, packs, profile, vulnscan
 from backend.app.central import state as st
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -241,7 +241,9 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
             # 2.8.8: how much the device reports about finished transfers (central/reports.py)
             "transfer_reports": cfg.transfer_reports if dev.role == "kiosk" else "off",
             # 2.8.9: the device also pushes its support requests (and does so at once when one is made)
-            "support_wanted": True}
+            "support_wanted": True,
+            # 2.10: antivirus engine containers built here (a device installs a newer serial; older devices ignore it)
+            "engines": engines.offers() if dev.role in ("kiosk", "mav") else []}
 
 
 class EventsIn(BaseModel):
@@ -466,6 +468,20 @@ def agent_avpack(engine: str, _dev: CentralDevice = Depends(agent_device)):
     if engine not in packs.ENGINES or not packs.pack_file(engine).exists():
         raise HTTPException(status_code=404, detail="no package")
     return FileResponse(str(packs.pack_file(engine)), media_type="application/octet-stream")
+
+
+@agent_router.get("/engines/{pack_id}")
+def agent_engine(pack_id: str, _dev: CentralDevice = Depends(agent_device)):
+    """2.10: the signed engine bundle (.kmavengine) of one antivirus engine container."""
+    if not contract_pack_id_ok(pack_id) or not engines.bundle_file(pack_id).exists():
+        raise HTTPException(status_code=404, detail="no engine bundle")
+    return FileResponse(str(engines.bundle_file(pack_id)), media_type="application/octet-stream")
+
+
+def contract_pack_id_ok(pack_id: str) -> bool:
+    from backend.app.enginepack.contract import PACK_ID_RE
+
+    return bool(PACK_ID_RE.match(pack_id or ""))
 
 
 # ================================================================================================ admin API
@@ -1211,6 +1227,88 @@ def api_upload_pack(engine: str, file: UploadFile = File(...), admin: CurrentUse
     record_audit(action="central.avpack_published", actor=admin.username, severity="WARNING", resource_type="central_avpack",
                  resource_id=engine, details={"label": doc["label"], "source": "kmavpack", "org_key": doc.get("org_key_id")})
     return doc
+
+
+# ------------------------------------------------------------------------------------ 2.10: engine containers
+@router.get("/engines")
+def api_engines(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    import shutil as _sh
+
+    devices = db.query(CentralDevice).filter(CentralDevice.status == "active").all()
+    running: dict[str, list[dict[str, Any]]] = {}
+    for d in devices:
+        for e in json.loads(d.facts_json or "{}").get("engines") or []:
+            if e.get("type") == "pack" and e.get("runtime") == "container" and e.get("pack_id"):
+                running.setdefault(str(e["pack_id"]), []).append(
+                    {"device": d.name, "serial": e.get("serial"), "health": e.get("health", ""), "enabled": e.get("enabled")})
+    items = engines.status()
+    for it in items:
+        it["devices"] = running.get(it["pack_id"], [])
+    return {"engines": items, "incus": bool(_sh.which("incus"))}
+
+
+@router.post("/engines/{pack_id}/build")
+def api_engine_build(pack_id: str, source: str = Form("upload"), files: list[UploadFile] | None = File(None),
+                     admin: CurrentUser = Depends(central_admin)):
+    """2.10: builds the engine container image (background) from the recipe and the uploaded inputs."""
+    if source not in ("upload", "official", "console"):
+        raise HTTPException(status_code=400, detail="منبع نامعتبر است.")
+    try:
+        engines.recipe(pack_id)
+    except engines.BuildRejected:
+        raise HTTPException(status_code=404, detail="Unknown engine") from None
+    input_dir = None
+    if files:
+        tmpdir, saved = _save_uploads(files, engines.MAX_INPUT_BYTES)
+        try:
+            input_dir = engines.save_inputs(pack_id, saved)
+        except engines.BuildRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    try:
+        job = engines.start_build(pack_id, input_dir, source, admin.username)
+    except engines.BuildRejected as exc:
+        if input_dir:
+            shutil.rmtree(input_dir, ignore_errors=True)
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    record_audit(action="central.engine_build_started", actor=admin.username, severity="INFO", resource_type="engine_pack",
+                 resource_id=pack_id, details={"source": source, "files": len(files or [])})
+    return job
+
+
+class AutoInstallIn(BaseModel):
+    on: bool
+
+
+@router.put("/engines/{pack_id}/auto-install")
+def api_engine_auto_install(pack_id: str, payload: AutoInstallIn, admin: CurrentUser = Depends(central_admin)):
+    try:
+        m = engines.set_auto_install(pack_id, payload.on)
+    except engines.BuildRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    record_audit(action="central.engine_auto_install", actor=admin.username, severity="WARNING", resource_type="engine_pack",
+                 resource_id=pack_id, details={"on": payload.on})
+    return m
+
+
+@router.get("/engines/{pack_id}/download")
+def api_engine_download(pack_id: str, _admin: CurrentUser = Depends(central_admin)):
+    if not contract_pack_id_ok(pack_id) or not engines.bundle_file(pack_id).exists():
+        raise HTTPException(status_code=404, detail="no engine bundle")
+    return FileResponse(str(engines.bundle_file(pack_id)), media_type="application/octet-stream",
+                        filename=engines.bundle_file(pack_id).name)
+
+
+@router.delete("/engines/{pack_id}")
+def api_engine_remove(pack_id: str, admin: CurrentUser = Depends(central_admin)):
+    try:
+        engines.remove(pack_id)
+    except engines.BuildRejected as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    record_audit(action="central.engine_removed", actor=admin.username, severity="WARNING", resource_type="engine_pack",
+                 resource_id=pack_id, details={})
+    return {"ok": True}
 
 
 class KeysIn(BaseModel):

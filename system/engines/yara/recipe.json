@@ -1,0 +1,9 @@
+{
+ "pack_id": "yara",
+ "engine": {"name": "YARA", "vendor": "VirusTotal"},
+ "needs": {"files": ["*.yar|*.yara"], "licence": false},
+ "shim_args": ["--driver", "command", "--command", "[\"/usr/local/bin/kmav-yara-scan\",\"{path}\"]",
+               "--clean-codes", "0", "--infected-codes", "1", "--threat-regex", "^MATCH (\\S+)",
+               "--version-command", "[\"/usr/bin/yara\",\"--version\"]", "--scratch", "/tmp", "--timeout", "600"],
+ "resources": {"memory_mb": 512, "cpus": 1.0, "tmpfs_mb": 64, "max_scan_mb": 4000, "concurrency": 2}
+}
