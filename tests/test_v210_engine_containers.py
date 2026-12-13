@@ -396,6 +396,37 @@ def test_sync_installs_only_newer_and_wanted(env_ctx, monkeypatch, tmp_path):
     assert got == ["yara"] and res == [{"pack_id": "yara", "ok": True, "serial": 5, "message": "ok"}]
 
 
+def test_failed_bundle_is_not_downloaded_at_every_check_in(env_ctx, monkeypatch, tmp_path):
+    from backend.app.central import agent
+
+    got: list[str] = []
+    monkeypatch.setattr(agent, "download_engine", lambda pid, dest, mx: (got.append(pid), dest.write_bytes(b"x"), 200)[2])
+    monkeypatch.setattr(containers, "install_bundle", lambda p, actor: {"ok": False, "serial": 2, "message": "self-test failed"})
+    monkeypatch.setattr(containers.contract, "load_installed",
+                        lambda pid, root=None, keys=None: contract.InstalledPack(pid, tmp_path, None, False, "not installed"))
+    offer = [{"pack_id": "kesl", "serial": 2, "sha256": "", "auto_install": True}]
+    containers.sync_from_console(offer)
+    containers.sync_from_console(offer)
+    assert got == ["kesl"]                       # the same failed bundle is not fetched again
+    containers.sync_from_console([dict(offer[0], serial=3)])
+    assert got == ["kesl", "kesl"]               # a new build is
+    d = json.loads(containers._failed_file().read_text())
+    d["kesl"]["app"] = "0.0.0"                   # this kiosk was upgraded since
+    containers._failed_file().write_text(json.dumps(d))
+    containers.sync_from_console([dict(offer[0], serial=3)])
+    assert got == ["kesl", "kesl", "kesl"]
+
+
+def test_ptrace_read_only_for_packs_that_ask(env_ctx):
+    tool = (ROOT / "system/libexec/kiosk-mav-engine").read_text(encoding="utf-8")
+    assert '(m.get("container") or {}).get("ptrace_read") is True' in tool and '"raw.apparmor", "ptrace (read),"' in tool
+    assert json.loads((ROOT / "system/engines/kesl/recipe.json").read_text())["container"] == {"ptrace_read": True}
+    for other in ("clamav", "eset", "yara", "mdatp"):
+        assert "container" not in json.loads((ROOT / f"system/engines/{other}/recipe.json").read_text())
+    src = (ROOT / "backend/app/central/engines.py").read_text(encoding="utf-8")
+    assert 'manifest["container"] = {"ptrace_read": True}' in src
+
+
 def test_engine_row_created_once(env_ctx):
     from backend.app.db import ScannerEngine, get_session_factory
 

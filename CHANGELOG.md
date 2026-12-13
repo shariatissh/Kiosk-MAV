@@ -33,6 +33,12 @@ agreed to scheduled builds)
   runs inside it first (the image's databases stay when the ClamAV mirror refuses).
 - KESL in a system container: setup no longer refuses (its fanotify checker answers "available" only during setup);
   File Threat Protection stays stopped and off at start; databases are checked before the image is made.
+- KESL on Ubuntu 26.04 (kernel 7): KESL reads the namespaces of the processes in its own container, which the
+  container's AppArmor profile refuses there, so KESL never answered and the install self-test failed. A pack's
+  recipe can now ask for read-only ptrace (`"container": {"ptrace_read": true}`, KESL only); it travels in the signed
+  manifest and is applied to that pack's container alone. The scan adapter also waits for KESL right after a start.
+- A bundle that failed to install is no longer downloaded again at every check-in: the same bundle is tried again
+  after 24 hours or right after the kiosk is upgraded; a new build is tried at once.
 - Builds: the build folders are handed back to the service so they are cleaned up; ESET's module update has a time
   limit, and an optional modules.tgz (ESET's signed em*_64.dat from any updated ESET for Linux) seeds the
   modules so the build fetches only the changes instead of ~500 MB; a build without a detection engine fails clearly; KESL autoinstall gets `GROUP_CLEAN` and server mode. Guide (fa/en) updated.

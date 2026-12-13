@@ -377,6 +377,8 @@ def publish(pack_id: str, built: dict[str, Any], image: Path, actor: str) -> dic
                 "engine": built["engine"], "db": {k: v for k, v in built.get("db", {}).items() if v},
                 "image": {"ref": built["image"]["ref"], "digest": built["image"]["digest"]},
                 "api": "kmav-shim/1", "runtimes": ["container"], "resources": built.get("resources", {})}
+    if (built.get("container") or {}).get("ptrace_read") is True:  # 2.10.1: see kiosk-mav-engine _create
+        manifest["container"] = {"ptrace_read": True}
     data = json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8")
     contract.parse_manifest(data)  # the console never signs a manifest a kiosk would refuse
     if "sha256:" + containers.sha256_file(image) != manifest["image"]["digest"]:

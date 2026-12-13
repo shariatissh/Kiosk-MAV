@@ -343,6 +343,59 @@ def remove_engine_rows(pack_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------------- from the central console
+RETRY_FAILED_HOURS = 24
+
+
+def _failed_file() -> Path:
+    return contract.packs_root() / ".console-failed.json"
+
+
+def _failed() -> dict[str, Any]:
+    try:
+        d = json.loads(_failed_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _skip_failed(pack_id: str, o: dict[str, Any]) -> bool:
+    """2.10.1: a bundle that failed to install here is not downloaded again at every check-in (ESET is 1.7 GB):
+    the same bundle is tried again after RETRY_FAILED_HOURS, or at once after this kiosk was upgraded."""
+    from datetime import datetime, timezone
+
+    from backend.app import __version__
+
+    f = _failed().get(pack_id)
+    if not isinstance(f, dict) or f.get("sha256") != (o.get("sha256") or "") or f.get("serial") != o.get("serial"):
+        return False
+    if f.get("app") != __version__:
+        return False
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(str(f.get("at")))).total_seconds()
+    except ValueError:
+        return False
+    return age < RETRY_FAILED_HOURS * 3600
+
+
+def _remember(pack_id: str, o: dict[str, Any], ok: bool) -> None:
+    from datetime import datetime, timezone
+
+    from backend.app import __version__
+
+    d = _failed()
+    if ok:
+        d.pop(pack_id, None)
+    else:
+        d[pack_id] = {"serial": o.get("serial"), "sha256": o.get("sha256") or "", "app": __version__,
+                      "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    try:
+        f = _failed_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(d), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def sync_from_console(offers: list[dict[str, Any]], actor: str = "central") -> list[dict[str, Any]]:
     """Called after a check-in: installs every engine the console publishes that is newer than the one here,
     for engines this kiosk already runs in a container, or that the console installs on every device."""
@@ -359,6 +412,8 @@ def sync_from_console(offers: list[dict[str, Any]], actor: str = "central") -> l
             continue
         if have is None and not o.get("auto_install"):
             continue
+        if _skip_failed(pack_id, o):
+            continue
         tmp = incoming_root() / f".dl-{secrets.token_hex(6)}{BUNDLE_SUFFIX}"
         tmp.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
         try:
@@ -371,8 +426,10 @@ def sync_from_console(offers: list[dict[str, Any]], actor: str = "central") -> l
                 continue
             r = install_bundle(tmp, actor)
             done.append({"pack_id": pack_id, "ok": r["ok"], "serial": r["serial"], "message": r["message"]})
+            _remember(pack_id, o, bool(r["ok"]))
         except BundleRejected as exc:
             done.append({"pack_id": pack_id, "ok": False, "message": str(exc)[:300]})
+            _remember(pack_id, o, False)
         finally:
             tmp.unlink(missing_ok=True)
     return done

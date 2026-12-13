@@ -35,6 +35,9 @@
     "max_scan_mb": 4000,
     "concurrency": 1
   },
+  "container": {
+    "ptrace_read": true
+  },
   "diag": [
     "/opt/kaspersky/kesl/bin/kesl-control --app-info",
     "/opt/kaspersky/kesl/bin/kesl-control -L --query",

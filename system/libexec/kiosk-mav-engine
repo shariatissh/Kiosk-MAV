@@ -420,7 +420,8 @@ def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
                                              "version": facts["ENGINE-VERSION"]},
                  "db": {"version": facts.get("DB-VERSION", ""), "built_at": facts.get("DB-BUILT", "")},
                  "image": {"ref": alias, "digest": "sha256:" + fp}, "runtimes": ["container"],
-                 "resources": recipe.get("resources", {}), "size": img.stat().st_size}
+                 "resources": recipe.get("resources", {}), "size": img.stat().st_size,
+                 "container": {"ptrace_read": bool((recipe.get("container") or {}).get("ptrace_read"))}}
         (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
         say("KMAV-BUILD " + json.dumps(build))
         return 0
@@ -461,6 +462,12 @@ def _create(pack: str, name: str, fingerprint: str, m: dict) -> None:
           "-c", "security.nesting=false", "-c", "security.syscalls.intercept.mknod=false", "-c", "boot.autostart=false",
           "-c", f"user.kmav.pack={pack}", "-c", "user.kmav.role=candidate", "-c", f"user.kmav.serial={int(m.get('serial', 0))}",
           timeout=1800)
+    # 2.10.1: some engines (KESL) read /proc/<pid>/ns of the processes in their own container to follow namespaces.
+    # On newer kernels (stacked AppArmor, Ubuntu 26.04 / kernel 7) the container's profile refuses that, the engine
+    # waits for it forever and never answers. Only a pack whose signed manifest asks for it gets read-only ptrace,
+    # which still sees nothing outside the container's own PID namespace.
+    if (m.get("container") or {}).get("ptrace_read") is True:
+        incus("config", "set", name, "raw.apparmor", "ptrace (read),")
     incus("config", "device", "add", name, "kmavsock", "disk", f"source={_socket_dir(pack)}", "path=/kmav/sock", "shift=true")
     # the fingerprint of the image this container really was created from: the shim reports it ("version")
     base = incus("config", "get", name, "volatile.base_image").strip()
