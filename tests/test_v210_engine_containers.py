@@ -542,7 +542,7 @@ def test_engine_troubleshooting_routes_and_ui():
     sr = (ROOT / "backend" / "app" / "system_router.py").read_text(encoding="utf-8")
     assert "privileged.open_console(rows, cols, engine=engine) if engine" in sr
     g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
-    assert "Details and troubleshooting" in g and "جزئیات و عیب‌یابی" in g and "Terminal inside the container" in g
+    assert "Container details and troubleshooting" in g and "جزئیات و عیب‌یابی" in g and "Terminal inside the container" in g
 
 # ------------------------------------------------------------------------------------------ 2.10.1: build progress, schedule
 def test_build_progress_is_read_live(env_ctx, tmp_path):
