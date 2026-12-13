@@ -261,7 +261,8 @@ def admin_settings(pack_id: str) -> dict[str, Any]:
         _row, cfg = _row_cfg(db, pack_id)
     finally:
         db.close()
-    adm = cfg.get("admin") if isinstance(cfg.get("admin"), dict) else {}
+    raw = cfg.get("admin")
+    adm: dict[str, Any] = raw if isinstance(raw, dict) else {}
     return {"diag": adm.get("diag"), "web": adm.get("web")}
 
 

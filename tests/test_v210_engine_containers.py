@@ -540,6 +540,6 @@ def test_engine_troubleshooting_routes_and_ui():
     for needle in ("function engineDiagSheet", "function engineAdminSettingsSheet", "shellReauthSheet(p.pack_id)", "&engine=${encodeURIComponent(engine)}"):
         assert needle in app, needle
     sr = (ROOT / "backend" / "app" / "system_router.py").read_text(encoding="utf-8")
-    assert "open_console(rows, cols, engine=engine)" in sr
+    assert "privileged.open_console(rows, cols, engine=engine) if engine" in sr
     g = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")
     assert "Details and troubleshooting" in g and "جزئیات و عیب‌یابی" in g and "Terminal inside the container" in g

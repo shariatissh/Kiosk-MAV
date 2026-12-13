@@ -445,7 +445,7 @@ async def ws_shell(websocket: WebSocket):
         engine = websocket.query_params.get("engine") or None  # 2.10.1: a shell inside one engine container
         if engine is not None and not re.match(r"^[a-z0-9][a-z0-9-]{1,39}$", engine):
             raise ValueError("invalid engine")
-        fd, login_pid = privileged.open_console(rows, cols, engine=engine)
+        fd, login_pid = privileged.open_console(rows, cols, engine=engine) if engine else privileged.open_console(rows, cols)
     except Exception as exc:  # helper missing, flag removed, a terminal already open ...
         with _lock:
             _shell.clear()
