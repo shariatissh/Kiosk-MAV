@@ -503,8 +503,14 @@ def _create(pack: str, name: str, fingerprint: str, m: dict) -> None:
     # On newer kernels (stacked AppArmor, Ubuntu 26.04 / kernel 7) the container's profile refuses that, the engine
     # waits for it forever and never answers. Only a pack whose signed manifest asks for it gets read-only ptrace,
     # which still sees nothing outside the container's own PID namespace.
+    # 2.10.3: every engine container may check that a process exists (kill(pid, 0), signal "exists"): KESL's
+    # wdserver does it about ten times a second on processes started from the host (incus exec, the shim), the
+    # container's profile refused each one and the kiosk wrote ~100 MB of kern.log/syslog a day. "exists" delivers
+    # nothing to the process; all other signals stay as the profile has them.
+    raw = ["signal (send) set=(exists),"]
     if (m.get("container") or {}).get("ptrace_read") is True:
-        incus("config", "set", name, "raw.apparmor", "ptrace (read),")
+        raw.append("ptrace (read),")
+    incus("config", "set", name, "raw.apparmor", "\n".join(raw))
     incus("config", "device", "add", name, "kmavsock", "disk", f"source={_socket_dir(pack)}", "path=/kmav/sock", "shift=true")
     # the fingerprint of the image this container really was created from: the shim reports it ("version")
     base = incus("config", "get", name, "volatile.base_image").strip()

@@ -25,6 +25,10 @@ files or a folder. A transfer of 62 files (7.2 MB) took 5 min 20 s, 317 s of it 
   logs). The engines took 15 GB: on Incus' `dir` pool each container is a full copy of its image, and the image was
   kept next to it. Engine images are now deleted once their container exists; per engine the disk keeps the running
   container and the previous one for rollback.
+- Kaspersky container log flood: KESL's wdserver checks ~10 times a second whether processes exist (`kill(pid, 0)`);
+  AppArmor refused each check and logged it (147,000 lines, ~100 MB of kern.log + syslog a day on the test kiosk).
+  Engine containers now allow only that harmless signal (`signal (send) set=(exists)`); applies to containers
+  created by 2.10.3 (the next install of each engine).
 - Install self-test of a new engine image also sends `[clean, EICAR, clean]` as a group when the shim supports it.
 - Reports › File checks: each engine's details (for example "checked together with 12 other file(s)") show under it.
 - To take effect for the ESET container: upgrade the console and the kiosk, then build ESET once more on the console.
