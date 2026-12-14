@@ -303,6 +303,9 @@ class TransferSession(Base):
     selected_paths_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     manifest_signature: Mapped[str] = mapped_column(Text, default="", server_default="")
     manifest_key_id: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    # 2.11: the exact detached signature document (_SCAN_MANIFEST.json.sig), so the receipt can be downloaded later
+    # even when the destination does not keep it next to the files
+    manifest_sig_json: Mapped[str] = mapped_column(Text, default="", server_default="")
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

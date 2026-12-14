@@ -1,4 +1,4 @@
-# Status and known limitations (2.11.0) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.12.0) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
@@ -27,7 +27,7 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Panel ClamAV update with the temporary freshclam config in `/var/lib/clamav` | 2.8.1 | the AppArmor rule is reproduced by the test's fake freshclam and the generated config is parsed by the real freshclam 1.5.4 of Ubuntu 24.04; confirm **Update database** on Saeed's kiosk after the upgrade |
 | Engine Packs | 2.6.0 | contract, shim and adapter are tested with a fake pack; no real pack ships yet and containers are not started until 2.6.1 (Podman, rootless) |
 | Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
-| Disguised-file detection (content identification, harmless renames, damaged/other format, trailing data) | 2.11.0 | measured on a corpus of real files made by ffmpeg, LibreOffice, Pillow and python-pptx plus renamed, damaged and disguised variants (0 false alarms, 0 misses); still try one drive of the customer's real files (phone photos, bank exports, scanner PDFs) and read the notes on the review screen |
+| Disguised-file detection (content identification, harmless renames, damaged/other format, trailing data) | 2.12.0 | measured on a corpus of real files made by ffmpeg, LibreOffice, Pillow and python-pptx plus renamed, damaged and disguised variants (0 false alarms, 0 misses); still try one drive of the customer's real files (phone photos, bank exports, scanner PDFs) and read the notes on the review screen |
 | Live review and live scan screens | 2.8.0 | measured with simulated drives (a few thousand files, header reads slowed on purpose); check speed and the "slow file" note with a real slow USB 2 stick and a drive with tens of thousands of files |
 | Central console device port other than 8443 (`--agent-port`, `kiosk-mav-ctl central-port`) | 2.8.3 | nginx rendering, validation and the install options are tested; the live port change on a console with devices already connected needs those devices connected again with a new code |
 | Package builder in the console (ClamAV files, KESL folder or archive; publish and/or download) | 2.9.0 | tested with generated ClamAV-header files and a KESL-like folder, ZIP and tar (links and `..` refused), the built package verified by the kiosk's own `verify_pack`; a real Kaspersky Update Utility folder of several GB should be tried once through the browser before roll-out |

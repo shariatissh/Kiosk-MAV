@@ -71,7 +71,8 @@ Tabs worth knowing:
 2. **Support requests**: requests sent from the kiosk's **Request support** button (also before sign-in). Remote
    sessions (browser/noVNC or a VNC program) are off until root runs `sudo kiosk-mav-ctl remote-support on`.
 3. **Quarantine**: evidence of blocked files, kept `policy.quarantine_retention_days` (30) days.
-4. **Reports**: transfers with per-file verdicts and the `_SCAN_MANIFEST.json`, file checks, and the
+4. **Reports**: transfers with per-file verdicts and **Download signed receipt** (`_SCAN_MANIFEST.json` + `.sig`
+   as a zip; administrators only, logged as `transfer.receipt_downloaded`), file checks, and the
    tamper-evident system events (`sudo kiosk-mav-ctl audit-verify` checks the hash chain).
 
 ## Rules that decide what passes
@@ -89,16 +90,21 @@ Tabs worth knowing:
 - **Scan policy**: action on malware and on disguised files (stop the whole session and roll back, or quarantine the
   file), fail-closed on engine errors and on stale databases, minimum healthy engines, minimum clean verdicts per
   file, deep media validation (ffprobe), large unknown data after a file's end.
-- **Disguised-file detection (2.11)**: the kiosk identifies what each file really is. Only really dangerous content
+- **Disguised-file detection (2.12)**: the kiosk identifies what each file really is. Only really dangerous content
   (programs, scripts, shortcuts, installers, archives, pages with scripts, a disallowed document named as another
   kind, polyglots) is *disguised*. A harmless file of the same kind under a wrong extension (PNG named .jpg, docx
   named .doc, a bank's HTML/CSV export named .xls, MKV named .mp4) is checked as what it is and transferred with a
   note (`content_note` in the manifest); a broken file is *damaged* and an inert file of a disallowed kind is
   *another format*; both are left out without stopping the transfer. Equivalent extensions (.jpg/.jpeg/.jpe/.jfif,
   .tif/.tiff, .aif/.aiff, .mpg/.mpeg, .yml/.yaml, .heic/.heif…) follow each other in a role.
-- **Destinations**: SMBv3 (encrypted), SFTP, NFSv4, local staging; each has a write test.
+- **Destinations**: SMBv3 (encrypted), SFTP, NFSv4, local staging; each has a write test. **Also save the signed
+  receipt next to the files** (2.11, off for new destinations; destinations from before 2.11 keep it on) writes
+  `_SCAN_MANIFEST.json` and `.sig` into every transfer folder. Turn it on only where the archive runs
+  `kiosk-mav-verify` or an audit needs the files there; everyday users (photographers, office staff) only see clutter.
+  The receipt is always kept on the kiosk either way.
 - **Secure org storage** (kiosk only, under Transfer): a registered organisation drive per user (serial + marker
   signed with the kiosk key, writable only during that user's transfer) or a personal folder on a destination.
+  One switch decides whether org drives also get the signed receipt; personal folders follow their destination.
 
 ## System & network console
 
@@ -171,7 +177,8 @@ ClamAV database slots (root, normally run for you): `sudo kiosk-mav-av-update cl
 A/B slots; the installer and upgrade do it), `--rollback` (previous database, same as the panel), `--undo-slots`
 (back to the flat layout; an upgrade rollback to < 2.6 does it).
 
-Other tools: `kiosk-mav-verify` (check a delivered folder against its signed manifest), `kiosk-mav-avpack`
+Other tools: `kiosk-mav-verify` (check a delivered folder against its signed manifest; add `--receipt receipt.zip`
+when the destination does not keep the receipt in the folder), `kiosk-mav-avpack`
 (build/verify signed antivirus packages), `kiosk-mav-policy` (offline keys and signed fleet policy bundles).
 
 ## Where things are on disk

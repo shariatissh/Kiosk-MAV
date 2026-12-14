@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.config import get_config_manager
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, receipt_files
 
 _DIALECT_FLOOR = {"SMB2": 0x0202, "SMB3": 0x0300, "SMB3_02": 0x0302, "SMB3_11": 0x0311}
 _BAD_COMPONENT = re.compile(r'[\x00-\x1f\x7f\\/:*?"<>|]')
@@ -215,10 +215,10 @@ class SmbStorageDriver(BaseStorageDriver):
             raise
         return self._display(final_unc)
 
-    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+    def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         import smbclient
 
-        for name, data in {"_SCAN_MANIFEST.json": manifest_bytes, **(extra_files or {})}.items():
+        for name, data in receipt_files(manifest_bytes, extra_files).items():
             target = self._unc(f"{self.inflight_rel_path}/{name}")
             self._write_and_verify(target, io.BytesIO(data), hashlib.sha256(data).hexdigest())
         final_parts = self._parts(self.final_rel_path)

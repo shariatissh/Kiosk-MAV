@@ -1,4 +1,4 @@
-"""2.11: a corpus of real files (made by ffmpeg, LibreOffice, Pillow, python-pptx) and of disguised files.
+"""2.12: a corpus of real files (made by ffmpeg, LibreOffice, Pillow, python-pptx) and of disguised files.
 
 ``build_cases()`` returns ``Case`` items. The genuine files live in ``tests/fixtures/filetype``; renamed,
 polyglot, damaged and disguised variants are built from them in memory, so the corpus stays small and every

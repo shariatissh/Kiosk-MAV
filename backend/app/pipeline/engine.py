@@ -509,7 +509,7 @@ def run_transfer_pipeline(
                                            "status": "blocked_policy", "reason": val.reason})
                     _outcome(rel_path, "blocked_policy", size_bytes, val.reason)
                     if val.verdict in ("damaged", "other"):
-                        # 2.11: a broken file, or a real file of another format, is left out; the transfer goes on
+                        # 2.12: a broken file, or a real file of another format, is left out; the transfer goes on
                         record_audit(action="transfer.file_not_transferred", actor=username, severity="WARNING",
                                      resource_type="transfer_session", resource_id=session_id,
                                      details={"file": rel_path, "sha256": file_sha256, "verdict": val.verdict,
@@ -654,7 +654,7 @@ def run_transfer_pipeline(
                 if cdr_info:
                     entry["cdr"] = cdr_info
                 if val.note:
-                    entry["content_note"] = val.note_dict()  # 2.11: e.g. a PNG saved as .jpg, a motion photo
+                    entry["content_note"] = val.note_dict()  # 2.12: e.g. a PNG saved as .jpg, a motion photo
                 if software_approval:
                     entry["software_approval"] = software_approval
                     record_audit(action="transfer.software_released", actor=username, severity="WARNING",
@@ -716,7 +716,8 @@ def run_transfer_pipeline(
             },
             "usb_device": {"device": usb_dev.device_path, "vendor": usb_dev.vendor, "model": usb_dev.model,
                            "serial": usb_dev.serial, "filesystem": usb_dev.filesystem},
-            "destination": {"name": session_row.destination_name, "driver": dest_row.driver, "path": planned_final_path},
+            "destination": {"name": session_row.destination_name, "driver": dest_row.driver, "path": planned_final_path,
+                            "receipt_in_folder": bool(getattr(storage_driver, "write_receipt", False))},
             "av_engines": engine_snapshots,
             "summary": {"total_files": c.total_files, "clean_files": c.clean, "skipped_junk_files": c.junk,
                         "blocked_policy_files": c.blocked, "infected_files": c.infected,
@@ -728,8 +729,13 @@ def run_transfer_pipeline(
         from backend.app.signing import SIG_SUFFIX, sign_manifest
 
         sig_bytes, sig_doc = sign_manifest(manifest_bytes)
+        # 2.11: the signed receipt is always kept in the database (Reports › Transfers can download it); it is
+        # written next to the files only when the destination asks for it (archive checks with kiosk-mav-verify).
+        # Photographers and office staff otherwise found two unexplained .json files in every folder.
+        in_folder = bool(getattr(storage_driver, "write_receipt", False))
         final_committed_path = storage_driver.commit_session(
-            manifest_bytes, extra_files={"_SCAN_MANIFEST.json" + SIG_SUFFIX: sig_bytes}
+            manifest_bytes if in_folder else None,
+            extra_files={"_SCAN_MANIFEST.json" + SIG_SUFFIX: sig_bytes} if in_folder else None,
         )
 
         session_row.status = "completed"
@@ -741,13 +747,15 @@ def run_transfer_pipeline(
         session_row.manifest_json = manifest_bytes.decode("utf-8")
         session_row.manifest_signature = sig_doc["signature"]
         session_row.manifest_key_id = sig_doc["key_id"]
+        session_row.manifest_sig_json = sig_bytes.decode("utf-8")
         session_row.finished_at = datetime.now(timezone.utc)
         _sync_row(session_row, heartbeat=False)
         record_audit(action="transfer.completed", actor=username, severity="INFO", resource_type="transfer_session",
                      resource_id=session_id,
                      details={"clean_files": c.clean, "transferred_bytes": c.transferred,
                               "destination_path": final_committed_path, "usb_serial": usb_serial,
-                              "manifest_sha256": sig_doc["sha256"], "manifest_key_id": sig_doc["key_id"]})
+                              "manifest_sha256": sig_doc["sha256"], "manifest_key_id": sig_doc["key_id"],
+                              "receipt_in_folder": in_folder})
         _emit("completed", session_row.status_message, destination_path=final_committed_path, stage="done")
     except Exception as exc:
         if storage_started and storage_driver:

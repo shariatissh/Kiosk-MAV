@@ -268,7 +268,7 @@ function fold(t) {
     .replace(/[\u064B-\u0652\u200c]/g, "").replace(/^\./, "").trim();
 }
 function stateChip(kind, text) { return `<span class="chip ${kind}">${esc(text)}</span>`; }
-// 2.11: a transferred file whose content differs from its name in a harmless way carries a note
+// 2.12: a transferred file whose content differs from its name in a harmless way carries a note
 function contentNote(n) {
   if (!n) return "";
   const real = L(n.real_fa || n.real || "", n.real || n.real_fa || "");
@@ -1884,6 +1884,8 @@ async function showTransfer(id) {
           <dt>${L("مقصد", "Destination")}</dt><dd>${esc(t.destination_name)}${t.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(t.destination_path)}</div>` : ""}</dd>
           <dt>${L("حافظه", "Drive")}</dt><dd>${esc([t.usb_vendor, t.usb_model].filter(Boolean).join(" "))} <span class="mono faint">${esc(t.usb_serial || "")}</span></dd>
           <dt>${L("نتیجه", "Result")}</dt><dd>${esc(t.status_message || "")}</dd>
+          ${t.has_receipt && isAdmin() ? `<dt>${L("رسید امضاشده", "Signed receipt")}</dt><dd>${t.receipt_in_folder ? L("در پوشه مقصد هم ذخیره شده است.", "Also saved in the destination folder.") : L("فقط در کیوسک نگه داشته شده است (کنار فایل‌ها نیست).", "Kept on the kiosk only (not next to the files).")}
+            <div style="margin-top:6px"><button type="button" class="btn btn-secondary btn-sm" id="tx-receipt">${ic("download", "ic-sm")}<span>${L("دریافت رسید امضاشده", "Download signed receipt")}</span></button></div></dd>` : ""}
           <dt>${L("شناسه", "ID")}</dt><dd class="mono">${esc(t.id)}</dd>
         </dl>
         <div class="table-card" style="box-shadow:none;border:0.5px solid var(--line)"><div class="table-scroll"><table class="table">
@@ -1891,10 +1893,14 @@ async function showTransfer(id) {
           <tbody>${files.map((x) => {
             const [fk, fl] = fileStatus(x.status);
             const eng = (x.scan_results || []).map((r) => `${r.engine_name}: ${r.verdict}${r.threat_name ? ` (${r.threat_name})` : ""}`).join(" · ");
-            const cnote = x.status === "clean" && (x.reason || "").includes(" | ") ? x.reason.split(" | ").slice(1).join(" | ") : "";  // 2.11: content note
+            const cnote = x.status === "clean" && (x.reason || "").includes(" | ") ? x.reason.split(" | ").slice(1).join(" | ") : "";  // 2.12: content note
             return `<tr><td class="mono small" style="max-width:320px;overflow-wrap:anywhere">${esc(x.relative_path)}</td><td>${stateChip(fk, fl)}</td><td class="small muted">${esc(eng || x.reason || "")}${cnote ? `<div>${ic("info", "ic-sm")} ${esc(cnote)}</div>` : ""}</td></tr>`;
           }).join("") || `<tr><td colspan="3" class="muted">${L("فایلی ثبت نشده", "No files recorded")}</td></tr>`}</tbody></table></div></div>`,
     });
+    const rb = $("#tx-receipt");
+    if (rb) rb.addEventListener("click", (e) => busy(e.currentTarget, L("در حال دریافت…", "Downloading…"), async () => {
+      try { await downloadCsv(`/api/transfers/${encodeURIComponent(t.id)}/receipt.zip`, `receipt-${t.id}.zip`); } catch (err) { toast(err.message, "err"); }
+    }));
   } catch (err) { toast(err.message, "err"); }
 }
 
@@ -3576,9 +3582,15 @@ async function drawSecureStorage(box, tabsHtml) {
         <div class="item-sub">${a ? ic(a.kind === "drive" ? "usb" : "folder", "ic-sm") + " " : ""}${esc(storageText(a))}</div>
       </div>
       <span class="item-end"><button type="button" class="btn btn-secondary btn-sm" data-assign="${esc(p.username)}">${a ? L("تغییر", "Change") : L("تعیین", "Assign")}</button></span></div>`; }).join("")}</div>
+    <h2 class="section-title">${L("رسید امضاشده", "Signed receipt")}</h2>
+    <div class="group">${toggleRow("ss-receipt", L("روی حافظه‌های سازمانی، رسید امضاشده هم کنار فایل‌ها ذخیره شود", "Also save the signed receipt next to the files on org drives"), L("دو فایل _SCAN_MANIFEST.json و .sig در پوشه هر انتقال. پوشه‌های شخصی از تنظیم همان مقصدی پیروی می‌کنند که رویش ساخته شده‌اند. رسید در هر حال در کیوسک می‌ماند و از «انتقال‌ها» دریافت می‌شود.", "Two files, _SCAN_MANIFEST.json and .sig, in every transfer folder. Personal folders follow the setting of the destination they live on. The receipt always stays on the kiosk and can be downloaded from Transfers."), Boolean(ov.org_drive_receipt))}</div>
     <p class="muted small" style="margin-top:12px">${L("برای کاربر LDAP یا SSO که هنوز یک بار هم وارد نشده، می‌توانید با نام کاربری‌اش حافظه امن تعیین کنید.", "You can also assign an LDAP or SSO user who has not signed in yet, by user name.")}
       <button type="button" class="btn btn-quiet btn-sm" id="assign-other">${L("تعیین با نام کاربری…", "Assign by user name…")}</button></p>`;
   if (tabsHtml) bindTabs(box, "users");
+  $("#ss-receipt").addEventListener("change", async (e) => {
+    try { await api("/api/admin/secure-storage-settings", { method: "PUT", json: { write_manifest: e.target.checked } }); toast(e.target.checked ? L("از این به بعد رسید امضاشده روی حافظه‌های سازمانی هم ذخیره می‌شود.", "The signed receipt is now saved on org drives too.") : L("از این به بعد روی حافظه‌های سازمانی فقط خود فایل‌ها ذخیره می‌شوند.", "Org drives now get only the files themselves."), "ok"); }
+    catch (err) { e.target.checked = !e.target.checked; toast(err.message, "err"); }
+  });
   $("#reg-drive").addEventListener("click", () => registerDriveSheet(ov));
   $$("[data-assign]", box).forEach((b) => b.addEventListener("click", () => assignSecureSheet(ov, b.dataset.assign)));
   $("#assign-other").addEventListener("click", () => assignSecureSheet(ov, ""));
@@ -3873,7 +3885,8 @@ PAGES.destinations = async (box) => {
       <span class="item-icon ${d.enabled ? (d.last_test_status === "error" ? "err" : d.last_test_status === "ok" ? "ok" : "neutral") : "neutral"}">${ic("server", "ic-sm")}</span>
       <div class="grow" style="min-width:0">
         <div class="row wrap"><span class="item-title">${esc(d.name)}</span>${d.is_default ? stateChip("tint", L("پیش‌فرض", "Default")) : ""}${d.enabled ? "" : stateChip("", L("خاموش", "Off"))}
-          ${d.last_test_status ? stateChip(d.last_test_status === "ok" ? "ok" : "err", d.last_test_status === "ok" ? L("اتصال سالم", "Connected") : L("اتصال ناموفق", "Connection failed")) : ""}</div>
+          ${d.last_test_status ? stateChip(d.last_test_status === "ok" ? "ok" : "err", d.last_test_status === "ok" ? L("اتصال سالم", "Connected") : L("اتصال ناموفق", "Connection failed")) : ""}
+          ${d.write_manifest ? stateChip("", L("رسید امضاشده در پوشه", "Signed receipt in folder")) : ""}</div>
         <div class="item-sub">${esc(dLabel(d.driver))} · <span class="mono">${esc(d.path_template)}</span></div>
         ${d.last_test_status === "error" && d.last_test_message ? `<div class="item-sub" style="color:var(--err)">${esc(d.last_test_message)}</div>` : ""}
       </div><span class="item-end">${manageBtn(`data-dest="${d.id}"`)}</span></div>`).join("")}</div>`
@@ -3912,7 +3925,8 @@ function destSheet(existing = null) {
       </div>
       <div class="section-title" style="margin:8px 0 0">${L("اتصال", "Connection")}</div>
       <div class="stack" id="ds-fields"></div>
-      <div class="group">${toggleRow("ds-enabled", L("روشن باشد", "Turned on"), "", existing ? existing.enabled : true)}${toggleRow("ds-default", L("مقصد پیش‌فرض", "Default destination"), "", existing ? existing.is_default : false)}</div>
+      <div class="group">${toggleRow("ds-enabled", L("روشن باشد", "Turned on"), "", existing ? existing.enabled : true)}${toggleRow("ds-default", L("مقصد پیش‌فرض", "Default destination"), "", existing ? existing.is_default : false)}
+        ${toggleRow("ds-receipt", L("رسید امضاشده هم کنار فایل‌ها ذخیره شود", "Also save the signed receipt next to the files"), L("دو فایل _SCAN_MANIFEST.json و _SCAN_MANIFEST.json.sig در پوشه هر انتقال. فقط وقتی روشن کنید که در سرور آرشیو با ابزار kiosk-mav-verify بررسی می‌کنید یا ممیزی آن‌ها را لازم دارد؛ برای کاربران عادی فقط شلوغی است. رسید در هر حال در کیوسک می‌ماند و از «انتقال‌ها» دریافت می‌شود.", "Two files, _SCAN_MANIFEST.json and _SCAN_MANIFEST.json.sig, in every transfer folder. Turn on only if the archive checks transfers with kiosk-mav-verify or an audit needs them; for everyday users they are clutter. The receipt always stays on the kiosk and can be downloaded from Transfers."), existing ? Boolean(existing.write_manifest) : false)}</div>
       <div class="missing-line hidden" id="ds-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ds-save">${existing ? L("ذخیره تغییرات", "Save changes") : L("افزودن", "Add")}</button>`,
   });
@@ -3923,6 +3937,7 @@ function destSheet(existing = null) {
     const d = drivers.find((x) => x.driver === drv) || { fields: [] };
     const cfg = Object.assign({}, existing?.config || {}, readDynFields(d.fields, "dcfg"));
     delete cfg.has_password;
+    cfg.write_manifest = checked("ds-receipt");
     const body = { name: val("ds-name").trim(), path_template: val("ds-path").trim(), enabled: checked("ds-enabled"), is_default: checked("ds-default"), config: cfg };
     const err = $("#ds-err", s.el);
     if (body.name.length < 2) { err.textContent = L("یک نام دست‌کم دو حرفی بنویسید.", "Enter a name of at least two letters."); err.classList.remove("hidden"); return; }
@@ -7065,6 +7080,8 @@ const SEARCH_INDEX = () => {
     set(L("ثبت حافظه سازمانی", "Register an org drive"), "securestore", null, null, "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
     set(L("مقصد امن هر کاربر", "Each user's secure destination"), "securestore", null, null, "[data-assign]", "assign secure storage personal folder user تعیین پوشه شخصی کاربر"),
     set(L("مقصد تازه", "New destination"), "destinations", null, null, "#add-dest", "new destination smb sftp nfs"),
+    set(L("رسید امضاشده کنار فایل‌ها (فایل‌های json در مقصد)", "Signed receipt next to the files (.json files in the destination)"), "destinations", null, null, "#add-dest", "receipt manifest _SCAN_MANIFEST json sig kiosk-mav-verify audit رسید مانیفست فهرست امضا فایل json اضافه مقصد ممیزی"),
+    set(L("رسید امضاشده روی حافظه‌های سازمانی", "Signed receipt on org drives"), "securestore", null, null, "#ss-receipt", "receipt manifest _SCAN_MANIFEST json org drive رسید مانیفست حافظه سازمانی فایل json"),
     set(L("بررسی دست‌نخوردگی سوابق", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
     set(L("کلید بررسی امضای فهرست فایل‌ها (مانیفست)", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
   ];

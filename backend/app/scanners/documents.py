@@ -90,7 +90,7 @@ def header_ok(ext: str, head: bytes) -> tuple[bool, str]:
     if ext in RTF_EXTS:
         return head.startswith(b"{\\rtf"), "Expected RTF header ({\\rtf)"
     if ext in TEXT_DATA_EXTS:
-        # 2.11: UTF-16 without BOM, Ctrl-Z and ANSI colour codes are text too; JSON layout is judged later (a note)
+        # 2.12: UTF-16 without BOM, Ctrl-Z and ANSI colour codes are text too; JSON layout is judged later (a note)
         if filetype.text_encoding(head) is None:
             return False, "Binary data in a text file"
         return True, ""
@@ -118,7 +118,7 @@ def _strip_bom(data: bytes) -> bytes:
 # ---------------------------------------------------------------------------------------------
 # ZIP safety shared by OOXML / ODF (and reused by the archive module)
 # ---------------------------------------------------------------------------------------------
-# 2.11: the compression ratio only matters for big members (a sheet of repeated values compresses 1000:1).
+# 2.12: the compression ratio only matters for big members (a sheet of repeated values compresses 1000:1).
 ZIP_RATIO_MIN_BYTES = 16 * 1024 * 1024
 
 
@@ -183,7 +183,7 @@ def _ooxml_structure(ext: str, path: Path) -> str | None:
         names = {i.filename.lower() for i in zf.infolist()}
         if "[content_types].xml" not in names:
             return "Office document has no [Content_Types].xml"
-        # 2.11: the main part is found through _rels/.rels like Office does (Word for Mac and Office Online may
+        # 2.12: the main part is found through _rels/.rels like Office does (Word for Mac and Office Online may
         # write word/document2.xml); only its folder must fit the extension
         main = filetype.ooxml_main_part(zf)
         want = OOXML_MAIN_PART[ext].split("/", 1)[0]
@@ -256,7 +256,7 @@ def _odf_structure(ext: str, path: Path) -> str | None:
         return problem
     with zf:
         infos = zf.infolist()
-        # 2.11: the spec wants 'mimetype' first, but several exporters put it elsewhere; LibreOffice opens them
+        # 2.12: the spec wants 'mimetype' first, but several exporters put it elsewhere; LibreOffice opens them
         if "mimetype" not in {i.filename for i in infos}:
             return "OpenDocument has no 'mimetype' entry"
         mt = zf.read("mimetype").strip()
@@ -534,7 +534,7 @@ def _decoder_for(head: bytes) -> tuple[str, int]:
         return "utf-32", 0
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
         return "utf-16", 0
-    enc = filetype.text_encoding(head)  # 2.11: UTF-16 without BOM (Windows exports)
+    enc = filetype.text_encoding(head)  # 2.12: UTF-16 without BOM (Windows exports)
     if enc in ("utf-16-le", "utf-16-be"):
         return enc, 0
     return "utf-8", 0
@@ -573,7 +573,7 @@ def _text_structure(ext: str, path: Path, size: int) -> str | None:
         return "Text file larger than the inspection limit"
     try:
         for chunk in _iter_text(path):
-            # 2.11: tab, form feed, Ctrl-Z (old DOS end mark) and ESC (colour codes in logs) are normal in text;
+            # 2.12: tab, form feed, Ctrl-Z (old DOS end mark) and ESC (colour codes in logs) are normal in text;
             # other control characters are tolerated in small numbers (one in 256 characters)
             if len(filetype._BAD_CONTROL.findall(chunk)) > max(1, len(chunk) // 256):
                 return "Control characters in a text file (binary data?)"

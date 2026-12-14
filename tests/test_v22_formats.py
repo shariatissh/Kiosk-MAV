@@ -157,7 +157,7 @@ def test_disguised_documents_are_spoofs(tmp_path: Path):
                        ("poly.pdf", make_pdf() + b"PK\x03\x04\x14\x00" + b"A" * 200)]:
         pre, deep = check(tmp_path, name, data, pol)
         assert ValidationStatus.SPOOFED in (pre.status, deep.status), (name, pre.reason, deep.reason)
-    # 2.11: inert look-alikes are not disguised: broken JSON is still text, a Word file named .odt is a Word file
+    # 2.12: inert look-alikes are not disguised: broken JSON is still text, a Word file named .odt is a Word file
     for name, data, code in [("bad.json", b'{"a": ', "text_variant"), ("x.odt", make_docx(), "renamed")]:
         pre, deep = check(tmp_path, name, data, pol)
         assert deep.status == ValidationStatus.VALID and deep.note_code == code, (name, deep.reason, deep.note)
@@ -199,7 +199,7 @@ def test_custom_signature_format(tmp_path: Path):
         ok, _ = check(tmp_path, "plan.dwgx", b"AC1032" + b"\x00" * 50, pol)
         assert ok.status == ValidationStatus.VALID
         bad, _ = check(tmp_path, "fake.dwgx", b"XXXX" + b"\x00" * 50, pol)
-        assert bad.status == ValidationStatus.BLOCKED_POLICY and bad.verdict == "damaged"  # 2.11: unknown != disguised
+        assert bad.status == ValidationStatus.BLOCKED_POLICY and bad.verdict == "damaged"  # 2.12: unknown != disguised
         exe, _ = check(tmp_path, "evil.dwgx", b"MZ\x90\x00" + b"\x00" * 50, pol)
         assert exe.status == ValidationStatus.SPOOFED
     finally:

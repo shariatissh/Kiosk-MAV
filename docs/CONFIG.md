@@ -17,7 +17,7 @@ Almost everything is set in the admin panel; edit the file by hand only where th
 | Key | Default | Meaning |
 | :--- | :--- | :--- |
 | `malware_action` | `strict_abort_rollback` | or `per_file_quarantine` |
-| `spoof_action` | `strict_abort_rollback` | disguised file (dangerous content behind another name, 2.11); or `per_file_quarantine`. Damaged files, other formats and harmless wrong names never trigger it |
+| `spoof_action` | `strict_abort_rollback` | disguised file (dangerous content behind another name, 2.12); or `per_file_quarantine`. Damaged files, other formats and harmless wrong names never trigger it |
 | `unsupported_action` | `block_preflight` | format not allowed for the role: `block_preflight`, `skip_and_log`, `strict_abort_rollback` |
 | `fail_closed_on_av_error` / `fail_closed_on_stale_db` | true / true | locked |
 | `min_required_engines` | 1 | healthy engines needed to start (1–10) |

@@ -31,7 +31,7 @@ except Exception:
     _pymagic = None  # type: ignore[assignment]
     HAS_LIBMAGIC = False
 
-# 2.11: the decision whether a file is disguised moved to scanners/filetype.py (identify + decide). libmagic only
+# 2.12: the decision whether a file is disguised moved to scanners/filetype.py (identify + decide). libmagic only
 # supplies the MIME type shown in reports; it never decides (its guesses such as "text/x-python" for a .txt file
 # with code in it were a main source of false alarms).
 
@@ -79,7 +79,7 @@ class ValidationResult:
     media_info: dict | None = None
     # 2.2: active content found in a document (macros, JavaScript, embedded objects...); allowed only by role
     active_content: list[str] | None = None
-    # 2.11: how the content relates to the extension. "" = matches; "harmless" = another inert format of the
+    # 2.12: how the content relates to the extension. "" = matches; "harmless" = another inert format of the
     # same kind (transferred with a note); "other" = a real file of a format the role does not allow;
     # "damaged" = broken or unrecognisable; "disguised" = program/script/archive under another name.
     verdict: str = ""
@@ -166,7 +166,7 @@ def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, m
 
 
 def detect_mime_and_magic(file_path: Path, fast_header_only: bool = False) -> tuple[str, str | None, bytes]:
-    """Reads the first 1 KiB and returns (MIME type for reports, None, head bytes). 2.11: libmagic is only a label;
+    """Reads the first 1 KiB and returns (MIME type for reports, None, head bytes). 2.12: libmagic is only a label;
     the second value is kept for compatibility and is always None (filetype.identify decides)."""
     try:
         with file_path.open("rb") as handle:
@@ -202,7 +202,7 @@ def fast_preflight_validate_file(
 
       1. Benign OS/camera junk -> SKIPPED_JUNK
       2. Format the role does not allow, dangerous name -> BLOCKED_POLICY (the file is not opened)
-      3. 2.11: the real content is identified (filetype.identify) and compared with the extension
+      3. 2.12: the real content is identified (filetype.identify) and compared with the extension
          (filetype.decide): match / harmless (VALID with a note) / other format or damaged (BLOCKED_POLICY)
          / disguised program, script, archive (SPOOFED)
     """

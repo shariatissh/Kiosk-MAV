@@ -126,7 +126,7 @@ class ReviewJob:
                 if getattr(item, "verdict", "") and kind != "valid":
                     ev["verdict"] = item.verdict
                 if getattr(item, "note", None) and kind == "valid":
-                    ev["note"] = item.note  # 2.11: transferred, with a note (e.g. a PNG saved as .jpg)
+                    ev["note"] = item.note  # 2.12: transferred, with a note (e.g. a PNG saved as .jpg)
                 self._event(ev)
 
     def _event(self, ev: dict[str, Any]) -> None:

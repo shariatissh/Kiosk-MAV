@@ -112,7 +112,9 @@ def env_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         driver="local",
         enabled=True,
         is_default=True,
-        config_json=json.dumps({"base_path": str(staging_dir)}),
+        # like a destination upgraded from before 2.11: it keeps the signed receipt next to the files
+        # (new destinations default to off; tests/test_v211_receipt.py)
+        config_json=json.dumps({"base_path": str(staging_dir), "write_manifest": True}),
     )
     db.add(dest)
     db.commit()
@@ -627,7 +629,7 @@ def test_instant_preflight_blocks_disallowed_and_renamed_pdf_before_scan(env_ctx
     assert r2.json()["detail"]["spoofed_files"][0]["path"] == "renamed_photo.jpg"
     assert "PDF" in r2.json()["detail"]["spoofed_files"][0]["reason"]
 
-    # Case 3: plain text renamed to .mp4. 2.11: text is inert, so it is "another format" (not transferred, listed
+    # Case 3: plain text renamed to .mp4. 2.12: text is inert, so it is "another format" (not transferred, listed
     # with the reason) and not "disguised"; with the default policy the start is refused because of it
     (mock_usb / "renamed_photo.jpg").unlink()
     (mock_usb / "fake_video.mp4").write_bytes(b"Hello this is just plain text renamed to mp4!")

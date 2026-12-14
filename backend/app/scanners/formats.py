@@ -227,14 +227,14 @@ def format_catalog() -> list[dict[str, Any]]:
     items = []
     for e in supported_extensions():
         if e in filetype.ALIAS_ONLY:
-            continue  # 2.11: only another name of a listed format (allowed together with it)
+            continue  # 2.12: only another name of a listed format (allowed together with it)
         c = _CUSTOM.get(e)
         item: dict[str, Any] = {"ext": e, "group": "custom" if c else group_of.get(e, "other"),
                 "check": "signature" if c else ("deep" if e in DEEP_CHECKED_EXTS else "header"),
                 "risk": catalog.risk_of(e, custom=bool(c))}
         same = sorted(filetype.equivalents(e) - {e})
         if same and not c:
-            item["also"] = same  # 2.11: equivalent names that a role allowing this format accepts too
+            item["also"] = same  # 2.12: equivalent names that a role allowing this format accepts too
         if c:
             item["label"] = c.label
         elif e in catalog.NAMES:
@@ -568,7 +568,7 @@ def _check_project_archive(path: Path, size: int, ext: str) -> str | None:
     return None
 
 
-# 2.11: whether unknown data after a file's end counts as damage (policy reject_trailing_data); set per call
+# 2.12: whether unknown data after a file's end counts as damage (policy reject_trailing_data); set per call
 _REJECT_TAIL = [True]
 
 

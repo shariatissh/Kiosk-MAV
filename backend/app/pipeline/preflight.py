@@ -23,7 +23,7 @@ class PreflightItem:
     size: int
     mime: str = ""
     reason: str = ""
-    # 2.11: verdict of a file that is not transferred ("damaged" | "other" | "disguised"), and the note of a
+    # 2.12: verdict of a file that is not transferred ("damaged" | "other" | "disguised"), and the note of a
     # transferred file whose content differs from its extension in a harmless way ({code, text, real, real_fa})
     verdict: str = ""
     note: dict[str, str] | None = None

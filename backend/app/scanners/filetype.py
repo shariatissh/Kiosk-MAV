@@ -1,6 +1,6 @@
-"""2.11: what a file really is, and how much a wrong extension matters.
+"""2.12: what a file really is, and how much a wrong extension matters.
 
-Before 2.11 every difference between a file's extension and its first bytes was called "disguised" and, with
+Before 2.12 every difference between a file's extension and its first bytes was called "disguised" and, with
 the default policy, stopped the whole drive. Most of those files were ordinary: a PNG saved as .jpg, a .docx
 saved as .doc, a bank's spreadsheet export that is really an HTML table, a Samsung photo with its motion video
 after the picture, a log file with colour codes. This module answers three separate questions:

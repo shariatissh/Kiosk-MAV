@@ -134,7 +134,7 @@ def test_disguised_files_are_caught(tmp_path: Path):
 def test_declared_lengths_must_match(tmp_path: Path):
     def deep(ext: str, data: bytes):
         res = check(tmp_path, f"t.{ext}", data, policy([ext]))[1]
-        # 2.11: a length that does not fit means cut short or bytes added: never transferred, reported as damaged
+        # 2.12: a length that does not fit means cut short or bytes added: never transferred, reported as damaged
         assert res.status == ValidationStatus.BLOCKED_POLICY, (ext, res.reason)
         return res
 

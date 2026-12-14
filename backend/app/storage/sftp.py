@@ -23,7 +23,7 @@ from typing import Any
 import paramiko
 
 from backend.app.config import get_config_manager
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, receipt_files
 
 _CHUNK = 1024 * 1024
 
@@ -250,12 +250,12 @@ class SftpStorageDriver(BaseStorageDriver):
 
         return self._with_retry(_do)
 
-    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+    def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         inflight_dir = posixpath.join(self._base_path(), self.inflight_rel_path)
         final_dir = posixpath.join(self._base_path(), self.final_rel_path)
 
         def _do(sftp: paramiko.SFTPClient) -> str:
-            for name, data in {"_SCAN_MANIFEST.json": manifest_bytes, **(extra_files or {})}.items():
+            for name, data in receipt_files(manifest_bytes, extra_files).items():
                 path = posixpath.join(inflight_dir, name)
                 with sftp.open(path, "wb") as f:
                     f.write(data)

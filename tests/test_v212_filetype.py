@@ -1,4 +1,4 @@
-"""2.11: precise detection of disguised files, measured on a corpus of real and disguised files.
+"""2.12: precise detection of disguised files, measured on a corpus of real and disguised files.
 
 The corpus (tests/filetype_corpus.py) holds genuine files made by real tools, harmless renames, damaged files,
 other-format files and disguised files/polyglots. Every case must get exactly the expected verdict; the summary

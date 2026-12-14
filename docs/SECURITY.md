@@ -56,7 +56,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
   argument inside the kiosk service; they are never logged or stored.
 
-## What a file really is, and how much a wrong name matters (2.11)
+## What a file really is, and how much a wrong name matters (2.12)
 
 `backend/app/scanners/filetype.py` decides; libmagic only labels the MIME type in reports.
 
@@ -82,7 +82,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   damaged when `reject_trailing_data` is on (default), a note when it is off.
 - Measured on `tests/filetype_corpus.py` (real files from ffmpeg, LibreOffice, Pillow, python-pptx plus renamed,
   damaged, other-format and disguised variants): 2.10.2 called 22 of 79 genuine files and 30 of 33 harmless renames
-  disguised; 2.11.0 gets every case right (`tests/test_v211_filetype.py` fails on any false alarm or miss).
+  disguised; 2.12.0 gets every case right (`tests/test_v212_filetype.py` fails on any false alarm or miss).
 
 ## Enterprise formats and software (2.7)
 
@@ -92,7 +92,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - Length-declaring formats must tile the file exactly (Shapefile, dBASE, STL, SQLite, Parquet, glTF, WOFF, DER,
   pcap/pcapng, evtx), so appended payloads are refused. ZIP-based formats (3mf, kmz, epub) are walked with the same
   bomb limits as Office files and refused when a member is a program or another archive. A DICOM preamble that
-  starts with a program signature is treated as a polyglot (disguised). 2.11: a declared length that does not fit
+  starts with a program signature is treated as a polyglot (disguised). 2.12: a declared length that does not fit
   (cut short or bytes added) makes the file *damaged*: never transferred, but not "disguised".
 - Risky but genuine contents (private keys, PKCS#12, Access/VBA, NumPy pickles, dangerous e-mail attachments,
   scripts in EPUB, remote glTF URIs, SQL that runs commands) are *active content*: blocked unless the role allows it.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.11.0
+## 2.12.0
 
 **Precise disguised-file detection** (Saeed, 2026-12-14: detection of disguised files was inaccurate and called many
 genuine files disguised; asked for a professional, near error-free solution)
@@ -26,12 +26,33 @@ genuine files disguised; asked for a professional, near error-free solution)
   feed and the file-by-file report show the note; the manifest stores it as `content_note`.
 - Scan policy: the trailing-data switch is now **Reject large unknown data after a file's end** (glued programs,
   archives and scripts are always disguised).
-- Tests: `tests/filetype_corpus.py` + `tests/fixtures/filetype/` (real files) and `tests/test_v211_filetype.py`
+- Tests: `tests/filetype_corpus.py` + `tests/fixtures/filetype/` (real files) and `tests/test_v212_filetype.py`
   (every case must get the expected verdict; prints the error rate). Older tests updated where the verdict is now
   damaged/other instead of disguised.
 - Guide (fa/en): user sections **p-renamed**, **p-damaged**, updated **p-disguised**, review steps and troubles, words;
   admin section **content-check**, notes, policy and custom-format texts. Docs: SECURITY, ARCHITECTURE, ADMIN-GUIDE,
   USER-GUIDE, CONFIG, STATUS, FA-STYLE glossary. No settings or database migration needed.
+
+## 2.11.0
+
+**No more unexplained .json files next to the user's files** (Saeed, 2026-12-14: two json files were copied next to
+every transfer, useless and confusing for photographers, camera crews and office staff)
+- The two files are the transfer's **signed receipt**: `_SCAN_MANIFEST.json` (every file with its SHA-256 and each
+  antivirus verdict, the USB drive's serial, the operator, the policy and the antivirus database versions) and
+  `_SCAN_MANIFEST.json.sig` (the kiosk's Ed25519 signature over it). They let an archive prove with `kiosk-mav-verify`
+  that the files were not changed or added to after the scan.
+- Writing them next to the files is now a per-destination switch, **Also save the signed receipt next to the files**
+  (Destinations › Edit), **off for new destinations**. Org drives have one switch under **Secure org storage › Signed
+  receipt**; personal folders follow their server destination. Changes are logged (`admin.destination_updated` with
+  `write_manifest_was`, `admin.secure_storage_settings`).
+- **Upgrade: no hidden change.** Destinations that exist when you upgrade (and org drives, if used) keep writing the
+  receipt until an administrator turns it off (migration `0012_v211`). See docs/UPGRADE.md.
+- The receipt is always kept on the kiosk: **Reports › Transfers › Download signed receipt** (zip, administrators only,
+  logged as `transfer.receipt_downloaded`). The transfer details show whether it is also in the destination folder.
+  `kiosk-mav-verify --receipt receipt.zip` checks a folder that does not hold it. The manifest records
+  `destination.receipt_in_folder`.
+- Guide (fa/en): destinations, secure org storage, reports, the user's "My secure org storage" and the glossary; new
+  problem entry "Two .json files next to the transferred files".
 
 ## 2.10.2
 
