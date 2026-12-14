@@ -64,7 +64,9 @@ kiosk asks `version` once per socket and engine start; an older shim keeps getti
 whose driver starts the engine once per group also lists `one_start`; the transfer pipeline only builds groups
 (up to 64 files) when at least one active engine has it (or is the kiosk's own ESET), otherwise each file is alone.
 Group bytes adapt per group: min(256 MB, free scratch / 4, (policy scratch limit − used) / 2), at least 16 MB;
-a group also closes after about 15 s of copying.
+a group also closes after about 15 s of copying. Since 2.11.2 groups start small and double: 8, 16, 32, 64 files;
+32, 64, 128, 256 MB; 3, 6, 12, 15 s (`SCAN_GROUP_FIRST_*` in `pipeline/engine.py`), so the first verdicts show within
+seconds. Measured on the test kiosk: ESET 62 files (53 MB) 317.5 s one by one, 7.4 s in groups.
 
 Why: measured on the test kiosk (2026-12-14), streaming costs 1-2 ms for 1 MB and under 30 ms for 20 MB, ClamAV
 and KESL about 70 ms a file, but ESET's `cls` 5.1 s at every start (it reports "Scan time: 0 sec"), the same for one

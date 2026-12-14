@@ -182,6 +182,11 @@ def _quarantine(scratch_file: Path, quarantine_root: Path, session_id: str, rel_
 SCAN_GROUP_FILES = 64
 SCAN_GROUP_BYTES = 256 * 1024 * 1024
 SCAN_GROUP_SECONDS = 15.0
+# 2.11.2: the first group is small so the first verdicts show within seconds; each next group may be twice as big
+# (files, bytes and copy seconds) until the limits above: 8, 16, 32, 64 files; 32, 64, 128, 256 MB; 3, 6, 12, 15 s.
+SCAN_GROUP_FIRST_FILES = 8
+SCAN_GROUP_FIRST_BYTES = 32 * 1024 * 1024
+SCAN_GROUP_FIRST_SECONDS = 3.0
 
 
 def _group_bytes_cap(scratch_dir: Path, max_usage_percent: float = 100.0) -> int:
@@ -199,6 +204,15 @@ def _group_files_cap(scanners: list[Any]) -> int:
     """Groups only help an engine that checks many files with one start (ESET); with none of those every file
     is its own group, as before 2.11.1, so nothing waits on the disk for no gain."""
     return SCAN_GROUP_FILES if any(getattr(s, "checks_groups", lambda: False)() for s in scanners) else 1
+
+
+def _group_limits(group_no: int, files_cap: int, bytes_cap: int) -> tuple[int, int, float]:
+    """Limits of the group_no-th group (0 = first): grows by doubling from the SCAN_GROUP_FIRST_* values up to the
+    caps. With files_cap 1 (no engine checks groups) every file stays its own group."""
+    grow = 2 ** min(group_no, 16)
+    return (max(1, min(files_cap, SCAN_GROUP_FIRST_FILES * grow)),
+            min(bytes_cap, SCAN_GROUP_FIRST_BYTES * grow),
+            min(SCAN_GROUP_SECONDS, SCAN_GROUP_FIRST_SECONDS * grow))
 
 
 class _Counters:
@@ -501,17 +515,20 @@ def run_transfer_pipeline(
         stop = False
         pos = 0
         files_cap = _group_files_cap(active_scanners)
+        group_no = 0
         while pos < len(pre.valid):
             made: list[Path] = []
             prepared: list[tuple[int, Any, Path, str, Any]] = []
-            cap = _group_bytes_cap(scratch_session_dir, policy.scratch_max_usage_percent)
+            max_files, cap, max_secs = _group_limits(
+                group_no, files_cap, _group_bytes_cap(scratch_session_dir, policy.scratch_max_usage_percent))
+            group_no += 1
             t_group = time.monotonic()
             taken = group_bytes = 0
             try:
                 for idx in range(pos, len(pre.valid)):
                     item = pre.valid[idx]
-                    if taken and (taken >= files_cap or group_bytes + item.size > cap
-                                  or time.monotonic() - t_group > SCAN_GROUP_SECONDS):
+                    if taken and (taken >= max_files or group_bytes + item.size > cap
+                                  or time.monotonic() - t_group > max_secs):
                         break
                     taken += 1
                     group_bytes += item.size
