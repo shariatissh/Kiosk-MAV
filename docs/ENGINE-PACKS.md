@@ -54,9 +54,33 @@ Fail-closed rules (all give `ERROR`, never `CLEAN`): no reply, connection closed
 JSON, unknown verdict, `ok` not true, timeout, a stream shorter or longer than announced, a file over the pack's
 `max_scan_mb`, the engine busy for more than 120 s. An `infected` answer without a name still counts as infected.
 
+**Groups (`scan_batch`, 2.11.1).** A shim whose `version` reply has `"features": ["scan_batch"]` also takes
+`{"op": "scan_batch", "files": [{"size": …, "name": "…"}, …]}` (≤ 256 files, header ≤ 96 KB): each file follows
+as its own chunk stream (chunks, then a zero length), in order. The reply (≤ 1 MB) is
+`{"ok": true, "mode": "batch" | "single", "results": [{"verdict", "threat", "details", "db_version", "duration_ms"}, …]}`,
+one result per file in order. Anything wrong with the request or the stream (sizes, total over `max_scan_mb`, a
+short stream, the engine busy) is `ok: false` and the kiosk records `ERROR` for every file of the group. The
+kiosk asks `version` once per socket and engine start; an older shim keeps getting one `scan` per file. A shim
+whose driver starts the engine once per group also lists `one_start`; the transfer pipeline only builds groups
+(up to 64 files) when at least one active engine has it (or is the kiosk's own ESET), otherwise each file is alone.
+Group bytes adapt per group: min(256 MB, free scratch / 4, (policy scratch limit − used) / 2), at least 16 MB;
+a group also closes after about 15 s of copying.
+
+Why: measured on the test kiosk (2026-12-14), streaming costs 1-2 ms for 1 MB and under 30 ms for 20 MB, ClamAV
+and KESL about 70 ms a file, but ESET's `cls` 5.1 s at every start (it reports "Scan time: 0 sec"), the same for one
+file, four files or a folder. A 62-file transfer took 5 min 20 s, 317 s of it ESET.
+
 The reference shim is `python -m backend.app.enginepack.shim` with two drivers: `clamd` (forwards the stream to
 clamd INSTREAM, nothing on disk) and `command` (writes the stream to a scratch file in the container's tmpfs, runs
 the engine's command line, maps exit codes). The socket is created `0660`.
+
+For a group, `clamd` forwards the files one after the other (nothing on disk). `command` with `--batch-command`
+(a JSON list containing `{paths}`) writes the group to a scratch folder and starts the engine **once**. Its exit
+code in `--clean-codes` means "every file was scanned and none had anything": all clean. In `--infected-codes`
+with lines `MATCH<TAB><file><TAB><threat>` naming only files of the group: those files infected, the others
+clean. Anything else (an error, a timeout, a detection the adapter cannot attribute, a name that is not one of the
+files) and the shim scans each file of the group again with the normal `--command`, so every verdict stays exact.
+Without `--batch-command` the group is scanned file by file inside the shim.
 
 ## `PackScanner` and runtimes
 

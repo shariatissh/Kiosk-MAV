@@ -284,7 +284,7 @@ def test_recipes_are_complete(pack):
     ap = argparse.ArgumentParser()
     for a, dflt in (("--driver", None), ("--clamd-socket", "/run/clamav/clamd.ctl"), ("--command", "[]"),
                     ("--version-command", ""), ("--clean-codes", "0"), ("--infected-codes", "1"), ("--threat-regex", ""),
-                    ("--scratch", "/tmp"), ("--timeout", "300")):
+                    ("--scratch", "/tmp"), ("--timeout", "300"), ("--batch-command", "")):
         ap.add_argument(a, default=dflt)
     args = ap.parse_args(r["shim_args"])
     args.timeout = float(args.timeout)
@@ -419,7 +419,8 @@ def test_failed_bundle_is_not_downloaded_at_every_check_in(env_ctx, monkeypatch,
 
 def test_ptrace_read_only_for_packs_that_ask(env_ctx):
     tool = (ROOT / "system/libexec/kiosk-mav-engine").read_text(encoding="utf-8")
-    assert '(m.get("container") or {}).get("ptrace_read") is True' in tool and '"raw.apparmor", "ptrace (read),"' in tool
+    assert '(m.get("container") or {}).get("ptrace_read") is True' in tool and 'raw.append("ptrace (read),")' in tool
+    assert 'raw = ["signal (send) set=(exists),"]' in tool
     assert json.loads((ROOT / "system/engines/kesl/recipe.json").read_text())["container"] == {"ptrace_read": True}
     for other in ("clamav", "eset", "yara", "mdatp"):
         assert "container" not in json.loads((ROOT / f"system/engines/{other}/recipe.json").read_text())

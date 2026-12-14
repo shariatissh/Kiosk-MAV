@@ -2,17 +2,24 @@
 
 Request:  one JSON line (UTF-8, at most ``MAX_HEADER`` bytes, ending in ``\\n``)::
 
-    {"op": "scan" | "health" | "version" | "reload", "id": "<request id>", "size": <bytes, scan only>,
-     "name": "<file name, informational only>"}
+    {"op": "scan" | "scan_batch" | "health" | "version" | "reload", "id": "<request id>", "size": <bytes, scan only>,
+     "name": "<file name, informational only>", "files": [{"size": <bytes>, "name": "..."}, ...] (scan_batch only)}
 
 For ``scan`` the file follows as length-prefixed chunks (4-byte big-endian length, then that many bytes,
 each at most ``MAX_CHUNK``), ended by a zero length. The file is streamed, never mounted into the pack.
 The shim refuses a stream whose total differs from ``size`` or exceeds its limit.
 
+``scan_batch`` (2.11.1, announced by ``"features": ["scan_batch"]`` in the version reply) sends several files in
+one connection: each file as its own chunk stream (chunks, then a zero length), in the order of ``files``. The
+engine is started once for all of them, which is what makes ESET and Kaspersky fast: their command-line
+scanners load their whole detection engine at every start. The reply has one result per file, in order.
+
 Reply: one JSON line (at most ``MAX_REPLY`` bytes)::
 
     scan:    {"ok": true, "verdict": "clean" | "infected" | "error", "threat": "", "details": "",
               "db_version": "", "duration_ms": 0}
+    scan_batch: {"ok": true, "mode": "batch" | "single", "duration_ms": 0,
+                 "results": [{"verdict": ..., "threat": "", "details": "", "duration_ms": 0}, ...]}
     health:  {"ok": true, "healthy": true, "status": "healthy" | "degraded" | "error", "message": "",
               "db_version": "", "db_built_at": "<ISO 8601 or empty>"}
     version: {"ok": true, "api": "kmav-shim/1", "pack_id": "", "engine": "", "engine_version": "",
@@ -31,10 +38,14 @@ import struct
 from typing import Any
 
 API = "kmav-shim/1"
-OPS = ("scan", "health", "version", "reload")
+OPS = ("scan", "scan_batch", "health", "version", "reload")
+FEATURES = ("scan_batch",)
+MAX_BATCH_FILES = 256
 VERDICTS = ("clean", "infected", "error")
 MAX_HEADER = 4096
 MAX_REPLY = 64 * 1024
+MAX_BATCH_HEADER = 96 * 1024  # a file list of up to MAX_BATCH_FILES names
+MAX_BATCH_REPLY = 1024 * 1024
 MAX_CHUNK = 1024 * 1024
 _LEN = struct.Struct("!I")
 
