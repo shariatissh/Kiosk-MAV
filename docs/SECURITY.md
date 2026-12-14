@@ -80,6 +80,10 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   scanned (up to 256 MiB) for strong signatures (PE header, ELF, Mach-O, ZIP local header, RAR, 7z, OLE2, `%PDF-`,
   CAB, `<script`/`<html`/`<?php`): a hit is a polyglot (disguised). Unknown data up to 64 KiB gets a note; more is
   damaged when `reject_trailing_data` is on (default), a note when it is off.
+- **JPEG without an end marker** (messengers, editors, a save cut off inside the image data): stray bytes between
+  segments are skipped like libjpeg does; with no EOI the image data from the first SOS on is searched for the same
+  strong signatures (a hit = disguised), otherwise the file is transferred with the note `image_end`. A file cut off
+  before its image data is still damaged.
 - Measured on `tests/filetype_corpus.py` (real files from ffmpeg, LibreOffice, Pillow, python-pptx plus renamed,
   damaged, other-format and disguised variants): 2.10.2 called 22 of 79 genuine files and 30 of 33 harmless renames
   disguised; 2.12.0 gets every case right (`tests/test_v212_filetype.py` fails on any false alarm or miss).

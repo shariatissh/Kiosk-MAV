@@ -271,29 +271,62 @@ def check_header(ext: str, head: bytes) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------------------------
 # Deep structural checks on the scratch copy: return None when OK, otherwise the reason.
 # ---------------------------------------------------------------------------------------------
-def _jpeg_end(data: io.BufferedReader, size: int, start: int = 0) -> int | str:
-    """Walks JPEG markers from ``start``; returns offset just after EOI, or an error string."""
+_JPEG_STANDALONE = {0x01, *range(0xD0, 0xD8)}
+
+
+def _jpeg_end(data: io.BufferedReader, size: int, start: int = 0, quirks: list[str] | None = None) -> int | str:
+    """Walks JPEG markers from ``start``; returns offset just after EOI, or an error string.
+
+    2.12: tolerant like libjpeg (and so every viewer and Telegram/WhatsApp/phone gallery): stray bytes between
+    segments are skipped ("extraneous bytes before marker"), and a file that ends inside the image data without
+    the 2-byte EOI marker is reported in ``quirks`` (``no_eoi``) instead of failing; the caller looks for glued programs and then
+    transfers it with a note.
+    """
     data.seek(start)
     if data.read(2) != b"\xff\xd8":
         return "JPEG does not start with SOI"
     pos = start + 2
+    seen_sos = False
     while pos < size:
         data.seek(pos)
         if data.read(1) != b"\xff":
-            return f"Corrupt JPEG marker at offset {pos}"
+            # stray bytes before the next marker: find the next 0xFF followed by a real marker byte
+            data.seek(pos)
+            window = data.read(min(size - pos, 1 << 16))
+            j = 0
+            while True:
+                j = window.find(b"\xff", j)
+                if j == -1 or j == len(window) - 1 or window[j + 1] not in (0x00, 0xFF):
+                    break
+                j += 1
+            if j == -1 or j == len(window) - 1:
+                if seen_sos and quirks is not None:
+                    quirks.append("no_eoi")
+                    return size
+                return f"Corrupt JPEG marker at offset {pos}"
+            if quirks is not None and "stray" not in quirks:
+                quirks.append("stray")
+            pos += j
+            data.seek(pos + 1)
         b = data.read(1)
         while b == b"\xff":  # optional fill bytes
             b = data.read(1)
         if not b:
+            if seen_sos and quirks is not None:
+                quirks.append("no_eoi")
+                return size
             return "Truncated JPEG marker"
         marker = b[0]
         pos = data.tell()
         if marker == 0xD9:
             return pos
-        if 0xD0 <= marker <= 0xD7 or marker == 0x01:
+        if marker in _JPEG_STANDALONE:
             continue
         seg_len_raw = data.read(2)
         if len(seg_len_raw) != 2:
+            if seen_sos and quirks is not None:
+                quirks.append("no_eoi")
+                return size
             return "Truncated JPEG segment"
         seg_len = struct.unpack(">H", seg_len_raw)[0]
         if seg_len < 2 or pos + seg_len > size:
@@ -301,11 +334,17 @@ def _jpeg_end(data: io.BufferedReader, size: int, start: int = 0) -> int | str:
         pos += seg_len
         if marker != 0xDA:
             continue
+        if not seen_sos and quirks is not None:
+            quirks.append(f"sos:{pos}")
+        seen_sos = True
         # SOS: skip entropy-coded data up to the next real marker (not stuffing 0xFF00 or RSTn).
         data.seek(pos)
         while True:
             chunk = data.read(1 << 20)
             if not chunk:
+                if quirks is not None:
+                    quirks.append("no_eoi")
+                    return size
                 return "JPEG has no EOI marker"
             i = 0
             found = -1
@@ -324,12 +363,16 @@ def _jpeg_end(data: io.BufferedReader, size: int, start: int = 0) -> int | str:
                 break
             pos += len(chunk) - 1 if chunk.endswith(b"\xff") else len(chunk)
             data.seek(pos)
+    if seen_sos and quirks is not None:
+        quirks.append("no_eoi")
+        return size
     return "JPEG has no EOI marker"
 
 
 def _check_jpeg(path: Path, size: int) -> str | None:
+    quirks: list[str] = []
     with path.open("rb") as f:
-        end = _jpeg_end(f, size)
+        end = _jpeg_end(f, size, quirks=quirks)
         if isinstance(end, str):
             return end
         # Multi-Picture Format (camera previews) appends further complete JPEG images; allow only those.
@@ -340,12 +383,29 @@ def _check_jpeg(path: Path, size: int) -> str | None:
             if nxt == b"\xff\xd8":
                 end2 = _jpeg_end(f, size, end)
                 if isinstance(end2, str):
-                    return f"Appended image invalid: {end2}"
+                    break  # a broken preview copy is unknown trailing data, judged below
                 end = end2
                 guard += 1
                 continue
             break
-    return inspect_tail(path, end, size, "jpeg", _REJECT_TAIL[0]) if end < size else None
+    if "no_eoi" in quirks:
+        # Without an end marker anything glued after the picture hides inside the image data, so look for
+        # programs, archives, documents and scripts there (the same strong signatures as after any file's end).
+        first_sos = next((int(q[4:]) for q in quirks if q.startswith("sos:")), 0)
+        hit = filetype.dangerous_after(path, first_sos, size)
+        if hit:
+            return hit
+        # Viewers show such a picture (a cut-off one with a grey bottom); it is the person's own file and holds
+        # nothing that can run, so it is transferred with a note instead of being called damaged.
+        return note("تصویر علامت پایان JPEG را ندارد (برخی برنامه‌ها و پیام‌رسان‌ها آن را نمی‌نویسند)؛ بی‌خطر است. "
+                    "اگر پایین تصویر خاکستری دیده شد، فایل اصلی کامل ذخیره نشده بوده است", "image_end")
+    if end < size:
+        tail = inspect_tail(path, end, size, "jpeg", _REJECT_TAIL[0])
+        if tail:
+            return tail
+    if "stray" in quirks:
+        return note("بین بخش‌های تصویر چند بایت اضافه هست (کار برخی برنامه‌ها)؛ تصویر سالم است", "image_end")
+    return None
 
 
 def _check_png(path: Path, size: int) -> str | None:

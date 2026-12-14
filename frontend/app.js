@@ -279,6 +279,7 @@ function contentNote(n) {
     text_variant: L("متن است ولی دقیقاً در قالب این پسوند نوشته نشده؛ بی‌خطر است.", "Text, but not exactly in this format's layout; safe."),
     header_size: L("دستگاه ضبط، اندازهٔ فایل را در سرآیند ننوشته است؛ محتوا کامل بررسی شد.", "The recorder did not write the file size; the content was checked."),
     leading_data: L("پیش از شروع PDF چند خط خالی هست؛ بی‌خطر است.", "A few blank lines come before the PDF starts; safe."),
+    image_end: L("علامت پایان تصویر نیست یا بین بخش‌هایش چند بایت اضافه هست (کار برخی برنامه‌ها و پیام‌رسان‌ها مثل تلگرام)؛ بی‌خطر است.", "The picture has no end marker or a few stray bytes between its parts (some apps and messengers such as Telegram do this); safe."),
   };
   return T[n.code] || n.text || "";
 }

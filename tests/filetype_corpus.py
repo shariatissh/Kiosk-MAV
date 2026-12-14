@@ -158,6 +158,28 @@ def _google_motion_photo() -> bytes:
     return _fx("i_exif.jpg") + _fx("motion.mp4") + _fx("motion.mp4")
 
 
+def _jpeg_no_app0(name: str) -> bytes:
+    """Messenger-style JPEG (Telegram, WhatsApp re-encode): SOI straight into the tables, no JFIF/EXIF segment."""
+    d = _fx(name)
+    assert d[2:4] in (b"\xff\xe0", b"\xff\xe1")
+    return d[:2] + d[4 + struct.unpack(">H", d[4:6])[0]:]
+
+
+def _jpeg_no_eoi(name: str) -> bytes:
+    """Picture saved without the 2-byte EOI end marker (some messengers, editors and cut-off saves)."""
+    d = _fx(name)
+    assert d.endswith(b"\xff\xd9")
+    return d[:-2]
+
+
+def _jpeg_stray_bytes() -> bytes:
+    """Stray bytes between two segments ("extraneous bytes before marker" in libjpeg; viewers ignore them)."""
+    d = _fx("i.jpg")
+    i = d.index(b"\xff\xdb")
+    j = i + 2 + struct.unpack(">H", d[i + 2:i + 4])[0]
+    return d[:j] + b"\x00\x13\x37" + d[j:]
+
+
 def _mp4_zero_padded() -> bytes:
     return _fx("v.mp4") + b"\x00" * 8192
 
@@ -201,6 +223,13 @@ def build_cases() -> list[Case]:
         Case("PHOTO.JPG", _fx("i.jpg"), "ok", "upper-case extension"),
         Case("samsung.jpg", _samsung_jpeg(), "ok", "Samsung motion photo with SEF trailer"),
         Case("pixel.jpg", _google_motion_photo(), "ok", "Google motion photo (JPEG + MP4)"),
+        Case("telegram.jpg", _jpeg_no_app0("i.jpg"), "ok", "messenger JPEG without a JFIF/EXIF segment"),
+        Case("telegram-prog.jpg", _jpeg_no_app0("i_prog.jpg"), "ok", "progressive JPEG without a JFIF segment"),
+        Case("no-end.jpg", _jpeg_no_eoi("i.jpg"), "ok", "JPEG without the EOI end marker"),
+        Case("no-end-prog.jpg", _jpeg_no_eoi("i_prog.jpg"), "ok", "progressive JPEG without the EOI end marker"),
+        Case("cut-off.jpg", _fx("i.jpg")[:800], "ok",
+             "picture cut off inside the image data (viewers show a grey bottom; nothing can run)"),
+        Case("stray.jpg", _jpeg_stray_bytes(), "ok", "stray bytes between JPEG segments"),
         Case("padded.mp4", _mp4_zero_padded(), "ok", "camera pads the file with zeros"),
         Case("mailer.pdf", _pdf_trailing_junk(), "ok", "bytes after %%EOF added by a mail system"),
         Case("leading.pdf", _pdf_leading_junk(), "ok", "blank lines before %PDF- (readers accept 1 KiB)"),
@@ -286,6 +315,8 @@ def build_cases() -> list[Case]:
         (_fx("doc.pdf") + PLAIN_ZIP, "polyglot.pdf", "PDF with a ZIP glued after %%EOF"),
         (_fx("v.mp4") + PE, "polyglot.mp4", "MP4 with a program glued after it"),
         (_fx("i.jpg") + _fx("motion.mp4") + PE, "polyglot2.jpg", "motion photo with a program glued after it"),
+        (_jpeg_no_eoi("i.jpg") + PE, "noend-pe.jpg", "JPEG without end marker hiding a program after the image data"),
+        (_jpeg_no_eoi("i_prog.jpg") + PLAIN_ZIP, "noend-zip.jpg", "JPEG without end marker hiding a ZIP"),
     ]:
         c.append(Case(claimed, data, "fake", why))
     images_only = {"jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "heic"}
@@ -299,7 +330,7 @@ def build_cases() -> list[Case]:
     ]
     # ---------------------------------------------------------------- damaged / unrecognisable
     c += [
-        Case("half.jpg", _fx("i.jpg")[: len(_fx("i.jpg")) // 2], "damaged", "JPEG cut in half (card pulled out)"),
+        Case("half.jpg", _fx("i.jpg")[: len(_fx("i.jpg")) // 2], "damaged", "JPEG cut before its image data (card pulled out)"),
         Case("noise.jpg", bytes((i * 73 + 41) % 256 for i in range(4096)), "damaged", "random bytes named .jpg"),
         Case("zeros.mp4", b"\x00" * 4096, "damaged", "empty sectors named .mp4"),
         Case("cut.docx", _fx("doc.docx")[:2000], "damaged", "Word document cut short"),

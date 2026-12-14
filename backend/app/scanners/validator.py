@@ -84,7 +84,7 @@ class ValidationResult:
     # "damaged" = broken or unrecognisable; "disguised" = program/script/archive under another name.
     verdict: str = ""
     note: str = ""            # Persian note shown next to a transferred file ("" = nothing to say)
-    note_code: str = ""       # renamed | extra_known | extra_data | text_variant | header_size | leading_data
+    note_code: str = ""       # renamed | extra_known | extra_data | text_variant | header_size | leading_data | image_end
     real_type: str = ""       # what the content really is (English), when it differs from the extension
     real_type_fa: str = ""
     validate_as: str = ""     # the extension whose checks were applied

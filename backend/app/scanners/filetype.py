@@ -710,6 +710,28 @@ def _dangerous_in(data: bytes, base_offset: int = 0) -> str | None:
     return None
 
 
+def dangerous_after(path: Path, start: int, end: int) -> Problem | None:
+    """2.12: strong program/archive/document/script signatures in ``path[start:end]`` (used for a JPEG with no
+    end marker, where glued data would hide inside the image data). Returns a danger Problem or None."""
+    if end - start > TAIL_SCAN_BYTES:
+        return Problem("تصویر بدون علامت پایان و بزرگ‌تر از حد بررسی است", "damaged", "extra_unknown")
+    with path.open("rb") as f:
+        f.seek(start)
+        carry = b""
+        left = end - start
+        while left > 0:
+            chunk = f.read(min(4 << 20, left))
+            if not chunk:
+                break
+            data = carry + chunk
+            found = _dangerous_in(data)
+            if found:
+                return danger(f"فایل چندچهره (polyglot): داخل دادهٔ تصویر یک {found} پنهان شده است", "polyglot")
+            carry = data[-4200:]
+            left -= len(chunk)
+    return None
+
+
 def _all_padding(path: Path, start: int, end: int) -> bool:
     with path.open("rb") as f:
         f.seek(start)

@@ -17,6 +17,10 @@ genuine files disguised; asked for a professional, near error-free solution)
   `spoof_action`), and **inspect what follows the end** of a file (known camera and media data accepted, programs,
   archives, documents and scripts glued after it = polyglot, unknown data ≤ 64 KiB noted, more = damaged when
   `reject_trailing_data` is on).
+- JPEG read like every viewer reads it (Saeed, 2026-12-14: a photo saved from Telegram still failed): stray bytes
+  between segments are skipped, and a picture without the 2-byte EOI end marker (messengers, editors, a save cut off
+  inside the image data) is transferred with a note instead of being called damaged. The image data of such a file is
+  searched for programs, archives, documents and scripts, since glued data would hide there (= disguised).
 - Equivalent extensions: a role that allows .jpg also allows .jpeg/.jpe/.jfif (also .tif/.tiff, .aif/.aiff,
   .mpg/.mpeg, .yml/.yaml, .heic/.heif and a few engineering/science pairs). The format picker lists them in the
   tooltip and finds them by search; .jpe and .jfif are not separate formats.
