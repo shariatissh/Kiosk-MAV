@@ -12,9 +12,16 @@ from enum import Enum
 from pathlib import Path
 
 from backend.app.config import SecurityPolicyConfig
-from backend.app.scanners import documents
+from backend.app.scanners import documents, filetype
 from backend.app.scanners.software import SOFTWARE_EXTS
-from backend.app.scanners.formats import FFPROBE_EXTS, HEAD_BYTES, check_header, check_structure
+from backend.app.scanners.formats import (
+    FFPROBE_EXTS,
+    HEAD_BYTES,
+    check_header,
+    check_structure,
+    custom_format,
+    supported_extensions,
+)
 
 try:
     import magic as _pymagic
@@ -24,63 +31,9 @@ except Exception:
     _pymagic = None  # type: ignore[assignment]
     HAS_LIBMAGIC = False
 
-# Dangerous executable/script/archive/document magic prefixes that must NEVER masquerade as media!
-DANGEROUS_MAGIC_PREFIXES: list[tuple[bytes, str]] = [
-    (b"MZ", "Windows PE/EXE executable"),
-    (b"\x7fELF", "Linux ELF executable"),
-    (b"\xfe\xed\xfa\xce", "Mach-O 32-bit executable"),
-    (b"\xfe\xed\xfa\xcf", "Mach-O 64-bit executable"),
-    (b"\xcf\xfa\xed\xfe", "Mach-O little-endian executable"),
-    (b"\xca\xfe\xba\xbe", "Mach-O Universal / Java Class binary"),
-    (b"#!", "Shell / Script shebang"),
-    (b"PK\x03\x04", "ZIP/DOCX/JAR archive"),
-    (b"Rar!\x1a\x07", "RAR archive"),
-    (b"7z\xbc\xaf\x27\x1c", "7-Zip archive"),
-    (b"\x1f\x8b\x08", "GZIP archive"),
-    (b"BZh", "BZIP2 archive"),
-    (b"\xfd7zXZ\x00", "XZ archive"),
-    (b"L\x00\x00\x00\x01\x14\x02\x00", "Windows LNK shortcut"),
-    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "Microsoft Office OLE/MSI document"),
-    (b"%PDF-", "PDF document"),
-    (b"{\\rtf", "RTF document"),
-    (b"<?php", "PHP script"),
-    (b"<script", "HTML/JS script"),
-    (b"<!doctype html", "HTML document"),
-    (b"<html", "HTML document"),
-]
-
-DANGEROUS_MIMES_PREFIXES = (
-    "application/x-executable",
-    "application/x-dosexec",
-    "application/x-elf",
-    "application/x-mach-binary",
-    "application/x-sharedlib",
-    "application/x-pie-executable",
-    "application/x-shellscript",
-    "application/x-msdownload",
-    "application/x-msi",
-    "application/x-bat",
-    "application/javascript",
-    "application/pdf",
-    "text/x-shellscript",
-    "text/x-python",
-    "text/x-php",
-)
-
-VIDEO_CONTAINER_EXTENSIONS = FFPROBE_EXTS
-
-# 2.2: some allowed formats legitimately use a container that is "dangerous" under any other extension
-# (an Office file IS a ZIP, a .doc IS an OLE2 file). Only these pairs are exempt; the deep structure check then
-# proves the container really holds that format (a JAR renamed to .docx has no word/document.xml).
-LEGIT_CONTAINER: dict[str, set[str]] = {}
-for _e in documents.ZIP_CONTAINER_EXTS | {"drp", "3mf", "kmz", "epub", "dwf"}:
-    LEGIT_CONTAINER.setdefault(_e, set()).add("ZIP/DOCX/JAR archive")
-for _e in documents.OLE_EXTS:
-    LEGIT_CONTAINER.setdefault(_e, set()).add("Microsoft Office OLE/MSI document")
-LEGIT_CONTAINER.setdefault("pdf", set()).add("PDF document")
-LEGIT_CONTAINER.setdefault("ai", set()).add("PDF document")  # 2.7: Illustrator files are PDF-compatible
-LEGIT_CONTAINER.setdefault("rtf", set()).add("RTF document")
-LEGIT_MIME_PREFIX = {"pdf": "application/pdf", "ai": "application/pdf"}
+# 2.11: the decision whether a file is disguised moved to scanners/filetype.py (identify + decide). libmagic only
+# supplies the MIME type shown in reports; it never decides (its guesses such as "text/x-python" for a .txt file
+# with code in it were a main source of false alarms).
 
 # Documents up to this size are inspected already in the review (structure + active content), so a macro
 # document is shown as blocked before the transfer starts. Bigger ones are inspected on the scratch copy.
@@ -126,6 +79,25 @@ class ValidationResult:
     media_info: dict | None = None
     # 2.2: active content found in a document (macros, JavaScript, embedded objects...); allowed only by role
     active_content: list[str] | None = None
+    # 2.11: how the content relates to the extension. "" = matches; "harmless" = another inert format of the
+    # same kind (transferred with a note); "other" = a real file of a format the role does not allow;
+    # "damaged" = broken or unrecognisable; "disguised" = program/script/archive under another name.
+    verdict: str = ""
+    note: str = ""            # Persian note shown next to a transferred file ("" = nothing to say)
+    note_code: str = ""       # renamed | extra_known | extra_data | text_variant | header_size | leading_data
+    real_type: str = ""       # what the content really is (English), when it differs from the extension
+    real_type_fa: str = ""
+    validate_as: str = ""     # the extension whose checks were applied
+
+    def note_dict(self) -> dict[str, str] | None:
+        if not self.note:
+            return None
+        return {"code": self.note_code, "text": self.note, "real": self.real_type, "real_fa": self.real_type_fa}
+
+
+def allowed_set(policy: SecurityPolicyConfig) -> set[str]:
+    """The role's formats plus their equivalent names (.jpg also allows .jpeg/.jpe/.jfif, .tif allows .tiff...)."""
+    return filetype.expand_allowed({e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())})
 
 
 def needs_content_check(relative_path: str, policy: SecurityPolicyConfig) -> bool:
@@ -136,7 +108,7 @@ def needs_content_check(relative_path: str, policy: SecurityPolicyConfig) -> boo
     if filename_rejection_reason(relative_path.replace("\\", "/").strip("/")):
         return False
     ext = Path(relative_path).suffix.lstrip(".").lower()
-    return ext in {e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())}
+    return ext in allowed_set(policy)
 
 
 def is_benign_junk(rel_path: str, junk_patterns: list[str]) -> bool:
@@ -151,13 +123,39 @@ def is_benign_junk(rel_path: str, junk_patterns: list[str]) -> bool:
     return False
 
 
-def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, mime: str) -> ValidationResult | None:
+def _problem_result(problem: str, mime: str, base: ValidationResult | None, what: str) -> ValidationResult | None:
+    """Turns a structure finding into a result by its severity; None = only a note (recorded on ``base``)."""
+    sev = filetype.severity_of(problem)
+    if sev == "note":
+        if base is not None and not base.note:
+            base.note, base.note_code = str(problem), getattr(problem, "code", "") or "extra_data"
+        return None
+    if sev == "danger":
+        return ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=mime, verdict="disguised",
+                                reason=f"{what} مشکوک است:  {problem}")
+    return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=mime, verdict="damaged",
+                            reason=f"فایل خراب است:  {problem}")
+
+
+def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, mime: str,
+                           base: ValidationResult | None = None, claimed: str = "") -> ValidationResult | None:
     """Runs the document checks; returns a blocking result, or None (and records allowed findings)."""
-    problem = documents.check_document_structure(ext, path, getattr(policy, "reject_trailing_data", True))
-    if problem:
-        return ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=mime,
-                                reason=f"ساختار سند خراب یا مشکوک است:  {problem}")
-    findings = documents.find_active_content(ext, path)
+    problem: str | None
+    if ext in ("html", "xml-office"):
+        problem, findings = filetype.check_markup(path, ext)
+        if problem:
+            res = _problem_result(problem, mime, base, "ساختار سند")
+            if res is not None:
+                return res
+    else:
+        problem = documents.check_document_structure(ext, path, getattr(policy, "reject_trailing_data", True))
+        if problem:
+            res = _problem_result(problem, mime, base, "ساختار سند")
+            if res is not None:
+                return res
+        findings = documents.find_active_content(ext, path)
+    if claimed in filetype.TEXT_WITH_OWN_CHECK and claimed != ext:
+        findings = list(findings) + documents.find_active_content(claimed, path)
     if findings and getattr(policy, "active_content_action", "block") != "allow":
         return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=mime, active_content=findings,
                                 reason="محتوای فعال در سند (برای نقش شما مجاز نیست): " + "، ".join(findings))
@@ -168,39 +166,31 @@ def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, m
 
 
 def detect_mime_and_magic(file_path: Path, fast_header_only: bool = False) -> tuple[str, str | None, bytes]:
-    """Reads first 64 bytes (+ optional libmagic) and returns (detected_mime, dangerous_sig_or_None, head_bytes)."""
+    """Reads the first 1 KiB and returns (MIME type for reports, None, head bytes). 2.11: libmagic is only a label;
+    the second value is kept for compatibility and is always None (filetype.identify decides)."""
     try:
         with file_path.open("rb") as handle:
             head = handle.read(HEAD_BYTES)
     except OSError:
         return "application/octet-stream", None, b""
-
-    # C2: a BOM or leading whitespace must not hide a dangerous signature.
-    normalized = head
-    for bom in (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
-        if normalized.startswith(bom):
-            normalized = normalized[len(bom):]
-            break
-    normalized_lower = normalized.lstrip().lower()
-    for sig, label in DANGEROUS_MAGIC_PREFIXES:
-        if head.startswith(sig) or normalized.startswith(sig) or normalized_lower.startswith(sig.lower()):
-            return "application/x-dangerous-magic", label, head
-
     mime = "application/octet-stream"
-    if HAS_LIBMAGIC and _pymagic is not None:
+    if HAS_LIBMAGIC and _pymagic is not None and head:
         try:
-            if fast_header_only:
-                mime = _pymagic.from_buffer(head, mime=True) or "application/octet-stream"
-            else:
-                mime = _pymagic.from_file(str(file_path), mime=True) or "application/octet-stream"
+            mime = (_pymagic.from_buffer(head, mime=True) if fast_header_only
+                    else _pymagic.from_file(str(file_path), mime=True)) or mime
         except Exception:
             mime = "application/octet-stream"
-
-    for bad_mime in DANGEROUS_MIMES_PREFIXES:
-        if mime.startswith(bad_mime):
-            return mime, f"Dangerous/disallowed MIME type: {mime}", head
-
     return mime, None, head
+
+
+def _with(res: ValidationResult, base: ValidationResult) -> ValidationResult:
+    """Carries the content verdict and note of ``base`` onto a later result."""
+    for k in ("verdict", "real_type", "real_type_fa", "validate_as"):
+        if not getattr(res, k):
+            setattr(res, k, getattr(base, k))
+    if base.note and not res.note:
+        res.note, res.note_code = base.note, base.note_code
+    return res
 
 
 def fast_preflight_validate_file(
@@ -208,99 +198,100 @@ def fast_preflight_validate_file(
     relative_path: str,
     policy: SecurityPolicyConfig,
 ) -> ValidationResult:
-    """Ultra-fast (<1ms per file) header-only validation executed BEFORE copying to NVMe or AV scanning!
+    """Fast validation of the first 1 KiB (plus container directories) executed BEFORE copying or AV scanning.
 
-    Catches:
       1. Benign OS/camera junk -> SKIPPED_JUNK
-      2. Disallowed extension (.pdf, .exe, .zip, ...) -> BLOCKED_POLICY
-      3. Spoofed/renamed files (e.g. PDF renamed to .jpg/.mp4, EXE renamed to .mp4, wrong magic bytes) -> SPOOFED
+      2. Format the role does not allow, dangerous name -> BLOCKED_POLICY (the file is not opened)
+      3. 2.11: the real content is identified (filetype.identify) and compared with the extension
+         (filetype.decide): match / harmless (VALID with a note) / other format or damaged (BLOCKED_POLICY)
+         / disguised program, script, archive (SPOOFED)
     """
     if is_benign_junk(relative_path, policy.junk_patterns):
-        return ValidationResult(
-            status=ValidationStatus.SKIPPED_JUNK,
-            reason="Benign OS/camera junk file auto-skipped",
-        )
+        return ValidationResult(status=ValidationStatus.SKIPPED_JUNK, reason="Benign OS/camera junk file auto-skipped")
 
     name_problem = filename_rejection_reason(relative_path.replace("\\", "/").strip("/"))
     if name_problem:
-        return ValidationResult(
-            status=ValidationStatus.BLOCKED_POLICY,
-            reason=f"نام فایل خطرناک است:  {name_problem}",
-        )
+        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, reason=f"نام فایل خطرناک است:  {name_problem}")
 
     ext = file_path.suffix.lstrip(".").lower()
     # Formats come from the user's role (roles.EffectiveTransferPolicy); the global policy has none -> nothing allowed.
-    allowed = {e.strip().lower().lstrip(".") for e in getattr(policy, "allowed_extensions", ())}
+    allowed = allowed_set(policy)
 
     # 2.8: a format the role does not allow is decided from the name alone. The file is never opened, which
     # makes "All allowed files" on a big drive fast (most files on a drive are usually not allowed).
     if ext not in allowed:
-        return ValidationResult(
-            status=ValidationStatus.BLOCKED_POLICY,
-            reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست",
-        )
+        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY,
+                                reason=f"فرمت '.{ext or 'بدون پسوند'}' برای نقش شما مجاز نیست")
 
-    detected_mime, danger_sig, head = detect_mime_and_magic(file_path, fast_header_only=True)
-    if danger_sig and danger_sig.startswith("Dangerous/disallowed MIME") and detected_mime.startswith(
-            LEGIT_MIME_PREFIX.get(ext, "\0")):
-        danger_sig = None
+    detected_mime, _unused, head = detect_mime_and_magic(file_path, fast_header_only=True)
+    if len(head) == 0:
+        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime="inode/x-empty",
+                                reason="فایل خالی (۰ بایت) منتقل نمی‌شود")
+
+    claimed_ok, expected_hint = check_header(ext, head)
+    if not claimed_ok and expected_hint.startswith("No content validator"):
+        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=detected_mime,
+                                reason=f"کیوسک نمی‌تواند محتوای فرمت «.{ext}» را بررسی کند، پس آن را قبول نمی‌کند")
 
     # 2.7: an allowed software format IS a program, so a program signature is expected; it is released only
     # when its exact SHA-256 was approved by two administrators (pipeline/engine.py), whatever its header says.
     if ext in SOFTWARE_EXTS:
-        danger_sig = None
+        if not claimed_ok:
+            return ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=detected_mime, verdict="disguised",
+                                    reason=f"فایل جعلی یا خراب: پسوند «.{ext}» با محتوای فایل جور نیست ({expected_hint})")
+        return ValidationResult(status=ValidationStatus.VALID, detected_mime=detected_mime, validate_as=ext,
+                                reason="Pre-flight header check passed")
 
-    # Check dangerous/non-media signatures masquerading under an allowed extension!
-    if danger_sig:
-        if danger_sig in LEGIT_CONTAINER.get(ext, ()):
-            pass
-        else:
-            return ValidationResult(
-                status=ValidationStatus.SPOOFED,
-                detected_mime=detected_mime,
-                reason=f"فایل جعلی: پسوندش «.{ext}» است ولی در واقع {danger_sig} است",
-            )
+    real = filetype.identify(file_path, head)
+    base = ValidationResult(status=ValidationStatus.VALID, detected_mime=detected_mime, validate_as=ext,
+                            reason="Pre-flight header check passed")
+    supported = supported_extensions()
+    decision: filetype.Decision | None = None
+    if real.dangerous and not filetype.same_format(ext, real):
+        decision = filetype.decide(ext, real, allowed, supported)
+    elif not claimed_ok:
+        decision = filetype.decide(ext, real, allowed, supported)
+    elif (real.strong and real.group in ("pdf", "word", "sheet", "slides")
+          and not filetype.same_format(ext, real) and custom_format(ext) is None):
+        # the first bytes fit the extension (a ZIP or OLE2 header, or a weak check such as "any 84 bytes" for a
+        # binary STL) but the inner structure says another office/PDF document: judge it as that document
+        decision = filetype.decide(ext, real, allowed, supported)
 
-    if len(head) == 0:
-        return ValidationResult(
-            status=ValidationStatus.BLOCKED_POLICY,
-            detected_mime="inode/x-empty",
-            reason="فایل خالی (۰ بایت) منتقل نمی‌شود",
-        )
+    if decision is not None:
+        base.real_type, base.real_type_fa = real.label, real.label_fa
+        if decision.verdict == "disguised":
+            return _with(ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=detected_mime,
+                                          verdict="disguised", reason=decision.reason), base)
+        if decision.verdict in ("damaged", "other"):
+            return _with(ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=detected_mime,
+                                          verdict=decision.verdict, reason=decision.reason), base)
+        base.validate_as = decision.validate_as or ext
+        if decision.verdict == "harmless":
+            base.verdict = "harmless"
+            base.note, base.note_code = decision.reason, "renamed"
+            if base.validate_as not in ("html", "xml-office"):
+                ok2, hint2 = check_header(base.validate_as, head)
+                if not ok2:
+                    return _with(ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=detected_mime,
+                                                  verdict="damaged", reason=f"فایل خراب است:  {hint2}"), base)
+        elif not claimed_ok and real.ext in supported:
+            base.validate_as = real.ext
 
-    # Positive magic-byte verification for EVERY allowed extension (no validator -> not accepted).
-    magic_ok, expected_hint = check_header(ext, head)
-    if not magic_ok and expected_hint.startswith("No content validator"):
-        return ValidationResult(
-            status=ValidationStatus.BLOCKED_POLICY,
-            detected_mime=detected_mime,
-            reason=f"کیوسک نمی‌تواند محتوای فرمت «.{ext}» را بررسی کند، پس آن را قبول نمی‌کند",
-        )
-    if not magic_ok:
-        return ValidationResult(
-            status=ValidationStatus.SPOOFED,
-            detected_mime=detected_mime,
-            reason=f"فایل جعلی یا خراب: پسوند «.{ext}» با محتوای واقعی فایل ({detected_mime}) جور نیست ({expected_hint})",
-        )
-
-    if ext in documents.ALL_EXTS:
+    v_ext = base.validate_as
+    if v_ext in documents.ALL_EXTS or v_ext in ("html", "xml-office"):
         try:
             small = file_path.stat().st_size <= PREFLIGHT_DOCUMENT_BYTES
         except OSError:
             small = False
         if small:
-            doc = _active_content_result(ext, file_path, policy, detected_mime)
+            doc = _active_content_result(v_ext, file_path, policy, detected_mime, base, claimed=ext)
             if doc is not None:
-                return doc
-
-    return ValidationResult(
-        status=ValidationStatus.VALID,
-        detected_mime=detected_mime,
-        reason="Pre-flight header check passed",
-    )
+                return _with(doc, base)
+    return base
 
 
 def inspect_video_container_ffprobe(
+
     file_path: Path, timeout_seconds: int = 120
 ) -> tuple[bool | None, str, dict | None]:
     """Non-destructively inspects container structure using ffprobe.
@@ -371,51 +362,48 @@ def validate_media_file(
         return pre
 
     ext = file_path.suffix.lstrip(".").lower()
+    v_ext = pre.validate_as or ext
 
     active: list[str] | None = pre.active_content
-    if ext in documents.ALL_EXTS:
+    if v_ext in documents.ALL_EXTS or v_ext in ("html", "xml-office"):
         # always re-run on the scratch copy (the bytes that are actually released), whatever the preflight saw
-        doc = _active_content_result(ext, file_path, policy, pre.detected_mime)
+        doc = _active_content_result(v_ext, file_path, policy, pre.detected_mime, pre, claimed=ext)
         if doc is not None and doc.status != ValidationStatus.VALID:
-            return doc
+            return _with(doc, pre)
         active = doc.active_content if doc is not None else None
 
-    problem = None if ext in documents.ALL_EXTS else check_structure(
-        ext, file_path, reject_trailing_data=policy.reject_trailing_data)
+    problem = None if (v_ext in documents.ALL_EXTS or v_ext in ("html", "xml-office")) else check_structure(
+        v_ext, file_path, reject_trailing_data=policy.reject_trailing_data)
     if problem:
-        return ValidationResult(
-            status=ValidationStatus.SPOOFED,
-            detected_mime=pre.detected_mime,
-            reason=f"ساختار فایل خراب یا مشکوک است:  {problem}",
-        )
+        res = _problem_result(problem, pre.detected_mime, pre, "ساختار فایل")
+        if res is not None:
+            return _with(res, pre)
 
     media_info = None
-    if policy.verify_ffprobe_media and ext in FFPROBE_EXTS:
+    if policy.verify_ffprobe_media and v_ext in FFPROBE_EXTS:
         ok, msg, media_info = inspect_video_container_ffprobe(file_path, policy.ffprobe_timeout_seconds)
         if ok is None:
             if policy.require_deep_validation:
-                return ValidationResult(
-                    status=ValidationStatus.UNVERIFIABLE,
-                    detected_mime=pre.detected_mime,
-                    reason=msg,
-                )
+                return _with(ValidationResult(status=ValidationStatus.UNVERIFIABLE, detected_mime=pre.detected_mime,
+                                              reason=msg), pre)
         elif not ok:
-            return ValidationResult(
-                status=ValidationStatus.SPOOFED,
-                detected_mime=pre.detected_mime,
-                reason=msg,
-            )
+            if msg.startswith(("Suspicious executable attachment", "Disallowed stream type")):
+                return _with(ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=pre.detected_mime,
+                                              verdict="disguised", reason=msg), pre)
+            return _with(ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=pre.detected_mime,
+                                          verdict="damaged", reason=f"فایل خراب است:  {msg}"), pre)
 
-    return ValidationResult(
+    return _with(ValidationResult(
         status=ValidationStatus.VALID,
         detected_mime=pre.detected_mime,
         reason="Valid bit-exact file" + (" (allowed active content: " + ", ".join(active) + ")" if active else ""),
         media_info=media_info,
         active_content=active,
-    )
+    ), pre)
 
 
 validate_file = validate_media_file
+
 
 
 def deep_validation_available() -> tuple[bool, str]:

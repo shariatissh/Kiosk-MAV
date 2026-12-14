@@ -81,6 +81,10 @@ def _preflight_payload(pf, effective_policy, role_pol, username: str, device_id:
         "junk_count": len(pf.junk),
         "blocked_count": len(blocked_files),
         "spoofed_count": len(spoofed_files),
+        # 2.11: transferred files whose content differs from the extension in a harmless way (shown with a note)
+        "noted_count": sum(1 for i in pf.valid if i.note),
+        "damaged_count": sum(1 for i in pf.blocked if i.verdict == "damaged"),
+        "other_format_count": sum(1 for i in pf.blocked if i.verdict == "other"),
         "valid_files": valid_files[:5000],
         "blocked_files": blocked_files[:5000],
         "spoofed_files": spoofed_files[:5000],

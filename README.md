@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.10.2** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.11.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -53,7 +53,7 @@
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-tar -xzf kiosk-mav-2.10.2.tar.gz && cd kiosk-mav-2.10.2
+tar -xzf kiosk-mav-2.11.0.tar.gz && cd kiosk-mav-2.11.0
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -116,7 +116,7 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 24.04/26.04) with three install rol
 - **Kiosk**: a person brings an external drive; files are opened read-only, classified by content, checked by several
   antivirus engines (ClamAV, YARA, Kaspersky KESL, Defender/ESET/Sophos/Bitdefender presets, ICAP, REST, custom
   CLI) with fail-closed rules, and only clean files are delivered bit for bit to SMBv3, SFTP, NFS or local
-  destinations with end-to-end SHA-256 and a signed `_SCAN_MANIFEST.json`. Malware or a disguised file rolls the
+  destinations with end-to-end SHA-256 and a signed `_SCAN_MANIFEST.json`. Malware or a disguised file (2.11: really dangerous content only; harmless wrong names pass with a note) rolls the
   whole session back and quarantines the evidence.
 - **Central management console** (2.5): vCenter-style management of kiosks and MAV servers: one-time connect codes,
   mutual TLS on port 8443 (devices pull, the console never connects to them), signed group profiles, optional

@@ -18,8 +18,10 @@ import struct
 import zipfile
 from pathlib import Path
 from collections.abc import Callable
+from typing import Any
 
-from backend.app.scanners import catalog, documents, enterprise, software
+from backend.app.scanners import catalog, documents, enterprise, filetype, software
+from backend.app.scanners.filetype import danger, inspect_tail, note
 
 HEAD_BYTES = 1024
 MAX_SIDECAR_BYTES = 16 * 1024 * 1024
@@ -84,9 +86,9 @@ def _ts_header(head: bytes, packet: int, offset: int) -> tuple[bool, str]:
 
 
 def _text_header(ext: str, head: bytes) -> tuple[bool, str]:
-    body = _strip_bom(head)
-    if b"\x00" in body and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
+    if filetype.text_encoding(head) is None:
         return False, "Binary data in a text sidecar"
+    body = _strip_bom(head)
     if ext == "vtt" and not body.lstrip().startswith(b"WEBVTT"):
         return False, "WebVTT must start with 'WEBVTT'"
     if ext in ("ass", "ssa") and not body.lstrip().lower().startswith(b"[script info]"):
@@ -109,7 +111,7 @@ def _reg(exts: set[str] | tuple[str, ...], fn: HeaderCheck) -> None:
         _HEADER_CHECKS[e] = fn
 
 
-_reg(("jpg", "jpeg"), lambda e, h: (h.startswith(b"\xff\xd8\xff"), "Expected JPEG header (FF D8 FF)"))
+_reg(("jpg", "jpeg", "jpe", "jfif"), lambda e, h: (h.startswith(b"\xff\xd8\xff"), "Expected JPEG header (FF D8 FF)"))
 _reg(("png",), lambda e, h: (h.startswith(b"\x89PNG\r\n\x1a\n"), "Expected PNG header"))
 _reg(("gif",), lambda e, h: (h.startswith((b"GIF87a", b"GIF89a")), "Expected GIF header"))
 _reg(("bmp",), lambda e, h: (h.startswith(b"BM") and len(h) >= 26, "Expected BMP header"))
@@ -218,16 +220,21 @@ def supported_extensions() -> set[str]:
 FORMAT_GROUPS: dict[str, tuple[str, ...]] = catalog.GROUPS
 
 
-def format_catalog() -> list[dict[str, str]]:
+def format_catalog() -> list[dict[str, Any]]:
     """Every format a role may allow (the validator can verify it), with its display group, risk and names."""
     group_of = {ext: g for g, exts in FORMAT_GROUPS.items() for ext in exts}
     order = {g: i for i, g in enumerate(FORMAT_GROUPS)}
     items = []
     for e in supported_extensions():
+        if e in filetype.ALIAS_ONLY:
+            continue  # 2.11: only another name of a listed format (allowed together with it)
         c = _CUSTOM.get(e)
-        item = {"ext": e, "group": "custom" if c else group_of.get(e, "other"),
+        item: dict[str, Any] = {"ext": e, "group": "custom" if c else group_of.get(e, "other"),
                 "check": "signature" if c else ("deep" if e in DEEP_CHECKED_EXTS else "header"),
                 "risk": catalog.risk_of(e, custom=bool(c))}
+        same = sorted(filetype.equivalents(e) - {e})
+        if same and not c:
+            item["also"] = same  # 2.11: equivalent names that a role allowing this format accepts too
         if c:
             item["label"] = c.label
         elif e in catalog.NAMES:
@@ -337,12 +344,8 @@ def _check_jpeg(path: Path, size: int) -> str | None:
                 end = end2
                 guard += 1
                 continue
-            f.seek(end)
-            tail = f.read(min(size - end, 64 * 1024))
-            if tail.strip(b"\x00\xff") or size - end > 64 * 1024:
-                return f"{size - end} byte(s) of trailing data after JPEG EOI (possible polyglot)"
             break
-    return None
+    return inspect_tail(path, end, size, "jpeg", _REJECT_TAIL[0]) if end < size else None
 
 
 def _check_png(path: Path, size: int) -> str | None:
@@ -361,9 +364,7 @@ def _check_png(path: Path, size: int) -> str | None:
                 return "PNG chunk exceeds file size"
             f.seek(pos)
             if ctype == b"IEND":
-                if pos != size:
-                    return f"{size - pos} byte(s) of trailing data after PNG IEND (possible polyglot)"
-                return None
+                return inspect_tail(path, pos, size, "png", _REJECT_TAIL[0]) if pos != size else None
         return "PNG has no IEND chunk"
 
 
@@ -391,7 +392,7 @@ def _check_gif(path: Path, size: int) -> str | None:
                 return "GIF has no trailer"
             if b == b"\x3b":
                 pos = f.tell()
-                return None if pos == size else f"{size - pos} byte(s) of trailing data after GIF trailer"
+                return None if pos == size else inspect_tail(path, pos, size, "gif", _REJECT_TAIL[0])
             if b == b"\x21":
                 f.read(1)
                 if not skip_sub_blocks():
@@ -414,11 +415,14 @@ def _check_riff(path: Path, size: int) -> str | None:
         hdr = f.read(12)
     if hdr[:4] == b"RF64":
         return None  # 64-bit sizes live in ds64; ffprobe validates the stream
-    declared = struct.unpack("<I", hdr[4:8])[0] + 8
-    if declared > size:
-        return f"RIFF declares {declared} bytes but file has {size} (truncated)"
+    field = struct.unpack("<I", hdr[4:8])[0]
+    declared = field + 8
+    if field in (0, 0xFFFFFFFF) or declared > size:
+        # recorders that stream or stop early leave the size empty, 'unknown' or too big; ffprobe checks the data
+        return note("اندازهٔ ثبت‌شده در سرآیند فایل کامل نیست (ضبط‌کننده آن را ننوشته است)؛ محتوا با ffprobe بررسی شد",
+                    "header_size")
     if size - declared > 1:
-        return f"{size - declared} byte(s) of trailing data after RIFF chunk (possible polyglot)"
+        return inspect_tail(path, declared + (declared & 1), size, "riff", _REJECT_TAIL[0])
     return None
 
 
@@ -429,7 +433,7 @@ def _check_aiff(path: Path, size: int) -> str | None:
     if declared > size:
         return "AIFF FORM chunk truncated"
     if size - declared > 1:
-        return f"{size - declared} byte(s) of trailing data after AIFF FORM chunk"
+        return inspect_tail(path, declared + (declared & 1), size, "aiff", _REJECT_TAIL[0])
     return None
 
 
@@ -447,6 +451,8 @@ def _check_iso_bmff(path: Path, size: int) -> str | None:
                 return "Truncated ISO-BMFF box header"
             box_size, box_type = struct.unpack(">I4s", hdr)
             if not re.fullmatch(rb"[\x20-\x7e]{4}", box_type):
+                if seen_media:  # the movie is complete; judge what follows it (padding, or a glued file)
+                    return inspect_tail(path, pos, size, "iso", _REJECT_TAIL[0])
                 return f"Invalid ISO-BMFF box type at offset {pos}"
             if box_size == 1:
                 large = f.read(8)
@@ -473,23 +479,16 @@ def _check_text_sidecar(path: Path, size: int, ext: str) -> str | None:
     if size > MAX_SIDECAR_BYTES:
         return f"Sidecar larger than {MAX_SIDECAR_BYTES // (1024 * 1024)} MB"
     raw = path.read_bytes()
-    text: str
-    try:
-        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            text = raw.decode("utf-16")
-        else:
-            text = _strip_bom(raw).decode("utf-8")
-    except UnicodeDecodeError:
-        try:
-            text = raw.decode("cp1256")  # legacy Persian/Arabic subtitle files
-        except UnicodeDecodeError:
-            return "Sidecar is not valid text"
-    if re.search(r"[\x00-\x08\x0b\x0e-\x1f\x7f]", text):
+    enc = filetype.text_encoding(raw)  # UTF-8, UTF-16 with or without BOM, or Windows-1256 (legacy Persian)
+    if enc is None:
+        return "Sidecar is not valid text"
+    text = raw.decode(enc, errors="replace")
+    if len(filetype._BAD_CONTROL.findall(text)) > max(1, len(text) // 256):
         return "Control characters in text sidecar"
     lowered = text.lower()
     for needle in ("<script", "javascript:", "<iframe", "<object", "<embed", "vbscript:"):
         if needle in lowered:
-            return f"Active content ('{needle}') inside text sidecar"
+            return danger(f"Active content ('{needle}') inside text sidecar")
     return None
 
 
@@ -504,7 +503,7 @@ def _check_xml_sidecar(path: Path, size: int, ext: str) -> str | None:
         try:
             root = DET.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
         except DefusedXmlException as exc:
-            return f"Unsafe XML construct: {exc.__class__.__name__}"
+            return danger(f"Unsafe XML construct: {exc.__class__.__name__}")
     except ImportError:  # pragma: no cover - defusedxml is a hard dependency
         return "defusedxml not installed; cannot validate XML sidecar safely"
     except Exception as exc:
@@ -512,10 +511,10 @@ def _check_xml_sidecar(path: Path, size: int, ext: str) -> str | None:
     lowered = raw.lower()
     for needle in (b"<script", b"javascript:", b"<html", b"<?php", b"xmlns:xsl", b"<xsl:"):
         if needle in lowered:
-            return f"Active content ({needle.decode()}) inside XML sidecar"
+            return danger(f"Active content ({needle.decode()}) inside XML sidecar")
     for pi in re.findall(rb"<\?([A-Za-z0-9_:-]+)", raw):
         if pi.lower() not in (b"xml", b"xpacket", b"adobe-xap-filters"):
-            return f"Unexpected XML processing instruction <?{pi.decode(errors='replace')}?>"
+            return danger(f"Unexpected XML processing instruction <?{pi.decode(errors='replace')}?>")
     if ext == "xmp" and "xmpmeta" not in root.tag and "RDF" not in root.tag:
         return "XMP sidecar has no x:xmpmeta/rdf:RDF root"
     return None
@@ -536,12 +535,12 @@ def _check_project_archive(path: Path, size: int, ext: str) -> str | None:
             for info in infos:
                 name = info.filename
                 if name.startswith(("/", "\\")) or ".." in Path(name.replace("\\", "/")).parts or ":" in name:
-                    return f"Unsafe path inside project archive: {name}"
+                    return danger(f"Unsafe path inside project archive: {name}")
                 if info.flag_bits & 0x1:
-                    return "Encrypted entries are not allowed in project archives"
+                    return danger("Encrypted entries are not allowed in project archives")
                 total += info.file_size
                 if info.compress_size and info.file_size / max(1, info.compress_size) > 200:
-                    return f"Suspicious compression ratio for {name} (zip bomb)"
+                    return danger(f"Suspicious compression ratio for {name} (zip bomb)")
                 if total > 4 * MAX_PROJECT_ARCHIVE_BYTES:
                     return "Project archive expands beyond safe size"
                 if info.is_dir():
@@ -549,7 +548,7 @@ def _check_project_archive(path: Path, size: int, ext: str) -> str | None:
                 with zf.open(info) as member:
                     head = member.read(8)
                 if head.startswith(DANGEROUS_EMBEDDED_PREFIXES):
-                    return f"Executable/archive embedded in project archive: {name}"
+                    return danger(f"Executable/archive embedded in project archive: {name}")
             bad = zf.testzip()
             if bad:
                 return f"CRC error in project archive entry {bad}"
@@ -569,8 +568,14 @@ def _check_project_archive(path: Path, size: int, ext: str) -> str | None:
     return None
 
 
+# 2.11: whether unknown data after a file's end counts as damage (policy reject_trailing_data); set per call
+_REJECT_TAIL = [True]
+
+
 def check_structure(ext: str, path: Path, reject_trailing_data: bool = True) -> str | None:
-    """Deep structural validation. Returns None if valid, else a reason string."""
+    """Deep structural validation. Returns None if valid, else a reason (a ``filetype.Problem`` says how bad:
+    note / danger; a plain string means damaged)."""
+    _REJECT_TAIL[0] = reject_trailing_data
     size = path.stat().st_size
     if size == 0:
         return "Empty file"
@@ -592,9 +597,7 @@ def check_structure(ext: str, path: Path, reject_trailing_data: bool = True) -> 
             return _check_xml_sidecar(path, size, ext)
         if ext in PROJECT_ARCHIVE_EXTS:
             return _check_project_archive(path, size, ext)
-        if not reject_trailing_data:
-            return None
-        if ext in ("jpg", "jpeg"):
+        if ext in ("jpg", "jpeg", "jpe", "jfif"):
             return _check_jpeg(path, size)
         if ext == "png":
             return _check_png(path, size)

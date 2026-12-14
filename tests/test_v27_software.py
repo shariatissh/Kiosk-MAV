@@ -39,7 +39,7 @@ def test_software_formats_have_content_checks(tmp_path: Path):
     _, deep = check(tmp_path, "disk.iso", iso, policy(["iso"]))
     assert deep.status == ValidationStatus.VALID
     _, deep = check(tmp_path, "fake.iso", b"\x00" * 0x9000, policy(["iso"]))
-    assert deep.status == ValidationStatus.SPOOFED
+    assert deep.status == ValidationStatus.BLOCKED_POLICY and deep.verdict == "damaged"  # 2.11: empty sectors
 
 
 def test_templates_never_contain_software():

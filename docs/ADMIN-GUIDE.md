@@ -88,7 +88,14 @@ Tabs worth knowing:
   exact SHA-256 on *File protection › Approved software*. Unapproved files are held and appear there as requests.
 - **Scan policy**: action on malware and on disguised files (stop the whole session and roll back, or quarantine the
   file), fail-closed on engine errors and on stale databases, minimum healthy engines, minimum clean verdicts per
-  file, deep media validation (ffprobe), trailing data.
+  file, deep media validation (ffprobe), large unknown data after a file's end.
+- **Disguised-file detection (2.11)**: the kiosk identifies what each file really is. Only really dangerous content
+  (programs, scripts, shortcuts, installers, archives, pages with scripts, a disallowed document named as another
+  kind, polyglots) is *disguised*. A harmless file of the same kind under a wrong extension (PNG named .jpg, docx
+  named .doc, a bank's HTML/CSV export named .xls, MKV named .mp4) is checked as what it is and transferred with a
+  note (`content_note` in the manifest); a broken file is *damaged* and an inert file of a disallowed kind is
+  *another format*; both are left out without stopping the transfer. Equivalent extensions (.jpg/.jpeg/.jpe/.jfif,
+  .tif/.tiff, .aif/.aiff, .mpg/.mpeg, .yml/.yaml, .heic/.heif…) follow each other in a role.
 - **Destinations**: SMBv3 (encrypted), SFTP, NFSv4, local staging; each has a write test.
 - **Secure org storage** (kiosk only, under Transfer): a registered organisation drive per user (serial + marker
   signed with the kiosk key, writable only during that user's transfer) or a personal folder on a destination.

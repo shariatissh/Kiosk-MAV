@@ -508,6 +508,13 @@ def run_transfer_pipeline(
                     manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
                                            "status": "blocked_policy", "reason": val.reason})
                     _outcome(rel_path, "blocked_policy", size_bytes, val.reason)
+                    if val.verdict in ("damaged", "other"):
+                        # 2.11: a broken file, or a real file of another format, is left out; the transfer goes on
+                        record_audit(action="transfer.file_not_transferred", actor=username, severity="WARNING",
+                                     resource_type="transfer_session", resource_id=session_id,
+                                     details={"file": rel_path, "sha256": file_sha256, "verdict": val.verdict,
+                                              "real_type": val.real_type, "reason": val.reason})
+                        continue
                     if policy.unsupported_action in ("strict_abort_rollback", "block_preflight"):
                         abort_status = "aborted_policy"
                         abort_reason = f"File blocked by deep validation: {rel_path} ({val.reason})"
@@ -636,7 +643,8 @@ def run_transfer_pipeline(
                 c.transferred += size_bytes
                 db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
                                     sha256=upload_sha, detected_mime=val.detected_mime, status="clean",
-                                    reason="Verified clean" + (" (CDR reconstructed)" if cdr_info else ""),
+                                    reason="Verified clean" + (" (CDR reconstructed)" if cdr_info else "")
+                                    + (f" | {val.note}" if val.note else ""),
                                     scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
                 entry: dict[str, Any] = {
                     "path": rel_path, "size_bytes": size_bytes, "sha256": upload_sha, "mime": val.detected_mime,
@@ -645,6 +653,8 @@ def run_transfer_pipeline(
                 }
                 if cdr_info:
                     entry["cdr"] = cdr_info
+                if val.note:
+                    entry["content_note"] = val.note_dict()  # 2.11: e.g. a PNG saved as .jpg, a motion photo
                 if software_approval:
                     entry["software_approval"] = software_approval
                     record_audit(action="transfer.software_released", actor=username, severity="WARNING",
@@ -658,8 +668,11 @@ def run_transfer_pipeline(
                                           "role": user_role})
                 manifest_files.append(entry)
                 _sync_row(session_row)
+                ev_clean: dict[str, Any] = {"path": rel_path, "status": "clean", "size_bytes": size_bytes}
+                if val.note:
+                    ev_clean["note"] = val.note_dict()
                 _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
-                      recent_event={"path": rel_path, "status": "clean", "size_bytes": size_bytes})
+                      recent_event=ev_clean)
             except TransferCancelledError:
                 abort_status = "aborted_user"
                 abort_reason = "انتقال را کاربر لغو کرد و فایل‌های موقت پاک شدند."

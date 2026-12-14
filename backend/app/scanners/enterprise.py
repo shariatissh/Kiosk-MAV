@@ -70,6 +70,12 @@ OBJ_KEYWORDS = (b"#", b"v ", b"vt ", b"vn ", b"vp ", b"f ", b"o ", b"g ", b"s ",
 DBF_VERSIONS = {0x02, 0x03, 0x04, 0x05, 0x30, 0x31, 0x32, 0x43, 0x63, 0x83, 0x8B, 0x8E, 0xCB, 0xF5, 0xFB}
 
 
+def _danger(text: str) -> str:
+    from backend.app.scanners.filetype import danger
+
+    return danger(text)
+
+
 def _strip_bom(data: bytes) -> bytes:
     for bom in (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
         if data.startswith(bom):
@@ -78,8 +84,9 @@ def _strip_bom(data: bytes) -> bytes:
 
 
 def _is_text(head: bytes) -> bool:
-    body = _strip_bom(head)
-    return b"\x00" not in body or head.startswith((b"\xff\xfe", b"\xfe\xff"))
+    from backend.app.scanners import filetype
+
+    return filetype.text_encoding(head) is not None
 
 
 def _first_line(head: bytes) -> bytes:
@@ -247,7 +254,7 @@ def _xml_problem(path: Path, size: int, root: str) -> str | None:
         try:
             tree = DET.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
         except DefusedXmlException as exc:
-            return f"Unsafe XML construct: {exc.__class__.__name__}"
+            return _danger(f"Unsafe XML construct: {exc.__class__.__name__}")
     except Exception as exc:
         return f"Malformed XML: {str(exc)[:120]}"
     if tree.tag.rsplit("}", 1)[-1] != root:
@@ -255,7 +262,7 @@ def _xml_problem(path: Path, size: int, root: str) -> str | None:
     low = raw.lower()
     for needle in (b"<script", b"javascript:", b"<?php", b"<xsl:"):
         if needle in low:
-            return f"Active content ({needle.decode()}) inside the XML file"
+            return _danger(f"Active content ({needle.decode()}) inside the XML file")
     return None
 
 
@@ -292,7 +299,7 @@ def _zip_problem(ext: str, path: Path, size: int, reject_trailing: bool) -> str 
         infos = zf.infolist()
         names = [i.filename for i in infos]
         if any(i.flag_bits & 0x1 for i in infos):
-            return f"Encrypted entries inside the .{ext} container"
+            return _danger(f"Encrypted entries inside the .{ext} container")
         need = ZIP_BASED[ext]
         if ext == "epub":
             if not infos or infos[0].filename != "mimetype" or zf.read("mimetype").strip() != b"application/epub+zip":
@@ -308,11 +315,11 @@ def _zip_problem(ext: str, path: Path, size: int, reject_trailing: bool) -> str 
             with zf.open(info) as member:
                 head = member.read(8)
             if head.startswith(DANGEROUS_PREFIXES):
-                return f"Program or nested archive inside the .{ext} container: {info.filename}"
+                return _danger(f"Program or nested archive inside the .{ext} container: {info.filename}")
         bad = zf.testzip()
         if bad:
             return f"CRC error in entry {bad}"
-    return documents._zip_trailing_problem(path, size) if reject_trailing else None
+    return documents._zip_trailing_problem(path, size, reject_trailing)
 
 
 def _sqlite_problem(path: Path, size: int) -> str | None:
@@ -497,7 +504,7 @@ def _dicom_problem(path: Path, size: int) -> str | None:
     with path.open("rb") as f:
         pre = f.read(132)
     if pre[:128].startswith(DANGEROUS_PREFIXES) or pre[:128].lstrip(b"\x00").startswith(DANGEROUS_PREFIXES):
-        return "DICOM preamble holds a program (PE/ELF/ZIP polyglot)"
+        return _danger("DICOM preamble holds a program (PE/ELF/ZIP polyglot)")
     if pre[128:132] != b"DICM":
         return "DICOM prefix missing"
     return None
