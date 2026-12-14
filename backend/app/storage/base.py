@@ -51,6 +51,24 @@ def compute_sha256(file_path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
     return h.hexdigest()
 
 
+MANIFEST_NAME = "_SCAN_MANIFEST.json"
+# 2.11: config_json key of a destination that also keeps the signed receipt (manifest + .sig) in each transfer
+# folder. Off for new destinations; the 0012 migration switched it on for every destination that existed before.
+RECEIPT_KEY = "write_manifest"
+
+
+def receipt_files(manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None) -> dict[str, bytes]:
+    """The files ``commit_session`` writes next to the transferred files. ``None`` = the destination does not keep
+    the receipt in the folder (it always stays in the kiosk database and can be downloaded from the reports)."""
+    if manifest_bytes is None:
+        return {}
+    return {MANIFEST_NAME: manifest_bytes, **(extra_files or {})}
+
+
+def wants_receipt(config: dict[str, Any] | None) -> bool:
+    return bool((config or {}).get(RECEIPT_KEY, False))
+
+
 class TransferCancelledError(Exception):
     """Raised immediately when an operator cancels an active transfer."""
 
@@ -60,7 +78,8 @@ class BaseStorageDriver(ABC):
     1. begin_session(transfer_id, final_rel_path) -> prepares hidden .inflight_<transfer_id>
     2. upload_file(local_path, rel_file_path, expected_sha256) -> writes the file, then READS IT BACK from the
        destination and verifies its SHA-256 against the hash computed when it was read from the USB (C4)
-    3. commit_session(manifest_bytes, extra_files) -> writes _SCAN_MANIFEST.json (+ .sig) + atomically renames
+    3. commit_session(manifest_bytes, extra_files) -> writes _SCAN_MANIFEST.json (+ .sig) when the destination keeps
+       the receipt in the folder (manifest_bytes is None otherwise, 2.11) + atomically renames
     4. abort_session() -> completely deletes .inflight_<transfer_id> (Rollback on malware/error)
     """
 
@@ -70,6 +89,7 @@ class BaseStorageDriver(ABC):
         self.transfer_id: str = ""
         self.final_rel_path: str = ""
         self.inflight_rel_path: str = ""
+        self.write_receipt: bool = wants_receipt(config)
 
     @abstractmethod
     def test_connection(self) -> dict[str, Any]:
@@ -84,8 +104,9 @@ class BaseStorageDriver(ABC):
         ...
 
     @abstractmethod
-    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
-        """Writes the manifest (+ extra files such as its detached signature) and atomically promotes."""
+    def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
+        """Writes the manifest (+ extra files such as its detached signature), unless ``manifest_bytes`` is None,
+        and atomically promotes."""
         ...
 
     @abstractmethod

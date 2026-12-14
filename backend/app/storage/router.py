@@ -15,6 +15,7 @@ from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, get_current_user, require_admin
 from backend.app.config import get_config_manager
 from backend.app.db import StorageDestination, get_db
+from backend.app.storage.base import RECEIPT_KEY, wants_receipt
 from backend.app.storage.factory import SUPPORTED_DRIVERS, build_driver_from_row
 from backend.app.storage.secure import SECURE_DRIVER, user_view
 
@@ -49,6 +50,11 @@ def _extract_and_store_secrets(config: dict[str, Any], existing_cfg: dict[str, A
         clean["password_secret_ref"] = ref
     elif existing_cfg and existing_cfg.get("password_secret_ref") and "password_secret_ref" not in clean:
         clean["password_secret_ref"] = existing_cfg["password_secret_ref"]
+    # 2.11: the receipt-in-folder choice is a plain on/off; a client that does not send it keeps what was set
+    if RECEIPT_KEY in clean:
+        clean[RECEIPT_KEY] = bool(clean[RECEIPT_KEY])
+    else:
+        clean[RECEIPT_KEY] = wants_receipt(existing_cfg)
     return clean
 
 
@@ -68,6 +74,7 @@ def _serialize_destination(row: StorageDestination, include_config: bool = False
         "is_default": row.is_default,
         "path_template": row.path_template,
         "config": cfg if include_config else None,
+        "write_manifest": wants_receipt(cfg) if include_config else None,
         "last_test_status": row.last_test_status,
         "last_test_message": row.last_test_message,
         "last_tested_at": row.last_tested_at,
@@ -139,7 +146,7 @@ def api_create_destination(
         actor=admin.username,
         resource_type="storage_destination",
         resource_id=str(row.id),
-        details={"name": row.name, "driver": row.driver},
+        details={"name": row.name, "driver": row.driver, "write_manifest": wants_receipt(clean_cfg)},
         db=db,
     )
     return _serialize_destination(row, include_config=True)
@@ -163,10 +170,12 @@ def api_update_destination(
         row.is_default = payload.is_default
     if payload.path_template is not None:
         row.path_template = payload.path_template
+    existing_cfg = json.loads(row.config_json or "{}")
+    receipt_before = wants_receipt(existing_cfg)
     if payload.config is not None:
-        existing_cfg = json.loads(row.config_json or "{}")
         clean_cfg = _extract_and_store_secrets(payload.config, existing_cfg)
         row.config_json = json.dumps(clean_cfg, ensure_ascii=False)
+    receipt_after = wants_receipt(json.loads(row.config_json or "{}"))
     db.commit()
     db.refresh(row)
     record_audit(
@@ -174,7 +183,8 @@ def api_update_destination(
         actor=admin.username,
         resource_type="storage_destination",
         resource_id=str(row.id),
-        details={"name": row.name, "enabled": row.enabled},
+        details={"name": row.name, "enabled": row.enabled, "write_manifest": receipt_after,
+                 **({"write_manifest_was": receipt_before} if receipt_before != receipt_after else {})},
         db=db,
     )
     return _serialize_destination(row, include_config=True)

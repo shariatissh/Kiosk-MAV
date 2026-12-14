@@ -15,6 +15,21 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.11.0
+
+- **Nothing changes by itself.** Every destination that exists at upgrade time (and the org-drive setting, if secure
+  org storage was in use) keeps writing the two receipt files (`_SCAN_MANIFEST.json` and `_SCAN_MANIFEST.json.sig`)
+  next to the transferred files, exactly as before. Migration `0012_v211` sets `write_manifest: true` on them and adds
+  `transfer_sessions.manifest_sig_json`.
+- Destinations you **add** from now on write only the files. To stop the two files on an existing destination, open
+  **Destinations › Manage › Edit** and turn off **Also save the signed receipt next to the files**; for org drives,
+  the switch is under **Secure org storage › Signed receipt**. Leave it on where the archive checks folders with
+  `kiosk-mav-verify` or an audit expects the files there.
+- The receipt is always stored on the kiosk: **Reports › Transfers › a transfer › Download signed receipt** (zip).
+  On the archive side: `kiosk-mav-verify <folder> --pubkey kiosk.pem --receipt receipt.zip`. Update the copy of
+  `kiosk-mav-verify` on archive servers to use `--receipt`.
+- Rolling back to 2.10.x: those versions write the receipt to every destination again.
+
 # Upgrading to 2.9.2
 
 - ESET for Linux gets update sources (vendor, mirror, ESET PROTECT, offline package, central). Nothing changes for ESET

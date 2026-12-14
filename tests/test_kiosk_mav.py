@@ -112,7 +112,9 @@ def env_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         driver="local",
         enabled=True,
         is_default=True,
-        config_json=json.dumps({"base_path": str(staging_dir)}),
+        # like a destination upgraded from before 2.11: it keeps the signed receipt next to the files
+        # (new destinations default to off; tests/test_v211_receipt.py)
+        config_json=json.dumps({"base_path": str(staging_dir), "write_manifest": True}),
     )
     db.add(dest)
     db.commit()

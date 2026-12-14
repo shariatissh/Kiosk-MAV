@@ -94,8 +94,11 @@ def test_register_org_drive_assign_and_transfer(env_ctx):
     st = _wait(client, oper, r.json()["id"])
     assert st["status"] == "completed", st["status_message"]
     assert st["destination_name"] == f"{SECURE_NAME}: Finance 01"
-    manifest = json.loads(next((org / "Kiosk-MAV").rglob("_SCAN_MANIFEST.json")).read_text())
+    # 2.11: org drives get only the files unless the administrator turns the receipt on; it stays in the database
+    assert not list((org / "Kiosk-MAV").rglob("_SCAN_MANIFEST.json*"))
+    manifest = client.get(f"/api/transfers/{r.json()['id']}", headers=oper).json()["manifest"]
     assert manifest["destination"]["driver"] == "secure_storage"
+    assert manifest["destination"]["receipt_in_folder"] is False
     assert next((org / "Kiosk-MAV").rglob("photo.jpg"))
     assert not list(env_ctx["staging_dir"].rglob("photo.jpg"))  # nothing went to the regular destination
 

@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, receipt_files
 
 
 def _read_back_sha256(path: Path) -> str:
@@ -116,10 +116,10 @@ class LocalStorageDriver(BaseStorageDriver):
         os.replace(part_file, dest_file)
         return str(dest_file)
 
-    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+    def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         base = self._base_dir()
         inflight_dir = base / self.inflight_rel_path
-        for name, data in {"_SCAN_MANIFEST.json": manifest_bytes, **(extra_files or {})}.items():
+        for name, data in receipt_files(manifest_bytes, extra_files).items():
             target = inflight_dir / name
             with target.open("wb") as fh:
                 fh.write(data)
