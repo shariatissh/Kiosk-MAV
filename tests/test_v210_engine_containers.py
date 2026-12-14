@@ -488,7 +488,7 @@ def test_docs_and_deploy():
     assert "/usr/local/libexec/kiosk-mav/kiosk-mav-engine" in ctl
     from backend.app import __version__
 
-    assert __version__.startswith("2.10.")
+    assert tuple(int(x) for x in __version__.split(".")[:2]) >= (2, 10)
     assert "## 2.10.0" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
 # ------------------------------------------------------------------------------------------ 2.10.1: troubleshooting

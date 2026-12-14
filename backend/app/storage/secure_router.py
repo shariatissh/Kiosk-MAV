@@ -27,6 +27,10 @@ class RenameDrive(BaseModel):
     label: str = Field(..., min_length=1, max_length=64)
 
 
+class SecureSettings(BaseModel):
+    write_manifest: bool
+
+
 class AssignStorage(BaseModel):
     kind: Literal["none", "drive", "folder"]
     org_drive_id: int | None = None
@@ -67,6 +71,7 @@ def api_secure_overview(_admin: CurrentUser = Depends(require_admin), db: Sessio
         "writable": d.is_mock or (d.filesystem or "").lower() in secure.WRITABLE_FS,
     } for s, d in connected.items() if s not in registered]
     return {
+        "org_drive_receipt": secure.org_drive_receipt(db),
         "drives": [_drive_view(d, connected, owners) for d in drives],
         "candidates": candidates,
         "servers": [{"id": s.id, "name": s.name, "driver": s.driver, "enabled": s.enabled} for s in servers],
@@ -80,6 +85,31 @@ def api_secure_overview(_admin: CurrentUser = Depends(require_admin), db: Sessio
             "updated_by": a.updated_by, "updated_at": a.updated_at,
         } for a in assignments],
     }
+
+
+@router.put("/secure-storage-settings")
+def api_secure_settings(payload: SecureSettings, admin: CurrentUser = Depends(require_admin),
+                        db: Session = Depends(get_db)):
+    """2.11: whether org drives also get the signed receipt (_SCAN_MANIFEST.json + .sig) in each transfer folder.
+    Personal folders follow the setting of the server destination they live on."""
+    import json
+
+    from backend.app.storage.base import RECEIPT_KEY
+
+    row = secure.ensure_secure_destination(db)
+    try:
+        cfg = json.loads(row.config_json or "{}")
+    except ValueError:
+        cfg = {}
+    before = bool(cfg.get(RECEIPT_KEY, False))
+    cfg[RECEIPT_KEY] = payload.write_manifest
+    row.config_json = json.dumps(cfg, ensure_ascii=False)
+    db.commit()
+    if before != payload.write_manifest:
+        record_audit(action="admin.secure_storage_settings", actor=admin.username, resource_type="storage_destination",
+                     resource_id=str(row.id), details={"write_manifest": payload.write_manifest,
+                                                       "write_manifest_was": before})
+    return {"org_drive_receipt": payload.write_manifest}
 
 
 @router.post("/org-drives")

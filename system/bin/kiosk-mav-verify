@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """kiosk-mav-verify – check a Kiosk-MAV transfer on the archive side.
 
-    kiosk-mav-verify TRANSFER_DIR --pubkey kiosk.pem [--pubkey kiosk2.pem ...] [--json]
+    kiosk-mav-verify TRANSFER_DIR --pubkey kiosk.pem [--pubkey kiosk2.pem ...] [--receipt receipt.zip] [--json]
 
 1. verifies the detached Ed25519 signature ``_SCAN_MANIFEST.json.sig`` over ``_SCAN_MANIFEST.json``
    against the pinned kiosk public key(s) (get it with ``kiosk-mav-ctl signing-key`` on the kiosk);
 2. recomputes SHA-256 of every file the manifest lists as ``clean`` and compares it;
 3. reports files in the directory that the manifest does not mention (added after the kiosk wrote it).
+
+Since 2.11 a destination keeps the two receipt files in the folder only when the administrator turns that on. For
+any other transfer, download the receipt in the admin panel (Reports › Transfers › the transfer › Download signed
+receipt) and pass it with ``--receipt`` (the .zip itself, or a folder holding both files).
 
 Exit codes: 0 = everything verified, 1 = verification failed, 2 = usage/IO error.
 Standalone: needs only Python 3.9+ and the ``cryptography`` package, so it can run on the archive server.
@@ -19,6 +23,7 @@ import base64
 import hashlib
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 PURPOSE = "kiosk-mav-manifest-v1"
@@ -79,10 +84,25 @@ def safe_join(root: Path, rel: str) -> Path | None:
     return p
 
 
+def read_receipt(root: Path, receipt: Path | None) -> tuple[bytes, str]:
+    """The manifest and its signature: from --receipt (zip or folder) when given, else from the transfer folder."""
+    if receipt is not None and receipt.is_file():
+        with zipfile.ZipFile(receipt) as zf:
+            return zf.read(MANIFEST), zf.read(SIG).decode("utf-8")
+    src = receipt if receipt is not None else root
+    if receipt is None and not (root / MANIFEST).exists():
+        raise OSError(f"{root / MANIFEST} not found: this destination does not keep the receipt in the folder; "
+                      "download it from the admin panel and pass it with --receipt")
+    return (src / MANIFEST).read_bytes(), (src / SIG).read_text(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Verify a Kiosk-MAV transfer directory (signature + file hashes).")
     ap.add_argument("transfer_dir", type=Path)
     ap.add_argument("--pubkey", type=Path, action="append", required=True, help="pinned kiosk public key (repeatable)")
+    ap.add_argument("--receipt", type=Path, default=None,
+                    help="the receipt downloaded from the admin panel (.zip, or a folder with both files) when the "
+                         "transfer folder does not hold _SCAN_MANIFEST.json and its .sig")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args(argv)
 
@@ -90,10 +110,10 @@ def main(argv: list[str] | None = None) -> int:
     report: dict = {"transfer_dir": str(root), "ok": False, "signature": None, "files": [], "unlisted": []}
     try:
         trusted = [load_pub(p) for p in args.pubkey]
-        manifest_bytes = (root / MANIFEST).read_bytes()
-        sig_doc = json.loads((root / SIG).read_text(encoding="utf-8"))
+        manifest_bytes, sig_text = read_receipt(root, args.receipt)
+        sig_doc = json.loads(sig_text)
         manifest = json.loads(manifest_bytes)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

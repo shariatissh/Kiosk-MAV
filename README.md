@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.10.2** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.11.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -28,7 +28,7 @@
 4. **انواع مقصد برای فایل‌ها:**
    * چند مقصد هم‌زمان: **Windows Server / NAS (SMBv3 با رمزنگاری)**، **Linux NAS (SFTP/SSH)**، **NFSv4** و پوشه‌ای روی خود دستگاه.
    * (۲.۲) **حافظه امن سازمانی** برای هر کاربر: یک فلش یا هارد سازمانی ثبت‌شده (شناسایی با شماره سریال و فایل شناسایی امضاشده با کلید کیوسک؛ فقط در طول انتقال برای نوشتن باز می‌شود) یا پوشه شخصی روی سرور سازمان.
-   * ساخت خودکار فایل **`_SCAN_MANIFEST.json`** (فهرست فایل‌ها) در پوشه مقصد، با اثر انگشت SHA-256 همه فایل‌ها، شماره سریال حافظه USB و نسخه بانک ویروس هر آنتی‌ویروس.
+   * برای هر انتقال یک **رسید امضاشده** (فایل `_SCAN_MANIFEST.json` و امضای آن) با اثر انگشت SHA-256 همه فایل‌ها، شماره سریال حافظه USB و نسخه بانک ویروس هر آنتی‌ویروس. رسید همیشه در کیوسک می‌ماند و مدیر آن را از «انتقال‌ها» دریافت می‌کند؛ (۲.۱۱) کنار فایل‌های مقصد فقط وقتی ذخیره می‌شود که مدیر برای آن مقصد روشن کرده باشد، تا عکاس و کارمند اداری فایل اضافه‌ای در پوشه‌اش نبیند.
 5. **سه روش ورود:**
    * **OAuth2 / OIDC SSO** (Keycloak, Authentik, Azure AD/Entra ID) + **LDAP / LDAPS (Active Directory)** + **Local Users (Break-Glass Admin)**.
 6. **پشتیبانی (۲.۲):** دکمه «درخواست پشتیبانی» روی کیوسک (حتی پیش از ورود) به مدیر با نام و نشانی کیوسک، کاربر، زمان و صفحه خبر می‌دهد؛ جلسه از راه دور در خود مرورگر (noVNC، بدون نصب برنامه) یا با برنامه VNC (TLS و رمز یک‌بارمصرف)، با زمان محدود، فقط برای رایانه همان مدیر، از اول «فقط مشاهده» و با نوار هشدار روی کیوسک (از اول خاموش است: `kiosk-mav-ctl remote-support on`).
@@ -53,7 +53,7 @@
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
 
 ```bash
-tar -xzf kiosk-mav-2.10.2.tar.gz && cd kiosk-mav-2.10.2
+tar -xzf kiosk-mav-2.11.0.tar.gz && cd kiosk-mav-2.11.0
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -116,7 +116,8 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 24.04/26.04) with three install rol
 - **Kiosk**: a person brings an external drive; files are opened read-only, classified by content, checked by several
   antivirus engines (ClamAV, YARA, Kaspersky KESL, Defender/ESET/Sophos/Bitdefender presets, ICAP, REST, custom
   CLI) with fail-closed rules, and only clean files are delivered bit for bit to SMBv3, SFTP, NFS or local
-  destinations with end-to-end SHA-256 and a signed `_SCAN_MANIFEST.json`. Malware or a disguised file rolls the
+  destinations with end-to-end SHA-256 and a signed receipt (`_SCAN_MANIFEST.json`, kept on the kiosk; written next
+  to the files only where the administrator turns it on, 2.11). Malware or a disguised file rolls the
   whole session back and quarantines the evidence.
 - **Central management console** (2.5): vCenter-style management of kiosks and MAV servers: one-time connect codes,
   mutual TLS on port 8443 (devices pull, the console never connects to them), signed group profiles, optional

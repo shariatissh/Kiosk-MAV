@@ -17,11 +17,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
-from backend.app.auth.security import SESSION_COOKIE, CurrentUser, get_current_user, resolve_session
+from backend.app.auth.security import SESSION_COOKIE, CurrentUser, get_current_user, require_admin, resolve_session
 from backend.app.db import RoleProfile, StorageDestination, TransferFile, TransferSession, get_db, get_session_factory
 from backend.app.storage.secure import SECURE_DRIVER, registered_serials, user_view
 from backend.app.pipeline.engine import (
@@ -292,7 +293,60 @@ def api_get_transfer(
         for f in files
     ]
     data["manifest"] = json.loads(row.manifest_json) if row.manifest_json else None
+    # 2.11: whether the signed receipt was also written into the destination folder (always before 2.11)
+    data["has_receipt"] = bool(row.manifest_json and row.manifest_signature)
+    data["receipt_in_folder"] = bool(((data["manifest"] or {}).get("destination") or {}).get("receipt_in_folder", True)) \
+        if data["has_receipt"] else False
     return data
+
+
+def receipt_signature_bytes(row: TransferSession) -> bytes:
+    """The exact ``_SCAN_MANIFEST.json.sig``. Transfers before 2.11 kept only the signature itself, so the document
+    is rebuilt from it with the kiosk's key, which is only possible while the key that signed it is still in use."""
+    if getattr(row, "manifest_sig_json", ""):
+        return row.manifest_sig_json.encode("utf-8")
+    import base64
+    import hashlib
+
+    from backend.app.signing import key_id, load_private_key, public_key_raw
+
+    pub = load_private_key().public_key()
+    if key_id(pub) != row.manifest_key_id:
+        raise HTTPException(status_code=409, detail=(
+            "امضای این انتقال با کلیدی ساخته شده که دیگر روی این کیوسک نیست؛ فایل امضا را از پوشه مقصد بردارید. "
+            "This transfer was signed with a key the kiosk no longer uses; take the .sig file from the destination folder."))
+    data = row.manifest_json.encode("utf-8")
+    doc = {"alg": "Ed25519", "purpose": "kiosk-mav-manifest-v1", "key_id": row.manifest_key_id,
+           "public_key": base64.b64encode(public_key_raw(pub)).decode("ascii"),
+           "sha256": hashlib.sha256(data).hexdigest(), "signature": row.manifest_signature}
+    return json.dumps(doc, indent=2).encode("utf-8")
+
+
+@router.get("/{session_id}/receipt.zip")
+def api_download_receipt(
+    session_id: str,
+    admin: CurrentUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """2.11: the signed receipt (_SCAN_MANIFEST.json + .sig) of a completed transfer, for audits and for
+    ``kiosk-mav-verify --receipt`` when the destination does not keep it next to the files. Administrators only."""
+    import io
+    import zipfile
+
+    row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
+    if not row or not row.manifest_json or not row.manifest_signature:
+        raise HTTPException(status_code=404, detail="این انتقال رسید امضاشده ندارد. / This transfer has no signed receipt.")
+    sig = receipt_signature_bytes(row)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("_SCAN_MANIFEST.json", row.manifest_json.encode("utf-8"))
+        zf.writestr("_SCAN_MANIFEST.json.sig", sig)
+    record_audit(action="transfer.receipt_downloaded", actor=admin.username, severity="INFO",
+                 resource_type="transfer_session", resource_id=row.id, details={})
+    safe = "".join(ch for ch in row.id if ch.isalnum() or ch in "-_")[:64] or "transfer"
+    return Response(content=buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="receipt-{safe}.zip"',
+                             "Cache-Control": "no-store"})
 
 
 def _origin_ok(websocket: WebSocket) -> bool:
