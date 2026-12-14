@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import get_config_manager
 from backend.app.db import OrgDrive, SecureStorageAssignment, StorageDestination, get_session_factory
-from backend.app.storage.base import BaseStorageDriver, sanitize_segment
+from backend.app.storage.base import BaseStorageDriver, sanitize_segment, wants_receipt
 from backend.app.storage.local import LocalStorageDriver
 
 SECURE_DRIVER = "secure_storage"
@@ -51,6 +51,16 @@ def ensure_secure_destination(db: Session) -> StorageDestination:
         db.add(row)
         db.flush()
     return row
+
+
+def org_drive_receipt(db: Session) -> bool:
+    """2.11: whether org drives also get the signed receipt (_SCAN_MANIFEST.json + .sig) in each transfer folder.
+    A personal folder follows the setting of the server destination it lives on."""
+    row = db.query(StorageDestination).filter(StorageDestination.driver == SECURE_DRIVER).first()
+    try:
+        return wants_receipt(json.loads(row.config_json or "{}")) if row else False
+    except ValueError:
+        return False
 
 
 def assignment_for(db: Session, username: str) -> SecureStorageAssignment | None:
@@ -210,7 +220,7 @@ class PersonalFolderDriver(BaseStorageDriver):
     def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
         return self.base.upload_file(local_path, rel_file_path, expected_sha256, cancel_event)
 
-    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+    def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         return self.base.commit_session(manifest_bytes, extra_files)
 
     def abort_session(self) -> None:
@@ -247,7 +257,9 @@ def build_secure_driver(username: str) -> BaseStorageDriver:
         db.commit()
         db.refresh(drive)
         db.expunge(drive)
-        return OrgDriveDriver(drive, dev)
+        drv = OrgDriveDriver(drive, dev)
+        drv.write_receipt = org_drive_receipt(db)  # 2.11: one setting for every org drive
+        return drv
     finally:
         db.close()
 

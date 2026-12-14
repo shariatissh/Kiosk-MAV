@@ -59,7 +59,7 @@ class NfsStorageDriver(LocalStorageDriver):
         self._require_mounted()
         return super().upload_file(local_path, rel_file_path, expected_sha256, cancel_event)
 
-    def commit_session(self, manifest_bytes: bytes, extra_files: dict[str, bytes] | None = None) -> str:
+    def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         self._require_mounted()
         return super().commit_session(manifest_bytes, extra_files)
 
