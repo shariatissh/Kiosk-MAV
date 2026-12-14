@@ -49,10 +49,13 @@ fingerprint is the SHA-256 of its unified tarball, which is exactly `image.diges
    pinned console key from `<data_dir>/agent/state.json`, plus the newer serial.
 3. `incus image import` (only when that fingerprint is not there), a new container `kmav-<pack>-<serial>-<rand>`
    (role `candidate`), stop the current one, start the new one, wait for `health`, then the self-test: a clean
-   payload must come back `clean` and EICAR `infected`.
+   payload must come back `clean` and EICAR `infected`. From 2.10.3, when the shim announces `scan_batch`, the
+   self-test also sends the groups `[clean, clean]` and `[clean, EICAR, clean]` and needs exactly
+   `clean, clean` and `clean, infected, clean`.
 4. Success: the old `previous` is deleted, `current` becomes `previous` (stopped), the new one `current`; the
-   manifest is written to `<data_dir>/engine-packs/<pack>/` (the old one to `.previous/<pack>`); unused
-   `kmav-engine-*` images are deleted. Failure: the new container is deleted and the current one started again
+   manifest is written to `<data_dir>/engine-packs/<pack>/` (the old one to `.previous/<pack>`); the
+   `kmav-engine-*` images are deleted (2.10.3: on the `dir` pool every container is a full copy, so a kept image only
+   doubled the engine on disk). Per engine the disk holds at most two containers: `current` and `previous`. Failure: the new container is deleted and the current one started again
    (`KMAV-ENGINE-KEPT`).
 5. A scan engine row `engine_type: "pack"`, `config {"pack_id", "runtime": "container"}` is created once
    (`max_db_age_hours` 168, YARA 0).
@@ -91,7 +94,7 @@ container, or `auto_install` is on.
 |---|---|---|---|
 | `clamav` | `main`, `daily`, `bytecode` (`.cvd`/`.cld`, optional `.sign`) | clamd `INSTREAM` (no file on disk) | Ubuntu's clamd.conf has `EnableVersionCommand false` and `FIPSCryptoHashLimits true`; the recipe turns VERSION on and FIPS limits off when no `.sign` files exist (the `.cvd` RSA signature is still checked). |
 | `yara` | `*.yar` / `*.yara` | `yara -C` on compiled rules | An EICAR rule is always added for the self-test. A rule that does not compile fails the build. |
-| `eset` | `efs*.bin`, `*.lf` or `key.txt` | `cls --clean-mode=none --no-quarantine` | Needs the internet at build time for activation and modules. The `eset_rtp` kernel module cannot load in an unprivileged container; on-demand scanning does not need it. |
+| `eset` | `efs*.bin`, `*.lf` or `key.txt` | `cls --clean-mode=none --no-quarantine`; from 2.10.3 one `cls` run per group (`kmav-scan --batch`, `--batch-command`): exit 0 only when `Total: files - N` equals the files given and nothing was detected, exit 1 with one `MATCH` line per infected file, exit 2 on any doubt | `cls` needs about 5 s to start, whatever it scans, so a group costs what one file used to. Needs the internet at build time for activation and modules. The `eset_rtp` kernel module cannot load in an unprivileged container; on-demand scanning does not need it. |
 | `kesl` | `kesl*.deb`, `*.key` or `key.txt` | `kesl-control --scan-file` | `kesl-setup.pl --autoinstall` with `DISABLE_PROTECTION=yes`, `DISABLE_FILEAV_ACTIONS=yes`, `USE_KSN=no`. KESL wants `kernel.yama.ptrace_scope=0`, a host-wide setting: check it on the kiosk. |
 | `mdatp` | `MicrosoftDefenderATPOnboardingLinuxServer.py`, optional `mdatp*.deb` | `mdatp scan custom --path` | `enforcementLevel: passive`, eBPF sensor off, no sample submission. Each mdatp version is supported for 9 months. Containers from one image may show as one device in the portal. |
 

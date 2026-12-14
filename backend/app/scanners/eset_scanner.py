@@ -265,6 +265,62 @@ class EsetScanner(BaseScanner):
                                                      file_exists=os.path.exists(target))
         return result(verdict, threat, details)
 
+    def checks_groups(self) -> bool:
+        return True
+
+    def scan_batch(self, paths: list[Path]) -> list[ScanResult] | None:
+        """2.10.3: cls loads its whole detection engine at every start (about 5 s on the test kiosk, whatever
+        the file size), so a group of files is checked with one cls run. The run's answer is used only when it
+        is unambiguous: every file counted ("Total: files - N") and nothing found, or every detection named for
+        exactly one of the files. Anything else returns None and each file is scanned on its own."""
+        if len(paths) < 2:
+            return None
+        cfg = self._cfg()
+        cls = self._cls()
+        if binary_rejection_reason(cls):
+            return None
+        targets = [str(p) for p in paths]
+        if any("\x00" in t or "\n" in t or not os.path.isabs(t) for t in targets) or len(set(targets)) != len(targets):
+            return None
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run([cls, *build_args(cfg), *targets], capture_output=True, text=True,
+                                  timeout=self.timeout_seconds + 20 * len(targets), shell=False)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        out = f"{proc.stdout}\n{proc.stderr}"
+        each = int((time.monotonic() - t0) * 1000 / len(targets))
+        tot = _TOTAL_RE.search(out)
+        det = _DETECTED_RE.search(out)
+        if not tot or int(tot.group(1)) != len(targets) or not det:
+            return None
+        hits = [m.groupdict() for m in _LINE_RE.finditer(out) if m.group("result").strip()]
+        found: dict[str, str] = {}
+        for h in hits:
+            name = h["name"]
+            owner = [t for t in targets if name == t or name.startswith(t + " ")]
+            if len(owner) != 1:
+                return None
+            found.setdefault(owner[0], h["result"].strip())
+        if proc.returncode == 0 and not found and int(det.group(1)) == 0 and int(det.group(2)) == 0:
+            pass
+        elif proc.returncode in (1, 50) and found and len(found) == int(det.group(1)):
+            pass
+        else:
+            return None
+        together = f"checked together with {len(targets) - 1} other file(s)"
+
+        def res(t: str) -> ScanResult:
+            if t in found:
+                return ScanResult(engine_id=self.engine_id, engine_name=self.name, engine_type=self.engine_type,
+                                  verdict=ScanVerdict.INFECTED, threat_name=found[t][:200],
+                                  details=f"ESET: {found[t]} ({together})"[:500], duration_ms=each, required=self.required)
+            return ScanResult(engine_id=self.engine_id, engine_name=self.name, engine_type=self.engine_type,
+                              verdict=ScanVerdict.CLEAN, details=f"ESET clean ({together})", duration_ms=each,
+                              required=self.required)
+
+        return [res(t) for t in targets]
+
     @staticmethod
     def _probe(cls: str) -> str:
         """Scans a tiny clean file and returns cls' output (header with module versions, summary)."""

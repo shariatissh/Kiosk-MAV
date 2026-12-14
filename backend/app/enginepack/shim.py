@@ -9,6 +9,13 @@ Drivers:
 * ``command`` – writes the stream to a scratch file (tmpfs in the container) and runs the engine's command
   line on it; the exit code says clean / infected, anything else is an error.
 
+2.10.3 ``scan_batch``: many files in one request. ``clamd`` forwards them one after the other on the same
+connection's worth of work (nothing on disk); ``command`` with ``--batch-command`` writes them all and starts the
+engine *once* (ESET's and Kaspersky's scanners load their whole detection engine at every start, about 3 s or
+more each time, which made every file slow). Only an answer of "all of them clean, and all of them were really
+scanned" is taken from that single run; any detection, error or doubt and the shim scans each of those files
+again on its own with the normal command, so every file still gets its own exact verdict.
+
 The shim never says "clean" for a stream it did not receive completely, an engine that failed, timed out or
 answered something it does not understand. It handles at most ``concurrency`` scans at once (from the
 manifest) so a pack cannot use more memory than its limit was sized for.
@@ -20,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import socket
 import socketserver
 import struct
@@ -38,6 +46,7 @@ from backend.app.enginepack import protocol as P
 
 class Driver(ABC):
     engine_version: str = ""
+    one_start: bool = False  # scan_batch starts the engine once for the whole group
 
     @abstractmethod
     def scan_stream(self, chunks: Iterator[bytes], size: int) -> dict[str, Any]:
@@ -49,6 +58,17 @@ class Driver(ABC):
 
     def version(self) -> dict[str, Any]:
         return {"engine_version": self.engine_version, "db_version": self.health().get("db_version", "")}
+
+    def scan_batch(self, files: list[tuple[str, int, Iterator[bytes]]]) -> tuple[list[dict[str, Any]], str]:
+        """One result per file, in order. Each file's chunks must be consumed in turn (they come off one
+        socket). The default scans them one by one; ``CommandDriver`` overrides it to start the engine once."""
+        out = []
+        for _name, size, chunks in files:
+            t0 = time.monotonic()
+            r = self.scan_stream(chunks, size)
+            r["duration_ms"] = int((time.monotonic() - t0) * 1000)
+            out.append(r)
+        return out, "single"
 
     def reload(self) -> dict[str, Any]:
         return {"message": "nothing to reload"}
@@ -133,10 +153,15 @@ class CommandDriver(Driver):
     """Runs ``argv`` (``{path}`` is replaced by the scratch file) and maps its exit code."""
 
     def __init__(self, argv: list[str], clean_codes: set[int], infected_codes: set[int], scratch: str,
-                 threat_regex: str = "", timeout: float = 300.0, version_argv: list[str] | None = None) -> None:
+                 threat_regex: str = "", timeout: float = 300.0, version_argv: list[str] | None = None,
+                 batch_argv: list[str] | None = None) -> None:
         if not argv or "{path}" not in argv:
             raise ValueError("the command must contain {path}")
+        if batch_argv and "{paths}" not in batch_argv:
+            raise ValueError("the batch command must contain {paths}")
         self.argv = argv
+        self.batch_argv = batch_argv or []
+        self.one_start = bool(self.batch_argv)
         self.clean_codes = clean_codes
         self.infected_codes = infected_codes
         self.scratch = scratch
@@ -144,32 +169,95 @@ class CommandDriver(Driver):
         self.timeout = timeout
         self.version_argv = version_argv or []
 
+    def _scan_path(self, path: str) -> dict[str, Any]:
+        argv = [a.replace("{path}", path) for a in self.argv]
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=self.timeout, shell=False)
+        except subprocess.TimeoutExpired:
+            return {"verdict": "error", "threat": "", "details": f"engine timed out after {int(self.timeout)} s", "db_version": ""}
+        out = (p.stdout + "\n" + p.stderr).strip()
+        if p.returncode in self.infected_codes:
+            threat = ""
+            if self.threat_re:
+                m = self.threat_re.search(out)
+                threat = (m.group(1) if m and m.groups() else m.group(0) if m else "").strip()
+            return {"verdict": "infected", "threat": threat or "detected", "details": "", "db_version": ""}
+        if p.returncode in self.clean_codes:
+            return {"verdict": "clean", "threat": "", "details": "", "db_version": ""}
+        return {"verdict": "error", "threat": "", "details": f"engine exit code {p.returncode}: {out[-300:]}", "db_version": ""}
+
     def scan_stream(self, chunks: Iterator[bytes], size: int) -> dict[str, Any]:
         fd, path = tempfile.mkstemp(dir=self.scratch, prefix="scan-")
         try:
             with os.fdopen(fd, "wb") as fh:
                 for c in chunks:
                     fh.write(c)
-            argv = [a.replace("{path}", path) for a in self.argv]
-            try:
-                p = subprocess.run(argv, capture_output=True, text=True, timeout=self.timeout, shell=False)
-            except subprocess.TimeoutExpired:
-                return {"verdict": "error", "threat": "", "details": f"engine timed out after {int(self.timeout)} s", "db_version": ""}
-            out = (p.stdout + "\n" + p.stderr).strip()
-            if p.returncode in self.infected_codes:
-                threat = ""
-                if self.threat_re:
-                    m = self.threat_re.search(out)
-                    threat = (m.group(1) if m and m.groups() else m.group(0) if m else "").strip()
-                return {"verdict": "infected", "threat": threat or "detected", "details": "", "db_version": ""}
-            if p.returncode in self.clean_codes:
-                return {"verdict": "clean", "threat": "", "details": "", "db_version": ""}
-            return {"verdict": "error", "threat": "", "details": f"engine exit code {p.returncode}: {out[-300:]}", "db_version": ""}
+            return self._scan_path(path)
         finally:
             try:
                 os.unlink(path)
             except OSError:
                 pass
+
+    def scan_batch(self, files: list[tuple[str, int, Iterator[bytes]]]) -> tuple[list[dict[str, Any]], str]:
+        if not self.batch_argv or len(files) < 2:
+            return super().scan_batch(files)
+        work = tempfile.mkdtemp(dir=self.scratch, prefix="batch-")
+        try:
+            paths = []
+            for i, (name, _size, chunks) in enumerate(files):
+                ext = os.path.splitext(name)[1].lower()
+                ext = ext if re.fullmatch(r"\.[a-z0-9]{1,10}", ext) else ""
+                path = os.path.join(work, f"f{i:04d}{ext}")
+                with open(path, "wb") as fh:
+                    for c in chunks:
+                        fh.write(c)
+                paths.append(path)
+            argv: list[str] = []
+            for a in self.batch_argv:
+                if a == "{paths}":
+                    argv.extend(paths)
+                else:
+                    argv.append(a.replace("{count}", str(len(paths))))
+            t0 = time.monotonic()
+            out_text = ""
+            try:
+                p = subprocess.run(argv, capture_output=True, text=True, timeout=self.timeout, shell=False)
+                code, out_text = p.returncode, p.stdout
+            except subprocess.TimeoutExpired:
+                code = -1
+            each = int((time.monotonic() - t0) * 1000 / len(paths))
+            together = f"checked together with {len(paths) - 1} other file(s)"
+            if code in self.clean_codes:
+                # the engine says: every one of these files was scanned and none had anything
+                return [{"verdict": "clean", "threat": "", "details": together, "db_version": "", "duration_ms": each}
+                        for _ in paths], "batch"
+            if code in self.infected_codes:
+                # "MATCH<TAB><file><TAB><threat>" for every file with a detection; the adapter answers this only when
+                # every file was scanned and every detection belongs to one of them, so the others are clean
+                found: dict[str, str] = {}
+                ok = True
+                for line in out_text.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) == 3 and parts[0] == "MATCH":
+                        if parts[1] not in paths:
+                            ok = False
+                        found.setdefault(parts[1], parts[2].strip() or "detected")
+                if ok and found:
+                    return [{"verdict": "infected", "threat": found[pth], "details": together, "db_version": "",
+                             "duration_ms": each} if pth in found else
+                            {"verdict": "clean", "threat": "", "details": together, "db_version": "", "duration_ms": each}
+                            for pth in paths], "batch"
+            # a detection, an error or any doubt: every file on its own, so each verdict is exact
+            out = []
+            for path in paths:
+                t1 = time.monotonic()
+                r = self._scan_path(path)
+                r["duration_ms"] = int((time.monotonic() - t1) * 1000)
+                out.append(r)
+            return out, "single"
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def health(self) -> dict[str, Any]:
         exe = self.argv[0]
@@ -197,13 +285,15 @@ class Shim:
     # one connection = one request
     def handle(self, sock: socket.socket) -> None:
         try:
-            req = P.recv_json(sock, P.MAX_HEADER)
+            req = P.recv_json(sock, P.MAX_BATCH_HEADER)
         except (P.ProtocolError, OSError):
             return
         op = req.get("op")
         try:
             if op == "scan":
                 reply = self._scan(sock, req)
+            elif op == "scan_batch":
+                reply = self._scan_batch(sock, req)
             elif op == "health":
                 reply = {"ok": True, **self._health()}
             elif op == "version":
@@ -211,18 +301,19 @@ class Shim:
                 reply = {"ok": True, "api": P.API, "pack_id": self.manifest.get("pack_id", ""),
                          "engine": (self.manifest.get("engine") or {}).get("name", ""),
                          "engine_version": v.get("engine_version", ""), "image_digest": self.image_digest,
-                         "db_version": v.get("db_version", "")}
+                         "db_version": v.get("db_version", ""), "features": list(P.FEATURES) + (["one_start"] if self.driver.one_start and P.FEATURES else [])}
             elif op == "reload":
                 reply = {"ok": True, **self.driver.reload()}
             else:
                 reply = {"ok": False, "message": "unknown op"}
         except P.ProtocolError as exc:
-            reply = {"ok": True, "verdict": "error", "threat": "", "details": f"shim: {exc}"} if op == "scan" else {"ok": False, "message": str(exc)}
+            reply = ({"ok": True, "verdict": "error", "threat": "", "details": f"shim: {exc}"} if op == "scan"
+                     else {"ok": False, "message": f"shim: {exc}"[:300]})
         except Exception as exc:
             reply = ({"ok": True, "verdict": "error", "threat": "", "details": f"engine failed: {exc.__class__.__name__}: {exc}"[:300]}
                      if op == "scan" else {"ok": False, "message": f"{exc.__class__.__name__}: {exc}"[:300]})
         try:
-            P.send_json(sock, reply, P.MAX_REPLY)
+            P.send_json(sock, reply, P.MAX_BATCH_REPLY if op == "scan_batch" else P.MAX_REPLY)
         except (P.ProtocolError, OSError):
             pass
 
@@ -267,6 +358,73 @@ class Shim:
             self.slots.release()
 
 
+    def _scan_batch(self, sock: socket.socket, req: dict[str, Any]) -> dict[str, Any]:
+        """Several files, one engine start. Any problem with the request or the stream fails the whole batch
+        (``ok: false``): the kiosk then has no verdict for any of them and treats every one as an error."""
+        files = req.get("files")
+        if not isinstance(files, list) or not files or len(files) > P.MAX_BATCH_FILES:
+            raise P.ProtocolError("invalid file list")
+        sizes = []
+        for f in files:
+            size = f.get("size") if isinstance(f, dict) else None
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise P.ProtocolError("invalid size")
+            sizes.append(size)
+        if sum(sizes) > self.max_bytes:
+            raise P.ProtocolError(f"files larger than this pack's limit ({self.max_bytes // 1048576} MB)")
+        if not self.slots.acquire(timeout=120):
+            raise P.ProtocolError("engine busy")
+        try:
+            got = [0] * len(files)
+
+            def chunks(i: int) -> Iterator[bytes]:
+                while True:
+                    c = P.recv_chunk(sock)
+                    if not c:
+                        return
+                    got[i] += len(c)
+                    if got[i] > sizes[i]:
+                        raise P.ProtocolError("more data than announced")
+                    yield c
+
+            items = [(str((f or {}).get("name") or "")[:200], sizes[i], chunks(i)) for i, f in enumerate(files)]
+            t0 = time.monotonic()
+            results, mode = self.driver.scan_batch(_Sequential(items))
+            if got != sizes:
+                raise P.ProtocolError("stream ended early")
+            if len(results) != len(files):
+                raise P.ProtocolError("the engine gave a wrong number of results")
+            out = []
+            for r in results:
+                verdict = r.get("verdict")
+                if verdict not in P.VERDICTS:
+                    r = {"verdict": "error", "details": f"driver returned {str(verdict)[:40]!r}"}
+                    verdict = "error"
+                out.append({"verdict": verdict, "threat": str(r.get("threat") or "")[:256],
+                            "details": str(r.get("details") or "")[:1000], "db_version": str(r.get("db_version") or ""),
+                            "duration_ms": int(r.get("duration_ms") or 0)})
+            return {"ok": True, "mode": mode, "results": out, "duration_ms": int((time.monotonic() - t0) * 1000)}
+        finally:
+            self.slots.release()
+
+
+class _Sequential(list):
+    """The batch's files come off one socket, so file *i* must be read to its end before file *i+1* starts:
+    iterating this list drains whatever the driver left unread of the previous file first."""
+
+    def __iter__(self):  # type: ignore[override]
+        prev = None
+        for item in list.__iter__(self):
+            if prev is not None:
+                for _ in prev:
+                    pass
+            prev = item[2]
+            yield item
+        if prev is not None:
+            for _ in prev:
+                pass
+
+
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -303,7 +461,8 @@ def build_driver(args: argparse.Namespace) -> Driver:
     codes = lambda s: {int(x) for x in s.split(",") if x.strip()}  # noqa: E731
     return CommandDriver(argv, codes(args.clean_codes), codes(args.infected_codes), args.scratch,
                          threat_regex=args.threat_regex, timeout=args.timeout,
-                         version_argv=json.loads(args.version_command) if args.version_command else None)
+                         version_argv=json.loads(args.version_command) if args.version_command else None,
+                         batch_argv=json.loads(args.batch_command) if args.batch_command else None)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -314,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--clamd-socket", default="/run/clamav/clamd.ctl")
     ap.add_argument("--command", default="[]", help='JSON list, e.g. ["/opt/av/scan","{path}"]')
     ap.add_argument("--version-command", default="")
+    ap.add_argument("--batch-command", default="",
+                    help='JSON list with {paths}; exit code in --clean-codes only when every file was scanned and is clean')
     ap.add_argument("--clean-codes", default="0")
     ap.add_argument("--infected-codes", default="1")
     ap.add_argument("--threat-regex", default="")

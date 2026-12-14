@@ -207,12 +207,49 @@ def wait_healthy(pack: str, seconds: int = 240) -> dict:
     raise EngineError(f"engine {pack} is not healthy: {str(last.get('message', ''))[:300]}")
 
 
+def shim_batch(sock_path: Path, payloads: list[bytes], timeout: float = 300.0) -> dict:
+    """2.10.3 ``scan_batch``: several files in one request, one engine start."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(str(sock_path))
+        req = {"op": "scan_batch", "id": secrets.token_hex(4),
+               "files": [{"size": len(p), "name": f"selftest-{i}.txt"} for i, p in enumerate(payloads)]}
+        s.sendall(json.dumps(req).encode() + b"\n")
+        for p in payloads:
+            if p:
+                s.sendall(struct.pack("!I", len(p)) + p)
+            s.sendall(struct.pack("!I", 0))
+        buf = b""
+        while not buf.endswith(b"\n"):
+            b = s.recv(65536)
+            if not b:
+                break
+            buf += b
+        return json.loads(buf.decode("utf-8"))
+    finally:
+        s.close()
+
+
 def selftest(pack: str) -> dict:
     sock = SOCK_ROOT / pack / "engine.sock"
     clean = shim_call(sock, "scan", b"Kiosk-MAV clean self-test payload.\n", timeout=300)
     bad = shim_call(sock, "scan", EICAR, timeout=300)
     ok = clean.get("verdict") == "clean" and bad.get("verdict") == "infected"
-    return {"ok": ok, "clean": clean, "eicar": bad}
+    out = {"ok": ok, "clean": clean, "eicar": bad}
+    try:
+        features = shim_call(sock, "version", timeout=60).get("features") or []
+    except (OSError, ValueError):
+        features = []
+    if ok and "scan_batch" in features:
+        # the group check must give each file its own verdict: EICAR in the middle of two clean files
+        a, b = b"Kiosk-MAV clean self-test payload A.\n", b"Kiosk-MAV clean self-test payload B.\n"
+        both = shim_batch(sock, [a, b])
+        mixed = shim_batch(sock, [a, EICAR, b])
+        verdicts = lambda r: [x.get("verdict") for x in (r.get("results") or [])]  # noqa: E731
+        batch_ok = verdicts(both) == ["clean", "clean"] and verdicts(mixed) == ["clean", "infected", "clean"]
+        out.update(ok=batch_ok, batch={"clean": both, "mixed": mixed})
+    return out
 
 
 # ------------------------------------------------------------------------------------------------- build (console)
@@ -508,14 +545,14 @@ def _save_manifest(pack: str, bundle: Path) -> None:
 
 
 def _cleanup_images() -> None:
-    used = set()
-    for i in instances():
-        cfg = i.get("config") or {}
-        if cfg.get("volatile.base_image"):
-            used.add(cfg["volatile.base_image"])
+    """2.10.3: every kmav-engine image goes once its container exists. On the kiosk's ``dir`` pool each container
+    is a full copy of its image, so keeping the image doubled every engine on disk (about 2.8 GB for ESET, Kaspersky
+    and ClamAV on the test kiosk, more after each rebuild until the next install). Nothing needs it afterwards: the
+    shim reports the container's ``volatile.base_image`` fingerprint, and rollback starts the previous container.
+    On copy-on-write pools Incus keeps the data the containers still share by itself."""
     for img in json.loads(incus("image", "list", "-f", "json") or "[]"):
         names = [a.get("name", "") for a in img.get("aliases") or []]
-        if any(n.startswith("kmav-engine-") for n in names) and img["fingerprint"] not in used:
+        if any(n.startswith("kmav-engine-") for n in names):
             incus("image", "delete", img["fingerprint"], check=False)
 
 
@@ -530,6 +567,9 @@ def _switch_to(pack: str, new: str, old: str | None) -> None:
         wait_healthy(pack)
         st = selftest(pack)
         if not st["ok"]:
+            if "batch" in st:
+                raise EngineError("self-test of the group check failed: "
+                                  f"{json.dumps(st['batch'], ensure_ascii=False)[:300]}")
             raise EngineError(f"self-test failed: clean={st['clean'].get('verdict')} eicar={st['eicar'].get('verdict')} "
                               f"{str(st['eicar'].get('details', ''))[:200]}")
     except EngineError:

@@ -284,7 +284,7 @@ def test_recipes_are_complete(pack):
     ap = argparse.ArgumentParser()
     for a, dflt in (("--driver", None), ("--clamd-socket", "/run/clamav/clamd.ctl"), ("--command", "[]"),
                     ("--version-command", ""), ("--clean-codes", "0"), ("--infected-codes", "1"), ("--threat-regex", ""),
-                    ("--scratch", "/tmp"), ("--timeout", "300")):
+                    ("--scratch", "/tmp"), ("--timeout", "300"), ("--batch-command", "")):
         ap.add_argument(a, default=dflt)
     args = ap.parse_args(r["shim_args"])
     args.timeout = float(args.timeout)

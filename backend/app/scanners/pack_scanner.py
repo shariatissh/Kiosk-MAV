@@ -10,6 +10,7 @@ Config (``config_json``): ``pack_id`` (an installed pack), ``runtime`` (``host``
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,6 +19,31 @@ from backend.app.enginepack.client import ShimClient
 from backend.app.enginepack.protocol import ProtocolError
 from backend.app.enginepack.runtime import EngineRuntime, runtime_for_pack, socket_allowed
 from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, ScanVerdict
+
+
+# 2.10.3 batches: at most this many files or bytes in one request (the shim keeps them in its scratch folder)
+BATCH_MAX_FILES = 64
+BATCH_MAX_BYTES = 256 * 1024 * 1024
+_FEATURES: dict[tuple, frozenset[str]] = {}
+
+
+def _groups(paths: list[Path], max_bytes: int = BATCH_MAX_BYTES) -> list[list[Path]]:
+    groups: list[list[Path]] = []
+    cur: list[Path] = []
+    size = 0
+    for p in paths:
+        try:
+            n = p.stat().st_size
+        except OSError:
+            n = 0
+        if cur and (len(cur) >= BATCH_MAX_FILES or size + n > max_bytes):
+            groups.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += n
+    if cur:
+        groups.append(cur)
+    return groups
 
 
 class PackScanner(BaseScanner):
@@ -49,6 +75,57 @@ class PackScanner(BaseScanner):
         verdict = {"clean": ScanVerdict.CLEAN, "infected": ScanVerdict.INFECTED}.get(r["verdict"], ScanVerdict.ERROR)
         db = r["db_version"] or (rt.manifest.db_version if rt.manifest else "")
         return self._result(verdict, r["threat"], r["details"], db, r["duration_ms"])
+
+    def _features(self, rt: EngineRuntime) -> frozenset[str]:
+        """What the shim on this socket can do (``scan_batch``, ``one_start``). Asked once per socket and engine
+        start (a rebuilt container answers again), never guessed: an older image keeps scanning file by file."""
+        try:
+            st = os.stat(rt.socket_path)
+        except OSError:
+            return frozenset()
+        key = (rt.socket_path, st.st_ino, st.st_mtime_ns)
+        hit = _FEATURES.get(key)
+        if hit is None:
+            try:
+                ver = ShimClient(rt.socket_path, timeout=30.0).call("version")
+                hit = frozenset(str(f) for f in (ver.get("features") or []) if isinstance(f, str))
+            except (ProtocolError, OSError, ValueError):
+                return frozenset()
+            _FEATURES[key] = hit
+        return hit
+
+    def _supports_batch(self, rt: EngineRuntime) -> bool:
+        return "scan_batch" in self._features(rt)
+
+    def checks_groups(self) -> bool:
+        rt, _why = self._resolve()
+        return rt is not None and "one_start" in self._features(rt)
+
+    def scan_batch(self, paths: list[Path]) -> list[ScanResult] | None:
+        rt, why = self._resolve()
+        if rt is None:
+            return [self._result(ScanVerdict.ERROR, details=why) for _ in paths]
+        if not self._supports_batch(rt):
+            return None
+        out: list[ScanResult] = []
+        limit = min(BATCH_MAX_BYTES, (rt.manifest.max_scan_mb if rt.manifest else 256) * 1024 * 1024)
+        for group in _groups(paths, limit):
+            if len(group) == 1:
+                out.append(self.scan_file(group[0]))
+                continue
+            # the whole group may take as long as its files would one by one, never less than one file
+            timeout = float(min(3600, self.timeout_seconds + 20 * len(group)))
+            try:
+                replies = ShimClient(rt.socket_path, timeout=timeout).scan_batch(group)
+            except (ProtocolError, OSError) as exc:
+                err = f"Engine Pack {rt.pack_id} ({rt.kind}): {exc}"[:500]
+                out.extend(self._result(ScanVerdict.ERROR, details=err) for _ in group)
+                continue
+            for r in replies:
+                verdict = {"clean": ScanVerdict.CLEAN, "infected": ScanVerdict.INFECTED}.get(r["verdict"], ScanVerdict.ERROR)
+                db = r["db_version"] or (rt.manifest.db_version if rt.manifest else "")
+                out.append(self._result(verdict, r["threat"], r["details"], db, r["duration_ms"]))
+        return out
 
     def check_health(self) -> EngineHealth:
         rt, why = self._resolve()

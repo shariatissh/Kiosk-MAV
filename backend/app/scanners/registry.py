@@ -379,3 +379,34 @@ def scan_file_multi_engine(file_path: Path, scanners: list[BaseScanner]) -> list
                 )
     results.sort(key=lambda r: r.engine_id)
     return results
+
+
+def scan_files_multi_engine(paths: list[Path], scanners: list[BaseScanner]) -> list[list[ScanResult]]:
+    """2.10.3: many files at once. Every engine gets the whole group (``scan_many``: an Engine Pack checks them
+    with one engine start), the engines run side by side within the RAM limit as in ``scan_file_multi_engine``.
+    Returns, for each path in order, the results of every engine sorted by engine id."""
+    from backend.app.enginepack.resources import max_parallel
+
+    if not paths:
+        return []
+    if not scanners:
+        return [[] for _ in paths]
+
+    def one(scanner: BaseScanner) -> list[ScanResult]:
+        try:
+            got = scanner.scan_many(paths)
+            if len(got) == len(paths):
+                return got
+            why = "the engine returned a wrong number of results"
+        except Exception as exc:
+            why = f"Unhandled scanner exception: {exc}"
+        return [ScanResult(engine_id=scanner.engine_id, engine_name=scanner.name, engine_type=scanner.engine_type,
+                           verdict=ScanVerdict.ERROR, details=why, required=scanner.required) for _ in paths]
+
+    per_engine: list[list[ScanResult]] = []
+    if len(scanners) == 1:
+        per_engine = [one(scanners[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=max_parallel(len(scanners))) as pool:
+            per_engine = list(pool.map(one, scanners))
+    return [sorted((res[i] for res in per_engine), key=lambda r: r.engine_id) for i in range(len(paths))]
