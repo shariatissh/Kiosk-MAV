@@ -146,7 +146,7 @@ class BaseScanner(ABC):
         return not (self.max_file_size_mb > 0 and size > self.max_file_size_mb * 1024 * 1024)
 
     def scan_many(self, paths: list[Path]) -> list[ScanResult]:
-        """2.10.3: one result per path, in order. Engines that can check many files with one engine start
+        """2.11.1: one result per path, in order. Engines that can check many files with one engine start
         (Engine Packs with ``scan_batch``) override ``scan_batch``; the size limit and oversize policy still
         apply to each file exactly as in ``scan_with_limits``."""
         results: list[ScanResult | None] = [None] * len(paths)

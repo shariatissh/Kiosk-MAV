@@ -89,7 +89,7 @@ class ShimClient:
                 "duration_ms": int((time.monotonic() - t0) * 1000)}
 
     def scan_batch(self, paths: list[Path]) -> list[dict[str, Any]]:
-        """2.10.3: several files in one request (``scan_batch``), so the engine starts once for all of them.
+        """2.11.1: several files in one request (``scan_batch``), so the engine starts once for all of them.
         Returns one validated result per path, in order. Raises like ``scan`` when anything goes wrong: then
         none of the files has a verdict."""
         sizes = [p.stat().st_size for p in paths]

@@ -46,7 +46,7 @@ cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I
 # One file:   kmav-scan <file>
 #   exit 0 = clean (cls exit 0, at least one object scanned, 0 detected), 1 = detected ("MATCH <name>"), 2 = error
-# Many files (Kiosk-MAV 2.10.3): kmav-scan --batch <file> <file> ...
+# Many files (Kiosk-MAV 2.11.1): kmav-scan --batch <file> <file> ...
 #   cls loads its whole detection engine at every start (about 5 s on a kiosk, whatever the file size), so a
 #   group of files is checked with ONE cls run. exit 0 = every file was scanned ("Total: files - N" is the number
 #   given) and nothing was found; exit 1 = detections, each printed as "MATCH<TAB><file><TAB><threat>" and every

@@ -382,7 +382,7 @@ def scan_file_multi_engine(file_path: Path, scanners: list[BaseScanner]) -> list
 
 
 def scan_files_multi_engine(paths: list[Path], scanners: list[BaseScanner]) -> list[list[ScanResult]]:
-    """2.10.3: many files at once. Every engine gets the whole group (``scan_many``: an Engine Pack checks them
+    """2.11.1: many files at once. Every engine gets the whole group (``scan_many``: an Engine Pack checks them
     with one engine start), the engines run side by side within the RAM limit as in ``scan_file_multi_engine``.
     Returns, for each path in order, the results of every engine sorted by engine id."""
     from backend.app.enginepack.resources import max_parallel

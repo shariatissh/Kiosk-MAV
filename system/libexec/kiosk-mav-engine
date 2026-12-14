@@ -208,7 +208,7 @@ def wait_healthy(pack: str, seconds: int = 240) -> dict:
 
 
 def shim_batch(sock_path: Path, payloads: list[bytes], timeout: float = 300.0) -> dict:
-    """2.10.3 ``scan_batch``: several files in one request, one engine start."""
+    """2.11.1 ``scan_batch``: several files in one request, one engine start."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
@@ -503,7 +503,7 @@ def _create(pack: str, name: str, fingerprint: str, m: dict) -> None:
     # On newer kernels (stacked AppArmor, Ubuntu 26.04 / kernel 7) the container's profile refuses that, the engine
     # waits for it forever and never answers. Only a pack whose signed manifest asks for it gets read-only ptrace,
     # which still sees nothing outside the container's own PID namespace.
-    # 2.10.3: every engine container may check that a process exists (kill(pid, 0), signal "exists"): KESL's
+    # 2.11.1: every engine container may check that a process exists (kill(pid, 0), signal "exists"): KESL's
     # wdserver does it about ten times a second on processes started from the host (incus exec, the shim), the
     # container's profile refused each one and the kiosk wrote ~100 MB of kern.log/syslog a day. "exists" delivers
     # nothing to the process; all other signals stay as the profile has them.
@@ -551,7 +551,7 @@ def _save_manifest(pack: str, bundle: Path) -> None:
 
 
 def _cleanup_images() -> None:
-    """2.10.3: every kmav-engine image goes once its container exists. On the kiosk's ``dir`` pool each container
+    """2.11.1: every kmav-engine image goes once its container exists. On the kiosk's ``dir`` pool each container
     is a full copy of its image, so keeping the image doubled every engine on disk (about 2.8 GB for ESET, Kaspersky
     and ClamAV on the test kiosk, more after each rebuild until the next install). Nothing needs it afterwards: the
     shim reports the container's ``volatile.base_image`` fingerprint, and rollback starts the previous container.

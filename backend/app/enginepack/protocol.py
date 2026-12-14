@@ -9,7 +9,7 @@ For ``scan`` the file follows as length-prefixed chunks (4-byte big-endian lengt
 each at most ``MAX_CHUNK``), ended by a zero length. The file is streamed, never mounted into the pack.
 The shim refuses a stream whose total differs from ``size`` or exceeds its limit.
 
-``scan_batch`` (2.10.3, announced by ``"features": ["scan_batch"]`` in the version reply) sends several files in
+``scan_batch`` (2.11.1, announced by ``"features": ["scan_batch"]`` in the version reply) sends several files in
 one connection: each file as its own chunk stream (chunks, then a zero length), in the order of ``files``. The
 engine is started once for all of them, which is what makes ESET and Kaspersky fast: their command-line
 scanners load their whole detection engine at every start. The reply has one result per file, in order.

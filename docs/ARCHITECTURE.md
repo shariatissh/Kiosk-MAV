@@ -80,12 +80,17 @@
    verdicts, no detection, no engine error) → upload into the destination's hidden `.inflight` folder → read back and
    compare SHA-256. A software file (2.7) is released only if every engine said clean and its SHA-256 is approved
    by two administrators (`backend/app/software_gate.py`); otherwise it is held and a request recorded.
-5. **Finish**: `_SCAN_MANIFEST.json` (hash of every file, drive serial, engine database versions) with a detached
-   Ed25519 signature, then an atomic promote. On malware or a disguised file in strict mode the whole session is
+5. **Finish**: the signed receipt, `_SCAN_MANIFEST.json` (hash of every file, drive serial, engine database
+   versions) with a detached Ed25519 signature, is stored in the database (`transfer_sessions.manifest_json`,
+   `manifest_sig_json`) and, only when the destination has `write_manifest` on (2.11; org drives: the setting on
+   **Secure org storage**, personal folders: their server destination), also written into the folder; then an
+   atomic promote. On malware or a disguised file in strict mode the whole session is
    rolled back (`.inflight` deleted), evidence goes to quarantine and an alert to the SIEM.
 6. **Always**: scratch cleanup, unmount, connection close, audit records.
 
-`kiosk-mav-verify` checks a delivered folder against its manifest and the pinned public key.
+`kiosk-mav-verify` checks a delivered folder against its manifest and the pinned public key. When the folder does not
+hold the receipt, an administrator downloads it (`GET /api/transfers/{id}/receipt.zip`, Reports › Transfers ›
+**Download signed receipt**) and passes it with `--receipt receipt.zip`.
 
 ### Live progress (2.8)
 

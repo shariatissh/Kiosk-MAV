@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.10.3
+## 2.11.1
 
 **Scanning was unusably slow: ESET started once per file** (Saeed, 2026-12-14: "how long can streaming a file into a
 container take?"). Measured on the test kiosk with a read-only probe: streaming a file to an engine container takes
@@ -28,13 +28,34 @@ files or a folder. A transfer of 62 files (7.2 MB) took 5 min 20 s, 317 s of it 
 - Kaspersky container log flood: KESL's wdserver checks ~10 times a second whether processes exist (`kill(pid, 0)`);
   AppArmor refused each check and logged it (147,000 lines, ~100 MB of kern.log + syslog a day on the test kiosk).
   Engine containers now allow only that harmless signal (`signal (send) set=(exists)`); applies to containers
-  created by 2.10.3 (the next install of each engine).
+  created by 2.11.1 (the next install of each engine).
 - Install self-test of a new engine image also sends `[clean, EICAR, clean]` as a group when the shim supports it.
 - Reports › File checks: each engine's details (for example "checked together with 12 other file(s)") show under it.
 - To take effect for the ESET container: upgrade the console and the kiosk, then build ESET once more on the console.
 - Guide (fa/en): new problem article "Checking files is very slow", scan-speed notes in Engine containers and ESET,
   the live scan screen's groups. Docs: ENGINE-PACKS (protocol), ENGINE-CONTAINERS (recipe, self-test). Read-only probe
   used for the numbers was run by hand and is not shipped.
+
+## 2.11.0
+
+**No more unexplained .json files next to the user's files** (Saeed, 2026-12-14: two json files were copied next to
+every transfer, useless and confusing for photographers, camera crews and office staff)
+- The two files are the transfer's **signed receipt**: `_SCAN_MANIFEST.json` (every file with its SHA-256 and each
+  antivirus verdict, the USB drive's serial, the operator, the policy and the antivirus database versions) and
+  `_SCAN_MANIFEST.json.sig` (the kiosk's Ed25519 signature over it). They let an archive prove with `kiosk-mav-verify`
+  that the files were not changed or added to after the scan.
+- Writing them next to the files is now a per-destination switch, **Also save the signed receipt next to the files**
+  (Destinations › Edit), **off for new destinations**. Org drives have one switch under **Secure org storage › Signed
+  receipt**; personal folders follow their server destination. Changes are logged (`admin.destination_updated` with
+  `write_manifest_was`, `admin.secure_storage_settings`).
+- **Upgrade: no hidden change.** Destinations that exist when you upgrade (and org drives, if used) keep writing the
+  receipt until an administrator turns it off (migration `0012_v211`). See docs/UPGRADE.md.
+- The receipt is always kept on the kiosk: **Reports › Transfers › Download signed receipt** (zip, administrators only,
+  logged as `transfer.receipt_downloaded`). The transfer details show whether it is also in the destination folder.
+  `kiosk-mav-verify --receipt receipt.zip` checks a folder that does not hold it. The manifest records
+  `destination.receipt_in_folder`.
+- Guide (fa/en): destinations, secure org storage, reports, the user's "My secure org storage" and the glossary; new
+  problem entry "Two .json files next to the transferred files".
 
 ## 2.10.2
 

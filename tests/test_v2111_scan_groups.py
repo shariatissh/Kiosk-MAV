@@ -1,4 +1,4 @@
-"""2.10.3: antivirus checks in groups. Measured on the test kiosk (2026-12-14): sending a file to an engine
+"""2.11.1: antivirus checks in groups. Measured on the test kiosk (2026-12-14): sending a file to an engine
 container takes 0-30 ms, ClamAV and Kaspersky about 70 ms a file, but ESET's command-line scanner (cls) about
 5.1 s at every start, whatever the file size and however many files it is given. Files now reach the engines in
 groups; an Engine Pack whose shim knows ``scan_batch`` starts its engine once per group, and every file still
@@ -138,7 +138,7 @@ def test_pack_scanner_groups_only_when_the_engine_can(tmp_path, pack_env, monkey
         assert [r.verdict for r in res] == [ScanVerdict.CLEAN] * 2 + [ScanVerdict.INFECTED] + [ScanVerdict.CLEAN] * 2
         assert all(r.engine_id == 7 and r.engine_name == "Fake pack" for r in res)
         assert starts.read_text().split() == ["N"]
-        # an engine image from before 2.10.3 (no "scan_batch" in its version reply): file by file, as before
+        # an engine image from before 2.11.1 (no "scan_batch" in its version reply): file by file, as before
         from backend.app.scanners import pack_scanner
 
         pack_scanner._FEATURES.clear()

@@ -269,7 +269,7 @@ class EsetScanner(BaseScanner):
         return True
 
     def scan_batch(self, paths: list[Path]) -> list[ScanResult] | None:
-        """2.10.3: cls loads its whole detection engine at every start (about 5 s on the test kiosk, whatever
+        """2.11.1: cls loads its whole detection engine at every start (about 5 s on the test kiosk, whatever
         the file size), so a group of files is checked with one cls run. The run's answer is used only when it
         is unambiguous: every file counted ("Total: files - N") and nothing found, or every detection named for
         exactly one of the files. Anything else returns None and each file is scanned on its own."""

@@ -54,7 +54,7 @@ Fail-closed rules (all give `ERROR`, never `CLEAN`): no reply, connection closed
 JSON, unknown verdict, `ok` not true, timeout, a stream shorter or longer than announced, a file over the pack's
 `max_scan_mb`, the engine busy for more than 120 s. An `infected` answer without a name still counts as infected.
 
-**Groups (`scan_batch`, 2.10.3).** A shim whose `version` reply has `"features": ["scan_batch"]` also takes
+**Groups (`scan_batch`, 2.11.1).** A shim whose `version` reply has `"features": ["scan_batch"]` also takes
 `{"op": "scan_batch", "files": [{"size": …, "name": "…"}, …]}` (≤ 256 files, header ≤ 96 KB): each file follows
 as its own chunk stream (chunks, then a zero length), in order. The reply (≤ 1 MB) is
 `{"ok": true, "mode": "batch" | "single", "results": [{"verdict", "threat", "details", "db_version", "duration_ms"}, …]}`,

@@ -21,7 +21,7 @@ from backend.app.enginepack.runtime import EngineRuntime, runtime_for_pack, sock
 from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, ScanVerdict
 
 
-# 2.10.3 batches: at most this many files or bytes in one request (the shim keeps them in its scratch folder)
+# 2.11.1 batches: at most this many files or bytes in one request (the shim keeps them in its scratch folder)
 BATCH_MAX_FILES = 64
 BATCH_MAX_BYTES = 256 * 1024 * 1024
 _FEATURES: dict[tuple, frozenset[str]] = {}

@@ -176,7 +176,7 @@ def _quarantine(scratch_file: Path, quarantine_root: Path, session_id: str, rel_
     return qpath, wrapped
 
 
-# 2.10.3: files go to the antivirus engines in groups. A group closes at whichever comes first: this many files,
+# 2.11.1: files go to the antivirus engines in groups. A group closes at whichever comes first: this many files,
 # this many bytes (never more than a quarter of the scratch folder's free space), or this many seconds spent copying
 # it (a slow stick still shows antivirus progress often). A file larger than the byte limit is a group of its own.
 SCAN_GROUP_FILES = 64
@@ -197,7 +197,7 @@ def _group_bytes_cap(scratch_dir: Path, max_usage_percent: float = 100.0) -> int
 
 def _group_files_cap(scanners: list[Any]) -> int:
     """Groups only help an engine that checks many files with one start (ESET); with none of those every file
-    is its own group, as before 2.10.3, so nothing waits on the disk for no gain."""
+    is its own group, as before 2.11.1, so nothing waits on the disk for no gain."""
     return SCAN_GROUP_FILES if any(getattr(s, "checks_groups", lambda: False)() for s in scanners) else 1
 
 
@@ -485,7 +485,7 @@ def run_transfer_pipeline(
         abort_status: str | None = None
         abort_reason = ""
 
-        # 4. File loop (2.10.3: in groups). Each group is copied and content-checked file by file, then the
+        # 4. File loop (2.11.1: in groups). Each group is copied and content-checked file by file, then the
         # antivirus engines check the whole group at once: an Engine Pack starts its engine once for the group
         # instead of once per file (ESET's and Kaspersky's scanners load their whole engine at every start),
         # and every engine still gives every file its own verdict. Then each file is decided and saved in order.
@@ -777,7 +777,8 @@ def run_transfer_pipeline(
             },
             "usb_device": {"device": usb_dev.device_path, "vendor": usb_dev.vendor, "model": usb_dev.model,
                            "serial": usb_dev.serial, "filesystem": usb_dev.filesystem},
-            "destination": {"name": session_row.destination_name, "driver": dest_row.driver, "path": planned_final_path},
+            "destination": {"name": session_row.destination_name, "driver": dest_row.driver, "path": planned_final_path,
+                            "receipt_in_folder": bool(getattr(storage_driver, "write_receipt", False))},
             "av_engines": engine_snapshots,
             "summary": {"total_files": c.total_files, "clean_files": c.clean, "skipped_junk_files": c.junk,
                         "blocked_policy_files": c.blocked, "infected_files": c.infected,
@@ -789,8 +790,13 @@ def run_transfer_pipeline(
         from backend.app.signing import SIG_SUFFIX, sign_manifest
 
         sig_bytes, sig_doc = sign_manifest(manifest_bytes)
+        # 2.11: the signed receipt is always kept in the database (Reports › Transfers can download it); it is
+        # written next to the files only when the destination asks for it (archive checks with kiosk-mav-verify).
+        # Photographers and office staff otherwise found two unexplained .json files in every folder.
+        in_folder = bool(getattr(storage_driver, "write_receipt", False))
         final_committed_path = storage_driver.commit_session(
-            manifest_bytes, extra_files={"_SCAN_MANIFEST.json" + SIG_SUFFIX: sig_bytes}
+            manifest_bytes if in_folder else None,
+            extra_files={"_SCAN_MANIFEST.json" + SIG_SUFFIX: sig_bytes} if in_folder else None,
         )
 
         session_row.status = "completed"
@@ -802,13 +808,15 @@ def run_transfer_pipeline(
         session_row.manifest_json = manifest_bytes.decode("utf-8")
         session_row.manifest_signature = sig_doc["signature"]
         session_row.manifest_key_id = sig_doc["key_id"]
+        session_row.manifest_sig_json = sig_bytes.decode("utf-8")
         session_row.finished_at = datetime.now(timezone.utc)
         _sync_row(session_row, heartbeat=False)
         record_audit(action="transfer.completed", actor=username, severity="INFO", resource_type="transfer_session",
                      resource_id=session_id,
                      details={"clean_files": c.clean, "transferred_bytes": c.transferred,
                               "destination_path": final_committed_path, "usb_serial": usb_serial,
-                              "manifest_sha256": sig_doc["sha256"], "manifest_key_id": sig_doc["key_id"]})
+                              "manifest_sha256": sig_doc["sha256"], "manifest_key_id": sig_doc["key_id"],
+                              "receipt_in_folder": in_folder})
         _emit("completed", session_row.status_message, destination_path=final_committed_path, stage="done")
     except Exception as exc:
         if storage_started and storage_driver:

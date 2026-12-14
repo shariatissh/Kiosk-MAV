@@ -9,7 +9,7 @@ Drivers:
 * ``command`` – writes the stream to a scratch file (tmpfs in the container) and runs the engine's command
   line on it; the exit code says clean / infected, anything else is an error.
 
-2.10.3 ``scan_batch``: many files in one request. ``clamd`` forwards them one after the other on the same
+2.11.1 ``scan_batch``: many files in one request. ``clamd`` forwards them one after the other on the same
 connection's worth of work (nothing on disk); ``command`` with ``--batch-command`` writes them all and starts the
 engine *once* (ESET's and Kaspersky's scanners load their whole detection engine at every start, about 3 s or
 more each time, which made every file slow). Only an answer of "all of them clean, and all of them were really
