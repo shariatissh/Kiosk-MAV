@@ -50,7 +50,10 @@ def test_first_start_reports_nothing(boot):
 
 
 def test_power_cut_is_found_at_the_next_start(boot):
-    (ag.agent_dir() / "alive.json").write_text(json.dumps({"boot_id": "boot-A", "at": _iso(NOW - timedelta(minutes=42))}))
+    # the clock now, not the module's NOW: the full suite reaches this test minutes after the import, and the boot
+    # time is computed from the real clock minus the fake uptime
+    now = datetime.now(timezone.utc)
+    (ag.agent_dir() / "alive.json").write_text(json.dumps({"boot_id": "boot-A", "at": _iso(now - timedelta(minutes=42))}))
     [ev] = power.on_startup()
     assert ev["kind"] == "startup" and ev["previous"] == "unexpected"
     assert 40 * 60 <= ev["down_seconds"] <= 42 * 60  # last sign of life to boot (uptime 2 min)

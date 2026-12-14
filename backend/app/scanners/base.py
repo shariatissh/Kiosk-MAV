@@ -138,6 +138,34 @@ class BaseScanner(ABC):
 
         return self.scan_file(file_path)
 
+    def _within_limit(self, file_path: Path) -> bool:
+        try:
+            size = file_path.stat().st_size
+        except OSError:
+            return False
+        return not (self.max_file_size_mb > 0 and size > self.max_file_size_mb * 1024 * 1024)
+
+    def scan_many(self, paths: list[Path]) -> list[ScanResult]:
+        """2.11.1: one result per path, in order. Engines that can check many files with one engine start
+        (Engine Packs with ``scan_batch``) override ``scan_batch``; the size limit and oversize policy still
+        apply to each file exactly as in ``scan_with_limits``."""
+        results: list[ScanResult | None] = [None] * len(paths)
+        batch = [i for i, p in enumerate(paths) if self._within_limit(p)] if len(paths) > 1 else []
+        if len(batch) > 1:
+            got = self.scan_batch([paths[i] for i in batch])
+            if got is not None and len(got) == len(batch):
+                for i, r in zip(batch, got, strict=True):
+                    results[i] = r
+        return [r if r is not None else self.scan_with_limits(p) for r, p in zip(results, paths, strict=True)]
+
+    def scan_batch(self, paths: list[Path]) -> list[ScanResult] | None:
+        """Many files with one engine start; ``None`` = this engine cannot (each file is then scanned alone)."""
+        return None
+
+    def checks_groups(self) -> bool:
+        """True when ``scan_batch`` really saves engine starts; the pipeline only builds groups for such engines."""
+        return False
+
     @abstractmethod
     def scan_file(self, file_path: Path) -> ScanResult:
         ...

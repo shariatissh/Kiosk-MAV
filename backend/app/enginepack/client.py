@@ -35,7 +35,7 @@ class ShimClient:
 
     def call(self, op: str, timeout: float | None = None) -> dict[str, Any]:
         """health / version / reload."""
-        if op not in P.OPS or op == "scan":
+        if op not in P.OPS or op in ("scan", "scan_batch"):
             raise ValueError(op)
         with self._connect(timeout or min(self.timeout, 30.0)) as sock:
             P.send_json(sock, {"op": op, "id": secrets.token_hex(6)}, P.MAX_HEADER)
@@ -87,3 +87,57 @@ class ShimClient:
         return {"verdict": verdict, "threat": threat[:256], "details": str(reply.get("details") or "")[:1000],
                 "db_version": str(reply.get("db_version") or "")[:255],
                 "duration_ms": int((time.monotonic() - t0) * 1000)}
+
+    def scan_batch(self, paths: list[Path]) -> list[dict[str, Any]]:
+        """2.11.1: several files in one request (``scan_batch``), so the engine starts once for all of them.
+        Returns one validated result per path, in order. Raises like ``scan`` when anything goes wrong: then
+        none of the files has a verdict."""
+        sizes = [p.stat().st_size for p in paths]
+        t0 = time.monotonic()
+        deadline = t0 + self.timeout
+        files = [{"size": s, "name": os.path.basename(str(p))[:200]} for p, s in zip(paths, sizes, strict=True)]
+        with self._connect(self.timeout) as sock:
+            P.send_json(sock, {"op": "scan_batch", "id": secrets.token_hex(6), "files": files}, P.MAX_BATCH_HEADER)
+            try:
+                for path, size in zip(paths, sizes, strict=True):
+                    sent = 0
+                    with path.open("rb") as fh:
+                        while True:
+                            chunk = fh.read(CHUNK)
+                            if not chunk:
+                                break
+                            if time.monotonic() > deadline:
+                                raise P.ProtocolError(f"scan timed out after {int(self.timeout)} s")
+                            P.send_chunk(sock, chunk)
+                            sent += len(chunk)
+                    if sent != size:
+                        raise P.ProtocolError("a file changed while it was being sent")
+                    P.send_chunk(sock, b"")
+            except (BrokenPipeError, ConnectionResetError):
+                sock.settimeout(5.0)
+                early = P.recv_json(sock, P.MAX_REPLY)
+                raise P.ProtocolError(str(early.get("message") or "the engine stopped reading the files")[:300]) from None
+            sock.settimeout(max(1.0, deadline - time.monotonic()))
+            reply = P.recv_json(sock, P.MAX_BATCH_REPLY)
+        if reply.get("ok") is not True:
+            raise P.ProtocolError(str(reply.get("message") or "the engine refused the batch")[:300])
+        results = reply.get("results")
+        if not isinstance(results, list) or len(results) != len(paths):
+            raise P.ProtocolError("the engine gave a wrong number of results")
+        out = []
+        for r in results:
+            if not isinstance(r, dict) or r.get("verdict") not in P.VERDICTS:
+                raise P.ProtocolError("the engine gave no valid verdict")
+            threat = r.get("threat") or ""
+            if not isinstance(threat, str):
+                raise P.ProtocolError("invalid threat name")
+            if r["verdict"] == "infected" and not threat.strip():
+                threat = "unnamed threat"
+            try:
+                ms = int(r.get("duration_ms") or 0)
+            except (TypeError, ValueError):
+                ms = 0
+            out.append({"verdict": r["verdict"], "threat": threat[:256], "details": str(r.get("details") or "")[:1000],
+                        "db_version": str(r.get("db_version") or "")[:255], "duration_ms": max(0, ms),
+                        "mode": str(reply.get("mode") or "")})
+        return out
