@@ -17,6 +17,8 @@
     "command",
     "--command",
     "[\"/usr/local/bin/kmav-scan\",\"{path}\"]",
+    "--batch-command",
+    "[\"/usr/local/bin/kmav-scan\",\"--batch\",\"{paths}\"]",
     "--clean-codes",
     "0",
     "--infected-codes",

@@ -43,6 +43,7 @@ from backend.app.scanners.registry import (
     check_fail_closed_gate,
     get_active_scanners,
     scan_file_multi_engine,
+    scan_files_multi_engine,
 )
 from backend.app.scanners.validator import ValidationStatus, validate_media_file
 from backend.app.scanners.verdict import FileVerdict, evaluate_scan_results
@@ -173,6 +174,31 @@ def _quarantine(scratch_file: Path, quarantine_root: Path, session_id: str, rel_
     qpath = qdir / f"{sha256[:16]}_{secrets.token_hex(4)}.kmavq"
     wrapped = encrypt_to_vault(scratch_file, qpath)
     return qpath, wrapped
+
+
+# 2.11.1: files go to the antivirus engines in groups. A group closes at whichever comes first: this many files,
+# this many bytes (never more than a quarter of the scratch folder's free space), or this many seconds spent copying
+# it (a slow stick still shows antivirus progress often). A file larger than the byte limit is a group of its own.
+SCAN_GROUP_FILES = 64
+SCAN_GROUP_BYTES = 256 * 1024 * 1024
+SCAN_GROUP_SECONDS = 15.0
+
+
+def _group_bytes_cap(scratch_dir: Path, max_usage_percent: float = 100.0) -> int:
+    """Adapts to the disk at the start of every group: at most a quarter of the free space and half of what is
+    left below the scan policy's scratch usage limit, never more than SCAN_GROUP_BYTES."""
+    try:
+        u = shutil.disk_usage(scratch_dir)
+    except OSError:
+        return SCAN_GROUP_BYTES
+    room = int(u.total * max_usage_percent / 100) - u.used
+    return max(16 * 1024 * 1024, min(SCAN_GROUP_BYTES, u.free // 4, max(0, room) // 2))
+
+
+def _group_files_cap(scanners: list[Any]) -> int:
+    """Groups only help an engine that checks many files with one start (ESET); with none of those every file
+    is its own group, as before 2.11.1, so nothing waits on the disk for no gain."""
+    return SCAN_GROUP_FILES if any(getattr(s, "checks_groups", lambda: False)() for s in scanners) else 1
 
 
 class _Counters:
@@ -459,228 +485,276 @@ def run_transfer_pipeline(
         abort_status: str | None = None
         abort_reason = ""
 
-        # 4. Streaming file-by-file loop
+        # 4. File loop (2.11.1: in groups). Each group is copied and content-checked file by file, then the
+        # antivirus engines check the whole group at once: an Engine Pack starts its engine once for the group
+        # instead of once per file (ESET's and Kaspersky's scanners load their whole engine at every start),
+        # and every engine still gives every file its own verdict. Then each file is decided and saved in order.
         live["valid_bytes"] = live["left_bytes"] = pre.valid_bytes
-        for idx, item in enumerate(pre.valid):
-            src_path, rel_path, size_bytes = item.src, item.rel, item.size
-            if idx:
-                live["left_bytes"] -= pre.valid[idx - 1].size
-                live["finished"] = idx
-            if cancel_ev.is_set():
-                abort_status, abort_reason = "aborted_user", "Transfer cancelled by operator"
-                break
-            _emit("running", f"Processing {rel_path}", current_file=rel_path, stage="copy")
+        done_before = [0]
+        for it in pre.valid:
+            done_before.append(done_before[-1] + it.size)
 
-            usage = shutil.disk_usage(scratch_session_dir)
-            projected = ((usage.used + size_bytes) / usage.total) * 100
-            if projected >= policy.scratch_max_usage_percent or usage.free < size_bytes + 512 * 1024 * 1024:
-                raise ScratchSpaceError(
-                    f"Scratch disk would reach {projected:.1f}% (limit {policy.scratch_max_usage_percent}%) "
-                    f"or lacks free space for '{rel_path}' ({size_bytes} bytes)"
-                )
+        def _advance(i: int) -> None:
+            live["finished"] = i
+            live["left_bytes"] = pre.valid_bytes - done_before[i]
 
-            scratch_file = scratch_session_dir / f"f_{idx:06d}{Path(rel_path).suffix.lower()}"
-            cdr_file: Path | None = None
+        stop = False
+        pos = 0
+        files_cap = _group_files_cap(active_scanners)
+        while pos < len(pre.valid):
+            made: list[Path] = []
+            prepared: list[tuple[int, Any, Path, str, Any]] = []
+            cap = _group_bytes_cap(scratch_session_dir, policy.scratch_max_usage_percent)
+            t_group = time.monotonic()
+            taken = group_bytes = 0
             try:
-                file_sha256 = _copy_to_scratch_with_sha256(src_path, scratch_file, cancel_event=cancel_ev)
-                if cancel_ev.is_set():
-                    raise TransferCancelledError("Transfer cancelled before media validation")
+                for idx in range(pos, len(pre.valid)):
+                    item = pre.valid[idx]
+                    if taken and (taken >= files_cap or group_bytes + item.size > cap
+                                  or time.monotonic() - t_group > SCAN_GROUP_SECONDS):
+                        break
+                    taken += 1
+                    group_bytes += item.size
+                    src_path, rel_path, size_bytes = item.src, item.rel, item.size
+                    if cancel_ev.is_set():
+                        abort_status, abort_reason = "aborted_user", "Transfer cancelled by operator"
+                        stop = True
+                        break
+                    _emit("running", f"Processing {rel_path}", current_file=rel_path, stage="copy")
 
-                _emit("running", f"Checking the content of {rel_path}", stage="content")
-                val = validate_media_file(scratch_file, rel_path, policy)
-                if val.status == ValidationStatus.UNVERIFIABLE:
-                    raise RuntimeError(f"Fail-Closed: '{rel_path}' could not be verified: {val.reason}")
-                if val.status == ValidationStatus.SKIPPED_JUNK:
-                    c.junk += 1
-                    c.processed += 1
-                    db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                        sha256=file_sha256, detected_mime=val.detected_mime, status="skipped_junk",
-                                        reason=val.reason))
-                    manifest_files.append({"path": rel_path, "status": "skipped_junk", "reason": val.reason})
-                    _outcome(rel_path, "skipped_junk", size_bytes, val.reason)
-                    continue
-                if val.status == ValidationStatus.BLOCKED_POLICY:
-                    c.blocked += 1
-                    c.processed += 1
-                    db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                        sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
-                                        reason=val.reason))
-                    manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
-                                           "status": "blocked_policy", "reason": val.reason})
-                    _outcome(rel_path, "blocked_policy", size_bytes, val.reason)
-                    if val.verdict in ("damaged", "other"):
-                        # 2.12: a broken file, or a real file of another format, is left out; the transfer goes on
-                        record_audit(action="transfer.file_not_transferred", actor=username, severity="WARNING",
-                                     resource_type="transfer_session", resource_id=session_id,
-                                     details={"file": rel_path, "sha256": file_sha256, "verdict": val.verdict,
-                                              "real_type": val.real_type, "reason": val.reason})
+                    usage = shutil.disk_usage(scratch_session_dir)
+                    projected = ((usage.used + size_bytes) / usage.total) * 100
+                    if projected >= policy.scratch_max_usage_percent or usage.free < size_bytes + 512 * 1024 * 1024:
+                        raise ScratchSpaceError(
+                            f"Scratch disk would reach {projected:.1f}% (limit {policy.scratch_max_usage_percent}%) "
+                            f"or lacks free space for '{rel_path}' ({size_bytes} bytes)"
+                        )
+
+                    scratch_file = scratch_session_dir / f"f_{idx:06d}{Path(rel_path).suffix.lower()}"
+                    made.append(scratch_file)
+                    file_sha256 = _copy_to_scratch_with_sha256(src_path, scratch_file, cancel_event=cancel_ev)
+                    if cancel_ev.is_set():
+                        raise TransferCancelledError("Transfer cancelled before media validation")
+
+                    _emit("running", f"Checking the content of {rel_path}", stage="content")
+                    val = validate_media_file(scratch_file, rel_path, policy)
+                    if val.status == ValidationStatus.UNVERIFIABLE:
+                        raise RuntimeError(f"Fail-Closed: '{rel_path}' could not be verified: {val.reason}")
+                    if val.status == ValidationStatus.SKIPPED_JUNK:
+                        c.junk += 1
+                        c.processed += 1
+                        db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                            sha256=file_sha256, detected_mime=val.detected_mime, status="skipped_junk",
+                                            reason=val.reason))
+                        manifest_files.append({"path": rel_path, "status": "skipped_junk", "reason": val.reason})
+                        _outcome(rel_path, "skipped_junk", size_bytes, val.reason)
                         continue
-                    if policy.unsupported_action in ("strict_abort_rollback", "block_preflight"):
-                        abort_status = "aborted_policy"
-                        abort_reason = f"File blocked by deep validation: {rel_path} ({val.reason})"
-                        break
-                    continue
-                if val.status == ValidationStatus.SPOOFED:
-                    from backend.app.quarantine import purge_after_date
-
-                    c.infected += 1
-                    c.processed += 1
-                    qpath, wrapped = _quarantine(scratch_file, quarantine_root, session_id, rel_path, file_sha256)
-                    db.add(QuarantineRecord(
-                        session_id=session_id, username=username, usb_serial=usb_serial, original_path=rel_path,
-                        quarantine_path=str(qpath), sha256=file_sha256, size_bytes=size_bytes, threat_type="spoofed",
-                        threat_name=val.reason[:240], detected_by="MediaValidator", encrypted=True,
-                        wrapped_key=wrapped, purge_after=purge_after_date(),
-                    ))
-                    db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                        sha256=file_sha256, detected_mime=val.detected_mime, status="spoofed",
-                                        reason=val.reason))
-                    db.commit()
-                    record_audit(action="security.spoofed_file_detected", actor=username, severity="CRITICAL",
-                                 resource_type="transfer_session", resource_id=session_id,
-                                 details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial, "reason": val.reason})
-                    manifest_files.append({"path": rel_path, "sha256": file_sha256, "status": "spoofed", "reason": val.reason})
-                    _outcome(rel_path, "spoofed", size_bytes, val.reason)
-                    if policy.spoof_action == "strict_abort_rollback":
-                        abort_status = "aborted_spoof"
-                        abort_reason = f"SECURITY ALERT: Spoofed/malformed file '{rel_path}' ({val.reason}). Transfer aborted & rolled back."
-                        break
-                    continue
-
-                if cancel_ev.is_set():
-                    raise TransferCancelledError("Transfer cancelled before AV scan")
-
-                _emit("running", f"Antivirus check of {rel_path}", stage="antivirus")
-                scan_results = scan_file_multi_engine(scratch_file, active_scanners)
-                if cancel_ev.is_set():
-                    raise TransferCancelledError("Transfer cancelled after AV scan")
-                scan_dicts = [r.to_dict() for r in scan_results]
-                decision = evaluate_scan_results(scan_results, policy)
-
-                if decision.verdict == FileVerdict.INFECTED:
-                    from backend.app.quarantine import purge_after_date
-
-                    c.infected += 1
-                    c.processed += 1
-                    hit = decision.infected_hits[0]
-                    qpath, wrapped = _quarantine(scratch_file, quarantine_root, session_id, rel_path, file_sha256)
-                    db.add(QuarantineRecord(
-                        session_id=session_id, username=username, usb_serial=usb_serial, original_path=rel_path,
-                        quarantine_path=str(qpath), sha256=file_sha256, size_bytes=size_bytes, threat_type="malware",
-                        threat_name=(hit.threat_name or "Malware")[:240],
-                        detected_by=", ".join(h.engine_name for h in decision.infected_hits)[:128],
-                        encrypted=True, wrapped_key=wrapped, purge_after=purge_after_date(),
-                    ))
-                    db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                        sha256=file_sha256, detected_mime=val.detected_mime, status="infected",
-                                        reason=decision.reason, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
-                    db.commit()
-                    record_audit(action="security.malware_detected", actor=username, severity="CRITICAL",
-                                 resource_type="transfer_session", resource_id=session_id,
-                                 details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial,
-                                          "detections": decision.reason})
-                    manifest_files.append({"path": rel_path, "sha256": file_sha256, "status": "infected",
-                                           "detections": decision.reason})
-                    _outcome(rel_path, "infected", size_bytes, decision.reason)
-                    if policy.malware_action == "strict_abort_rollback":
-                        abort_status = "aborted_malware"
-                        abort_reason = f"MALWARE DETECTED in '{rel_path}' ({decision.reason}). Transfer aborted & rolled back."
-                        break
-                    continue
-
-                if not decision.releasable:
-                    db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                        sha256=file_sha256, detected_mime=val.detected_mime,
-                                        status="scan_error" if decision.verdict == FileVerdict.ERROR else "uncovered",
-                                        reason=decision.reason[:1000],
-                                        scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
-                    db.commit()
-                    raise RuntimeError(f"Fail-Closed on '{rel_path}': {decision.reason}")
-
-                # 2.7: software (programs, scripts, disk images, firmware) needs every antivirus clean AND an
-                # exact SHA-256 approved by two administrators; otherwise it is left out and a request recorded.
-                software_approval: dict[str, Any] | None = None
-                if software_gate.is_software(rel_path):
-                    released, why, software_approval = software_gate.check(
-                        db, rel_path, file_sha256, size_bytes, username, scan_results, len(active_scanners))
-                    if not released:
+                    if val.status == ValidationStatus.BLOCKED_POLICY:
                         c.blocked += 1
                         c.processed += 1
                         db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
                                             sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
-                                            reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
-                        db.commit()
-                        record_audit(action="transfer.software_held", actor=username, severity="WARNING",
-                                     resource_type="transfer_session", resource_id=session_id,
-                                     details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial,
-                                              "reason": why})
+                                            reason=val.reason))
                         manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
-                                               "status": "blocked_policy", "reason": why})
+                                               "status": "blocked_policy", "reason": val.reason})
+                        _outcome(rel_path, "blocked_policy", size_bytes, val.reason)
+                        if val.verdict in ("damaged", "other"):
+                            # 2.12: a broken file, or a real file of another format, is left out; the transfer goes on
+                            record_audit(action="transfer.file_not_transferred", actor=username, severity="WARNING",
+                                         resource_type="transfer_session", resource_id=session_id,
+                                         details={"file": rel_path, "sha256": file_sha256, "verdict": val.verdict,
+                                                  "real_type": val.real_type, "reason": val.reason})
+                            continue
+                        if policy.unsupported_action in ("strict_abort_rollback", "block_preflight"):
+                            abort_status = "aborted_policy"
+                            abort_reason = f"File blocked by deep validation: {rel_path} ({val.reason})"
+                            stop = True
+                            break
+                        continue
+                    if val.status == ValidationStatus.SPOOFED:
+                        from backend.app.quarantine import purge_after_date
+
+                        c.infected += 1
+                        c.processed += 1
+                        qpath, wrapped = _quarantine(scratch_file, quarantine_root, session_id, rel_path, file_sha256)
+                        db.add(QuarantineRecord(
+                            session_id=session_id, username=username, usb_serial=usb_serial, original_path=rel_path,
+                            quarantine_path=str(qpath), sha256=file_sha256, size_bytes=size_bytes, threat_type="spoofed",
+                            threat_name=val.reason[:240], detected_by="MediaValidator", encrypted=True,
+                            wrapped_key=wrapped, purge_after=purge_after_date(),
+                        ))
+                        db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                            sha256=file_sha256, detected_mime=val.detected_mime, status="spoofed",
+                                            reason=val.reason))
+                        db.commit()
+                        record_audit(action="security.spoofed_file_detected", actor=username, severity="CRITICAL",
+                                     resource_type="transfer_session", resource_id=session_id,
+                                     details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial, "reason": val.reason})
+                        manifest_files.append({"path": rel_path, "sha256": file_sha256, "status": "spoofed", "reason": val.reason})
+                        _outcome(rel_path, "spoofed", size_bytes, val.reason)
+                        if policy.spoof_action == "strict_abort_rollback":
+                            abort_status = "aborted_spoof"
+                            abort_reason = f"SECURITY ALERT: Spoofed/malformed file '{rel_path}' ({val.reason}). Transfer aborted & rolled back."
+                            stop = True
+                            break
                         continue
 
-                # Optional CDR for still images (Phase 4)
-                upload_path, upload_sha = scratch_file, file_sha256
-                cdr_info: dict[str, Any] | None = None
-                if policy.cdr_images:
-                    from backend.app import cdr
+                    prepared.append((idx, item, scratch_file, file_sha256, val))
+                pos += taken
+                if stop or not prepared:
+                    if not stop:
+                        _advance(pos)
+                    continue
 
-                    ext = Path(rel_path).suffix.lstrip(".").lower()
-                    if cdr.supports(ext):
-                        cdr_file = scratch_session_dir / f"c_{idx:06d}.{ext}"
-                        cdr_sha, info = cdr.reconstruct(scratch_file, cdr_file)
-                        os.chmod(cdr_file, 0o640)
-                        cdr_decision = evaluate_scan_results(scan_file_multi_engine(cdr_file, active_scanners), policy)
-                        if not cdr_decision.releasable:
-                            raise RuntimeError(f"Reconstructed image for '{rel_path}' failed scanning: {cdr_decision.reason}")
-                        upload_path, upload_sha = cdr_file, cdr_sha
-                        cdr_info = {"original_sha256": file_sha256, **info}
+                if cancel_ev.is_set():
+                    raise TransferCancelledError("Transfer cancelled before AV scan")
+                first_rel = prepared[0][1].rel
+                _emit("running", f"Antivirus check of {first_rel}" if len(prepared) == 1
+                      else f"Antivirus check of {len(prepared)} files ({first_rel} ...)", current_file=first_rel,
+                      stage="antivirus")
+                group_results = scan_files_multi_engine([pr[2] for pr in prepared], active_scanners)
+                if cancel_ev.is_set():
+                    raise TransferCancelledError("Transfer cancelled after AV scan")
 
-                _emit("running", f"Saving {rel_path}", stage="save")
-                storage_driver.upload_file(local_path=upload_path, rel_file_path=rel_path,
-                                           expected_sha256=upload_sha, cancel_event=cancel_ev)
-                c.clean += 1
-                c.processed += 1
-                c.transferred += size_bytes
-                db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                    sha256=upload_sha, detected_mime=val.detected_mime, status="clean",
-                                    reason="Verified clean" + (" (CDR reconstructed)" if cdr_info else "")
-                                    + (f" | {val.note}" if val.note else ""),
-                                    scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
-                entry: dict[str, Any] = {
-                    "path": rel_path, "size_bytes": size_bytes, "sha256": upload_sha, "mime": val.detected_mime,
-                    "status": "clean", "verified_read_back": True,
-                    "scanners": [{"engine": r.engine_name, "verdict": r.verdict.value, "ms": r.duration_ms} for r in scan_results],
-                }
-                if cdr_info:
-                    entry["cdr"] = cdr_info
-                if val.note:
-                    entry["content_note"] = val.note_dict()  # 2.12: e.g. a PNG saved as .jpg, a motion photo
-                if software_approval:
-                    entry["software_approval"] = software_approval
-                    record_audit(action="transfer.software_released", actor=username, severity="WARNING",
-                                 resource_type="transfer_session", resource_id=session_id,
-                                 details={"file": rel_path, **software_approval})
-                if val.active_content:
-                    entry["active_content_allowed"] = val.active_content
-                    record_audit(action="transfer.active_content_allowed", actor=username, severity="WARNING",
-                                 resource_type="transfer_session", resource_id=session_id,
-                                 details={"file": rel_path, "sha256": upload_sha, "findings": val.active_content,
-                                          "role": user_role})
-                manifest_files.append(entry)
-                _sync_row(session_row)
-                ev_clean: dict[str, Any] = {"path": rel_path, "status": "clean", "size_bytes": size_bytes}
-                if val.note:
-                    ev_clean["note"] = val.note_dict()
-                _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
-                      recent_event=ev_clean)
+                for (idx, item, scratch_file, file_sha256, val), scan_results in zip(prepared, group_results, strict=True):
+                    src_path, rel_path, size_bytes = item.src, item.rel, item.size
+                    _advance(idx)
+                    cdr_file: Path | None = None
+                    try:
+                        scan_dicts = [r.to_dict() for r in scan_results]
+                        decision = evaluate_scan_results(scan_results, policy)
+
+                        if decision.verdict == FileVerdict.INFECTED:
+                            from backend.app.quarantine import purge_after_date
+
+                            c.infected += 1
+                            c.processed += 1
+                            hit = decision.infected_hits[0]
+                            qpath, wrapped = _quarantine(scratch_file, quarantine_root, session_id, rel_path, file_sha256)
+                            db.add(QuarantineRecord(
+                                session_id=session_id, username=username, usb_serial=usb_serial, original_path=rel_path,
+                                quarantine_path=str(qpath), sha256=file_sha256, size_bytes=size_bytes, threat_type="malware",
+                                threat_name=(hit.threat_name or "Malware")[:240],
+                                detected_by=", ".join(h.engine_name for h in decision.infected_hits)[:128],
+                                encrypted=True, wrapped_key=wrapped, purge_after=purge_after_date(),
+                            ))
+                            db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                                sha256=file_sha256, detected_mime=val.detected_mime, status="infected",
+                                                reason=decision.reason, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                            db.commit()
+                            record_audit(action="security.malware_detected", actor=username, severity="CRITICAL",
+                                         resource_type="transfer_session", resource_id=session_id,
+                                         details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial,
+                                                  "detections": decision.reason})
+                            manifest_files.append({"path": rel_path, "sha256": file_sha256, "status": "infected",
+                                                   "detections": decision.reason})
+                            _outcome(rel_path, "infected", size_bytes, decision.reason)
+                            if policy.malware_action == "strict_abort_rollback":
+                                abort_status = "aborted_malware"
+                                abort_reason = f"MALWARE DETECTED in '{rel_path}' ({decision.reason}). Transfer aborted & rolled back."
+                                stop = True
+                                break
+                            continue
+
+                        if not decision.releasable:
+                            db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                                sha256=file_sha256, detected_mime=val.detected_mime,
+                                                status="scan_error" if decision.verdict == FileVerdict.ERROR else "uncovered",
+                                                reason=decision.reason[:1000],
+                                                scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                            db.commit()
+                            raise RuntimeError(f"Fail-Closed on '{rel_path}': {decision.reason}")
+
+                        # 2.7: software (programs, scripts, disk images, firmware) needs every antivirus clean AND an
+                        # exact SHA-256 approved by two administrators; otherwise it is left out and a request recorded.
+                        software_approval: dict[str, Any] | None = None
+                        if software_gate.is_software(rel_path):
+                            released, why, software_approval = software_gate.check(
+                                db, rel_path, file_sha256, size_bytes, username, scan_results, len(active_scanners))
+                            if not released:
+                                c.blocked += 1
+                                c.processed += 1
+                                db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                                    sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
+                                                    reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                                db.commit()
+                                record_audit(action="transfer.software_held", actor=username, severity="WARNING",
+                                             resource_type="transfer_session", resource_id=session_id,
+                                             details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial,
+                                                      "reason": why})
+                                manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
+                                                       "status": "blocked_policy", "reason": why})
+                                continue
+
+                        # Optional CDR for still images (Phase 4)
+                        upload_path, upload_sha = scratch_file, file_sha256
+                        cdr_info: dict[str, Any] | None = None
+                        if policy.cdr_images:
+                            from backend.app import cdr
+
+                            ext = Path(rel_path).suffix.lstrip(".").lower()
+                            if cdr.supports(ext):
+                                cdr_file = scratch_session_dir / f"c_{idx:06d}.{ext}"
+                                cdr_sha, info = cdr.reconstruct(scratch_file, cdr_file)
+                                os.chmod(cdr_file, 0o640)
+                                cdr_decision = evaluate_scan_results(scan_file_multi_engine(cdr_file, active_scanners), policy)
+                                if not cdr_decision.releasable:
+                                    raise RuntimeError(f"Reconstructed image for '{rel_path}' failed scanning: {cdr_decision.reason}")
+                                upload_path, upload_sha = cdr_file, cdr_sha
+                                cdr_info = {"original_sha256": file_sha256, **info}
+
+                        _emit("running", f"Saving {rel_path}", stage="save")
+                        storage_driver.upload_file(local_path=upload_path, rel_file_path=rel_path,
+                                                   expected_sha256=upload_sha, cancel_event=cancel_ev)
+                        c.clean += 1
+                        c.processed += 1
+                        c.transferred += size_bytes
+                        db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                            sha256=upload_sha, detected_mime=val.detected_mime, status="clean",
+                                            reason="Verified clean" + (" (CDR reconstructed)" if cdr_info else "")
+                                            + (f" | {val.note}" if val.note else ""),
+                                            scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                        entry: dict[str, Any] = {
+                            "path": rel_path, "size_bytes": size_bytes, "sha256": upload_sha, "mime": val.detected_mime,
+                            "status": "clean", "verified_read_back": True,
+                            "scanners": [{"engine": r.engine_name, "verdict": r.verdict.value, "ms": r.duration_ms} for r in scan_results],
+                        }
+                        if cdr_info:
+                            entry["cdr"] = cdr_info
+                        if val.note:
+                            entry["content_note"] = val.note_dict()  # 2.12: e.g. a PNG saved as .jpg, a motion photo
+                        if software_approval:
+                            entry["software_approval"] = software_approval
+                            record_audit(action="transfer.software_released", actor=username, severity="WARNING",
+                                         resource_type="transfer_session", resource_id=session_id,
+                                         details={"file": rel_path, **software_approval})
+                        if val.active_content:
+                            entry["active_content_allowed"] = val.active_content
+                            record_audit(action="transfer.active_content_allowed", actor=username, severity="WARNING",
+                                         resource_type="transfer_session", resource_id=session_id,
+                                         details={"file": rel_path, "sha256": upload_sha, "findings": val.active_content,
+                                                  "role": user_role})
+                        manifest_files.append(entry)
+                        _sync_row(session_row)
+                        ev_clean: dict[str, Any] = {"path": rel_path, "status": "clean", "size_bytes": size_bytes}
+                        if val.note:
+                            ev_clean["note"] = val.note_dict()
+                        _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
+                              recent_event=ev_clean)
+                    finally:
+                        if cdr_file is not None:
+                            cdr_file.unlink(missing_ok=True)
+                if not stop:
+                    _advance(pos)
             except TransferCancelledError:
                 abort_status = "aborted_user"
                 abort_reason = "انتقال را کاربر لغو کرد و فایل‌های موقت پاک شدند."
-                break
+                stop = True
             finally:
-                scratch_file.unlink(missing_ok=True)
-                if cdr_file is not None:
-                    cdr_file.unlink(missing_ok=True)
+                for f in made:
+                    f.unlink(missing_ok=True)
+            if stop:
+                break
 
         # 5. Finalise
         if abort_status:

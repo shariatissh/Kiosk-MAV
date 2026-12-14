@@ -44,17 +44,49 @@ echo "KMAV-STEP turn real-time protection off and write the scan adapter"
 install -d -m 1777 /var/tmp/kmav
 cat > /usr/local/bin/kmav-scan <<'EOF'
 #!/usr/bin/python3 -I
-# exit 0 = clean (cls exit 0, at least one object scanned, 0 detected), 1 = detected ("MATCH <name>"), 2 = error
+# One file:   kmav-scan <file>
+#   exit 0 = clean (cls exit 0, at least one object scanned, 0 detected), 1 = detected ("MATCH <name>"), 2 = error
+# Many files (Kiosk-MAV 2.11.1): kmav-scan --batch <file> <file> ...
+#   cls loads its whole detection engine at every start (about 5 s on a kiosk, whatever the file size), so a
+#   group of files is checked with ONE cls run. exit 0 = every file was scanned ("Total: files - N" is the number
+#   given) and nothing was found; exit 1 = detections, each printed as "MATCH<TAB><file><TAB><threat>" and every
+#   one of them belongs to a file that was given, so the other files are clean; exit 2 = anything else (the
+#   shim then checks each file on its own).
 import re, subprocess, sys
-p = subprocess.run(["/opt/eset/efs/sbin/cls/cls", "--clean-mode=none", "--no-quarantine", "--no-symlink", "--preserve-time",
-                    "--no-log-all", sys.argv[1]], capture_output=True, text=True, timeout=900)
-out = p.stdout + p.stderr
+OPTS = ["--clean-mode=none", "--no-quarantine", "--no-symlink", "--preserve-time", "--no-log-all"]
+def cls(paths):
+    p = subprocess.run(["/opt/eset/efs/sbin/cls/cls", *OPTS, *paths], capture_output=True, text=True, timeout=900)
+    return p.returncode, p.stdout + p.stderr
+if len(sys.argv) > 2 and sys.argv[1] == "--batch":
+    paths = sys.argv[2:]
+    code, out = cls(paths)
+    tot = re.search(r"Total:\s*files\s*-\s*(\d+),\s*objects\s*(\d+)", out, re.I)
+    det = re.search(r"Detected:\s*files\s*-\s*(\d+),\s*objects\s*(\d+)", out, re.I)
+    if not tot or int(tot.group(1)) != len(paths) or not det:
+        print(out[-400:], file=sys.stderr); sys.exit(2)
+    hits = re.findall(r'name="(.*?)", result="(.+?)", action=', out)
+    if code == 0 and not hits and int(det.group(1)) == 0 and int(det.group(2)) == 0:
+        sys.exit(0)
+    if code in (1, 50) and hits:
+        found = {}
+        for name, threat in hits:
+            # an object inside an archive is named "<file> » <inner name>": it belongs to that file
+            owner = [p for p in paths if name == p or name.startswith(p + " ")]
+            if len(owner) != 1:
+                print(out[-400:], file=sys.stderr); sys.exit(2)
+            found.setdefault(owner[0], threat)
+        if len(found) == int(det.group(1)):
+            for path, threat in found.items():
+                print(f"MATCH\t{path}\t{threat}")
+            sys.exit(1)
+    print(out[-400:], file=sys.stderr); sys.exit(2)
+code, out = cls(sys.argv[1:2])
 hits = re.findall(r'name=".*?", result="(.+?)", action=', out)
 det = re.search(r"Detected:\s*files\s*-\s*(\d+),\s*objects\s*(\d+)", out, re.I)
 tot = re.search(r"Total:\s*files\s*-\s*(\d+),\s*objects\s*(\d+)", out, re.I)
-if p.returncode in (1, 50) or hits or (det and int(det.group(2)) > 0):
+if code in (1, 50) or hits or (det and int(det.group(2)) > 0):
     print("MATCH " + (hits[0] if hits else "ESET.Detected")); sys.exit(1)
-if p.returncode == 0 and det and tot and int(tot.group(2)) >= 1:
+if code == 0 and det and tot and int(tot.group(2)) >= 1:
     sys.exit(0)
 print(out[-400:], file=sys.stderr); sys.exit(2)
 EOF

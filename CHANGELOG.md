@@ -33,6 +33,42 @@ genuine files disguised; asked for a professional, near error-free solution)
   admin section **content-check**, notes, policy and custom-format texts. Docs: SECURITY, ARCHITECTURE, ADMIN-GUIDE,
   USER-GUIDE, CONFIG, STATUS, FA-STYLE glossary. No settings or database migration needed.
 
+## 2.11.1
+
+**Scanning was unusably slow: ESET started once per file** (Saeed, 2026-12-14: "how long can streaming a file into a
+container take?"). Measured on the test kiosk with a read-only probe: streaming a file to an engine container takes
+1-2 ms for 1 MB and under 30 ms for 20 MB; ClamAV and Kaspersky about 70 ms a file; YARA about 6 ms; but ESET's
+command-line scanner `cls` 5.1 s every time it starts (it reports "Scan time: 0 sec"), the same for one file, four
+files or a folder. A transfer of 62 files (7.2 MB) took 5 min 20 s, 317 s of it ESET. CPU 94% idle, 12 GB free.
+- **Files reach the engines in adaptive groups** (Saeed: large photos and videos must not fill the kiosk's disk; make it
+  adaptive): groups are built only when an active engine starts once per group (ESET; shim feature `one_start`),
+  otherwise every file is its own group as before. A group closes at whichever comes first: 64 files, 256 MB, a
+  quarter of the scratch folder's free space, half of the room left below the policy's scratch usage limit (measured
+  again for every group), or about 15 s of copying from a slow stick; a larger file is a group of its own. Group files
+  are deleted as soon as the group is saved (and inside the ESET container right after the scan). Files are
+  still copied and content-checked one by one, then every engine checks the group, then each file is decided and
+  saved in order. Every file keeps its own verdict and its own result row.
+- **Shim protocol `scan_batch`** (`kmav-shim/1`, additive, announced as `features` in the version reply): several
+  files in one request. The ESET recipe gets `--batch-command` (`kmav-scan --batch`): one `cls` run per group; a group
+  answer is taken only when `cls` counted every file and found nothing, or named each detection for exactly one file;
+  otherwise the shim rescans those files one by one. Older images (no `scan_batch`) keep working file by file.
+- ESET installed on the kiosk itself (`engine_type eset`) checks groups with one `cls` run the same way.
+- **Kiosk disk** (Saeed: "why does the kiosk's disk keep filling?"): measured read-only on the test kiosk, 32 of 98 GB
+  used, transfer folders empty (scratch 16 KB, staging 844 KB, quarantine 12 KB), no steady growth (86 KB a minute of
+  logs). The engines took 15 GB: on Incus' `dir` pool each container is a full copy of its image, and the image was
+  kept next to it. Engine images are now deleted once their container exists; per engine the disk keeps the running
+  container and the previous one for rollback.
+- Kaspersky container log flood: KESL's wdserver checks ~10 times a second whether processes exist (`kill(pid, 0)`);
+  AppArmor refused each check and logged it (147,000 lines, ~100 MB of kern.log + syslog a day on the test kiosk).
+  Engine containers now allow only that harmless signal (`signal (send) set=(exists)`); applies to containers
+  created by 2.11.1 (the next install of each engine).
+- Install self-test of a new engine image also sends `[clean, EICAR, clean]` as a group when the shim supports it.
+- Reports › File checks: each engine's details (for example "checked together with 12 other file(s)") show under it.
+- To take effect for the ESET container: upgrade the console and the kiosk, then build ESET once more on the console.
+- Guide (fa/en): new problem article "Checking files is very slow", scan-speed notes in Engine containers and ESET,
+  the live scan screen's groups. Docs: ENGINE-PACKS (protocol), ENGINE-CONTAINERS (recipe, self-test). Read-only probe
+  used for the numbers was run by hand and is not shipped.
+
 ## 2.11.0
 
 **No more unexplained .json files next to the user's files** (Saeed, 2026-12-14: two json files were copied next to
