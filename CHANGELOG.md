@@ -31,6 +31,22 @@ show what the kiosk would do with it and why")
   finds the page and its fields. Docs: ADMIN-GUIDE, SECURITY, ARCHITECTURE, STATUS. Tests:
   `tests/test_v213_file_test.py`. No settings or database migration needed.
 
+## 2.12.5
+
+**Every video was refused as damaged on real kiosks** (Saeed, 2026-12-19: four good videos in the test kiosk's
+quarantine with "Invalid or corrupted video container (ffprobe failed): bwrap: Can't mount proc on /newroot/proc:
+Operation not permitted"). Reproduced on the kiosk: ffprobe runs inside bubblewrap with a fresh `/proc`, but
+kiosk-mav.service has `ProtectKernelTunables=yes`/`ProtectKernelLogs=yes`, which lay read-only parts over the
+service's `/proc`, and the kernel then refuses a new proc mount. The start-up sandbox check did not mount `/proc`, so
+it reported "bubblewrap sandbox active" while every real run failed. The four videos (h264 + aac, SHA-256 matching
+the quarantine records) open fine with ffprobe in a working sandbox.
+- `sandbox.py`: the check uses the same mounts as a real run; when `/proc` is refused, the sandbox runs without it
+  (ffprobe and 7-Zip do not need it); no network, read-only `/usr`, no capabilities and the namespaces stay. Health
+  detail says "without /proc". 7z/rar/AES-zip archives (same sandbox) are fixed too.
+- `validator.py`: when bwrap itself fails, the video is "could not be verified" (unverifiable), not "damaged".
+- Guide (Persian and English): Quarantine trouble entry. Tests: `tests/test_v2125_sandbox_proc.py`.
+- Files already refused: transfer them again after the upgrade.
+
 ## 2.12.3
 
 **Scan groups start small and grow** (Saeed, 2026-12-14, after testing 2.11.1 on the test kiosk: "slow at the start,
