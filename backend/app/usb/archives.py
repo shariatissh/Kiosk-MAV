@@ -401,9 +401,14 @@ def _sha256(path: Path) -> str:
 
 
 def ensure_extracted(path: Path, archive_rel: str, scope: str, password: str | None = None,
-                     actor: str = "system", nesting: int = 1) -> Path:
-    """Extracts ``path`` into its sandbox folder once and returns that folder (cached until eject)."""
-    from backend.app.audit import record_audit
+                     actor: str = "system", nesting: int = 1, quiet: bool = False) -> Path:
+    """Extracts ``path`` into its sandbox folder once and returns that folder (cached until eject).
+    2.13: ``quiet`` (the admin's file test) writes no audit records; the test writes its own single line."""
+    from backend.app.audit import record_audit as _record
+
+    def record_audit(**kw: Any) -> None:
+        if not quiet:
+            _record(**kw)
 
     if nesting > MAX_NESTING:
         raise ArchiveError(f"فایل فشرده بیش از {MAX_NESTING} لایه تودرتو است.")

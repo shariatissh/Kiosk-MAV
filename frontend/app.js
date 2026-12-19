@@ -2252,7 +2252,7 @@ const NAV = () => (isCentral() ? CENTRAL_NAV() : isMav() ? MAV_NAV() : KIOSK_NAV
    The first group has no title (daily look); every page id is unchanged, so guide links and search still work. */
 const KIOSK_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("نرم‌افزارهای تأییدشده", "Approved software")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["filetest", "flask", L("آزمایش فایل", "File test")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("نرم‌افزارهای تأییدشده", "Approved software")]] },
   { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
   { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
@@ -4036,6 +4036,425 @@ PAGES.audit = async (box) => {
         <pre class="pre ltr">${esc(JSON.stringify(r.details || {}, null, 2))}</pre>` });
   }));
 };
+
+/* ---------------------------------------------------------------- file test (2.13)
+ * File protection › File test: an administrator drops one file, picks a role and a destination, and sees what the
+ * kiosk would do with it in a real transfer, and why. The server runs the transfer's own checks in a dry run
+ * (backend/app/filetest.py); this page shows the live phases and each engine as they really happen, then the
+ * verdict, real type against the name, every engine's answer, the rule that decided (with a link to it) and what to
+ * do. The file is deleted on the server when the test ends; the page keeps the File object so the same file can be
+ * tried again with another role or destination without picking it again. */
+const FT_PHASES = () => [
+  { id: "upload", icon: "arrow-up", t: L("فرستادن فایل", "Sending the file") },
+  { id: "type", icon: "file-type", t: L("نوع واقعی و قوانین", "Real type and rules") },
+  { id: "content", icon: "scan", t: L("بررسی محتوا", "Content check") },
+  { id: "antivirus", icon: "bug", t: L("آنتی‌ویروس‌ها", "Antivirus engines") },
+  { id: "decide", icon: "shield", t: L("حکم", "Verdict") },
+];
+const FT_PHASE_OF = { upload: "upload", open: "type", type: "type", content: "content", antivirus: "antivirus", decide: "decide", done: "decide" };
+const FT_VERDICT = () => ({
+  pass: ["ok", "check-circle", L("عبور می‌کند", "Goes through")],
+  ignored: ["neutral", "info", L("نادیده گرفته می‌شود", "Ignored")],
+  not_transferred: ["warn", "alert", L("منتقل نمی‌شود", "Will not be transferred")],
+  stops: ["err", "octagon", L("انتقال را متوقف می‌کند", "Stops the transfer")],
+  disguised: ["err", "shield-alert", L("جعلی است", "Disguised")],
+  infected: ["err", "bug", L("ویروس دارد", "Has a virus")],
+  start: ["warn", "octagon", L("انتقال شروع نمی‌شود", "The transfer would not start")],
+});
+const FT_OUTCOME = () => ({
+  pass: ["ok", L("منتقل می‌شود", "Transferred")], ignored: ["", L("فایل سیستمی، نادیده", "System file, ignored")],
+  not_transferred: ["warn", L("منتقل نمی‌شود", "Not transferred")], stops: ["err", L("انتقال را متوقف می‌کند", "Stops the transfer")],
+  disguised: ["err", L("جعلی", "Disguised")], infected: ["err", L("ویروس", "Virus")],
+});
+const ftFa = (x, fa, en) => (S.lang === "en" ? (x?.[en] || x?.[fa] || "") : (x?.[fa] || x?.[en] || ""));
+const ftSecs = (ms) => L(`${num((ms || 0) / 1000, { maximumFractionDigits: 1 })} ثانیه`, `${num((ms || 0) / 1000, { maximumFractionDigits: 1 })} s`);
+const ftRealName = (real) => ftFa(real, "label_fa", "label") || L("محتوای ناشناخته", "unrecognised data");
+
+PAGES.filetest = async (box) => {
+  const opts = await api("/api/admin/file-test/options");
+  const ft = S.cache.ft || (S.cache.ft = {});
+  ft.opts = opts;
+  if (!ft.role || !opts.roles.some((r) => r.name === ft.role)) ft.role = (opts.roles.find((r) => !r.is_admin) || opts.roles[0] || {}).name || "";
+  if (!ft.dest || !opts.destinations.some((d) => d.id === ft.dest)) ft.dest = (opts.destinations.find((d) => d.enabled) || opts.destinations[0] || {}).id || 0;
+  box.innerHTML = `<div id="ft-root">${pageHead(L("آزمایش فایل", "File test"), L("یک فایل را بیندازید تا ببینید کیوسک در انتقال واقعی با آن چه می‌کند و چرا. فایل ذخیره نمی‌شود.", "Drop a file to see what the kiosk would do with it in a real transfer, and why. The file is not kept."))}<div id="ft-body" class="stack"></div></div>`;
+  if (ft.snap && ft.snap.phase === "done") ftResult(); else if (ft.running) ftLive(); else ftEmpty();
+};
+const ftRole = () => (S.cache.ft.opts.roles.find((r) => r.name === S.cache.ft.role) || {});
+const ftDest = () => (S.cache.ft.opts.destinations.find((d) => d.id === S.cache.ft.dest) || {});
+function ftSelects() {
+  const { opts, role, dest } = S.cache.ft;
+  const sel = (id, label, options, help) => `<div class="field"><label for="${id}">${label}</label><div class="ft-sel"><select class="select" id="${id}">${options}</select>${ic("chev-down", "ic-sm")}</div><div class="hint">${help}</div></div>`;
+  return `<div class="ft-setup">
+    ${sel("ft-role", L("آزمایش با قوانین کدام نقش؟", "Test with which role's rules?"), opts.roles.map((r) => `<option value="${esc(r.name)}" ${r.name === role ? "selected" : ""}>${esc(r.display_name)}</option>`).join(""), L("فرمت‌ها، فایل فشرده، ماکرو و سقف حجمِ همین نقش برای حکم به کار می‌رود.", "This role's formats, archive, macro and size rules are used for the verdict."))}
+    ${sel("ft-dest", L("به کدام مقصد؟", "To which destination?"), opts.destinations.map((d) => `<option value="${d.id}" ${d.id === dest ? "selected" : ""}>${esc(d.name)}${d.enabled ? "" : L(" (خاموش)", " (off)")}</option>`).join(""), L("بررسی می‌شود که مقصد روشن باشد و این نقش اجازهٔ فرستادن به آن را داشته باشد.", "Checks that the destination is on and that this role may send to it."))}
+  </div>`;
+}
+function ftBindSelects(root) {
+  const r = $("#ft-role", root); const d = $("#ft-dest", root);
+  if (r) r.addEventListener("change", () => { S.cache.ft.role = r.value; });
+  if (d) d.addEventListener("change", () => { S.cache.ft.dest = Number(d.value); });
+}
+function ftEmpty() {
+  const body = $("#ft-body"); if (!body) return;
+  const { opts } = S.cache.ft;
+  const noDest = !opts.destinations.length;
+  body.innerHTML = `
+    ${opts.busy_by ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("آزمایش دیگری در حال اجراست", "Another test is running")}</div><div class="b-text">${esc(L(`«${opts.busy_by}» همین حالا فایلی را می‌آزماید. کیوسک هر بار فقط یک آزمایش انجام می‌دهد؛ چند ثانیه بعد دوباره امتحان کنید.`, `“${opts.busy_by}” is testing a file right now. The kiosk runs one test at a time; try again in a few seconds.`))}</div></div></div>` : ""}
+    ${noDest ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هنوز مقصدی ساخته نشده است", "No destination yet")}</div><div class="b-text">${L("برای آزمایش، دست‌کم یک مقصد در «مقصدها» بسازید.", "Create at least one destination in “Destinations” first.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-open-page="destinations">${L("رفتن به مقصدها", "Go to Destinations")}</button></div></div></div>` : ""}
+    <div class="card">${ftSelects()}</div>
+    <label class="mav-drop ft-drop" id="ft-drop" for="ft-file" ${noDest ? 'aria-disabled="true"' : ""}>
+      <span class="d-icon">${ic("arrow-up")}</span>
+      <span class="d-title">${L("فایل را اینجا بکشید و رها کنید", "Drag and drop the file here")}</span>
+      <span class="d-text">${L(`یا <b>برای انتخاب فایل بزنید</b> · هر بار یک فایل، تا ${num(opts.max_mb)} مگابایت`, `or <b>tap to choose a file</b> · one file at a time, up to ${opts.max_mb} MB`)}</span>
+      <input type="file" id="ft-file" hidden ${noDest ? "disabled" : ""} /></label>
+    <div class="ft-sec-head"><div class="section-title">${L("کیوسک این‌ها را بررسی می‌کند، درست مثل یک انتقال واقعی", "The kiosk checks these, exactly as in a real transfer")}</div></div>
+    <div class="ft-checks">
+      <div class="ft-check"><span class="item-icon">${ic("file-type", "ic-sm")}</span><b>${L("نوع واقعی فایل", "The file's real type")}</b><span>${L("محتوای فایل با پسوند نامش مقایسه می‌شود تا فایل جعلی (مثلاً برنامه‌ای با نام عکس) پیدا شود.", "The content is compared with the name's extension to find a disguised file (a program named as a photo, for example).")}</span></div>
+      <div class="ft-check"><span class="item-icon">${ic("key", "ic-sm")}</span><b>${L("قوانین نقش", "The role's rules")}</b><span>${L("فرمت مجاز، فایل فشرده، ماکرو و سقف حجم نقش انتخاب‌شده.", "Allowed formats, archives, macros and the size limit of the chosen role.")}</span></div>
+      <div class="ft-check"><span class="item-icon">${ic("bug", "ic-sm")}</span><b>${L("همهٔ آنتی‌ویروس‌ها", "Every antivirus")}</b><span>${L("هر آنتی‌ویروس روشن و YARA جداگانه بررسی می‌کند و نتیجه‌اش جدا نشان داده می‌شود.", "Every enabled antivirus and YARA checks it, and each answer is shown on its own.")}</span></div>
+      <div class="ft-check"><span class="item-icon">${ic("server", "ic-sm")}</span><b>${L("تنظیمات بررسی و مقصد", "Scan policy and destination")}</b><span>${L("با فایل آلوده یا جعلی چه شود، چند آنتی‌ویروس لازم است، و اینکه مقصد برای این نقش باز است.", "What happens to an infected or disguised file, how many engines are needed, and whether the destination is open to this role.")}</span></div>
+    </div>
+    <div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("فایل ذخیره نمی‌شود", "The file is not kept")}</div><div class="b-text">${L("فایل فقط در فضای موقت کیوسک بررسی و بلافاصله پاک می‌شود. چیزی به مقصد یا قرنطینه نمی‌رود و در گزارش انتقال‌ها نمی‌آید؛ فقط یک خط «آزمایش فایل» با نام فایل و حکم در «رویدادهای سیستم» ثبت می‌شود.", "The file is checked only in the kiosk's scratch space and deleted right away. Nothing goes to a destination or quarantine and nothing appears in the transfer reports; only one “File test” line with the file's name and the verdict is written to System events.")}</div></div></div>`;
+  ftBindSelects(body);
+  $$("[data-open-page]", body).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
+  if (noDest) return;
+  const drop = $("#ft-drop", body);
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => ftPick(Array.from(e.dataTransfer.files || [])));
+  $("#ft-file", body).addEventListener("change", (e) => { ftPick(Array.from(e.target.files || [])); e.target.value = ""; });
+}
+function ftPick(files) {
+  if (!files.length) return;
+  if (files.length > 1) toast(L("هر بار یک فایل آزموده می‌شود؛ فقط اولی فرستاده شد.", "One file at a time; only the first one was sent."), "warn");
+  const f = files[0];
+  const max = S.cache.ft.opts.max_mb * 1048576;
+  if (f.size > max) { toast(L(`«${f.name}» بزرگ‌تر از ${num(S.cache.ft.opts.max_mb)} مگابایت است.`, `“${f.name}” is larger than ${S.cache.ft.opts.max_mb} MB.`), "warn"); return; }
+  if (!f.size) { toast(L(`«${f.name}» خالی است.`, `“${f.name}” is empty.`), "warn"); return; }
+  ftStart(f);
+}
+function ftFileBar(f, actions = "") {
+  const ft = S.cache.ft;
+  return `<div class="ft-file"><span class="item-icon neutral ft-fi">${ic("file")}</span>
+    <div class="ft-fn"><div class="f-name"><bdi dir="auto">${esc(f.name)}</bdi></div><div class="f-meta">${esc([bytes(f.size), L(`نقش «${ftRole().display_name || ft.role}»`, `role “${ftRole().display_name || ft.role}”`), L(`مقصد «${ftDest().name || ""}»`, `destination “${ftDest().name || ""}”`)].join(" · "))}</div></div>
+    ${actions ? `<div class="f-end">${actions}</div>` : ""}</div>`;
+}
+function ftStart(file) {
+  const ft = S.cache.ft;
+  clearTimeout(S.timers.ft);
+  Object.assign(ft, { file, snap: { phase: "upload", engines: [], phases_done: [] }, running: true, sent: 0, t0: Date.now(), id: null, xhr: null });
+  ftLive();
+  const xhr = new XMLHttpRequest();
+  ft.xhr = xhr;
+  xhr.open("POST", `/api/admin/file-test?${qs({ role: ft.role, destination_id: ft.dest })}`);
+  xhr.setRequestHeader("Content-Type", "application/octet-stream");
+  xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+  xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
+  xhr.withCredentials = true;
+  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { ft.sent = ev.loaded; ftLiveUpdate(); } };
+  const fail = (msg) => { ft.running = false; ft.xhr = null; ftEmpty(); toast(msg, "err"); };
+  xhr.onerror = () => fail(L("ارتباط با کیوسک قطع شد؛ دوباره بفرستید.", "The connection to the kiosk broke; send it again."));
+  xhr.onabort = () => { ft.running = false; ft.xhr = null; ftEmpty(); };
+  xhr.onload = () => {
+    ft.xhr = null;
+    let data = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
+    if (xhr.status === 401) { signedOut(L("نشست شما تمام شد؛ دوباره وارد شوید.", "Your session ended. Please sign in again.")); return; }
+    if (xhr.status >= 400) {
+      const d = data.detail || {};
+      fail(d.code === "BUSY" ? L(`«${d.by}» همین حالا فایلی را می‌آزماید؛ چند ثانیه بعد دوباره امتحان کنید.`, `“${d.by}” is testing a file right now; try again in a few seconds.`)
+        : d.code === "NO_SPACE" || xhr.status === 507 ? L("فضای موقت کیوسک برای این فایل کافی نیست.", "The kiosk's scratch space is too full for this file.")
+        : xhr.status === 413 ? L(`فایل بزرگ‌تر از ${num(ft.opts.max_mb)} مگابایت است.`, `The file is larger than ${ft.opts.max_mb} MB.`)
+        : d.message || (typeof d === "string" ? d : `HTTP ${xhr.status}`));
+      return;
+    }
+    ft.id = data.id; ft.snap = data; ftLiveUpdate(); ftPoll();
+  };
+  xhr.send(file);
+}
+function ftPoll() {
+  const ft = S.cache.ft;
+  clearTimeout(S.timers.ft);
+  S.timers.ft = setTimeout(async () => {
+    if (!ft.id || !ft.running) return;
+    let snap;
+    try { snap = await api(`/api/admin/file-test/${ft.id}`); } catch (err) {
+      if (err.status === 404) { ft.running = false; if ($("#ft-body")) ftEmpty(); return; }
+      ftPoll(); return;
+    }
+    ft.snap = snap;
+    if (snap.phase === "done") { ft.running = false; if ($("#ft-body")) ftResult(); return; }
+    if (snap.phase === "failed" || snap.phase === "cancelled") {
+      ft.running = false;
+      if ($("#ft-body")) { ftEmpty(); if (snap.phase === "failed") toast(L(`آزمایش انجام نشد: ${snap.error || ""}`, `The test did not finish: ${snap.error || ""}`), "err"); }
+      return;
+    }
+    if ($("#ft-body")) ftLiveUpdate();
+    ftPoll();
+  }, 400);
+}
+function ftLive() {
+  const body = $("#ft-body"); if (!body) return;
+  const ft = S.cache.ft;
+  body.innerHTML = `${ftFileBar(ft.file)}
+    <section class="lv" aria-live="polite">
+      <ol class="lv-phases ft-phases">${FT_PHASES().map((p) => `<li data-ph="${p.id}"><span class="lv-ph-ic">${ic(p.icon, "ic-sm")}</span><span class="lv-ph-txt"><span class="lv-ph-t">${esc(p.t)}</span><span class="lv-ph-n" data-phn="${p.id}"></span></span></li>`).join("")}</ol>
+      <div class="lv-now">${orb("working", 34, "")}<div class="grow" style="min-width:0"><div class="lv-now-t" id="ft-now"></div><div class="lv-now-p" id="ft-cur"></div></div><span class="lv-clock" id="ft-clock">0:00</span></div>
+      <div class="lv-meter" id="ft-meter"></div>
+      <div class="group" id="ft-engs"></div>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-danger-text" id="ft-stop">${ic("x", "ic-sm")}<span>${L("توقف آزمایش", "Stop the test")}</span></button></div>
+    </section>`;
+  startOrbs(body);
+  $("#ft-stop", body).addEventListener("click", async () => {
+    if (ft.xhr) { ft.xhr.abort(); return; }
+    if (ft.id) { try { await api(`/api/admin/file-test/${ft.id}/cancel`, { method: "POST" }); } catch { /* finished meanwhile */ } }
+  });
+  ftLiveUpdate();
+  clearInterval(S.timers.ftClock);
+  S.timers.ftClock = setInterval(() => { const c = $("#ft-clock"); if (!c || !ft.running) { clearInterval(S.timers.ftClock); return; } const s = Math.floor((Date.now() - ft.t0) / 1000); c.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 500);
+}
+function ftLiveUpdate() {
+  const ft = S.cache.ft; const snap = ft.snap || {};
+  const cur = FT_PHASE_OF[snap.phase] || "upload";
+  const order = FT_PHASES().map((p) => p.id);
+  $$(".ft-phases li").forEach((li) => {
+    const i = order.indexOf(li.dataset.ph); const c = order.indexOf(cur);
+    li.classList.toggle("done", i < c); li.classList.toggle("now", i === c);
+  });
+  const upN = $('[data-phn="upload"]');
+  if (upN) upN.textContent = ft.id ? L("رسید", "Arrived") : ft.file ? `${num(Math.round((100 * ft.sent) / Math.max(ft.file.size, 1)))}٪`.replace("٪", L("٪", "%")) : "";
+  const now = $("#ft-now"); const curEl = $("#ft-cur"); const meter = $("#ft-meter");
+  const NOW = {
+    upload: L("فایل به کیوسک فرستاده می‌شود", "Sending the file to the kiosk"),
+    open: L("باز کردن فایل (فایل فشرده طبق نقش باز می‌شود)", "Opening the file (archives open as the role says)"),
+    type: L("تشخیص نوع واقعی و بررسی قوانین نقش", "Finding the real type and checking the role's rules"),
+    content: L("بررسی ساختار و محتوای فایل", "Checking the file's structure and content"),
+    antivirus: L("آنتی‌ویروس‌ها فایل را بررسی می‌کنند", "The antivirus engines are checking the file"),
+    decide: L("حکم نهایی، طبق تنظیمات بررسی", "The verdict, by the scan policy"),
+  };
+  if (now) now.textContent = NOW[snap.phase] || NOW.decide;
+  if (curEl) curEl.textContent = snap.current || (snap.files_total > 1 ? L(`${num(snap.files_total)} فایل داخل فایل فشرده`, `${snap.files_total} files inside the archive`) : "");
+  if (meter) {
+    if (!ft.id && ft.file) {
+      const pct = Math.round((100 * ft.sent) / Math.max(ft.file.size, 1)); const sp = ft.sent / Math.max((Date.now() - ft.t0) / 1000, 0.1);
+      meter.innerHTML = `<div class="progress"><span style="width:${pct}%"></span></div><div class="lv-meter-line">${esc([L(`${bytes(ft.sent)} از ${bytes(ft.file.size)}`, `${bytes(ft.sent)} of ${bytes(ft.file.size)}`), rateText(sp), etaText((ft.file.size - ft.sent) / sp)].filter(Boolean).join(" · "))}</div>`;
+    } else meter.innerHTML = "";
+  }
+  const engs = $("#ft-engs");
+  if (engs) {
+    const list = snap.engines || [];
+    engs.hidden = !list.length;
+    engs.innerHTML = list.map((e) => `<div class="item"><span class="item-icon ${e.state === "done" ? ftEngKind(e.verdict) : ""}">${e.state === "run" ? orb("working", 20, "") : ic(e.state === "done" ? ftEngIcon(e.verdict) : "history", "ic-sm")}</span>
+      <div class="grow"><div class="item-title">${esc(e.name)}</div><div class="item-sub">${esc(e.state === "wait" ? L("در نوبت", "Waiting") : e.state === "run" ? L("در حال بررسی…", "Checking…") : [e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", ftSecs(e.ms)].filter(Boolean).join(" · "))}</div></div>
+      <span class="item-end">${e.state === "done" ? stateChip(ftEngKind(e.verdict), ftEngLabel(e.verdict)) : ""}</span></div>`).join("");
+    startOrbs(engs);
+  }
+}
+const ftEngKind = (v) => ({ clean: "ok", infected: "err", error: "warn", skipped: "warn", skipped_oversize: "warn" }[v] || "warn");
+const ftEngIcon = (v) => ({ clean: "check", infected: "bug" }[v] || "alert");
+const ftEngLabel = (v) => ({ clean: L("پاک", "Clean"), infected: L("ویروس یافت", "Threat found"), error: L("خطا", "Error"), skipped: L("بررسی نکرد (فایل بزرگ)", "Skipped (too big)"), skipped_oversize: L("بررسی نکرد (فایل بزرگ)", "Skipped (too big)") }[v] || v);
+
+/* The rule that decided: its words, where it lives and the button that opens it (lit up). */
+function ftRule(res, f) {
+  const role = res.role.display_name; const ext = (f?.ext || res.ext || "").toUpperCase() || L("بدون پسوند", "no extension");
+  const roleGo = { page: "roles", text: role };
+  const POL = (sec, name) => `${L("تنظیمات بررسی", "Scan policy")} › ${sec} › ${L(`«${name}»`, `“${name}”`)}`;
+  const sp = res.start_problems[0];
+  if (sp) {
+    return {
+      gate: ["bug", "err", L("آنتی‌ویروس آماده به اندازهٔ کافی نیست", "Not enough healthy engines"), `${L("آنتی‌ویروس‌ها", "Antivirus engines")}`, L("رفتن به آنتی‌ویروس‌ها", "Go to engines"), { page: "engines" }],
+      dest_off: ["server", "warn", L("این مقصد خاموش است یا دیگر وجود ندارد", "This destination is off or gone"), L("مقصدها", "Destinations"), L("رفتن به مقصدها", "Go to destinations"), { page: "destinations", text: res.destination?.name || "" }],
+      dest_role: ["key", "warn", L(`نقش «${role}» اجازهٔ فرستادن به این مقصد را ندارد`, `Role “${role}” may not send to this destination`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role} › ${L("مقصدهای مجاز", "Allowed destinations")}`, L("رفتن به نقش", "Go to the role"), roleGo],
+      quota: ["key", "warn", L("سهمیهٔ نقش (تعداد یا حجم کل فایل‌ها) رد شد", "The role's limit (file count or total size) is exceeded"), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    }[sp.code];
+  }
+  const c = f?.rule?.code; const v = f?.rule?.value;
+  const T = L("تهدیدها", "Threats"); const PR = L("محافظت‌ها", "Protections"); const E = L("آنتی‌ویروس‌ها", "Engines"); const A = L("پیشرفته", "Advanced");
+  const map = {
+    role_format: ["key", "ok", L(`${ext} در نقش «${role}» مجاز است`, `${ext} is allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    format: ["key", "warn", L(`${ext} در نقش «${role}» مجاز نیست`, `${ext} is not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    other: ["key", "warn", L(`محتوای واقعی فرمتی است که نقش «${role}» اجازه نمی‌دهد`, `The real content is a format role “${role}” does not allow`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    archive: ["key", "warn", L("فایل فشرده باز نشد (رمز دارد، خراب است یا بیش از حد تودرتوست)", "The archive could not be opened (password, damaged or nested too deep)"), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role} › ${L("فایل‌های فشرده", "Archives")}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    size: ["key", "warn", L(`حجم فایل از سقف نقش «${role}» بیشتر است`, `The file is bigger than role “${role}” allows`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    active_content: ["key", "warn", L(`ماکرو و محتوای فعال در نقش «${role}» مجاز نیست`, `Macros and active content are not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    software: ["package", "warn", L("نرم‌افزار فقط وقتی منتقل می‌شود که دو مدیر همین فایل را تأیید کرده باشند", "Software goes through only when two administrators approved this exact file"), L("نرم‌افزارهای تأییدشده", "Approved software"), L("رفتن به نرم‌افزارها", "Go to software"), { page: "software" }],
+    spoof_action: ["shield", "err", v === "strict_abort_rollback" ? L("فایل جعلی: کل انتقال متوقف شود", "Disguised file: stop the whole transfer") : L("فایل جعلی: فقط همان فایل قرنطینه شود", "Disguised file: quarantine only that file"), POL(T, L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="spoof_action"]' }],
+    malware_action: ["bug", "err", v === "strict_abort_rollback" ? L("اگر حتی یک آنتی‌ویروس ویروس بیابد: کل انتقال متوقف شود", "If any engine finds a threat: stop the whole transfer") : L("اگر حتی یک آنتی‌ویروس ویروس بیابد: فقط همان فایل قرنطینه شود", "If any engine finds a threat: quarantine only that file"), POL(T, L("وقتی بدافزار پیدا شد", "When malware is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="malware_action"]' }],
+    votes: ["bug", "warn", L(`دست‌کم ${num(v || 1)} آنتی‌ویروس باید فایل را سالم بدانند`, `At least ${v || 1} engine(s) must call the file clean`), POL(E, L("چند آنتی‌ویروس باید فایل را سالم بدانند", "Fewest “clean” verdicts per file")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: "#pol-votes" }],
+    scan_error: ["bug", "warn", L("آنتی‌ویروس الزامی خطا داد؛ فایل بدون بررسی کامل منتقل نمی‌شود", "A required engine failed; a file is never sent unchecked"), POL(PR, L("اگر آنتی‌ویروس خطا داد، فایل رد شود", "An engine error rejects the file")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: "#pol-fc-err" }],
+    deep: ["scan", "warn", L("بررسی دقیق ساختار ممکن نشد و فایل رد می‌شود", "The deep check could not run, so the file is rejected"), POL(PR, L("اگر بررسی دقیق ساختار ممکن نشد، فایل رد شود", "Reject when the deep check cannot run")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: "#pol-deep" }],
+    trailing: ["file-type", "warn", L("دادهٔ ناشناختهٔ بزرگ در انتهای فایل رد شود", "Reject large unknown data after a file's end"), POL(PR, L("دادهٔ ناشناختهٔ بزرگ در انتهای فایل رد شود", "Reject large unknown data after a file's end")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: "#pol-trailing" }],
+    junk: ["info", "", L("فایل سیستمی است و همیشه کنار گذاشته می‌شود", "A system file, always ignored"), POL(A, L("فایل‌های سیستمی که کنار گذاشته می‌شوند", "System files that are ignored")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: "#pol-junk" }],
+    damaged: ["file-type", "warn", L("فایل خراب منتقل نمی‌شود (به قرنطینه هم نمی‌رود)", "A damaged file is not transferred (nor quarantined)"), L("راهنما › تشخیص فایل جعلی", "Guide › Disguised-file detection"), L("خواندن در راهنما", "Read in the guide"), { guide: "content-check" }],
+    name: ["file-type", "warn", L("نام فایل خطرناک است (مثلاً دو پسوند یا نویسه‌های پنهان)", "The file name is dangerous (a double extension or hidden characters, for example)"), L("راهنما › فرمت‌ها", "Guide › Formats"), L("خواندن در راهنما", "Read in the guide"), { guide: "content-check" }],
+    unsupported: ["file-type", "warn", L("کیوسک نمی‌تواند محتوای این فرمت را بررسی کند", "The kiosk cannot check this format's content"), L("نقش‌ها و فرمت‌ها › فرمت‌های سفارشی", "Roles & formats › Custom formats"), L("خواندن در راهنما", "Read in the guide"), { guide: "custom-formats" }],
+  };
+  return map[c] || map.format;
+}
+/* Numbered "What to do" lines for the verdict. */
+function ftActions(res, f) {
+  const role = res.role.display_name; const dest = res.destination?.name || "";
+  const sp = res.start_problems[0];
+  if (sp) return {
+    gate: [L("در «آنتی‌ویروس‌ها» ببینید کدام آنتی‌ویروس آماده نیست (معمولاً بانک ویروس قدیمی است) و درستش کنید.", "In “Antivirus engines”, find the engine that is not healthy (usually an old database) and fix it."), L("تا آن وقت هیچ انتقالی روی این کیوسک شروع نمی‌شود.", "Until then no transfer starts on this kiosk.")],
+    dest_off: [L("مقصد را در «مقصدها» روشن کنید یا مقصد دیگری انتخاب کنید و دوباره بیازمایید.", "Turn the destination on in “Destinations” or pick another one and test again.")],
+    dest_role: [L(`اگر کاربران «${role}» باید به «${dest}» بفرستند، این مقصد را در «مقصدهای مجاز» همان نقش اضافه کنید.`, `If “${role}” users must send to “${dest}”, add it to that role's “Allowed destinations”.`), L("وگرنه مقصد درست را انتخاب کنید و دوباره بیازمایید.", "Otherwise pick the right destination and test again.")],
+    quota: [L("سقف تعداد یا حجم کل فایل‌های نقش را در «نقش‌ها و فرمت‌ها» ببینید.", "See the role's file count and total size limits in “Roles & formats”.")],
+  }[sp.code] || [];
+  const v = res.verdict; const c = f?.rule?.code;
+  if (v === "pass") return [
+    L(`کاری لازم نیست. کاربری با نقش «${role}» می‌تواند این فایل را به «${dest}» منتقل کند.`, `Nothing to do. A user with role “${role}” can transfer this file to “${dest}”.`),
+    ...(f?.note ? [L("فایل با یک یادداشت منتقل می‌شود (پایین‌تر آمده است)؛ این یادداشت در گزارش انتقال هم ثبت می‌شود.", "The file goes through with a note (shown below); the note is also written to the transfer report.")] : []),
+    ...(f?.cdr ? [L("عکس پیش از رفتن به مقصد بازسازی می‌شود (CDR)؛ پس فایل مقصد بایت‌به‌بایت همان فایل اصلی نیست.", "The photo is rebuilt (CDR) before it is sent, so the copy is not byte-identical.")] : []),
+    L("اگر انتظار داشتید رد شود، فرمت‌های این نقش را در «نقش‌ها و فرمت‌ها» ببینید.", "If you expected it to be refused, check this role's formats in “Roles & formats”."),
+  ];
+  if (v === "infected") return [
+    L("فایل را روی هیچ رایانه‌ای باز نکنید.", "Do not open the file on any computer."),
+    L("رایانه‌ای که فایل از آن آمده را با آنتی‌ویروس بررسی کنید؛ احتمالاً آلوده است.", "Have the computer the file came from scanned; it is probably infected."),
+    L("از فرستنده نسخهٔ سالم بخواهید (مثلاً متن را به‌صورت PDF) و دوباره بیازمایید.", "Ask the sender for a clean copy (the text as a PDF, for example) and test again."),
+  ];
+  if (v === "disguised") {
+    const g = f?.real?.group || "";
+    return [
+      L("این فایل را منتقل نکنید و از صاحب حافظه بپرسید از کجا آمده است.", "Do not transfer this file; ask the drive's owner where it came from."),
+      ["executable", "installer", "script", "shortcut"].includes(g)
+        ? L("اگر این برنامه واقعاً باید وارد سازمان شود، با نام و پسوند درست از راه «نرم‌افزارهای تأییدشده» وارد شود، نه با تغییر نام.", "If this program really must come in, it goes through “Approved software” under its real name, not renamed.")
+        : g === "archive" ? L("اگر محتوای این فایل فشرده لازم است، با پسوند درست (مثلاً .zip) بیاورند تا کیوسک بازش کند و تک‌تک فایل‌ها را بررسی کند.", "If the archive's content is needed, bring it with its real extension (.zip, for example) so the kiosk opens it and checks every file.")
+        : L("اگر این نوع سند لازم است، با پسوند درست بیاورند و فرمتش را به نقش اضافه کنید.", "If this kind of document is needed, bring it with its real extension and add the format to the role."),
+      L("نتیجهٔ آنتی‌ویروس‌ها روی حکم «جعلی» اثری ندارد؛ پاک بودن از نظر آنتی‌ویروس یعنی فقط بدافزار شناخته‌شده‌ای در آن نیست.", "The antivirus answers do not change the “disguised” verdict; “clean” only means no known malware was found."),
+    ];
+  }
+  if (v === "ignored") return [L("کاری لازم نیست؛ فایل‌های سیستمی (مثل Thumbs.db و .DS_Store) هیچ‌وقت منتقل نمی‌شوند.", "Nothing to do; system files (Thumbs.db, .DS_Store…) are never transferred.")];
+  if (v === "stops") return {
+    votes: [L("آنتی‌ویروس‌هایی که این فایل را بررسی نکردند (مثلاً به‌خاطر حجم) را در «آنتی‌ویروس‌ها» ببینید.", "In “Antivirus engines”, see which engines did not check this file (its size, for example)."), L("یا در «تنظیمات بررسی» عدد «چند آنتی‌ویروس باید فایل را سالم بدانند» را بازبینی کنید.", "Or review “Fewest clean verdicts per file” in “Scan policy”.")],
+    scan_error: [L("خطای آنتی‌ویروس در ردیف همان آنتی‌ویروس آمده است؛ در «آنتی‌ویروس‌ها» آزمایش سلامت را اجرا کنید.", "The engine's error is on its row; run its health test in “Antivirus engines”."), L("کیوسک فایلی را که کامل بررسی نشده هرگز منتقل نمی‌کند.", "The kiosk never sends a file that was not fully checked.")],
+    deep: [L("ابزار ffprobe روی کیوسک نصب یا در دسترس نیست؛ در «سیستم و شبکه» وضعیت را ببینید.", "The ffprobe tool is missing on the kiosk; see “System & network”.")],
+  }[c] || [L("دلیل در پایین صفحه آمده است.", "The reason is shown below.")];
+  return {
+    format: [L(`اگر کاربران «${role}» این فرمت را لازم دارند، آن را در «نقش‌ها و فرمت‌ها» به نقش اضافه کنید و دوباره بیازمایید.`, `If “${role}” users need this format, add it to the role in “Roles & formats” and test again.`), L("فایلی که فرمتش مجاز نیست در انتقال واقعی اصلاً باز نمی‌شود.", "In a real transfer a file whose format is not allowed is never opened.")],
+    other: [L("محتوای واقعی فایل فرمت دیگری است. اگر آن فرمت لازم است، آن را به نقش اضافه کنید؛ بعد فایل با یادداشت منتقل می‌شود.", "The content is another format. If that format is needed, add it to the role; the file then goes through with a note.")],
+    damaged: [L("فایل را روی رایانه باز کنید؛ اگر باز نمی‌شود، از منبع نسخهٔ سالم بگیرید.", "Open the file on a computer; if it does not open, get a good copy from the source."), L("اگر باز می‌شود و مطمئنید سالم است، از راه «درخواست پشتیبانی» نمونه بفرستید.", "If it opens and you are sure it is fine, send a sample through “Request support”.")],
+    trailing: [L("بعد از پایان این فایل دادهٔ ناشناختهٔ زیادی چسبیده است. از منبع نسخهٔ تمیز بگیرید.", "A lot of unknown data follows the end of this file. Get a clean copy from the source.")],
+    size: [L("سقف حجم فایل نقش را در «نقش‌ها و فرمت‌ها» ببینید.", "See the role's file size limit in “Roles & formats”.")],
+    active_content: [L("از فرستنده نسخهٔ بدون ماکرو (مثلاً PDF یا docx) بخواهید.", "Ask the sender for a copy without macros (a PDF or docx, for example)."), L("اگر این نقش واقعاً به ماکرو نیاز دارد، «ماکرو و محتوای فعال» را برای همان نقش مجاز کنید.", "If this role really needs macros, allow “Macros and active content” for that role.")],
+    software: [L("در «نرم‌افزارهای تأییدشده» این فایل را دو مدیر جدا تأیید کنند. در انتقال واقعی، درخواست تأیید خودکار ساخته می‌شود؛ آزمایش فایل درخواستی نمی‌سازد.", "Two different administrators approve this file in “Approved software”. A real transfer files the approval request automatically; a file test does not."), L("نرم‌افزار فقط وقتی منتقل می‌شود که همهٔ آنتی‌ویروس‌ها آن را پاک بدانند.", "Software goes through only when every engine says clean.")],
+    archive: [L("فایل فشردهٔ رمزدار در انتقال واقعی رمز را از کاربر می‌پرسد؛ آزمایش فایل رمز نمی‌پرسد.", "In a real transfer a password-protected archive asks the user for its password; a file test does not.")],
+    name: [L("نام فایل را ساده کنید (یک پسوند، بدون نویسه‌های پنهان) و دوباره بیازمایید.", "Rename the file simply (one extension, no hidden characters) and test again.")],
+    unsupported: [L("برای فرمت مخصوص سازمان، یک «فرمت سفارشی» با امضای آن بسازید.", "For an organisation's own format, create a “Custom format” with its signature.")],
+  }[c] || [L("دلیل در پایین صفحه آمده است.", "The reason is shown below.")];
+}
+function ftHeroText(res, f) {
+  const real = ftRealName(f?.real || res.real);
+  const dest = res.destination?.name || "";
+  const eff = res.effect === "stops" ? L("و کل انتقال متوقف و برگردانده می‌شود.", "and the whole transfer stops and is rolled back.") : L("بقیهٔ فایل‌های همان انتقال ادامه می‌یابند.", "the other files of that transfer go on.");
+  const nInf = (res.files.find((x) => x.outcome === "infected")?.engines || []).filter((e) => e.verdict === "infected").length;
+  if (res.archive?.opened && res.files.length > 1) {
+    const k = res.counts;
+    const head = L(`این فایل فشرده باز می‌شود و ${num(res.files.length)} فایل داخلش جداگانه بررسی می‌شوند: ${num(k.pass)} منتقل می‌شود`, `This archive is opened and its ${res.files.length} files are checked one by one: ${k.pass} transferred`)
+      + [k.not_transferred ? L(`، ${num(k.not_transferred)} منتقل نمی‌شود`, `, ${k.not_transferred} left out`) : "", k.disguised ? L(`، ${num(k.disguised)} جعلی`, `, ${k.disguised} disguised`) : "", k.infected ? L(`، ${num(k.infected)} ویروسی`, `, ${k.infected} infected`) : "", k.stops ? L(`، ${num(k.stops)} انتقال را متوقف می‌کند`, `, ${k.stops} stop the transfer`) : ""].join("") + ".";
+    return head + (res.effect === "stops" ? " " + L("با این نتیجه کل انتقال متوقف و برگردانده می‌شود.", "With this, the whole transfer stops and is rolled back.") : "");
+  }
+  switch (res.verdict) {
+    case "pass": return L(`این فایل ${real} واقعی است و همهٔ بررسی‌ها را گذراند؛ در انتقال واقعی${f?.cdr ? " (پس از بازسازی عکس)" : " بدون تغییر"} به «${dest}» می‌رود.`, `This is a real ${real} and passed every check; in a real transfer it goes to “${dest}”${f?.cdr ? " (after the photo is rebuilt)" : " unchanged"}.`);
+    case "disguised": return L(`نام این فایل «<bdi dir="ltr">.${esc(f?.ext || res.ext)}</bdi>» است، ولی در واقع <b>${esc(real)}</b> است. کیوسک آن را منتقل نمی‌کند و به قرنطینه می‌برد؛ ${eff}`, `Its name says “.${esc(f?.ext || res.ext)}”, but it is really <b>${esc(real)}</b>. The kiosk does not transfer it and quarantines it; ${eff}`);
+    case "infected": return L(`${num(nInf)} آنتی‌ویروس در این فایل بدافزار پیدا کردند. کیوسک آن را منتقل نمی‌کند و به قرنطینه می‌برد؛ ${eff}`, `${nInf} engine(s) found malware in this file. The kiosk does not transfer it and quarantines it; ${eff}`);
+    case "not_transferred": return L("این فایل منتقل نمی‌شود و فقط کنار می‌رود (به قرنطینه نمی‌رود)؛ بقیهٔ فایل‌های انتقال ادامه می‌یابند.", "This file is left out (not quarantined); the other files of the transfer go on.");
+    case "ignored": return L("این فایل سیستمی است و کیوسک آن را بی‌صدا کنار می‌گذارد.", "This is a system file; the kiosk quietly leaves it out.");
+    case "stops": return L("کیوسک نتوانست این فایل را کامل بررسی کند و فایلی را که کامل بررسی نشده منتقل نمی‌کند؛ کل انتقال متوقف و برگردانده می‌شود.", "The kiosk could not fully check this file and never sends a file that was not fully checked; the whole transfer stops and is rolled back.");
+    case "start": return L("پیش از رسیدن به این فایل، خود انتقال شروع نمی‌شود. دلیلش در «قانونی که این حکم را داد» آمده است.", "The transfer would not even start; the reason is under “The rule that decided”.");
+    default: return "";
+  }
+}
+function ftResult() {
+  const body = $("#ft-body"); if (!body) return;
+  const ft = S.cache.ft; const snap = ft.snap; const res = snap.result;
+  const f = res.files[0];  // worst first
+  const top = res.files.find((x) => x.path === res.name) || f;
+  const [k, icon, title] = FT_VERDICT()[res.verdict] || FT_VERDICT().not_transferred;
+  const engs = snap.engines || [];
+  const nBad = engs.filter((e) => e.verdict === "infected").length;
+  const nClean = engs.filter((e) => e.verdict === "clean").length;
+  const engChip = !engs.length ? stateChip("warn", L("هیچ آنتی‌ویروسی روشن نیست", "No engine is enabled"))
+    : nBad ? `<span class="chip err">${ic("bug", "ic-sm")}${esc(L(`${num(nBad)} از ${num(engs.length)} آنتی‌ویروس: ویروس`, `${nBad} of ${engs.length} engines: threat`))}</span>`
+    : nClean === engs.length ? `<span class="chip ok">${ic("check", "ic-sm")}${esc(L(`${num(nClean)} از ${num(engs.length)} آنتی‌ویروس: پاک`, `${nClean} of ${engs.length} engines: clean`))}</span>`
+    : `<span class="chip warn">${ic("alert", "ic-sm")}${esc(L(`${num(nClean)} از ${num(engs.length)} آنتی‌ویروس: پاک`, `${nClean} of ${engs.length} engines: clean`))}</span>`;
+  const typeChip = res.match || top?.verdict === "harmless"
+    ? `<span class="chip ok">${ic("check", "ic-sm")}${esc(res.match ? L("نوع درست", "Right type") : L("نام نادرست، ولی بی‌خطر", "Wrong name, but safe"))}</span>`
+    : `<span class="chip err">${ic("x", "ic-sm")}${esc(L("نوع با نام نمی‌خواند", "Type does not match the name"))}</span>`;
+  const rule = ftRule(res, f);
+  const acts = ftActions(res, f);
+  const claimed = res.match ? ftRealName(res.real) : ftFa(res.claimed, "label_fa", "label");
+  const allowTxt = res.role.allows_ext ? L("در این نقش مجاز است", "Allowed in this role") : L("در این نقش مجاز نیست", "Not allowed in this role");
+  const vsNote = !res.match && res.verdict === "disguised" ? L("فایلی که اسم نوع دیگری گرفته معمولاً برای رد شدن از کنترل فرمت است. حکم «جعلی» به آنتی‌ویروس وابسته نیست.", "A file named as another kind is usually trying to get past the format rule. The “disguised” verdict does not depend on the antivirus.")
+    : top?.note ? (S.lang === "en" && top.note.real ? `Note: really ${top.note.real}; checked as what it is.` : top.note.text) : "";
+  const engRows = engs.map((e) => `<div class="item"><span class="item-icon ${ftEngKind(e.verdict)}">${ic(ftEngIcon(e.verdict), "ic-sm")}</span>
+      <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", ftSecs(e.ms)].filter(Boolean).join(" · "))}</div>
+      ${e.threat ? `<div class="item-sub"><span class="mono ltr ft-threat">${esc(e.threat)}</span></div>` : ""}${e.details && e.verdict !== "clean" ? `<div class="item-sub">${esc(e.details)}</div>` : ""}</div>
+      <span class="item-end">${stateChip(ftEngKind(e.verdict), ftEngLabel(e.verdict))}</span></div>`).join("")
+    || `<div class="item no-icon"><div class="grow muted">${L("هیچ آنتی‌ویروسی روشن نیست؛ در انتقال واقعی هیچ فایلی منتقل نمی‌شود.", "No engine is enabled; a real transfer would send nothing.")}</div></div>`;
+  const notInTransfer = f && f.in_transfer === false && f.scanned && engs.length;
+  const filesList = res.files.length > 1 ? `<div><div class="ft-sec-head"><div class="section-title">${L("فایل‌های داخل فایل فشرده", "Files inside the archive")}</div><span class="ft-eng-sum muted small">${esc(L(`${num(res.files.length)} فایل`, `${res.files.length} files`))}</span></div>
+    <div class="group ft-files">${res.files.slice(0, 200).map((x) => { const [kk, ll] = FT_OUTCOME()[x.outcome] || ["", x.outcome]; return `<div class="item"><span class="item-icon ${kk || "neutral"}">${ic(x.outcome === "pass" ? "check" : x.outcome === "infected" ? "bug" : x.outcome === "disguised" ? "shield-alert" : "alert", "ic-sm")}</span>
+      <div class="grow" style="min-width:0"><div class="item-title ltr truncate" dir="auto">${esc(x.path)}</div><div class="item-sub">${esc([bytes(x.size), x.outcome !== "pass" ? x.reason : (x.note?.text || "")].filter(Boolean).join(" · "))}</div></div>
+      <span class="item-end">${stateChip(kk, ll)}</span></div>`; }).join("")}</div></div>` : "";
+  const media = top?.media ? `<dt>${L("ساختار رسانه", "Media")}</dt><dd class="small ltr">${esc(JSON.stringify(top.media).slice(0, 300))}</dd>` : "";
+  const tech = `<div class="group"><details class="ft-tech"><summary>${ic("chev-down", "ic-sm")}${L("جزئیات فنی (SHA-256، زمان، نسخه‌ها)", "Technical details (SHA-256, time, versions)")}</summary>
+    <dl class="kv ft-kv"><dt>SHA-256</dt><dd class="mono small ltr" style="overflow-wrap:anywhere;user-select:all">${esc(res.sha256)}</dd>
+      <dt>${L("اندازه", "Size")}</dt><dd>${esc(bytes(res.size))}</dd>
+      <dt>${L("مدت آزمایش", "Test time")}</dt><dd>${esc(duration(res.seconds))}</dd>
+      <dt>${L("محتوای واقعی", "Real content")}</dt><dd class="ltr small">${esc((res.real || {}).label || "")} <span class="muted">(${esc((res.real || {}).id || "")})</span></dd>
+      ${f?.reason ? `<dt>${L("دلیل ثبت‌شده", "Recorded reason")}</dt><dd class="small" dir="auto">${esc(f.reason)}</dd>` : ""}
+      ${f?.active_content ? `<dt>${L("محتوای فعال", "Active content")}</dt><dd class="small ltr">${esc(f.active_content.join(", "))}</dd>` : ""}
+      ${media}
+      <dt>${L("تنظیمات بررسی", "Scan policy")}</dt><dd class="small ltr">malware_action=${esc(res.policy.malware_action)} · spoof_action=${esc(res.policy.spoof_action)} · unsupported_action=${esc(res.policy.unsupported_action)} · min_clean=${esc(res.policy.min_clean_verdicts_per_file)} · reject_trailing_data=${res.policy.reject_trailing_data} · cdr_images=${res.policy.cdr_images}</dd>
+      <dt>${L("نقش", "Role")}</dt><dd class="small ltr">${esc(res.role.name)} · archives=${esc(res.role.archive_action)} · active_content=${esc(res.role.active_content_action)} · software=${esc(res.role.software_action)}</dd>
+      ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(p.reason)}</dd>`).join("")}
+    </dl></details></div>`;
+  body.innerHTML = `${ftFileBar(ft.file || { name: res.name, size: res.size }, `<button type="button" class="btn btn-secondary btn-sm" id="ft-change">${ic("sliders", "ic-sm")}<span>${L("تغییر نقش یا مقصد", "Change role or destination")}</span></button><button type="button" class="btn btn-primary btn-sm" id="ft-again">${ic("arrow-up", "ic-sm")}<span>${L("آزمایش فایل دیگر", "Test another file")}</span></button>`)}
+    <div class="ft-hero ${k}" role="status"><span class="h-icon">${ic(icon)}</span><div>
+      <div class="h-title">${esc(title)}</div>
+      <div class="h-text">${ftHeroText(res, f)}</div>
+      <div class="h-real">${typeChip}${engChip}${res.start_problems.length ? `<span class="chip warn">${ic("alert", "ic-sm")}${esc(L("انتقال شروع نمی‌شود", "Transfer would not start"))}</span>` : ""}</div></div></div>
+    <div class="cols">
+      <div class="stack">
+        <div><div class="ft-sec-head"><div class="section-title">${L("نوع واقعی در برابر پسوند", "Real type against the extension")}</div></div>
+        <div class="group"><div class="ft-vs">
+          <div class="v-tile ${res.match ? "good" : ""}"><div class="v-l">${L("نام فایل می‌گوید", "The name says")}</div><div class="v-v"><span class="mono ltr">.${esc(res.ext || "—")}</span> ${esc(claimed)}</div><div class="v-s">${esc(allowTxt)}</div></div>
+          <div class="v-mid"><span class="${res.match ? "eq" : "ne"}" aria-label="${res.match ? L("یکی است", "same") : L("فرق دارد", "different")}">${res.match ? "=" : "≠"}</span></div>
+          <div class="v-tile ${res.match || top?.verdict === "harmless" ? "good" : top?.verdict === "disguised" || res.verdict === "disguised" ? "bad" : ""}"><div class="v-l">${L("محتوای واقعی", "Real content")}</div><div class="v-v">${esc(ftRealName(res.real))}</div>${res.archive?.opened ? `<div class="v-s">${esc(L(`باز شد: ${num(res.archive.files)} فایل`, `Opened: ${res.archive.files} files`))}</div>` : ""}</div>
+        </div>${vsNote ? `<div class="ft-note">${esc(vsNote)}</div>` : ""}</div></div>
+        <div><div class="ft-sec-head"><div class="section-title">${L("نتیجهٔ هر آنتی‌ویروس", "Each antivirus engine")}</div>${engs.length ? `<span class="ft-eng-sum">${engChip}</span>` : ""}</div>
+        <div class="group">${engRows}</div>
+        ${notInTransfer ? `<div class="ft-note" style="padding-top:10px">${L("در انتقال واقعی این فایل پیش از آنتی‌ویروس رد می‌شود و آنتی‌ویروس‌ها آن را نمی‌بینند؛ این نتیجه فقط برای اطلاع شماست.", "In a real transfer this file is refused before the antivirus check and the engines never see it; this is for your information only.")}</div>` : nBad && nBad < engs.length ? `<div class="ft-note" style="padding-top:10px">${L("اینکه یک آنتی‌ویروس چیزی نیابد عادی است؛ برای همین کیوسک چند آنتی‌ویروس دارد. یافتهٔ هر کدام کافی است.", "It is normal for one engine to find nothing; that is why the kiosk has several. A finding from any of them is enough.")}</div>` : ""}</div>
+        ${filesList}
+      </div>
+      <div class="stack">
+        <div><div class="ft-sec-head"><div class="section-title">${L("قانونی که این حکم را داد", "The rule that decided")}</div></div>
+        ${rule ? `<div class="group ft-rule"><div class="item"><span class="item-icon ${rule[1] || "neutral"}">${ic(rule[0], "ic-sm")}</span><div class="grow"><div class="item-title">${esc(rule[2])}</div><div class="item-sub">${esc(rule[3])}</div></div>
+          <span class="item-end"><button type="button" class="btn btn-tinted btn-sm" id="ft-rule-go">${esc(rule[4])}${ic("chev-left", "ic-sm flip")}</button></span></div></div>` : ""}</div>
+        <div><div class="ft-sec-head"><div class="section-title">${L("چه کار کنید", "What to do")}</div></div>
+        <div class="group">${acts.map((t, i) => `<div class="ft-act"><span class="n">${num(i + 1)}</span><p>${esc(t)}</p></div>`).join("")}</div></div>
+        ${tech}
+      </div>
+    </div>
+    <div class="ft-foot">${ic("lock", "ic-sm")}<span>${L("این فایل فقط در فضای موقت بررسی و بلافاصله پاک شد؛ نه به مقصد رفت، نه به قرنطینه. فقط یک خط «آزمایش فایل» در رویدادهای سیستم ثبت شد.", "This file was checked only in scratch space and deleted right away; it went neither to a destination nor to quarantine. Only one “File test” line was written to System events.")}</span></div>`;
+  $("#ft-again", body).addEventListener("click", () => { ft.snap = null; ft.file = null; ftEmpty(); window.scrollTo(0, 0); });
+  $("#ft-change", body).addEventListener("click", ftChangeSheet);
+  const go = $("#ft-rule-go", body);
+  if (go && rule) go.addEventListener("click", () => { const g = rule[5]; if (g.guide) openGuide(g.guide); else searchGo({ go: g }); });
+}
+function ftChangeSheet() {
+  const ft = S.cache.ft;
+  if (!ft.file) { ftEmpty(); return; }
+  const s = sheet({
+    title: L("تغییر نقش یا مقصد", "Change role or destination"),
+    sub: L("همان فایل با نقش یا مقصد تازه دوباره آزموده می‌شود.", "The same file is tested again with the new role or destination."),
+    body: ftSelects(),
+    foot: `<button type="button" class="btn btn-secondary" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ft-rerun">${ic("refresh", "ic-sm")}<span>${L("آزمایش دوباره", "Test again")}</span></button>`,
+  });
+  const root = s?.el || document;
+  ftBindSelects(root);
+  $("#ft-rerun", root).addEventListener("click", () => { if (s?.close) s.close(); else $$("[data-close]", root).forEach((b) => b.click()); ftStart(ft.file); });
+}
 
 PAGES.quarantine = async (box) => {
   const rows = await api("/api/admin/quarantine?limit=300");
@@ -7018,6 +7437,8 @@ const SEARCH_INDEX = () => {
     { ...set(L("حداکثر پر شدن فضای موقت", "Scratch space limit"), "policy", null, null, "#pol-scratch", "scratch disk space"), sub: POL(A) },
     { ...set(L("نگه‌داری قرنطینه", "Keep quarantine for"), "policy", null, null, "#pol-qdays", "quarantine retention days قرنطینه"), sub: POL(A) },
     { ...set(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), "policy", null, null, "#pol-tdays", "retention records history days"), sub: POL(A) },
+    set(L("آزمایش یک فایل (چرا رد شد؟)", "Test one file (why was it refused?)"), "filetest", null, null, "#ft-drop", "file test try verdict why refused blocked dry run simulate role destination آزمایش فایل تست امتحان حکم چرا رد شد شبیه سازی"),
+    set(L("آزمایش با قوانین کدام نقش؟", "Test with which role's rules?"), "filetest", null, null, "#ft-role", "file test role destination نقش مقصد آزمایش"),
     set(L("ورود با حساب محلی", "Local accounts"), "auth", "general", G, "#au-local", "local accounts"),
     set(L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), "auth", "general", G, "#au-totp", "totp 2fa mfa two-step admin authenticator qr دومرحله ای مدیر اجباری"),
     set(L("حداکثر مدت ماندن در حساب", "Longest session"), "auth", "general", G, "#au-ttl", "session ttl length"),

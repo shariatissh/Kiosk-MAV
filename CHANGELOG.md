@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.13.0
+
+**File test for administrators** (Saeed, 2026-12-19: approved the mockups; "a file dropped on the admin panel should
+show what the kiosk would do with it and why")
+- New page *File protection › File test* (kiosk only, after Scan policy, flask icon). Pick a role
+  (**Test with which role's rules?**) and a destination (**To which destination?**), drop one file (up to 500 MB).
+- The file runs through the transfer's own code in a dry run (`backend/app/filetest.py`): archives opened as the role
+  says, quick check (names, role formats, real type against the extension, size limit), deep content check
+  (structure, ffprobe, macros), every enabled antivirus and YARA, and the transfer's decisions (scan coverage,
+  required engines, approved software read-only, CDR, `malware_action` / `spoof_action`). Start conditions are
+  checked too (healthy engines, destination on, destination allowed for the role, role quotas).
+- Live screen with the 2.8 live-panel parts: phases (sending, real type and rules, content check, antivirus, verdict),
+  the upload bar with speed and time left, an elapsed clock and one row per engine that turns from waiting to
+  checking to its answer when that engine really finishes. **Stop the test** at any time.
+- Result: a big verdict (Goes through, Will not be transferred, Disguised, Has a virus, Stops the transfer, Ignored,
+  The transfer would not start) with one sentence and what happens to the rest of the transfer; real type against
+  the extension (= / ≠); each engine with its threat name, database and time; **The rule that decided** with a
+  button that opens and lights up that setting (role, scan policy option, approved software, engines, destinations,
+  or the guide section); numbered **What to do**; technical details (SHA-256, time, policy values); for an archive,
+  every file inside with its own verdict. **Change role or destination** tests the same file again;
+  **Test another file** starts over.
+- Safety: administrators only; the file is written only to `<scratch>/filetest/<id>/` and deleted when the test ends
+  (and at start-up after a restart); one test at a time on the whole kiosk (the page names who is testing);
+  nothing is transferred, quarantined, reported as a transfer or requested for approval; the only record is one
+  `admin.file_test` audit event (file name, verdict, role, destination). nginx: `location = /api/admin/file-test`
+  with `client_max_body_size 510m`. Opening archives can now be done without audit records (`quiet`) for the test.
+- Guide (fa/en): admin section **file-test** with two pictures (`admin-filetest`, `admin-filetest-result`), links
+  from **content-check**, problem notes (**p-disguised**, **p-format**), a word and a "How do I…" entry; admin search
+  finds the page and its fields. Docs: ADMIN-GUIDE, SECURITY, ARCHITECTURE, STATUS. Tests:
+  `tests/test_v213_file_test.py`. No settings or database migration needed.
+
 ## 2.12.0
 
 **Precise disguised-file detection** (Saeed, 2026-12-14: detection of disguised files was inaccurate and called many

@@ -88,6 +88,25 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   damaged, other-format and disguised variants): 2.10.2 called 22 of 79 genuine files and 30 of 33 harmless renames
   disguised; 2.12.0 gets every case right (`tests/test_v212_filetype.py` fails on any false alarm or miss).
 
+## File test (2.13)
+
+*File protection › File test* lets an administrator see what the kiosk would do with one file. It is built so that it
+cannot become a way around the rules or a place where files pile up:
+
+- Administrators only (`require_admin`: admin role, management network, two-step sign-in and lockdown rules), and
+  only on an install with role `kiosk` (404 elsewhere). `POST /api/admin/file-test` takes the raw file
+  (`X-File-Name`), `GET /api/admin/file-test/{id}` and `POST …/cancel` work only for the administrator who started it.
+- The file is never transferred, quarantined, recorded as a transfer or turned into a software approval request; it
+  runs through the same code as a transfer (`collect_selected_files`, `evaluate_preflight`, `validate_media_file`,
+  `scan_many`, `evaluate_scan_results`, the software and CDR rules) but stops before any write.
+- It is written only to `<scratch_dir>/filetest/<id>/` (0700), with the kiosk's scratch limit checked first, and the
+  folder and any archive content opened from it are removed when the test ends, fails or is cancelled; a folder left
+  by a restart is removed at start-up.
+- At most 500 MB (`filetest.MAX_MB`, also nginx `client_max_body_size 510m` on that one location) and one test at a
+  time on the whole kiosk, so a test cannot fill the scratch disk or starve transfers of engines.
+- The only record is one `admin.file_test` audit event with the file name, verdict, role and destination id; no hash
+  or content. Opening an archive in a test writes no `usb.archive_*` events (`quiet=True`).
+
 ## Enterprise formats and software (2.7)
 
 - Every format still needs a positive content validator (`backend/app/scanners/formats.py`, `documents.py`,

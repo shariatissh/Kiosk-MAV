@@ -55,6 +55,7 @@
 | `backend/app/storage/` | destination drivers (SMB, SFTP, NFS, local) and secure org storage |
 | `backend/app/central/` | 2.5 console (`console.py`, `ca.py`, `profile.py`, `state.py`, `monitor.py`, `packs.py`) and device agent (`agent.py`) |
 | `backend/app/mav.py` | web MAV upload and scan (role mav) |
+| `backend/app/filetest.py` | 2.13 administrator's File test: dry run of the transfer checks on one uploaded file, live job API |
 | `backend/app/setup.py` | first-run setup API |
 | `backend/app/system_router.py`, `sysdiag.py` | system & network console, diagnostics |
 | `backend/app/fleet.py` | pre-2.5 signed policy bundles from a fleet server (still supported) |
@@ -113,6 +114,19 @@ hold the receipt, an administrator downloads it (`GET /api/transfers/{id}/receip
   and 3 s. Cancel works while listing and during the quick check too.
 - **Screen**: the live panel (`liveBuild`/`liveRender` in `app.js`) and the file-flow picture (`frontend/livescan.js`,
   a plain canvas; every dot is a reported event).
+
+### File test (2.13)
+
+`POST /api/admin/file-test?role=…&destination_id=…` (raw body, name in `X-File-Name`) takes the kiosk's single test
+slot, streams the file into `<scratch>/filetest/<id>/drive/` and starts a thread; the page polls
+`GET /api/admin/file-test/{id}` every 0.4 s. Phases: `open` (archives as the role says, `collect_selected_files`
+with `quiet=True`), `type` (`evaluate_preflight`), `content` (`validate_media_file`), `antivirus` (each engine's
+`scan_many` in parallel within the RAM limit; each engine's row goes `wait` → `run` → `done` when it really does),
+`decide` (`evaluate_scan_results`, software approval read-only, CDR). The result lists every file with its outcome
+and the rule code that decided (`role_format`, `format`, `other`, `damaged`, `trailing`, `size`, `active_content`,
+`software`, `spoof_action`, `malware_action`, `votes`, `scan_error`, `deep`, `junk`, `name`, `unsupported`,
+`archive`) plus start problems (`gate`, `dest_off`, `dest_role`, `quota`); the page turns each code into words and a
+link to the setting. The folder is deleted when the thread ends; finished results (no file) are kept 15 minutes.
 
 ## Roles
 
