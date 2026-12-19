@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## 2.12.6
+
+**GRUB password in one command** (Saeed, 2026-12-19: not on the test kiosk now, but explain how in the guide, simply,
+with pictures)
+- `sudo kiosk-mav-ctl grub-password set|status|remove`: asks the password twice (at least 8 characters), stores only
+  its PBKDF2 hash in `/etc/grub.d/01_kiosk-mav-password` (user `kioskadmin`), marks the normal Ubuntu entries
+  `--unrestricted` so the kiosk still starts by itself, keeps the Advanced options submenu (recovery mode = root
+  shell) and the GRUB console behind the password, backs up `/etc/grub.d` and `grub.cfg` first, and puts everything
+  back if `update-grub` fails or the normal entry would need a password.
+- Guide (admin, fa/en): new section **GRUB password: stop changes to the boot settings** with two pictures (the
+  command, and what start-up looks like), test step, forgotten-password and failure answers. The kiosk screen test's
+  warning names the command. Docs: SECURITY, ADMIN-GUIDE.
+
+**Fixes found by the after-reboot check on the test kiosk and the console (2.12.2 installed)**
+- **Engines prove themselves after every start.** About two minutes after a reboot Kaspersky called a clean file
+  "infected" while it was still loading. `PackScanner` now scans a clean test text file first whenever an engine's
+  socket is new (path, inode, mtime: a new socket per container start); until that comes back clean every scan is an
+  error "Engine Pack X is still starting" (fail-closed: files "won't transfer", never quarantined). Retried every 5 s
+  for up to 120 s (`KIOSK_MAV_ENGINE_READY_WAIT`). Engine errors or no answer are not delayed. Tests:
+  `tests/test_v2126_engine_ready.py`.
+- **Kernel settings stay after a reboot.** The sysctl file is now `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf`
+  (read last): as `80-...` Ubuntu's `99-protect-links.conf` put `fs.protected_fifos` back to 1 at every boot. The
+  installer and `kiosk-mav-ctl harden` remove the old file and switch off Ubuntu's crash reporter (apport), which
+  set `fs.suid_dumpable=2` at every start. Rollback restores the old file; apport stays off (turn it on with
+  `sudo systemctl enable --now apport` if wanted).
+- **host-check "program code writable" false alarm.** As root (`sudo kiosk-mav-ctl host-check`) `os.access` is
+  always true; the check now reads owner, group and mode for the service account.
+- Guide (fa/en): user "My file was left out" answer for "still starting"; admin engine-containers trouble entry and
+  two hardening tips. Docs: SECURITY, ENGINE-CONTAINERS, UPGRADE.
 
 **Complete architecture overview** (Saeed, 2026-12-13: one clear, accurate picture of the current version for the kiosks,
 the central console, the link between them, data flows, network, engine containers and the container management)

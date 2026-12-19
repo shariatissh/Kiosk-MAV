@@ -15,6 +15,15 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.12.6
+
+- `/etc/sysctl.d/80-kiosk-mav-hardening.conf` is replaced by `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf` (same
+  values, read last so Ubuntu's `99-protect-links.conf` no longer resets `fs.protected_fifos` at boot), and Ubuntu's
+  crash reporter `apport` is disabled (it set `fs.suid_dumpable=2` at every boot). Rollback puts the old file back;
+  apport stays off until `sudo systemctl enable --now apport`.
+- For up to two minutes after an engine container starts, scans can end "still starting" (files won't transfer;
+  nothing is quarantined) until the engine passes a clean test file.
+
 # Upgrading to 2.11.0
 
 - **Nothing changes by itself.** Every destination that exists at upgrade time (and the org-drive setting, if secure

@@ -212,7 +212,7 @@ Menu **Devices › Device security** (`/api/central/security`). Two parts:
 **Hardening baseline** (`backend/app/hardening.py`, runs on every device, read-only, as the service account). Each
 check-in carries every result (`facts.hardening`: id, category, severity, state, observed; title/fix/command in Persian
 and English for failed and unknown items). Checks: `sysctl_file`, `sysctl_live` (the values of
-`80-kiosk-mav-hardening.conf` in `/proc/sys`), `udev_media_rule`, `helpers_root_owned`, `app_code_readonly`,
+`99-zz-kiosk-mav-hardening.conf` in `/proc/sys`), `udev_media_rule`, `helpers_root_owned`, `app_code_readonly`,
 `no_v1_sudoers`, `private_files`, `services`, `usbguard`, `kernel_usb_cves`, `reboot_pending` (baseline) and
 `usb_deny_before_bind`, `secure_boot`, `apparmor`, `ssh` (recommended; no alert). Failed baseline checks of level
 warning/critical raise the `hardening` alert (except `kernel_usb_cves`, which keeps its own `kernel_usb` alert). On the

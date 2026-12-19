@@ -90,14 +90,14 @@ def parse_sysctl_conf(text: str) -> dict[str, str]:
 # ------------------------------------------------------------------------------------------------ checks
 def check_sysctl_file(c: Ctx) -> dict[str, Any]:
     title = T("فایل تنظیمات امنیتی هسته (sysctl) نصب است", "The kernel hardening file (sysctl) is installed")
-    fix = T("فایل ‎/etc/sysctl.d/80-kiosk-mav-hardening.conf حذف شده یا تغییر کرده است. دستور زیر دوباره نصب و اجرایش می‌کند.",
-            "/etc/sysctl.d/80-kiosk-mav-hardening.conf is missing or changed. The command below installs and applies it again.")
+    fix = T("فایل ‎/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf حذف شده یا تغییر کرده است. دستور زیر دوباره نصب و اجرایش می‌کند.",
+            "/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf is missing or changed. The command below installs and applies it again.")
     try:
-        want = parse_sysctl_conf((c.release_dir / "system/sysctl/80-kiosk-mav-hardening.conf").read_text())
+        want = parse_sysctl_conf((c.release_dir / "system/sysctl/99-zz-kiosk-mav-hardening.conf").read_text())
     except OSError:
         return _result("sysctl_file", "baseline", "warning", "unknown", "shipped file not found", title, fix, HARDEN_CMD)
     try:
-        have = parse_sysctl_conf(c.p("/etc/sysctl.d/80-kiosk-mav-hardening.conf").read_text())
+        have = parse_sysctl_conf(c.p("/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf").read_text())
     except FileNotFoundError:
         return _result("sysctl_file", "baseline", "warning", "fail", "missing", title, fix, HARDEN_CMD)
     except OSError as exc:
@@ -112,7 +112,7 @@ def check_sysctl_live(c: Ctx) -> dict[str, Any]:
     fix = T("مقدار فعلی این تنظیمات هسته با مقدار امن فرق دارد (کسی با sysctl عوضش کرده یا فایل تنظیمات خوانده نشده). دستور زیر دوباره درستشان می‌کند.",
             "These running kernel settings differ from the safe values (changed with sysctl, or the file was not loaded). The command below applies them again.")
     try:
-        want = parse_sysctl_conf((c.release_dir / "system/sysctl/80-kiosk-mav-hardening.conf").read_text())
+        want = parse_sysctl_conf((c.release_dir / "system/sysctl/99-zz-kiosk-mav-hardening.conf").read_text())
     except OSError:
         return _result("sysctl_live", "baseline", "warning", "unknown", "shipped file not found", title, fix, HARDEN_CMD)
     bad, unread = [], 0
@@ -173,13 +173,38 @@ def check_helpers(c: Ctx) -> dict[str, Any]:
     return _result("helpers_root_owned", "baseline", "critical", "fail" if bad else "pass", obs, title, fix, HARDEN_CMD)
 
 
+SERVICE_USER = "kiosk-mav"
+
+
+def _service_can_write(p: Path) -> bool:
+    """Can the service account write p? As the service, os.access answers directly. As root (sudo kiosk-mav-ctl
+    host-check) os.access is always true, which was a false "writable" alarm in 2.12.2: read the owner and mode instead."""
+    if os.geteuid() != 0:
+        return os.access(p, os.W_OK)
+    import grp
+    import pwd
+
+    try:
+        st = p.stat()
+    except OSError:
+        return False
+    try:
+        pw = pwd.getpwnam(SERVICE_USER)
+    except KeyError:
+        return bool(st.st_mode & 0o002)
+    groups = {pw.pw_gid} | {g.gr_gid for g in grp.getgrall() if SERVICE_USER in g.gr_mem}
+    return ((st.st_uid == pw.pw_uid and bool(st.st_mode & 0o200))
+            or (st.st_gid in groups and bool(st.st_mode & 0o020))
+            or bool(st.st_mode & 0o002))
+
+
 def check_app_code(c: Ctx) -> dict[str, Any]:
     title = T("سرویس نمی‌تواند کد برنامه خودش را تغییر دهد", "The service cannot change its own program code")
     fix = T("پوشه برنامه باید مال root باشد تا اگر برنامه وب آلوده شد، نتواند کد خودش را عوض کند و آلودگی را ماندگار کند. دستور زیر مالکیت پوشه نسخه را درست می‌کند.",
             "The program folder must belong to root, so a compromised web service cannot change its own code to stay. The command below puts the release folder's owner right.")
     if c.dev_mode or c.root != Path("/"):
         return _result("app_code_readonly", "baseline", "warning", "na", "development mode", title, fix)
-    writable = [str(p) for p in (c.release_dir / "backend/app", c.release_dir / "frontend") if os.access(p, os.W_OK)]
+    writable = [str(p) for p in (c.release_dir / "backend/app", c.release_dir / "frontend") if _service_can_write(p)]
     return _result("app_code_readonly", "baseline", "warning", "fail" if writable else "pass",
                    ("writable: " + ", ".join(writable)) if writable else "read-only for the service", title, fix, HARDEN_CMD)
 
