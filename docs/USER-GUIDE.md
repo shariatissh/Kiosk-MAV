@@ -32,6 +32,9 @@ the kiosk itself: the **?** button at the top of each screen opens the section f
 - **انتقال کامل شد**: همه فایل‌های سالم در مقصد هستند.
 - **انتقال با استثنا انجام شد**: فایل‌های سالم رفتند و فایل‌های آلوده یا جعلی در قرنطینه ماندند. حافظه را به واحد فناوری اطلاعات نشان دهید.
 - **بدافزار پیدا شد** یا **فایل جعلی پیدا شد**: برای امنیت، هیچ فایلی از این انتقال در مقصد نمانده. حافظه را بردارید و به فناوری اطلاعات بدهید.
+  «جعلی» یعنی چیز خطرناکی (برنامه، اسکریپت، فایل فشرده…) پشت اسم بی‌خطر فایل پنهان شده است. پسوند اشتباهِ یک فایل
+  بی‌خطر از همان نوع (مثل عکس PNG با اسم .jpg) جعلی نیست: فایل با یادداشت «در واقع … است» منتقل می‌شود. فایل خراب یا
+  «فرمت دیگر» فقط کنار گذاشته می‌شود و انتقال بقیه ادامه دارد.
 - **انتقال لغو شد**: فایل‌های نیمه‌کاره پاک شدند.
 - **انتقال طبق قوانین سازمان متوقف شد** یا **انتقال انجام نشد**: دوباره امتحان کنید یا به مدیر خبر دهید.
 
@@ -75,6 +78,9 @@ The back button next to the main button returns to the previous step and keeps y
 - **Transfer complete**: every clean file is at the destination.
 - **Transferred with exceptions**: clean files went through, infected or disguised ones stayed in quarantine. Show the drive to IT.
 - **Malware found** or **A disguised file was found**: for safety no file from this transfer was kept. Remove the drive and hand it to IT.
+  “Disguised” means something dangerous (a program, script, archive…) hides behind a harmless name. A wrong extension
+  on a harmless file of the same kind (a PNG photo named .jpg) is not disguised: the file goes through with the note
+  “Really a …”. A damaged file or “another format” is only left out; the other files go on.
 - **Transfer cancelled**: partly copied files were removed.
 - **Stopped by policy** or **The transfer failed**: try again or tell your administrator.
 

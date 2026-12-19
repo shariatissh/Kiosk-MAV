@@ -72,13 +72,14 @@
 2. **Mount**: the helper sets the block device read-only and mounts it `ro,noexec,nosuid,nodev,nosymfollow` without
    journal replay; encrypted volumes through a read-only device-mapper mapping.
 3. **Pre-flight**: junk files are skipped; a file whose format the user's role does not allow is blocked by its name
-   alone and never opened (2.8); every other file is classified by magic bytes, not by name, with a few files read in
-   parallel. Nothing is copied before this. The review screen runs the same check as a live job (below), and the
+   alone and never opened (2.8); every other file is identified by its content, not by name (2.12:
+   `scanners/filetype.py`: match, harmless rename with a note, other format, damaged, or disguised), with a few files
+   read in parallel. Nothing is copied before this. The review screen runs the same check as a live job (below), and the
    worker runs it again right before copying (the drive may have changed).
 4. **Per file**, streamed one at a time: copy to scratch with SHA-256 → structure validation (ffprobe for media,
    trailing data) → optional image CDR → scan by every enabled engine in parallel → coverage decision (enough clean
    verdicts, no detection, no engine error) → upload into the destination's hidden `.inflight` folder → read back and
-   compare SHA-256. A software file (2.7) is released only if every engine said clean and its SHA-256 is approved
+   compare SHA-256. A damaged or other-format file found here is left out and the session goes on (2.12). A software file (2.7) is released only if every engine said clean and its SHA-256 is approved
    by two administrators (`backend/app/software_gate.py`); otherwise it is held and a request recorded.
 5. **Finish**: the signed receipt, `_SCAN_MANIFEST.json` (hash of every file, drive serial, engine database
    versions) with a detached Ed25519 signature, is stored in the database (`transfer_sessions.manifest_json`,

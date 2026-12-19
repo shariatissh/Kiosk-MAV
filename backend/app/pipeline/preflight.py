@@ -23,11 +23,19 @@ class PreflightItem:
     size: int
     mime: str = ""
     reason: str = ""
+    # 2.12: verdict of a file that is not transferred ("damaged" | "other" | "disguised"), and the note of a
+    # transferred file whose content differs from its extension in a harmless way ({code, text, real, real_fa})
+    verdict: str = ""
+    note: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"path": self.rel, "name": self.src.name, "size_bytes": self.size, "mime": self.mime}
         if self.reason:
             d["reason"] = self.reason
+        if self.verdict:
+            d["verdict"] = self.verdict
+        if self.note:
+            d["note"] = self.note
         return d
 
 
@@ -92,7 +100,8 @@ def evaluate_preflight(
 
     def place(entry: tuple[Path, str, int], v) -> None:
         src, rel, size = entry
-        item = PreflightItem(src=src, rel=rel, size=size, mime=v.detected_mime, reason=v.reason)
+        item = PreflightItem(src=src, rel=rel, size=size, mime=v.detected_mime, reason=v.reason,
+                             verdict=getattr(v, "verdict", "") or "")
         if v.status == ValidationStatus.SKIPPED_JUNK:
             res.junk.append(item)
             kind = "junk"
@@ -110,6 +119,8 @@ def evaluate_preflight(
                 kind = "blocked"
             else:
                 item.reason = ""
+                item.verdict = ""
+                item.note = v.note_dict() if hasattr(v, "note_dict") else None
                 res.valid.append(item)
                 kind = "valid"
         if progress is not None:
