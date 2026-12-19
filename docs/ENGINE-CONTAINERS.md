@@ -31,7 +31,11 @@ Created by `kiosk-mav-engine install` with `--no-profiles`, so it has:
 * one disk device: `/run/kiosk-mav-engines/<pack>` → `/kmav/sock` (`shift=true`). The host folder is
   `0750 root:kiosk-mav`, so only root and the kiosk service reach the socket (the socket itself is 0666 inside);
 * labels `user.kmav.pack`, `user.kmav.role` (`current` | `previous` | `candidate`), `user.kmav.serial`;
-  only `current` has `boot.autostart=true`.
+  only `current` has `boot.autostart=true`. `/run` is emptied at boot and Incus refuses to start a container whose
+  disk source is missing, so (2.12.2) `kiosk-mav-engine install|remove|prepare` keeps
+  `/etc/tmpfiles.d/kiosk-mav-engines.conf` listing every pack's folder (created by systemd before Incus autostarts),
+  `start`/`restart`/rollback create the folder first, and the installer runs `prepare` (also starts a `current`
+  container that is down). Before 2.12.2 no engine container came back after a reboot.
 
 The shim (`kmav-shim.service` inside) gets `KMAV_IMAGE_DIGEST=sha256:<volatile.base_image>` from
 `/etc/kmav/shim.env`: the fingerprint of the image the container really was created from. An Incus image

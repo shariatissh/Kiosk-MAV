@@ -10,7 +10,8 @@ so untrusted devices never get a driver bound.
 
 ``kernel_usb_cve_status()`` is reported in /api/admin/health, /metrics, the admin overview and the self-test.
 Detection is a heuristic: the distribution kernel changelogs are searched for the CVE id (Ubuntu and Debian list
-fixed CVEs there). States: ``not_affected`` (older than the bug), ``patched`` (the CVE is in a changelog),
+fixed CVEs there) and, since 2.12.2, for the title of the fixing patch (Ubuntu often lists only the title), and the
+running kernel's package number is compared with the first fixed one of its distribution release. States: ``not_affected`` (older than the bug), ``patched`` (the CVE is in a changelog),
 ``vulnerable`` (changelogs were read and do not list the fix), ``unknown`` (no kernel changelog could be read, e.g.
 /usr/share/doc excluded by dpkg: the operator must confirm with the vendor advisory or let the central console
 check the kernel package against its vulnerability database).
@@ -40,6 +41,12 @@ class KernelCve:
     introduced: tuple[int, int]
     fixed_in_stable_commit: str
     summary: str
+    # 2.12.2: Ubuntu often lists a kernel fix in the changelog by its patch title only, without the CVE id; up to
+    # 2.12.0 that made every patched Ubuntu kernel "vulnerable". Titles of the fixing patch(es), matched too:
+    fix_subjects: tuple[str, ...] = ()
+    # first fixed distribution kernel package version per OS release (from the vendor's OSV records); a running
+    # kernel of that release at or above it is patched even if no changelog can be read
+    fixed_versions: tuple[tuple[str, str], ...] = ()
 
 
 USB_KERNEL_CVES: tuple[KernelCve, ...] = (
@@ -49,8 +56,38 @@ USB_KERNEL_CVES: tuple[KernelCve, ...] = (
         introduced=(6, 5),
         fixed_in_stable_commit="3d676e458fe0c566f5a62753dc696b6a862fc412",
         summary="SCSI CDL probe stack overflow reachable by plugging a malicious USB storage device",
+        fix_subjects=("scsi: core: Validate MODE SENSE lengths in scsi_cdl_enable()",),
+        fixed_versions=(("ubuntu-24.04", "6.8.0-149"), ("ubuntu-26.04", "7.0.0-42")),
     ),
 )
+
+
+def os_release_id(path: Path = Path("/etc/os-release")) -> str:
+    """``ubuntu-24.04`` style id of the running distribution ("" when unknown)."""
+    try:
+        kv = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if "=" in line)
+    except OSError:
+        return ""
+    return f"{kv.get('ID', '').strip(chr(34))}-{kv.get('VERSION_ID', '').strip(chr(34))}".lower().strip("-")
+
+
+def _pkg_version(release: str) -> tuple[int, ...] | None:
+    """``7.0.0-48-generic`` -> (7, 0, 0, 48); None for a kernel without a distribution ABI number."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)-(\d+)", release)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _fixed_by_version(c: KernelCve, release: str, distro: str) -> bool:
+    have = _pkg_version(release)
+    for d, ver in c.fixed_versions:
+        if d == distro and have is not None:
+            need = _pkg_version(ver)
+            # only a kernel of the same upstream series can be compared by its package number
+            if need is not None and have[:3] == need[:3] and have >= need:
+                return True
+            if need is not None and have[:2] > need[:2]:
+                return True
+    return False
 
 
 def _kernel_version(release: str) -> tuple[int, int]:
@@ -108,8 +145,9 @@ def reboot_pending() -> bool:
     return Path("/var/run/reboot-required").exists()
 
 
-def kernel_usb_cve_status(release: str | None = None, changelog: str | None = None) -> dict:
+def kernel_usb_cve_status(release: str | None = None, changelog: str | None = None, distro: str | None = None) -> dict:
     release = release or platform.release()
+    distro = os_release_id() if distro is None else distro
     ver = _kernel_version(release)
     text = _changelog_text(release) if changelog is None else changelog
     findings = []
@@ -117,7 +155,7 @@ def kernel_usb_cve_status(release: str | None = None, changelog: str | None = No
     for c in USB_KERNEL_CVES:
         if ver < c.introduced:
             state = "not_affected"
-        elif c.cve in text:
+        elif c.cve in text or any(sub in text for sub in c.fix_subjects) or _fixed_by_version(c, release, distro):
             state = "patched"
         elif readable:
             state = "vulnerable"
