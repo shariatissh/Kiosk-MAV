@@ -143,7 +143,7 @@ step "Removing files"
 rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-display.service \
       /etc/systemd/system/kiosk-mav-net-guard.service
 # the network settings themselves (e.g. /etc/netplan/90-kiosk-mav.yaml) are the machine's network now: kept on purpose
-rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/90-kiosk-mav.conf \
+rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf /etc/sysctl.d/90-kiosk-mav.conf \
       /etc/udev/rules.d/99-kiosk-mav-usb.rules /etc/sudoers.d/kiosk-mav /var/log/kiosk-mav-install-apt.log
 for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote kiosk-mav-usb-diagnose; do
   rm -f "/usr/local/bin/$b"

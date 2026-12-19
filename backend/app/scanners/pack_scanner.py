@@ -25,6 +25,14 @@ from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, Sca
 BATCH_MAX_FILES = 64
 BATCH_MAX_BYTES = 256 * 1024 * 1024
 _FEATURES: dict[tuple, frozenset[str]] = {}
+# 2.12.6: engines proven after their last start, by socket identity (path, inode, mtime: the shim makes a new socket at
+# every container start). Found on the test kiosk: about two minutes after a reboot Kaspersky called a clean file
+# "infected" while it was still loading, then answered right; a user's clean file would have been quarantined.
+_PROVEN: dict[tuple, float] = {}
+READY_WAIT_SECONDS = float(os.environ.get("KIOSK_MAV_ENGINE_READY_WAIT", "120"))
+READY_RETRY_SECONDS = 5.0
+_PROBE = (b"Kiosk-MAV engine readiness probe: a plain clean text file.\n"
+          b"If an engine calls this file infected, it has not finished starting.\n")
 
 
 def _groups(paths: list[Path], max_bytes: int = BATCH_MAX_BYTES) -> list[list[Path]]:
@@ -63,10 +71,59 @@ class PackScanner(BaseScanner):
             return None, "Engine Pack socket is outside the engine socket folder"
         return rt, ""
 
+    def _socket_key(self, rt: EngineRuntime) -> tuple | None:
+        try:
+            st = os.stat(rt.socket_path)
+        except OSError:
+            return None
+        return (rt.socket_path, st.st_ino, st.st_mtime_ns)
+
+    def _probe_once(self, rt: EngineRuntime) -> str | None:
+        """"" when a clean file comes back clean; the reason when it comes back infected (still loading); None when
+        the engine errors or does not answer (not a false alarm: the real scan reports that as an error itself)."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="kmav-probe-") as td:
+            f = Path(td) / "readiness-probe.txt"
+            f.write_bytes(_PROBE)
+            try:
+                r = ShimClient(rt.socket_path, timeout=float(min(self.timeout_seconds, 60))).scan(f)
+            except (ProtocolError, OSError):
+                return None
+        if r.get("verdict") == "infected":
+            return f"a clean test file came back infected {r.get('threat') or ''}".strip()
+        return "" if r.get("verdict") == "clean" else None
+
+    def _ensure_ready(self, rt: EngineRuntime) -> str:
+        """2.12.6: before the first scan after an engine (re)start, a clean test file must come back clean; until
+        then the engine is "still starting" (an error, fail-closed) instead of risking a wrong "infected" on a user's
+        file. Waits up to READY_WAIT_SECONDS. Returns "" when ready, otherwise the reason."""
+        import time
+
+        key = self._socket_key(rt)
+        if key is None:
+            return ""  # no socket: the scan itself reports the engine as not reachable
+        if key in _PROVEN:
+            return ""
+        deadline = time.monotonic() + READY_WAIT_SECONDS
+        while True:
+            why = self._probe_once(rt)
+            if why is None:
+                return ""  # errors are already fail-closed; only a wrong "infected" needs the wait
+            if not why:
+                _PROVEN[key] = time.time()
+                return ""
+            if time.monotonic() + READY_RETRY_SECONDS > deadline:
+                return f"Engine Pack {rt.pack_id} is still starting ({why})"
+            time.sleep(READY_RETRY_SECONDS)
+
     def scan_file(self, file_path: Path) -> ScanResult:
         rt, why = self._resolve()
         if rt is None:
             return self._result(ScanVerdict.ERROR, details=why)
+        not_ready = self._ensure_ready(rt)
+        if not_ready:
+            return self._result(ScanVerdict.ERROR, details=not_ready[:500])
         try:
             r = ShimClient(rt.socket_path, timeout=float(self.timeout_seconds)).scan(file_path)
         except (ProtocolError, OSError) as exc:
@@ -107,6 +164,9 @@ class PackScanner(BaseScanner):
             return [self._result(ScanVerdict.ERROR, details=why) for _ in paths]
         if not self._supports_batch(rt):
             return None
+        not_ready = self._ensure_ready(rt)
+        if not_ready:
+            return [self._result(ScanVerdict.ERROR, details=not_ready[:500]) for _ in paths]
         out: list[ScanResult] = []
         limit = min(BATCH_MAX_BYTES, (rt.manifest.max_scan_mb if rt.manifest else 256) * 1024 * 1024)
         for group in _groups(paths, limit):

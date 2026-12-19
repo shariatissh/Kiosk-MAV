@@ -181,8 +181,18 @@ install -d -m 0700 -o root -g root /var/lib/kiosk-mav-engines
 install -d -m 0750 -o kiosk-mav -g kiosk-mav /var/lib/kiosk-mav/engine-packs /var/lib/kiosk-mav/engine-packs/.incoming
 
 # 2b. kernel exploit-hardening sysctls -------------------------------------------------------------------
-install -m 0644 "$REL/system/sysctl/80-kiosk-mav-hardening.conf" /etc/sysctl.d/80-kiosk-mav-hardening.conf
-sysctl -q -p /etc/sysctl.d/80-kiosk-mav-hardening.conf 2>/dev/null || true
+# 2.12.6: named 99-zz so it is read last. Under the old name 80-... Ubuntu's own 99-protect-links.conf (and any
+# other later file) won at every boot and put fs.protected_fifos back to 1.
+rm -f /etc/sysctl.d/80-kiosk-mav-hardening.conf
+install -m 0644 "$REL/system/sysctl/99-zz-kiosk-mav-hardening.conf" /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf
+# Ubuntu's crash reporter (apport) sets fs.suid_dumpable=2 every time it starts, i.e. at every boot, so programs
+# that changed user can leave core dumps with secrets in them. An unattended kiosk/console has no one to send crash
+# reports anyway: switch it off, then apply our values.
+if systemctl cat apport.service >/dev/null 2>&1; then
+  systemctl disable --now apport.service >/dev/null 2>&1 || true
+fi
+if [ -f /etc/default/apport ]; then sed -i 's/^enabled=1/enabled=0/' /etc/default/apport; fi
+sysctl -q -p /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf 2>/dev/null || true
 
 # 3. root-owned helpers (never writable by the service account) -----------------------------------------
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-mount" /usr/local/bin/kiosk-mav-mount
