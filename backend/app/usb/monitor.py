@@ -611,13 +611,15 @@ def collect_selected_files(
     allowed_exts: list[str] | set[str] | None = None,
     actor: str = "system",
     progress: Any = None,
+    quiet: bool = False,
 ) -> list[tuple[Path, str, int]]:
     """Collects (absolute_path, relative_path, size_bytes) from a USB mount without following symlinks.
     2.2: with ``expand_archives`` the content of archives counts as folders (taken from the kiosk's sandbox;
     the relative path uses the new folder name). An archive whose content was taken is itself left out
     unless the role allows its format; one that cannot be opened (password, damaged) stays a plain file.
     2.8: ``progress`` (optional) gets ``folder(path)``, ``archive(path)`` and ``found(rel, size)`` calls as the walk
-    goes, for the live review screen; ``found`` may raise to stop the walk (cancel)."""
+    goes, for the live review screen; ``found`` may raise to stop the walk (cancel).
+    2.13: ``quiet`` opens archives without audit records (the admin's file test writes one line of its own)."""
     root_resolved = mount_root.resolve()
     allowed = {e.strip().lower().lstrip(".") for e in (allowed_exts or [])}
     targets: list[tuple[Path, list[str], int]] = []
@@ -664,7 +666,7 @@ def collect_selected_files(
             progress.archive("/".join([*disp, fp.name]))
         try:
             inner = archives.ensure_extracted(fp, "/".join([*disp, fp.name]), scope=str(root_resolved), actor=actor,
-                                              nesting=nesting + 1)
+                                              nesting=nesting + 1, quiet=quiet)
         except archives.ArchiveError:
             return False
         _walk(inner.resolve(), [*disp, archives.virtual_folder_name(fp.parent, fp.name)], nesting + 1)

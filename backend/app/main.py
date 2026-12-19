@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.app import __version__
 from backend.app.admin_router import router as admin_router
+from backend.app.filetest import router as filetest_router
 from backend.app.auth.router import router as auth_router
 from backend.app.auth.security import CurrentUser, client_ip, ip_in_networks, is_local_kiosk_client, require_admin
 from backend.app.config import get_config_manager, is_dev_mode
@@ -106,6 +107,10 @@ async def lifespan(_app: FastAPI):
     get_config_manager().load()
     init_db()
     recovered = recover_interrupted_sessions()
+    from backend.app.filetest import cleanup_leftovers
+
+    if cleanup_leftovers():  # 2.13: a file test cut off by a restart leaves nothing behind
+        log.warning("removed the files of a file test interrupted by the restart")
     if recovered:
         log.warning("recovered %d interrupted transfer(s): %s", len(recovered), ", ".join(recovered))
     if os.environ.get("KIOSK_MAV_DISABLE_JANITOR") != "1":
@@ -295,6 +300,7 @@ def create_app() -> FastAPI:
     app.include_router(usb_router)
     app.include_router(transfers_router)
     app.include_router(admin_router)
+    app.include_router(filetest_router)  # 2.13: File protection › File test
     app.include_router(central_router)
     app.include_router(central_agent_router)
     app.include_router(agent_admin_router)
