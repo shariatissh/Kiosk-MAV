@@ -57,8 +57,8 @@ def test_real_changelog_without_the_fix_is_vulnerable(tmp_path):
 # ------------------------------------------------------------------------------------------------ hardening
 def _fake_host(root: Path) -> None:
     (root / "etc/sysctl.d").mkdir(parents=True)
-    conf = (ROOT / "system/sysctl/80-kiosk-mav-hardening.conf").read_text()
-    (root / "etc/sysctl.d/80-kiosk-mav-hardening.conf").write_text(conf)
+    conf = (ROOT / "system/sysctl/99-zz-kiosk-mav-hardening.conf").read_text()
+    (root / "etc/sysctl.d/99-zz-kiosk-mav-hardening.conf").write_text(conf)
     for k, v in hardening.parse_sysctl_conf(conf).items():
         p = root / "proc/sys" / k.replace(".", "/")
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -134,7 +134,7 @@ def test_usb_checks_do_not_apply_to_a_console(tmp_path):
 
 
 def test_sysctl_file_has_sysrq_and_ctl_has_harden():
-    assert hardening.parse_sysctl_conf((ROOT / "system/sysctl/80-kiosk-mav-hardening.conf").read_text())["kernel.sysrq"] == "0"
+    assert hardening.parse_sysctl_conf((ROOT / "system/sysctl/99-zz-kiosk-mav-hardening.conf").read_text())["kernel.sysrq"] == "0"
     ctl = (ROOT / "system/bin/kiosk-mav-ctl").read_text()
     assert "\n  harden)" in ctl and "host-check [--json]" in ctl
 

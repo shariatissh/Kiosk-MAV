@@ -126,8 +126,14 @@ PYEOF
     need_root
     REL="$(readlink -f "$APP_DIR")"
     ROLE="$(manage role 2>/dev/null || echo kiosk)"
-    install -m 0644 "$REL/system/sysctl/80-kiosk-mav-hardening.conf" /etc/sysctl.d/80-kiosk-mav-hardening.conf
-    sysctl -q -p /etc/sysctl.d/80-kiosk-mav-hardening.conf 2>/dev/null || true
+    rm -f /etc/sysctl.d/80-kiosk-mav-hardening.conf
+    install -m 0644 "$REL/system/sysctl/99-zz-kiosk-mav-hardening.conf" /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf
+    if systemctl cat apport.service >/dev/null 2>&1; then
+      systemctl disable --now apport.service >/dev/null 2>&1 || true
+      echo "crash reporter (apport) switched off: it sets fs.suid_dumpable=2 at every boot"
+    fi
+    if [ -f /etc/default/apport ]; then sed -i 's/^enabled=1/enabled=0/' /etc/default/apport; fi
+    sysctl -q -p /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf 2>/dev/null || true
     echo "kernel hardening sysctls applied"
     if [ "$ROLE" = kiosk ] && [ -d /etc/udev/rules.d ]; then
       install -m 0644 "$REL/system/udev/99-kiosk-mav-usb.rules" /etc/udev/rules.d/99-kiosk-mav-usb.rules

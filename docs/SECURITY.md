@@ -17,9 +17,12 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 
 ## Host checklist
 - BIOS/UEFI: admin password, boot only from internal disk, Secure Boot on, disable unused ports.
-- GRUB: password-protect editing (`sudo kiosk-mav-ctl grub-password set`, 2.12.4: normal boot entries stay `--unrestricted`, the Advanced/recovery submenu and the GRUB console need user `kioskadmin`; refuses to finish if the normal entry would ask for a password), `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf` since 2.5.3; the
+- GRUB: password-protect editing (`sudo kiosk-mav-ctl grub-password set`, 2.12.4: normal boot entries stay `--unrestricted`, the Advanced/recovery submenu and the GRUB console need user `kioskadmin`; refuses to finish if the normal entry would ask for a password), `kernel.sysrq=0` (installed by `99-zz-kiosk-mav-hardening.conf` since 2.5.3; the
   file and this note disagreed before).
 - `sudo kiosk-mav-ctl host-check` lists the hardening baseline (2.5.3); `sudo kiosk-mav-ctl harden` puts it back.
+- Kernel sysctls (2.12.4): installed as `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf` so no distribution file read
+  later can override them at boot (Ubuntu's `99-protect-links.conf` did with the old `80-` name); Ubuntu's crash
+  reporter `apport` is disabled because it sets `fs.suid_dumpable=2` whenever it starts.
 
 ## Hardening baseline and vulnerability assessment (2.5.3)
 - The baseline checks are read-only and run as the service account: they cannot change the host. A check the account
