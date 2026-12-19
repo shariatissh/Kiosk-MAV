@@ -249,7 +249,9 @@ def test_valid_jpeg_with_comment_passes(tmp_path):
 def test_mp4_box_overflow_rejected(tmp_path):
     data = struct.pack(">I4s", 24, b"ftyp") + b"isom\x00\x00\x02\x00isomiso2" + struct.pack(">I4s", 10_000_000, b"mdat") + b"\x00" * 64
     p = _write(tmp_path, "trunc.mp4", data)
-    assert validate_media_file(p, "trunc.mp4", POLICY).status == ValidationStatus.SPOOFED
+    res = validate_media_file(p, "trunc.mp4", POLICY)
+    # 2.12: a box that runs past the end is a cut-short (damaged) file: never transferred, but not "disguised"
+    assert res.status == ValidationStatus.BLOCKED_POLICY and res.verdict == "damaged"
 
 
 def test_xml_entity_bomb_rejected(tmp_path):

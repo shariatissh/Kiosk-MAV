@@ -268,6 +268,21 @@ function fold(t) {
     .replace(/[\u064B-\u0652\u200c]/g, "").replace(/^\./, "").trim();
 }
 function stateChip(kind, text) { return `<span class="chip ${kind}">${esc(text)}</span>`; }
+// 2.12: a transferred file whose content differs from its name in a harmless way carries a note
+function contentNote(n) {
+  if (!n) return "";
+  const real = L(n.real_fa || n.real || "", n.real || n.real_fa || "");
+  const T = {
+    renamed: L(`در واقع ${real} است؛ محتوای واقعی بررسی شد و بی‌خطر است.`, `Really a ${real}; checked as what it is, and safe.`),
+    extra_known: L("بعد از عکس، داده‌های دوربین هست (مثل ویدیوی کوتاه «عکس زنده»)؛ بی‌خطر است.", "Camera data follows the picture (such as a motion-photo clip); safe."),
+    extra_data: L("چند بایت دادهٔ اضافه در انتهای فایل هست که برنامه، فایل فشرده یا اسکریپت نیست؛ بی‌خطر است.", "A few extra bytes at the end that are not a program, archive or script; safe."),
+    text_variant: L("متن است ولی دقیقاً در قالب این پسوند نوشته نشده؛ بی‌خطر است.", "Text, but not exactly in this format's layout; safe."),
+    header_size: L("دستگاه ضبط، اندازهٔ فایل را در سرآیند ننوشته است؛ محتوا کامل بررسی شد.", "The recorder did not write the file size; the content was checked."),
+    leading_data: L("پیش از شروع PDF چند خط خالی هست؛ بی‌خطر است.", "A few blank lines come before the PDF starts; safe."),
+    image_end: L("علامت پایان تصویر نیست یا بین بخش‌هایش چند بایت اضافه هست (کار برخی برنامه‌ها و پیام‌رسان‌ها مثل تلگرام)؛ بی‌خطر است.", "The picture has no end marker or a few stray bytes between its parts (some apps and messengers such as Telegram do this); safe."),
+  };
+  return T[n.code] || n.text || "";
+}
 function loadingBlock(state, text) {
   return `<div class="wait-block">${orb(state, 64, text)}<div>${esc(text)}</div></div>`;
 }
@@ -1283,7 +1298,7 @@ function liveAddEvents(lv, events) {
     if (!e || e.seq <= lv.seq) continue;
     lv.seq = e.seq;
     const kind = e.kind || e.status;
-    lv.feed.push({ seq: e.seq, path: e.path, kind, reason: e.reason || "", size: e.size || e.size_bytes || 0 });
+    lv.feed.push({ seq: e.seq, path: e.path, kind, reason: e.reason || (e.note ? contentNote(e.note) : ""), size: e.size || e.size_bytes || 0 });
     const lane = liveKind(lv.mode, kind)[0];
     if (lane && lv.flow) lv.flow.push(lane);
   }
@@ -1568,6 +1583,7 @@ function stepReview() {
   if (r.blocked_count) facts.push(`<div class="fact"><span class="f-v" style="color:var(--warn)">${num(r.blocked_count)}</span><span class="f-l">${L("منتقل نمی‌شود", "won't transfer")}</span></div>`);
   if (r.spoofed_count) facts.push(`<div class="fact"><span class="f-v" style="color:var(--err)">${num(r.spoofed_count)}</span><span class="f-l">${L("جعلی", "disguised")}</span></div>`);
   if (r.junk_count) facts.push(`<div class="fact"><span class="f-v">${num(r.junk_count)}</span><span class="f-l">${L("فایل سیستمی (کنار گذاشته شد)", "system files (ignored)")}</span></div>`);
+  if (r.noted_count) facts.push(`<div class="fact"><span class="f-v">${num(r.noted_count)}</span><span class="f-l">${L("پسوند نادرست ولی بی‌خطر", "wrong name, but safe")}</span></div>`);
   const dirs = (r.directories || []).filter((d) => (d.valid_files || []).length);
   if (!f.openDirs) f.openDirs = new Set();
   if (dirs.length <= 2 && !f.dirsInit) { dirs.forEach((d) => f.openDirs.add(d.directory)); }
@@ -1583,12 +1599,13 @@ function stepReview() {
         <button type="button" class="btn btn-plain btn-sm" data-dirall="${i}">${inDir === d.valid_files.length ? L("برداشتن همه", "Untick all") : L("انتخاب همه", "Tick all")}</button>${ic("chev-down", "chev")}</summary>
       <div class="fold-body">${open ? d.valid_files.slice(0, ROWS_MAX).map((x) => `
         <label class="file-row"><input type="checkbox" class="tick" data-keep="${esc(x.path)}" ${f.keep.has(x.path) ? "checked" : ""}/>
-          <span class="fr-name">${esc(x.name)}</span><span class="e-size">${bytes(x.size_bytes)}</span></label>`).join("")
+          <span class="grow" style="min-width:0"><span class="fr-name" style="display:block">${esc(x.name)}</span>${x.note ? `<span class="fr-why">${ic("info", "ic-sm")} ${esc(contentNote(x.note))}</span>` : ""}</span><span class="e-size">${bytes(x.size_bytes)}</span></label>`).join("")
         + (d.valid_files.length > ROWS_MAX ? `<div class="muted small" style="padding:10px 16px">${L(`${num(d.valid_files.length - ROWS_MAX)} فایل دیگر این پوشه این‌جا نشان داده نمی‌شوند، ولی طبق دکمهٔ «انتخاب همه / برداشتن همه» همین پوشه منتقل می‌شوند یا نمی‌شوند.`, `${d.valid_files.length - ROWS_MAX} more files of this folder are not listed; they follow the folder's Tick all / Untick all button.`)}</div>` : "") : ""}</div></details>`;
   }).join("");
-  const problems = [...(r.spoofed_files || []).map((x) => ({ ...x, kind: "err" })), ...(r.blocked_files || []).map((x) => ({ ...x, kind: "warn" }))];
+  const problems = [...(r.spoofed_files || []).map((x) => ({ ...x, kind: "err", tag: L("جعلی", "disguised") })),
+    ...(r.blocked_files || []).map((x) => ({ ...x, kind: "warn", tag: x.verdict === "damaged" ? L("خراب", "damaged") : x.verdict === "other" ? L("فرمت دیگر", "another format") : "" }))];
   const problemHtml = problems.length ? `<details class="fold"><summary><span class="item-icon warn">${ic("alert", "ic-sm")}</span><span class="grow item-title">${L(`فایل‌هایی که منتقل نمی‌شوند (${num(problems.length)})`, `Files that will not be transferred (${problems.length})`)}</span>${ic("chev-down", "chev")}</summary>
-    <div class="fold-body">${problems.slice(0, 500).map((x) => `<div class="file-row"><span class="dot ${x.kind}"></span><span class="grow" style="min-width:0"><span class="fr-name mono" style="display:block">${esc(x.path)}</span><span class="fr-why">${esc(x.reason || "")}</span></span></div>`).join("")}</div></details>` : "";
+    <div class="fold-body">${problems.slice(0, 500).map((x) => `<div class="file-row"><span class="dot ${x.kind}"></span><span class="grow" style="min-width:0"><span class="fr-name mono" style="display:block">${esc(x.path)}</span><span class="fr-why">${x.tag ? `<strong>${esc(x.tag)}:</strong> ` : ""}${esc(x.reason || "")}</span></span></div>`).join("")}</div></details>` : "";
   const blockedReason = spoofBlocks ? L("به‌خاطر فایل جعلی، این انتقال مجاز نیست.", "This transfer is not allowed because of the disguised files.")
     : !kept.length ? L("دست‌کم یک فایل را علامت بزنید.", "Tick at least one file.") : over[0] || "";
   return {
@@ -1877,7 +1894,8 @@ async function showTransfer(id) {
           <tbody>${files.map((x) => {
             const [fk, fl] = fileStatus(x.status);
             const eng = (x.scan_results || []).map((r) => `${r.engine_name}: ${r.verdict}${r.threat_name ? ` (${r.threat_name})` : ""}`).join(" · ");
-            return `<tr><td class="mono small" style="max-width:320px;overflow-wrap:anywhere">${esc(x.relative_path)}</td><td>${stateChip(fk, fl)}</td><td class="small muted">${esc(eng || x.reason || "")}</td></tr>`;
+            const cnote = x.status === "clean" && (x.reason || "").includes(" | ") ? x.reason.split(" | ").slice(1).join(" | ") : "";  // 2.12: content note
+            return `<tr><td class="mono small" style="max-width:320px;overflow-wrap:anywhere">${esc(x.relative_path)}</td><td>${stateChip(fk, fl)}</td><td class="small muted">${esc(eng || x.reason || "")}${cnote ? `<div>${ic("info", "ic-sm")} ${esc(cnote)}</div>` : ""}</td></tr>`;
           }).join("") || `<tr><td colspan="3" class="muted">${L("فایلی ثبت نشده", "No files recorded")}</td></tr>`}</tbody></table></div></div>`,
     });
     const rb = $("#tx-receipt");
@@ -3020,7 +3038,7 @@ PAGES.policy = async (box) => {
           ${toggleRow("pol-fc-db", L("اگر بانک ویروس قدیمی است، انتقال متوقف شود", "An old database stops transfers"), "", p.fail_closed_on_stale_db)}
           ${toggleRow("pol-ffprobe", L("بررسی ساختار ویدیو (ffprobe)", "Check video structure (ffprobe)"), L("فایل و اطلاعات همراهش (متادیتا) تغییری نمی‌کنند", "The file and its metadata are not changed"), p.verify_ffprobe_media)}
           ${toggleRow("pol-deep", L("اگر بررسی دقیق ساختار ممکن نشد، فایل رد شود", "Reject when the deep check cannot run"), "", p.require_deep_validation)}
-          ${toggleRow("pol-trailing", L("فایلی که در انتهایش داده اضافه چسبانده شده رد شود", "Reject data appended after the file"), L("جلوی فایل‌هایی را می‌گیرد که هم‌زمان دو نوع فایل‌اند (مثلاً عکسی که یک برنامه پشتش چسبانده شده)", "Stops polyglot files"), p.reject_trailing_data)}
+          ${toggleRow("pol-trailing", L("دادهٔ ناشناختهٔ بزرگ در انتهای فایل رد شود", "Reject large unknown data after a file's end"), L("برنامه، فایل فشرده یا اسکریپتی که پشت یک فایل چسبانده شده همیشه «جعلی» است. این گزینه بیش از ۶۴ کیلوبایت دادهٔ ناشناخته را هم رد می‌کند (فایل خراب). داده‌های شناخته‌شدهٔ دوربین، مثل ویدیوی «عکس زنده»، همیشه پذیرفته می‌شوند.", "A program, archive or script glued after a file is always disguised. This also refuses more than 64 KB of unknown data (damaged file). Known camera data, such as a motion-photo clip, is always accepted."), p.reject_trailing_data)}
           ${toggleRow("pol-sha", L("اطمینان از یکی بودن فایل مقصد با فایل اصلی (SHA-256)", "End-to-end SHA-256 check"), "", p.verify_end_to_end_sha256)}
           ${toggleRow("pol-cdr", L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), L("عکس‌ها از نو ساخته می‌شوند و اطلاعات همراهشان (متادیتا) پاک می‌شود؛ پس فایل مقصد دیگر دقیقاً همان فایل اصلی نیست.", "Photos are re-encoded and their metadata removed, so the file is no longer bit-identical."), p.cdr_images)}
         </div>
@@ -3143,7 +3161,7 @@ function roleSheet(existing) {
   cat.formats.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f.ext); meta[f.ext] = f; });
   const RT = RISK_TEXT();
   const fmtName = (e) => (meta[e] ? (meta[e].label || (S.lang === "fa" && meta[e].name_fa ? `${meta[e].name} · ${meta[e].name_fa}` : meta[e].name) || "") : "");
-  const chipTitle = (e) => [fmtName(e), meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") : "",
+  const chipTitle = (e) => [fmtName(e), (meta[e]?.also || []).length ? L(`با نام‌های ${meta[e].also.map((x) => "." + x).join("، ")} هم پذیرفته می‌شود`, `Also accepted as ${meta[e].also.map((x) => "." + x).join(", ")}`) : "", meta[e]?.check === "signature" ? L("فقط چند بایت اول فایل بررسی می‌شود (فرمت سفارشی)", "Only the file's leading signature is checked (custom format)") : "",
     meta[e] && meta[e].risk !== "low" ? RT[meta[e].risk] : ""].filter(Boolean).join(" · ");
   const presets = cat.presets || [];
   const act = existing?.active_content_action || "block";
@@ -3217,7 +3235,7 @@ function roleSheet(existing) {
     // 2.7: a format matches by its extension, or by a word of its name that starts with the query ("AutoCAD"
     // finds dwg/dxf/dwf, "raw" does not find "drawing"); a family matches by its title without the examples in
     // brackets, so "AutoCAD" does not list every engineering format.
-    const own = (e) => { const m = meta[e] || {}; return e.includes(fq) || fold(`${m.name || ""} ${m.name_fa || ""} ${m.label || ""}`).split(/[\s/()·,،-]+/).some((w) => w.startsWith(fq)); };
+    const own = (e) => { const m = meta[e] || {}; return e.includes(fq) || (m.also || []).some((x) => x.includes(fq)) || fold(`${m.name || ""} ${m.name_fa || ""} ${m.label || ""}`).split(/[\s/()·,،-]+/).some((w) => w.startsWith(fq)); };
     $$("[data-group]", s.el).forEach((box) => {
       const g = box.dataset.group; const gName = fold((G[g] || G.other)[0].split("(")[0]) + " " + g;
       let n = 0;
@@ -6992,7 +7010,7 @@ const SEARCH_INDEX = () => {
     { ...set(L("اگر بانک ویروس قدیمی است، انتقال متوقف شود", "An old database stops transfers"), "policy", null, null, "#pol-fc-db", "database old stale signatures"), sub: POL(PR) },
     { ...set(L("بررسی ساختار ویدیو (ffprobe)", "Check video structure (ffprobe)"), "policy", null, null, "#pol-ffprobe", "ffprobe video deep"), sub: POL(PR) },
     { ...set(L("اگر بررسی دقیق ساختار ممکن نشد، فایل رد شود", "Reject when the deep check cannot run"), "policy", null, null, "#pol-deep", "deep check"), sub: POL(PR) },
-    { ...set(L("فایلی که در انتهایش داده اضافه چسبانده شده رد شود", "Reject data appended after the file"), "policy", null, null, "#pol-trailing", "polyglot trailing appended"), sub: POL(PR) },
+    { ...set(L("دادهٔ ناشناختهٔ بزرگ در انتهای فایل رد شود", "Reject large unknown data after a file's end"), "policy", null, null, "#pol-trailing", "polyglot trailing appended چسبانده داده اضافه چندچهره انتهای فایل motion photo عکس زنده"), sub: POL(PR) },
     { ...set(L("اطمینان از یکی بودن فایل مقصد با فایل اصلی (SHA-256)", "End-to-end SHA-256 check"), "policy", null, null, "#pol-sha", "sha256 hash verify"), sub: POL(PR) },
     { ...set(L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), "policy", null, null, "#pol-cdr", "cdr rebuild metadata"), sub: POL(PR) },
     { ...set(L("فایل‌های سیستمی که کنار گذاشته می‌شوند", "System files that are ignored"), "policy", null, null, "#pol-junk", "junk ds_store thumbs.db"), sub: POL(A) },

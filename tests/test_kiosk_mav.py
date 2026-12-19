@@ -250,7 +250,7 @@ def test_validator_3_tier_and_spoof_detection(env_ctx):
     spoof_mp4.write_bytes(b"MZ\x90\x00\x03\x00\x00\x00This program cannot be run in DOS mode.")
     val_spoof = validate_media_file(spoof_mp4, "camera_clip.mp4", policy)
     assert val_spoof.status == ValidationStatus.SPOOFED
-    assert "PE/EXE" in val_spoof.reason
+    assert "Windows program" in val_spoof.real_type and val_spoof.verdict == "disguised"
 
     # Valid JPEG photo -> VALID
     photo = tmp / "IMG_0001.jpg"
@@ -629,7 +629,8 @@ def test_instant_preflight_blocks_disallowed_and_renamed_pdf_before_scan(env_ctx
     assert r2.json()["detail"]["spoofed_files"][0]["path"] == "renamed_photo.jpg"
     assert "PDF" in r2.json()["detail"]["spoofed_files"][0]["reason"]
 
-    # Case 3: User renames plain text file -> fake_video.mp4! Caught by positive media magic-byte check!
+    # Case 3: plain text renamed to .mp4. 2.12: text is inert, so it is "another format" (not transferred, listed
+    # with the reason) and not "disguised"; with the default policy the start is refused because of it
     (mock_usb / "renamed_photo.jpg").unlink()
     (mock_usb / "fake_video.mp4").write_bytes(b"Hello this is just plain text renamed to mp4!")
 
@@ -639,8 +640,9 @@ def test_instant_preflight_blocks_disallowed_and_renamed_pdf_before_scan(env_ctx
         json={"device_id": "mock_usb0", "destination_id": dest_id, "project_name": "TestSpoofedText"},
     )
     assert r3.status_code == 400
-    assert r3.json()["detail"]["code"] == "PREFLIGHT_SPOOFED"
-    assert r3.json()["detail"]["spoofed_files"][0]["path"] == "fake_video.mp4"
+    assert r3.json()["detail"]["code"] == "PREFLIGHT_BLOCKED"
+    assert r3.json()["detail"]["blocked_files"][0]["path"] == "fake_video.mp4"
+    assert r3.json()["detail"]["blocked_files"][0]["verdict"] == "other"
 
 
 def test_role_quotas_multidir_review_db_update_cancel_and_scan_logs(env_ctx):
