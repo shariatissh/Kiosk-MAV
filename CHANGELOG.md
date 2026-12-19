@@ -14,6 +14,9 @@ time.
 - Docs: ENGINE-PACKS.md. Tests: `test_groups_start_small_and_grow`, pipeline grouping case `[1, 2, 2]`.
 - Tests: `test_v253_security` used a fixed OSV record date (2026-12-01) and failed once the console called that
   feed stale (14 days); the record is now one day old.
+- CI: the runner's newer ShellCheck flags `cmd | grep -q` under `pipefail` (SC2337: grep -q can exit first and the
+  pipe then fails). Six checks in install-system.sh, upgrade.sh, kiosk-mav-kiosk and kiosk-mav-ctl now read a
+  here-string instead.
 ## 2.12.0
 
 **Precise disguised-file detection** (Saeed, 2026-12-14: detection of disguised files was inaccurate and called many
