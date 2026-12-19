@@ -2,13 +2,16 @@
 
 ## USB2Shell (CVE-2026-98232)
 The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-MAV runs. Mitigations:
-1. Install the vendor kernel that fixes it and reboot. `kiosk-mav-ctl host-check` shows the state
+1. Install the vendor kernel that fixes it and reboot. `sudo kiosk-mav-ctl host-check` shows the state
    (`patched` / `vulnerable` / `unknown` / `not_affected` – the check searches every distribution kernel changelog of
    the running release: on Ubuntu `linux-modules-<release>`, because `linux-image-<release>` is built from
    `linux-signed` and its changelog only says "Main version"; up to 2.5.2 that stub was read instead and every Ubuntu
    kernel was reported unpatched). `unknown` (no changelog readable) is shown as "cannot be checked", not as
    unpatched; a device connected to a central console has its kernel package checked against the console's
-   vulnerability database instead.
+   vulnerability database instead. 2.12.2: Ubuntu often lists the fix by its patch title only ("scsi: core: Validate
+   MODE SENSE lengths in scsi_cdl_enable()"), so that title is matched too, and the running kernel's package number
+   is compared with the first fixed one of its release (Ubuntu 24.04: 6.8.0-149, 26.04: 7.0.0-42, from Ubuntu's
+   OSV records); before, every patched Ubuntu kernel was reported vulnerable. The advice is shown on kiosks only.
 2. Until then: `sudo kiosk-mav-usbguard-policy --approved-media FILE` (only enrolled sticks get a driver)
    and optionally `--boot-deny` (`usbcore.authorized_default=0`).
 
@@ -16,7 +19,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - BIOS/UEFI: admin password, boot only from internal disk, Secure Boot on, disable unused ports.
 - GRUB: password-protect editing, `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf` since 2.5.3; the
   file and this note disagreed before).
-- `kiosk-mav-ctl host-check` lists the hardening baseline (2.5.3); `sudo kiosk-mav-ctl harden` puts it back.
+- `sudo kiosk-mav-ctl host-check` lists the hardening baseline (2.5.3); `sudo kiosk-mav-ctl harden` puts it back.
 
 ## Hardening baseline and vulnerability assessment (2.5.3)
 - The baseline checks are read-only and run as the service account: they cannot change the host. A check the account

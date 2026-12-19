@@ -144,7 +144,7 @@ apt_try() {  # $1 = package; 0 = installed
 if [ "$ROLE" != central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
   for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
-    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || missing+=("$pkg")
+    grep -q "install ok installed" <<<"$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" || missing+=("$pkg")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
     say "optional packages to install (${#missing[@]}): ${missing[*]}  (log: $APT_LOG; KIOSK_MAV_NO_APT=1 skips)"
@@ -174,7 +174,7 @@ if [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1 && ! 
 fi
 if [ "$ROLE" = central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v incus >/dev/null 2>&1; then
   for pkg in skopeo umoci; do
-    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || apt_try "$pkg" || true
+    grep -q "install ok installed" <<<"$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" || apt_try "$pkg" || true
   done
 fi
 install -d -m 0700 -o root -g root /var/lib/kiosk-mav-engines
@@ -202,6 +202,13 @@ install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/kiosk-mav-engine" /usr/local/libexec/kiosk-mav/kiosk-mav-engine
+# 2.12.2: engine socket folders live in /run (emptied at boot); without them Incus cannot start the engine
+# containers after a reboot. "prepare" lists them in /etc/tmpfiles.d/kiosk-mav-engines.conf and starts any
+# current container that is down. The hand-made workaround file of 2026-12-19 is replaced by it.
+rm -f /etc/tmpfiles.d/kiosk-mav-engines-local.conf
+if command -v incus >/dev/null 2>&1; then
+  /usr/local/libexec/kiosk-mav/kiosk-mav-engine prepare >/dev/null 2>&1 || say "WARNING: kiosk-mav-engine prepare failed"
+fi
 if [ -f "$REL/system/udev/99-kiosk-mav-usb.rules" ] && [ -d /etc/udev/rules.d ]; then
   install -m 0644 "$REL/system/udev/99-kiosk-mav-usb.rules" /etc/udev/rules.d/99-kiosk-mav-usb.rules
   udevadm control --reload-rules 2>/dev/null || true
