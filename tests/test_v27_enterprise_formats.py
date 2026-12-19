@@ -133,16 +133,19 @@ def test_disguised_files_are_caught(tmp_path: Path):
 
 def test_declared_lengths_must_match(tmp_path: Path):
     def deep(ext: str, data: bytes):
-        return check(tmp_path, f"t.{ext}", data, policy([ext]))[1]
+        res = check(tmp_path, f"t.{ext}", data, policy([ext]))[1]
+        # 2.12: a length that does not fit means cut short or bytes added: never transferred, reported as damaged
+        assert res.status == ValidationStatus.BLOCKED_POLICY, (ext, res.reason)
+        return res
 
-    assert deep("stl", GOOD["stl"] + b"PAYLOAD").status == ValidationStatus.SPOOFED
-    assert deep("shp", _shp() + b"X").status == ValidationStatus.SPOOFED
-    assert deep("dbf", _dbf() + b"hidden payload").status == ValidationStatus.SPOOFED
-    assert deep("sqlite", _sqlite() + b"tail").status == ValidationStatus.SPOOFED
-    assert deep("parquet", b"PAR1" + b"\x00" * 20).status == ValidationStatus.SPOOFED
-    assert deep("glb", b"glTF" + struct.pack("<II", 2, 99) + b"\x00" * 8).status == ValidationStatus.SPOOFED
-    assert deep("der", b"\x30\x82\x00\x04\x02\x01\x01\x00EXTRA").status == ValidationStatus.SPOOFED
-    assert deep("pcap", _pcap()[:-10]).status == ValidationStatus.SPOOFED
+    assert deep("stl", GOOD["stl"] + b"PAYLOAD").verdict == "damaged"
+    assert deep("shp", _shp() + b"X").verdict == "damaged"
+    assert deep("dbf", _dbf() + b"hidden payload").verdict == "damaged"
+    assert deep("sqlite", _sqlite() + b"tail").verdict == "damaged"
+    assert deep("parquet", b"PAR1" + b"\x00" * 20).verdict == "damaged"
+    assert deep("glb", b"glTF" + struct.pack("<II", 2, 99) + b"\x00" * 8).verdict == "damaged"
+    assert deep("der", b"\x30\x82\x00\x04\x02\x01\x01\x00EXTRA").verdict == "damaged"
+    assert deep("pcap", _pcap()[:-10]).verdict == "damaged"
 
 
 def test_dicom_preamble_polyglot_is_rejected(tmp_path: Path):

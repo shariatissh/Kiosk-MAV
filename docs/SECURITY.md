@@ -56,6 +56,38 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
   size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
   argument inside the kiosk service; they are never logged or stored.
 
+## What a file really is, and how much a wrong name matters (2.12)
+
+`backend/app/scanners/filetype.py` decides; libmagic only labels the MIME type in reports.
+
+- **Identify** (`identify`): definite signatures only (PE with its `PE\0\0` header, ELF, Mach-O/Java, DEX, LNK, CAB,
+  deb/rpm, ZIP/RAR/7z/gzip/bzip2/xz/zstd/tar, PDF within the first KiB, RTF, images, ISO-BMFF by brand, Matroska,
+  RIFF, AIFF, FLAC, Ogg, ASF, MP3/AAC/MPEG/TS sync bytes as weak hints). ZIP and OLE2 containers are refined by
+  their inner structure (OOXML main part through `_rels/.rels`, ODF/EPUB `mimetype`, JAR `META-INF`, APK
+  `classes.dex`, MSIX manifest; OLE stream names: Word, Excel, PowerPoint, Visio, Outlook, else "installer or unknown
+  OLE"). Text is detected for UTF-8, UTF-16/32 with or without BOM and Windows-1256; Ctrl-Z, ESC, form feed are
+  text. Text is then split into script (`#!/…`), web page / SVG / XML (active when it holds scripts, handlers,
+  `<object>`/`<embed>`/`<iframe>`, XSLT, refresh, `ActiveXObject`), Office 2003 XML, CSV/TSV table or plain text.
+- **Decide** (`decide`): *match* (the format or an equivalent extension) → *harmless* (another inert format of the
+  same kind, or a format the role allows: validated as that real format and transferred with a note) → *other*
+  (an inert format of another kind the role does not allow: left out) → *disguised* (program, script, shortcut,
+  installer, archive, active page, unknown OLE, or a PDF/Office document the role does not allow under another
+  kind's extension) → *damaged* (nothing recognisable). Only *disguised* is `SPOOFED` (quarantine, CRITICAL audit,
+  `spoof_action`); *damaged* and *other* are left out and never stop the transfer (audit
+  `transfer.file_not_transferred`). Software extensions keep their own check (2.7).
+- **After the end** (`inspect_tail`): known data is accepted (more JPEGs, motion-photo MP4 box chains, Samsung SEF
+  trailer, RIFF/AIFF chunks incl. OpenDML `AVIX`, ID3/APE tags, zero/0xFF/blank padding); the unknown remainder is
+  scanned (up to 256 MiB) for strong signatures (PE header, ELF, Mach-O, ZIP local header, RAR, 7z, OLE2, `%PDF-`,
+  CAB, `<script`/`<html`/`<?php`): a hit is a polyglot (disguised). Unknown data up to 64 KiB gets a note; more is
+  damaged when `reject_trailing_data` is on (default), a note when it is off.
+- **JPEG without an end marker** (messengers, editors, a save cut off inside the image data): stray bytes between
+  segments are skipped like libjpeg does; with no EOI the image data from the first SOS on is searched for the same
+  strong signatures (a hit = disguised), otherwise the file is transferred with the note `image_end`. A file cut off
+  before its image data is still damaged.
+- Measured on `tests/filetype_corpus.py` (real files from ffmpeg, LibreOffice, Pillow, python-pptx plus renamed,
+  damaged, other-format and disguised variants): 2.10.2 called 22 of 79 genuine files and 30 of 33 harmless renames
+  disguised; 2.12.0 gets every case right (`tests/test_v212_filetype.py` fails on any false alarm or miss).
+
 ## Enterprise formats and software (2.7)
 
 - Every format still needs a positive content validator (`backend/app/scanners/formats.py`, `documents.py`,
@@ -64,7 +96,8 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 - Length-declaring formats must tile the file exactly (Shapefile, dBASE, STL, SQLite, Parquet, glTF, WOFF, DER,
   pcap/pcapng, evtx), so appended payloads are refused. ZIP-based formats (3mf, kmz, epub) are walked with the same
   bomb limits as Office files and refused when a member is a program or another archive. A DICOM preamble that
-  starts with a program signature is treated as a polyglot (disguised).
+  starts with a program signature is treated as a polyglot (disguised). 2.12: a declared length that does not fit
+  (cut short or bytes added) makes the file *damaged*: never transferred, but not "disguised".
 - Risky but genuine contents (private keys, PKCS#12, Access/VBA, NumPy pickles, dangerous e-mail attachments,
   scripts in EPUB, remote glTF URIs, SQL that runs commands) are *active content*: blocked unless the role allows it.
 - Software (programs, installers, scripts, disk images, firmware) is never selectable by default and never part of a

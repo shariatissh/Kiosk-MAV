@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import json
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -206,7 +207,10 @@ def test_version_comparison():
 
 
 def _osv(id_, eco, name, events, sev=None, cves=()):
-    rec = {"id": id_, "modified": "2026-12-01T00:00:00Z", "summary": f"{name} issue", "aliases": list(cves),
+    # a day old: the console calls a feed older than vuln_feed_max_age_days (14) stale, so a fixed date broke this test
+    # two weeks after it was written
+    modified = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rec = {"id": id_, "modified": modified, "summary": f"{name} issue", "aliases": list(cves),
            "affected": [{"package": {"ecosystem": eco, "name": name}, "ranges": [{"type": "ECOSYSTEM", "events": events}]}]}
     if sev:
         rec["severity"] = sev

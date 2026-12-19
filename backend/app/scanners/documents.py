@@ -21,7 +21,8 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from backend.app.scanners import enterprise
+from backend.app.scanners import enterprise, filetype
+from backend.app.scanners.filetype import danger, inspect_tail, note
 
 # ---------------------------------------------------------------------------------------------
 # Families
@@ -81,7 +82,7 @@ def header_ok(ext: str, head: bytes) -> tuple[bool, str]:
     if ext in ENTERPRISE_EXTS:
         return enterprise.header_ok(ext, head)
     if ext in PDF_EXTS:
-        return head.startswith(b"%PDF-"), "Expected PDF header (%PDF-)"
+        return pdf_header_offset(head) is not None, "Expected PDF header (%PDF-)"
     if ext in ZIP_CONTAINER_EXTS:
         return head.startswith(b"PK\x03\x04"), "Expected ZIP-based office document"
     if ext in OLE_EXTS:
@@ -89,13 +90,22 @@ def header_ok(ext: str, head: bytes) -> tuple[bool, str]:
     if ext in RTF_EXTS:
         return head.startswith(b"{\\rtf"), "Expected RTF header ({\\rtf)"
     if ext in TEXT_DATA_EXTS:
-        body = _strip_bom(head)
-        if b"\x00" in body and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        # 2.12: UTF-16 without BOM, Ctrl-Z and ANSI colour codes are text too; JSON layout is judged later (a note)
+        if filetype.text_encoding(head) is None:
             return False, "Binary data in a text file"
-        if ext in JSON_EXTS and body.strip() and body.lstrip()[:1] not in (b"{", b"["):
-            return False, "JSON must start with { or ["
         return True, ""
     return False, f"No content validator exists for '.{ext}'"
+
+
+def pdf_header_offset(head: bytes) -> int | None:
+    """Where %PDF- starts. Readers accept it within the first KiB; the kiosk accepts it at the start or after
+    blank lines / a few bytes that are not a program or archive (mail systems and old scanners add them)."""
+    i = head.find(b"%PDF-")
+    if i < 0 or i >= 1024:
+        return None
+    if i == 0 or not head[:i].strip(b" \t\r\n\x00\xef\xbb\xbf") or (i <= 16 and not filetype._strong_binary(head[:i])):
+        return i
+    return None
 
 
 def _strip_bom(data: bytes) -> bytes:
@@ -108,16 +118,21 @@ def _strip_bom(data: bytes) -> bytes:
 # ---------------------------------------------------------------------------------------------
 # ZIP safety shared by OOXML / ODF (and reused by the archive module)
 # ---------------------------------------------------------------------------------------------
+# 2.12: the compression ratio only matters for big members (a sheet of repeated values compresses 1000:1).
+ZIP_RATIO_MIN_BYTES = 16 * 1024 * 1024
+
+
 def zip_member_problem(info: zipfile.ZipInfo) -> str | None:
     name = info.filename
     if name.startswith(("/", "\\")) or ".." in Path(name.replace("\\", "/")).parts or ":" in name:
-        return f"Unsafe path inside the container: {name}"
-    if info.compress_size and info.file_size / max(1, info.compress_size) > MAX_ZIP_RATIO:
-        return f"Suspicious compression ratio for {name} (zip bomb)"
+        return danger(f"Unsafe path inside the container: {name}")
+    if (info.compress_size and info.file_size > ZIP_RATIO_MIN_BYTES
+            and info.file_size / max(1, info.compress_size) > MAX_ZIP_RATIO):
+        return danger(f"Suspicious compression ratio for {name} (zip bomb)")
     return None
 
 
-def _zip_trailing_problem(path: Path, size: int) -> str | None:
+def _zip_trailing_problem(path: Path, size: int, reject_unknown: bool = True) -> str | None:
     with path.open("rb") as f:
         tail_len = min(size, 65557)
         f.seek(size - tail_len)
@@ -126,8 +141,9 @@ def _zip_trailing_problem(path: Path, size: int) -> str | None:
     if eocd == -1:
         return "ZIP end-of-central-directory missing"
     comment_len = struct.unpack("<H", tail[eocd + 20: eocd + 22])[0]
-    if eocd + 22 + comment_len != len(tail):
-        return "Trailing data after ZIP end-of-central-directory (possible polyglot)"
+    end = size - len(tail) + eocd + 22 + comment_len
+    if end < size:
+        return inspect_tail(path, end, size, "zip", reject_unknown)
     return None
 
 
@@ -139,7 +155,7 @@ def _open_zip(path: Path) -> tuple[zipfile.ZipFile | None, str | None]:
     infos = zf.infolist()
     if len(infos) > MAX_ZIP_ENTRIES:
         zf.close()
-        return None, "Too many entries in the container"
+        return None, danger("Too many entries in the container")
     total = 0
     for info in infos:
         problem = zip_member_problem(info)
@@ -149,7 +165,7 @@ def _open_zip(path: Path) -> tuple[zipfile.ZipFile | None, str | None]:
         total += info.file_size
         if total > MAX_ZIP_EXPANDED:
             zf.close()
-            return None, "Container expands beyond the safe size"
+            return None, danger("Container expands beyond the safe size")
     return zf, None
 
 
@@ -164,14 +180,17 @@ def _ooxml_structure(ext: str, path: Path) -> str | None:
     if problem or zf is None:
         return problem
     with zf:
-        names = {i.filename for i in zf.infolist()}
-        if "[Content_Types].xml" not in names:
+        names = {i.filename.lower() for i in zf.infolist()}
+        if "[content_types].xml" not in names:
             return "Office document has no [Content_Types].xml"
-        main = OOXML_MAIN_PART[ext]
-        if main not in names:
-            return f"Office document has no {main} (wrong extension or not an office file)"
+        # 2.12: the main part is found through _rels/.rels like Office does (Word for Mac and Office Online may
+        # write word/document2.xml); only its folder must fit the extension
+        main = filetype.ooxml_main_part(zf)
+        want = OOXML_MAIN_PART[ext].split("/", 1)[0]
+        if not main or main.split("/", 1)[0].lower() != want:
+            return f"Office document has no {OOXML_MAIN_PART[ext]} (wrong extension or not an office file)"
         if any(i.flag_bits & 0x1 for i in zf.infolist()):
-            return "Encrypted ZIP entries inside an office document"
+            return danger("Encrypted ZIP entries inside an office document")
         bad = zf.testzip()
         if bad:
             return f"CRC error in office document entry {bad}"
@@ -214,7 +233,8 @@ def _ooxml_active(ext: str, path: Path) -> list[str]:
                     found.append(f"Remote template or external object ({orig})")
         main = OOXML_MAIN_PART[ext]
         if main.startswith("word/"):
-            for part in ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml", "word/header1.xml"):
+            real_main = filetype.ooxml_main_part(zf) or "word/document.xml"
+            for part in (real_main, "word/footnotes.xml", "word/endnotes.xml", "word/header1.xml"):
                 try:
                     data = zf.read(part)
                 except KeyError:
@@ -236,15 +256,16 @@ def _odf_structure(ext: str, path: Path) -> str | None:
         return problem
     with zf:
         infos = zf.infolist()
-        if not infos or infos[0].filename != "mimetype":
-            return "OpenDocument must start with the 'mimetype' entry"
+        # 2.12: the spec wants 'mimetype' first, but several exporters put it elsewhere; LibreOffice opens them
+        if "mimetype" not in {i.filename for i in infos}:
+            return "OpenDocument has no 'mimetype' entry"
         mt = zf.read("mimetype").strip()
         if mt.decode("ascii", "replace") != ODF_MIMES[ext]:
             return f"OpenDocument mimetype {mt[:80]!r} does not match .{ext}"
         if "content.xml" not in {i.filename for i in infos}:
             return "OpenDocument has no content.xml"
         if any(i.flag_bits & 0x1 for i in infos):
-            return "Encrypted ZIP entries inside an OpenDocument"
+            return danger("Encrypted ZIP entries inside an OpenDocument")
         bad = zf.testzip()
         if bad:
             return f"CRC error in OpenDocument entry {bad}"
@@ -405,18 +426,29 @@ def _pdf_names(chunk: bytes) -> set[bytes]:
 
 def _pdf_structure(path: Path, size: int, reject_trailing_data: bool) -> str | None:
     with path.open("rb") as f:
-        head = f.read(16)
-        if not re.match(rb"%PDF-[12]\.\d", head):
+        head = f.read(1024)
+        at = pdf_header_offset(head)
+        if at is None or not re.match(rb"%PDF-[12]\.\d", head[at:at + 16]):
             return "PDF header is missing or has an unknown version"
-        tail_len = min(size, 4096)
-        f.seek(size - tail_len)
-        tail = f.read()
-    eof = tail.rfind(b"%%EOF")
-    if eof == -1:
+        # the last %%EOF: normally in the last KiB; look further back when something was glued after it
+        eof_abs = -1
+        window = 4096
+        while True:
+            start = max(0, size - window)
+            f.seek(start)
+            chunk = f.read(size - start)
+            i = chunk.rfind(b"%%EOF")
+            if i >= 0:
+                eof_abs = start + i
+            if eof_abs >= 0 or start == 0 or window >= 64 * 1024 * 1024:
+                break
+            window *= 8
+    if eof_abs == -1:
         return "PDF has no %%EOF marker (truncated or not a PDF)"
-    if reject_trailing_data and tail[eof + 5:].strip(b"\r\n\t \x00"):
-        return f"{len(tail) - eof - 5} byte(s) of trailing data after the last %%EOF (possible polyglot)"
-    return None
+    tail = inspect_tail(path, eof_abs + 5, size, "pdf", reject_trailing_data)
+    if at and tail is None:
+        return note(f"{at} بایت پیش از شروع PDF هست (معمولاً خط خالی که سامانهٔ ایمیل اضافه کرده است)", "leading_data")
+    return tail
 
 
 def _pdf_active(path: Path, size: int) -> list[str]:
@@ -498,8 +530,13 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
 def _decoder_for(head: bytes) -> tuple[str, int]:
     if head.startswith(b"\xef\xbb\xbf"):
         return "utf-8", 3
+    if head.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32", 0
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
         return "utf-16", 0
+    enc = filetype.text_encoding(head)  # 2.12: UTF-16 without BOM (Windows exports)
+    if enc in ("utf-16-le", "utf-16-be"):
+        return enc, 0
     return "utf-8", 0
 
 
@@ -508,7 +545,7 @@ def _iter_text(path: Path, chunk_size: int = 4 * 1024 * 1024):
     import codecs
 
     with path.open("rb") as f:
-        head = f.read(4)
+        head = f.read(4096)
         enc, skip = _decoder_for(head)
         f.seek(skip)
         dec = codecs.getincrementaldecoder(enc)()
@@ -536,7 +573,9 @@ def _text_structure(ext: str, path: Path, size: int) -> str | None:
         return "Text file larger than the inspection limit"
     try:
         for chunk in _iter_text(path):
-            if _CONTROL.search(chunk):
+            # 2.12: tab, form feed, Ctrl-Z (old DOS end mark) and ESC (colour codes in logs) are normal in text;
+            # other control characters are tolerated in small numbers (one in 256 characters)
+            if len(filetype._BAD_CONTROL.findall(chunk)) > max(1, len(chunk) // 256):
                 return "Control characters in a text file (binary data?)"
     except UnicodeDecodeError:
         return "Not valid text (UTF-8, UTF-16 or Windows-1256)"
@@ -547,7 +586,8 @@ def _text_structure(ext: str, path: Path, size: int) -> str | None:
             text = "".join(_iter_text(path))
             json.loads(text)
         except (ValueError, RecursionError) as exc:
-            return f"Invalid JSON: {str(exc)[:120]}"
+            # text is inert whatever its layout (comments, trailing commas…): a note, not a block
+            return note(f"متن است ولی JSON استاندارد نیست ({str(exc)[:80]})", "text_variant")
     if ext in CSV_EXTS:
         try:
             sample = next(_iter_text(path, 256 * 1024), "")
@@ -555,7 +595,7 @@ def _text_structure(ext: str, path: Path, size: int) -> str | None:
             if not rows:
                 return "Empty CSV"
         except csv.Error as exc:
-            return f"Invalid CSV: {exc}"
+            return note(f"متن است ولی ساختار CSV کامل نیست ({str(exc)[:80]})", "text_variant")
     return None
 
 
@@ -589,9 +629,9 @@ def check_document_structure(ext: str, path: Path, reject_trailing_data: bool = 
         if ext in PDF_EXTS:
             return _pdf_structure(path, size, reject_trailing_data)
         if ext in OOXML_EXTS:
-            return _ooxml_structure(ext, path) or (_zip_trailing_problem(path, size) if reject_trailing_data else None)
+            return _ooxml_structure(ext, path) or _zip_trailing_problem(path, size, reject_trailing_data)
         if ext in ODF_EXTS:
-            return _odf_structure(ext, path) or (_zip_trailing_problem(path, size) if reject_trailing_data else None)
+            return _odf_structure(ext, path) or _zip_trailing_problem(path, size, reject_trailing_data)
         if ext in OLE_EXTS:
             return _ole_structure(ext, path)
         if ext in RTF_EXTS:

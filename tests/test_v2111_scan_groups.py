@@ -228,7 +228,7 @@ def test_multi_engine_groups_keep_every_file_and_engine(tmp_path):
     ({"SCAN_GROUP_FILES": 2}, [2, 2, 1]),                 # by count
     ({"SCAN_GROUP_SECONDS": -1.0}, [1, 1, 1, 1, 1]),       # copying took "too long": each file closes its group
     ({}, [5]),
-    ({"SCAN_GROUP_FIRST_FILES": 1}, [1, 2, 2]),          # 2.11.2: groups grow 1, 2, 4 (only 2 files left)
+    ({"SCAN_GROUP_FIRST_FILES": 1}, [1, 2, 2]),          # 2.12.1: groups grow 1, 2, 4 (only 2 files left)
 ])
 def test_pipeline_sends_groups_to_the_engines(env_ctx, monkeypatch, limit, expected):
     from backend.app.db import TransferSession, get_session_factory
@@ -265,7 +265,7 @@ def test_pipeline_sends_groups_to_the_engines(env_ctx, monkeypatch, limit, expec
 
 
 def test_groups_start_small_and_grow(tmp_path):
-    """2.11.2: the first group is small so verdicts show quickly; each next one doubles up to the caps."""
+    """2.12.1: the first group is small so verdicts show quickly; each next one doubles up to the caps."""
     from backend.app.pipeline import engine
 
     big = 256 * 1024 ** 2

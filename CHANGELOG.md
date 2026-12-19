@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.11.2
+## 2.12.1
 
 **Scan groups start small and grow** (Saeed, 2026-12-14, after testing 2.11.1 on the test kiosk: "slow at the start,
 faster after"; groups should grow step by step with size, time and count). In 2.11.1 the first group waited for up to
@@ -12,6 +12,44 @@ time.
   62 files (53 MB) 317.5 s -> 7.4 s; the install self-test's mixed group named only the EICAR file.
 - Guide (Persian and English): scan screen, engine containers scan-speed step, "Checking files is very slow" tip.
 - Docs: ENGINE-PACKS.md. Tests: `test_groups_start_small_and_grow`, pipeline grouping case `[1, 2, 2]`.
+- Tests: `test_v253_security` used a fixed OSV record date (2026-12-01) and failed once the console called that
+  feed stale (14 days); the record is now one day old.
+## 2.12.0
+
+**Precise disguised-file detection** (Saeed, 2026-12-14: detection of disguised files was inaccurate and called many
+genuine files disguised; asked for a professional, near error-free solution)
+- Measured first: on a corpus of real files (ffmpeg, LibreOffice, Pillow, python-pptx) 2.10.2 called 22 of 79 genuine
+  files and 30 of 33 harmless renames "disguised", and one disguised file stops the whole drive by default. Causes:
+  libmagic guesses (a .txt with Python code = "script"), case-insensitive signatures ("Mzansi…" = EXE, "BZh…" = bzip2),
+  strict text rules (UTF-16 without BOM, Ctrl-Z, ANSI colours, JSON with comments), every trailing byte = polyglot
+  (Samsung/Google motion photos, WAV ID3 chunks, AVIs over 1 GB, mailer bytes after a PDF), fixed Office part names
+  (word/document2.xml), ODF `mimetype` order, the zip-bomb ratio on small members, and every content/extension
+  difference treated as an attack (PNG named .jpg, docx named .doc, bank HTML/CSV exports named .xls).
+- New `scanners/filetype.py`: **identify** what the bytes really are (strong signatures, ZIP/OLE refined by inner
+  structure, careful text detection), **decide** what a difference means (match / harmless: checked as the real
+  format and transferred with a note / other format: left out / damaged: left out / disguised: quarantine and
+  `spoof_action`), and **inspect what follows the end** of a file (known camera and media data accepted, programs,
+  archives, documents and scripts glued after it = polyglot, unknown data ≤ 64 KiB noted, more = damaged when
+  `reject_trailing_data` is on).
+- JPEG read like every viewer reads it (Saeed, 2026-12-14: a photo saved from Telegram still failed): stray bytes
+  between segments are skipped, and a picture without the 2-byte EOI end marker (messengers, editors, a save cut off
+  inside the image data) is transferred with a note instead of being called damaged. The image data of such a file is
+  searched for programs, archives, documents and scripts, since glued data would hide there (= disguised).
+- Equivalent extensions: a role that allows .jpg also allows .jpeg/.jpe/.jfif (also .tif/.tiff, .aif/.aiff,
+  .mpg/.mpeg, .yml/.yaml, .heic/.heif and a few engineering/science pairs). The format picker lists them in the
+  tooltip and finds them by search; .jpe and .jfif are not separate formats.
+- Damaged and other-format files found during the transfer no longer abort it (audit `transfer.file_not_transferred`).
+- Review screen: a note under harmless renames ("Really a PNG image; checked as what it is, and safe"), a "wrong name,
+  but safe" counter, and **disguised / damaged / another format** tags on files that will not be transferred. The live
+  feed and the file-by-file report show the note; the manifest stores it as `content_note`.
+- Scan policy: the trailing-data switch is now **Reject large unknown data after a file's end** (glued programs,
+  archives and scripts are always disguised).
+- Tests: `tests/filetype_corpus.py` + `tests/fixtures/filetype/` (real files) and `tests/test_v212_filetype.py`
+  (every case must get the expected verdict; prints the error rate). Older tests updated where the verdict is now
+  damaged/other instead of disguised.
+- Guide (fa/en): user sections **p-renamed**, **p-damaged**, updated **p-disguised**, review steps and troubles, words;
+  admin section **content-check**, notes, policy and custom-format texts. Docs: SECURITY, ARCHITECTURE, ADMIN-GUIDE,
+  USER-GUIDE, CONFIG, STATUS, FA-STYLE glossary. No settings or database migration needed.
 
 ## 2.11.1
 

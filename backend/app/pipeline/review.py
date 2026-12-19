@@ -123,6 +123,10 @@ class ReviewJob:
                 ev = {"path": item.rel, "kind": kind, "size": item.size}
                 if item.reason and kind != "valid":
                     ev["reason"] = item.reason
+                if getattr(item, "verdict", "") and kind != "valid":
+                    ev["verdict"] = item.verdict
+                if getattr(item, "note", None) and kind == "valid":
+                    ev["note"] = item.note  # 2.12: transferred, with a note (e.g. a PNG saved as .jpg)
                 self._event(ev)
 
     def _event(self, ev: dict[str, Any]) -> None:
