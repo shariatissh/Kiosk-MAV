@@ -1,4 +1,4 @@
-"""2.12.4: after-reboot findings on the test kiosk/console – the sysctl file is read last, apport is switched off,
+"""2.12.6: after-reboot findings on the test kiosk/console – the sysctl file is read last, apport is switched off,
 and host-check run as root no longer calls the program code writable."""
 
 from __future__ import annotations

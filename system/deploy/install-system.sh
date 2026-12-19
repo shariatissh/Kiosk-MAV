@@ -181,7 +181,7 @@ install -d -m 0700 -o root -g root /var/lib/kiosk-mav-engines
 install -d -m 0750 -o kiosk-mav -g kiosk-mav /var/lib/kiosk-mav/engine-packs /var/lib/kiosk-mav/engine-packs/.incoming
 
 # 2b. kernel exploit-hardening sysctls -------------------------------------------------------------------
-# 2.12.4: named 99-zz so it is read last. Under the old name 80-... Ubuntu's own 99-protect-links.conf (and any
+# 2.12.6: named 99-zz so it is read last. Under the old name 80-... Ubuntu's own 99-protect-links.conf (and any
 # other later file) won at every boot and put fs.protected_fifos back to 1.
 rm -f /etc/sysctl.d/80-kiosk-mav-hardening.conf
 install -m 0644 "$REL/system/sysctl/99-zz-kiosk-mav-hardening.conf" /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf

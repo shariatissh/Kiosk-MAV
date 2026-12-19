@@ -1,5 +1,5 @@
 # ruff: noqa: F811  (pytest fixtures imported from test_v26_engine_packs)
-"""2.12.4: an engine that has just (re)started must prove itself on a clean test file before its first verdict counts.
+"""2.12.6: an engine that has just (re)started must prove itself on a clean test file before its first verdict counts.
 Found on the test kiosk: about two minutes after a reboot Kaspersky called a clean file "infected" while still
 loading. Until the probe comes back clean the scan is an error ("still starting", fail-closed), never a quarantine."""
 

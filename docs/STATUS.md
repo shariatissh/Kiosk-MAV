@@ -1,4 +1,4 @@
-# Status and known limitations (2.12.4) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.12.6) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 

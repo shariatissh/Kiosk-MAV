@@ -25,7 +25,7 @@ from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, Sca
 BATCH_MAX_FILES = 64
 BATCH_MAX_BYTES = 256 * 1024 * 1024
 _FEATURES: dict[tuple, frozenset[str]] = {}
-# 2.12.4: engines proven after their last start, by socket identity (path, inode, mtime: the shim makes a new socket at
+# 2.12.6: engines proven after their last start, by socket identity (path, inode, mtime: the shim makes a new socket at
 # every container start). Found on the test kiosk: about two minutes after a reboot Kaspersky called a clean file
 # "infected" while it was still loading, then answered right; a user's clean file would have been quarantined.
 _PROVEN: dict[tuple, float] = {}
@@ -95,7 +95,7 @@ class PackScanner(BaseScanner):
         return "" if r.get("verdict") == "clean" else None
 
     def _ensure_ready(self, rt: EngineRuntime) -> str:
-        """2.12.4: before the first scan after an engine (re)start, a clean test file must come back clean; until
+        """2.12.6: before the first scan after an engine (re)start, a clean test file must come back clean; until
         then the engine is "still starting" (an error, fail-closed) instead of risking a wrong "infected" on a user's
         file. Waits up to READY_WAIT_SECONDS. Returns "" when ready, otherwise the reason."""
         import time

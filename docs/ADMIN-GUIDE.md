@@ -149,7 +149,7 @@ installed. Details: [ENGINE-PACKS.md](ENGINE-PACKS.md).
 | Command | Purpose |
 | :--- | :--- |
 | `status` | services, version, role and health |
-| `grub-password [status\|set\|remove]` | password for changing the boot settings (GRUB); normal start-up stays automatic (2.12.4) |
+| `grub-password [status\|set\|remove]` | password for changing the boot settings (GRUB); normal start-up stays automatic (2.12.6) |
 | `selftest` | acceptance tests (EICAR, spoofed file, storage, USB, kiosk screen lock-down); checks that do not apply to the role (engines and destinations on a central console, secure org storage that belongs to a signed-in user) show N/A (2.12.2) |
 | `logs [N]` · `restart` | follow the service log · restart helper, service and nginx |
 | `backup-config` | configuration + credentials + database to `/var/backups/kiosk-mav` (store it like a key) |

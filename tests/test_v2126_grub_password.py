@@ -1,4 +1,4 @@
-"""2.12.4: ``kiosk-mav-ctl grub-password`` (password for changing boot settings; normal boot stays automatic).
+"""2.12.6: ``kiosk-mav-ctl grub-password`` (password for changing boot settings; normal boot stays automatic).
 
 Runs the real command against a fake /etc/grub.d and /boot/grub with stub grub-mkpasswd-pbkdf2 and update-grub.
 """

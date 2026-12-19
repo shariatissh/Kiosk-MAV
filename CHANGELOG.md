@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.12.4
+## 2.12.6
 
 **GRUB password in one command** (Saeed, 2026-12-19: not on the test kiosk now, but explain how in the guide, simply,
 with pictures)
@@ -19,7 +19,7 @@ with pictures)
   socket is new (path, inode, mtime: a new socket per container start); until that comes back clean every scan is an
   error "Engine Pack X is still starting" (fail-closed: files "won't transfer", never quarantined). Retried every 5 s
   for up to 120 s (`KIOSK_MAV_ENGINE_READY_WAIT`). Engine errors or no answer are not delayed. Tests:
-  `tests/test_v2124_engine_ready.py`.
+  `tests/test_v2126_engine_ready.py`.
 - **Kernel settings stay after a reboot.** The sysctl file is now `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf`
   (read last): as `80-...` Ubuntu's `99-protect-links.conf` put `fs.protected_fifos` back to 1 at every boot. The
   installer and `kiosk-mav-ctl harden` remove the old file and switch off Ubuntu's crash reporter (apport), which
@@ -29,6 +29,22 @@ with pictures)
   always true; the check now reads owner, group and mode for the service account.
 - Guide (fa/en): user "My file was left out" answer for "still starting"; admin engine-containers trouble entry and
   two hardening tips. Docs: SECURITY, ENGINE-CONTAINERS, UPGRADE.
+
+## 2.12.5
+
+**Every video was refused as damaged on real kiosks** (Saeed, 2026-12-19: four good videos in the test kiosk's
+quarantine with "Invalid or corrupted video container (ffprobe failed): bwrap: Can't mount proc on /newroot/proc:
+Operation not permitted"). Reproduced on the kiosk: ffprobe runs inside bubblewrap with a fresh `/proc`, but
+kiosk-mav.service has `ProtectKernelTunables=yes`/`ProtectKernelLogs=yes`, which lay read-only parts over the
+service's `/proc`, and the kernel then refuses a new proc mount. The start-up sandbox check did not mount `/proc`, so
+it reported "bubblewrap sandbox active" while every real run failed. The four videos (h264 + aac, SHA-256 matching
+the quarantine records) open fine with ffprobe in a working sandbox.
+- `sandbox.py`: the check uses the same mounts as a real run; when `/proc` is refused, the sandbox runs without it
+  (ffprobe and 7-Zip do not need it); no network, read-only `/usr`, no capabilities and the namespaces stay. Health
+  detail says "without /proc". 7z/rar/AES-zip archives (same sandbox) are fixed too.
+- `validator.py`: when bwrap itself fails, the video is "could not be verified" (unverifiable), not "damaged".
+- Guide (Persian and English): Quarantine trouble entry. Tests: `tests/test_v2125_sandbox_proc.py`.
+- Files already refused: transfer them again after the upgrade.
 
 ## 2.12.3
 

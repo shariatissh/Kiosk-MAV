@@ -37,7 +37,7 @@ Created by `kiosk-mav-engine install` with `--no-profiles`, so it has:
   `start`/`restart`/rollback create the folder first, and the installer runs `prepare` (also starts a `current`
   container that is down). Before 2.12.2 no engine container came back after a reboot.
 
-**Readiness (2.12.4).** An engine can answer before it has finished loading (Kaspersky called a clean file
+**Readiness (2.12.6).** An engine can answer before it has finished loading (Kaspersky called a clean file
 "infected" about two minutes after a reboot). `PackScanner` therefore scans a built-in clean text file first whenever
 the engine's socket is new (path, inode and mtime change at every container start); until it comes back `clean`,
 every scan returns ERROR "Engine Pack X is still starting" (fail-closed, never a quarantine), retried every 5 s for

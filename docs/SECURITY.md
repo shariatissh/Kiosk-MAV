@@ -17,10 +17,10 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 
 ## Host checklist
 - BIOS/UEFI: admin password, boot only from internal disk, Secure Boot on, disable unused ports.
-- GRUB: password-protect editing (`sudo kiosk-mav-ctl grub-password set`, 2.12.4: normal boot entries stay `--unrestricted`, the Advanced/recovery submenu and the GRUB console need user `kioskadmin`; refuses to finish if the normal entry would ask for a password), `kernel.sysrq=0` (installed by `99-zz-kiosk-mav-hardening.conf` since 2.5.3; the
+- GRUB: password-protect editing (`sudo kiosk-mav-ctl grub-password set`, 2.12.6: normal boot entries stay `--unrestricted`, the Advanced/recovery submenu and the GRUB console need user `kioskadmin`; refuses to finish if the normal entry would ask for a password), `kernel.sysrq=0` (installed by `99-zz-kiosk-mav-hardening.conf` since 2.5.3; the
   file and this note disagreed before).
 - `sudo kiosk-mav-ctl host-check` lists the hardening baseline (2.5.3); `sudo kiosk-mav-ctl harden` puts it back.
-- Kernel sysctls (2.12.4): installed as `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf` so no distribution file read
+- Kernel sysctls (2.12.6): installed as `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf` so no distribution file read
   later can override them at boot (Ubuntu's `99-protect-links.conf` did with the old `80-` name); Ubuntu's crash
   reporter `apport` is disabled because it sets `fs.suid_dumpable=2` whenever it starts.
 
@@ -57,7 +57,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 ## Archives (2.2)
 - Archives are never extracted onto the drive. zip/tar are parsed by Python (`zipfile`/`tarfile`, regular
   files only); 7z, rar and AES zip by 7-Zip inside bubblewrap (no network, archive read-only, only the
-  target folder writable). Install `bubblewrap`; without it 7-Zip runs unsandboxed (shown in health).
+  target folder writable). Install `bubblewrap`; without it 7-Zip runs unsandboxed (shown in health). Where a fresh `/proc` cannot be mounted (systemd `ProtectKernelTunables`), the sandbox runs without `/proc` (2.12.5).
 - The listing is checked before anything is written (traversal, links, device files, entry count, declared
   size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
   argument inside the kiosk service; they are never logged or stored.

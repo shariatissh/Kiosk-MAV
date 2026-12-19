@@ -50,7 +50,7 @@ for r in hardening.run_checks(kernel=k):
 PYEOF
     ) ;;
   grub-password)
-    # 2.12.4: password for editing boot entries / the GRUB console (normal boot stays automatic, no password).
+    # 2.12.6: password for editing boot entries / the GRUB console (normal boot stays automatic, no password).
     # Without it anyone at the keyboard can press "e" at boot, add init=/bin/bash and get a root shell.
     need_root
     GRUB_FILE=/etc/grub.d/01_kiosk-mav-password

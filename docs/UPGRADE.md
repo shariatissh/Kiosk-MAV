@@ -15,7 +15,7 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
-# Upgrading to 2.12.4
+# Upgrading to 2.12.6
 
 - `/etc/sysctl.d/80-kiosk-mav-hardening.conf` is replaced by `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf` (same
   values, read last so Ubuntu's `99-protect-links.conf` no longer resets `fs.protected_fifos` at boot), and Ubuntu's
