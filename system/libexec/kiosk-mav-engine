@@ -10,6 +10,8 @@ builder also calls ``build`` through the helper. Nothing is ever passed through 
     kiosk-mav-engine rollback <pack-id>                             back to the previous engine container
     kiosk-mav-engine start|stop|restart|remove <pack-id>
     kiosk-mav-engine status                                         JSON: every engine container
+    kiosk-mav-engine prepare                                        socket folders (+ tmpfiles.d) for every pack,
+                                                                    then start current containers that are down
     kiosk-mav-engine selftest <pack-id>                             EICAR + clean file through the engine's socket
 
 The container model (same for every engine, see docs/ENGINE-CONTAINERS.md):
@@ -479,7 +481,7 @@ def _manifest(bundle: Path) -> dict:
 
 def _socket_dir(pack: str) -> Path:
     d = SOCK_ROOT / pack
-    SOCK_ROOT.mkdir(mode=0o755, exist_ok=True)
+    SOCK_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     d.mkdir(mode=0o750, exist_ok=True)
     try:
         shutil.chown(d, "root", SERVICE_GROUP)
@@ -487,6 +489,49 @@ def _socket_dir(pack: str) -> Path:
         pass
     os.chmod(d, 0o750)
     return d
+
+
+TMPFILES_CONF = Path(os.environ.get("KIOSK_MAV_ENGINE_TMPFILES", "/etc/tmpfiles.d/kiosk-mav-engines.conf"))
+
+
+def prepare_socket_dirs() -> list[str]:
+    """2.12.2: /run is empty after every reboot, and Incus refuses to start a container whose disk device source
+    (the pack's socket folder) is missing ("Missing source path"): before this fix no engine came back after a
+    reboot. The folder of every installed pack is created now and listed in a tmpfiles.d file, so systemd creates
+    it early at boot, before Incus autostarts the current containers."""
+    packs = sorted({(i.get("config") or {}).get("user.kmav.pack", "") for i in instances()} - {""})
+    for pack in packs:
+        if PACK_ID_RE.match(pack):
+            _socket_dir(pack)
+    lines = ["# Written by kiosk-mav-engine (install/remove/prepare): one socket folder per installed engine pack.",
+             "# /run is emptied at every boot; Incus cannot start an engine container without its folder."]
+    lines += [f"d {SOCK_ROOT}/{p} 0750 root {SERVICE_GROUP} -" for p in packs if PACK_ID_RE.match(p)]
+    try:
+        TMPFILES_CONF.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TMPFILES_CONF.with_suffix(".tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        tmp.replace(TMPFILES_CONF)
+    except OSError as exc:
+        print(f"warning: could not write {TMPFILES_CONF}: {exc}", file=sys.stderr)
+    return packs
+
+
+def cmd_prepare() -> int:
+    """Socket folders + tmpfiles entry for every installed pack, then starts current containers that are down
+    (run by the installer/upgrade and safe to run any time)."""
+    packs = prepare_socket_dirs()
+    started = []
+    for i in instances():
+        cfg = i.get("config") or {}
+        if cfg.get("user.kmav.role") == "current" and str(i.get("status", "")).lower() != "running":
+            pack = cfg.get("user.kmav.pack", "")
+            if PACK_ID_RE.match(pack):
+                (SOCK_ROOT / pack / "engine.sock").unlink(missing_ok=True)
+                incus("start", i["name"], check=False)
+                started.append(i["name"])
+    print(json.dumps({"packs": packs, "started": started}))
+    return 0
 
 
 def _create(pack: str, name: str, fingerprint: str, m: dict) -> None:
@@ -567,6 +612,7 @@ def _switch_to(pack: str, new: str, old: str | None) -> None:
     is stopped, ``old`` started again and EngineError raised: a kiosk is never left without its engine."""
     if old:
         incus("stop", "-f", old, check=False)
+    _socket_dir(pack)  # 2.12.2: may be gone after a reboot (/run is a tmpfs)
     (SOCK_ROOT / pack / "engine.sock").unlink(missing_ok=True)
     try:
         incus("start", new)
@@ -702,6 +748,7 @@ def _install(bundle: Path) -> int:
     _role(new, "current")
     _save_manifest(pack, bundle)
     _cleanup_images()
+    prepare_socket_dirs()  # 2.12.2: the folder must exist again after a reboot (tmpfiles.d)
     say(f"KMAV-ENGINE-INSTALLED {pack} serial {serial} digest {m['image']['digest']} container {new}")
     return 0
 
@@ -820,6 +867,8 @@ def main(argv: list[str]) -> int:
             return cmd_install(rest[0])
         if cmd == "status" and not rest:
             return cmd_status()
+        if cmd == "prepare" and not rest:
+            return cmd_prepare()
         if cmd == "diag" and len(rest) in (1, 2) and PACK_ID_RE.match(rest[0]):
             return cmd_diag(*rest)
         if cmd == "name" and len(rest) == 1 and PACK_ID_RE.match(rest[0]):
@@ -840,6 +889,7 @@ def main(argv: list[str]) -> int:
                 if cmd != "start":
                     incus("stop", "-f", cur, check=False)
                 if cmd != "stop":
+                    _socket_dir(pack)  # 2.12.2: gone after a reboot unless tmpfiles created it
                     (SOCK_ROOT / pack / "engine.sock").unlink(missing_ok=True)
                     incus("start", cur)
                 return 0
@@ -850,6 +900,7 @@ def main(argv: list[str]) -> int:
                 shutil.rmtree(PACKS / ".previous" / pack, ignore_errors=True)
                 shutil.rmtree(SOCK_ROOT / pack, ignore_errors=True)
                 _cleanup_images()
+                prepare_socket_dirs()
                 return 0
     except EngineError as exc:
         print(f"KMAV-ENGINE-ERROR {exc}")
