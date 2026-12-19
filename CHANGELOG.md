@@ -30,6 +30,15 @@ with pictures)
 - Guide (fa/en): user "My file was left out" answer for "still starting"; admin engine-containers trouble entry and
   two hardening tips. Docs: SECURITY, ENGINE-CONTAINERS, UPGRADE.
 
+**Complete architecture overview** (Saeed, 2026-12-13: one clear, accurate picture of the current version for the kiosks,
+the central console, the link between them, data flows, network, engine containers and the container management)
+- New `docs/ARCHITECTURE-OVERVIEW.md` (Persian, Mermaid diagrams, shown on GitHub) and `docs/architecture-overview.html`
+  (one offline file, coloured SVG diagrams, right-to-left, light and dark). Both are built from one source by
+  `python3 scripts/architecture-overview/build.py`; every statement is taken from the code and the other documents of
+  this version, and the page lists what does not exist (Podman, an image registry, Ansible) and what is not tested yet.
+- `docs/ARCHITECTURE.md` and `docs/README.md` point to it; `ARCHITECTURE.md` no longer says the engine runtime is Podman.
+- Documentation only: no behaviour, screen or setting changed, so the in-app guide needs no change.
+
 ## 2.12.5
 
 **Every video was refused as damaged on real kiosks** (Saeed, 2026-12-19: four good videos in the test kiosk's
