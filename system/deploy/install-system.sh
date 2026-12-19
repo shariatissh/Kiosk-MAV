@@ -202,6 +202,13 @@ install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/kiosk-mav-engine" /usr/local/libexec/kiosk-mav/kiosk-mav-engine
+# 2.12.2: engine socket folders live in /run (emptied at boot); without them Incus cannot start the engine
+# containers after a reboot. "prepare" lists them in /etc/tmpfiles.d/kiosk-mav-engines.conf and starts any
+# current container that is down. The hand-made workaround file of 2026-12-19 is replaced by it.
+rm -f /etc/tmpfiles.d/kiosk-mav-engines-local.conf
+if command -v incus >/dev/null 2>&1; then
+  /usr/local/libexec/kiosk-mav/kiosk-mav-engine prepare >/dev/null 2>&1 || say "WARNING: kiosk-mav-engine prepare failed"
+fi
 if [ -f "$REL/system/udev/99-kiosk-mav-usb.rules" ] && [ -d /etc/udev/rules.d ]; then
   install -m 0644 "$REL/system/udev/99-kiosk-mav-usb.rules" /etc/udev/rules.d/99-kiosk-mav-usb.rules
   udevadm control --reload-rules 2>/dev/null || true

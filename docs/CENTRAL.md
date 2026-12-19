@@ -323,7 +323,7 @@ sudo kiosk-mav-ctl central-connect 'kmav://…'  # device: connect
 sudo kiosk-mav-ctl central-status            # device: connection, group, lockdown, compliance (JSON)
 sudo kiosk-mav-ctl vuln-import FILE…         # console: load OSV all.zip/JSON files copied onto the server (2.8.4)
 sudo kiosk-mav-ctl central-leave             # device: back to fully local, whatever the lockdown (CRITICAL event)
-kiosk-mav-ctl host-check [--json]            # any role: hardening baseline + kernel USB CVE state (2.5.3)
+sudo kiosk-mav-ctl host-check [--json]       # any role: hardening baseline + kernel USB CVE state (2.5.3)
 sudo kiosk-mav-ctl harden                    # any role: put back the installer's hardening (2.5.3)
 ```
 

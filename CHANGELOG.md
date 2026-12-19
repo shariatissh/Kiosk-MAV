@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.12.1
+## 2.12.3
 
 **Scan groups start small and grow** (Saeed, 2026-12-14, after testing 2.11.1 on the test kiosk: "slow at the start,
 faster after"; groups should grow step by step with size, time and count). In 2.11.1 the first group waited for up to
@@ -12,11 +12,34 @@ time.
   62 files (53 MB) 317.5 s -> 7.4 s; the install self-test's mixed group named only the EICAR file.
 - Guide (Persian and English): scan screen, engine containers scan-speed step, "Checking files is very slow" tip.
 - Docs: ENGINE-PACKS.md. Tests: `test_groups_start_small_and_grow`, pipeline grouping case `[1, 2, 2]`.
-- Tests: `test_v253_security` used a fixed OSV record date (2026-12-01) and failed once the console called that
-  feed stale (14 days); the record is now one day old.
-- CI: the runner's newer ShellCheck flags `cmd | grep -q` under `pipefail` (SC2337: grep -q can exit first and the
-  pipe then fails). Six checks in install-system.sh, upgrade.sh, kiosk-mav-kiosk and kiosk-mav-ctl now read a
-  here-string instead.
+
+## 2.12.2
+
+**What a reboot of the test kiosk and console showed** (Saeed, 2026-12-19: "fix every fault you see, reboot, and check
+that everything is right; check that the status checks actually work")
+- **Engine containers did not come back after a reboot.** `/run` is emptied at boot, the pack's socket folder
+  (`/run/kiosk-mav-engines/<pack>`, the container's disk device source) was gone and Incus refused to start the
+  container ("Missing source path"): after every reboot the kiosk had no container engine. `kiosk-mav-engine`
+  now keeps `/etc/tmpfiles.d/kiosk-mav-engines.conf` (one line per installed pack, written at install/remove/prepare),
+  `start`/`restart`/rollback create the folder first, and the installer/upgrade runs the new `kiosk-mav-engine
+  prepare` (folders + starts a `current` container that is down) and removes the hand-made workaround file
+  `/etc/tmpfiles.d/kiosk-mav-engines-local.conf`.
+- **CVE-2026-98232 (USB2Shell) was reported on patched Ubuntu kernels** (kiosk 7.0.0-48 on 26.04, console 6.8.0-155):
+  Ubuntu lists the fix by its patch title ("scsi: core: Validate MODE SENSE lengths in scsi_cdl_enable()") without the
+  CVE id. The title is matched too, and the kernel package number is compared with the first fixed one per release
+  (24.04: 6.8.0-149, 26.04: 7.0.0-42). Health was "degraded" for nothing.
+- `kiosk-mav-ctl host-check` stopped with "Secrets file is encrypted but no key is available": it now needs sudo and
+  gets the vault key like the service; the USB advice is printed on kiosks only (health already said n/a elsewhere).
+- `kiosk-mav-ctl selftest` stopped at the secure org storage destination (it belongs to a signed-in user) before
+  showing its table; it now shows N/A for it, and for engines/destinations/USB on a central console instead of FAIL.
+  One broken destination no longer hides the other checks.
+- Test date bomb: the console vulnerability test used a fixed feed date and failed two weeks later.
+- CI: ShellCheck 0.12 (SC2337) flags `cmd | grep -q` under `pipefail` (grep may exit before the writer finishes and
+  the pipe then fails): the six places now feed grep with a here-string (dpkg status in the installer, the upgrade's
+  health wait, the kiosk's snap check and group check, `kiosk-mav-ctl central-port`'s ufw hint). main was red since.
+- Guide (admin): engine containers trouble "After a reboot an engine container is not running", kernel article tips;
+  `sudo` added to host-check commands. Docs: SECURITY, ENGINE-CONTAINERS, ADMIN-GUIDE, CENTRAL.
+
 ## 2.12.0
 
 **Precise disguised-file detection** (Saeed, 2026-12-14: detection of disguised files was inaccurate and called many

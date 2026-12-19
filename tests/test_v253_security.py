@@ -33,24 +33,24 @@ def test_ubuntu_signed_stub_changelog_no_longer_hides_the_real_one(tmp_path):
     _gz(tmp_path / f"linux-modules-{rel}/changelog.Debian.gz",
         "linux (7.0.0-44.44) resolute; urgency=medium\n  * scsi: core: fix CDL probe (CVE-2026-98232)\n  * CVE-2026-1111\n")
     text = hostsec._changelog_text(rel, tmp_path)
-    st = hostsec.kernel_usb_cve_status(rel, changelog=text)
+    st = hostsec.kernel_usb_cve_status(rel, changelog=text, distro="")
     assert st["ok"] and st["verified"] and st["findings"][0]["state"] == "patched"
 
 
 def test_stub_only_is_unknown_not_unpatched(tmp_path):
     rel = "7.0.0-44-generic"
     _gz(tmp_path / f"linux-image-{rel}/changelog.Debian.gz", "linux-signed (7.0.0-44.44)\n  * Main version: 7.0.0-44.44\n")
-    st = hostsec.kernel_usb_cve_status(rel, changelog=hostsec._changelog_text(rel, tmp_path))
+    st = hostsec.kernel_usb_cve_status(rel, changelog=hostsec._changelog_text(rel, tmp_path), distro="")
     assert st["findings"][0]["state"] == "unknown"
     assert st["ok"] and not st["verified"] and "could not be checked" in st["advice"]
-    st2 = hostsec.kernel_usb_cve_status(rel, changelog="")
+    st2 = hostsec.kernel_usb_cve_status(rel, changelog="", distro="")
     assert st2["findings"][0]["state"] == "unknown"
 
 
 def test_real_changelog_without_the_fix_is_vulnerable(tmp_path):
     rel = "6.8.0-50-generic"
     _gz(tmp_path / f"linux-modules-{rel}/changelog.Debian.gz", "linux (6.8.0-50.51)\n  * CVE-2025-0001 other\n")
-    st = hostsec.kernel_usb_cve_status(rel, changelog=hostsec._changelog_text(rel, tmp_path))
+    st = hostsec.kernel_usb_cve_status(rel, changelog=hostsec._changelog_text(rel, tmp_path), distro="")
     assert not st["ok"] and st["findings"][0]["state"] == "vulnerable" and "CVE-2026-98232" in st["advice"]
 
 
@@ -207,8 +207,7 @@ def test_version_comparison():
 
 
 def _osv(id_, eco, name, events, sev=None, cves=()):
-    # a day old: the console calls a feed older than vuln_feed_max_age_days (14) stale, so a fixed date broke this test
-    # two weeks after it was written
+    # modified one day ago, not on a fixed date: a fixed date made the feed "stale" two weeks later (date bomb)
     modified = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rec = {"id": id_, "modified": modified, "summary": f"{name} issue", "aliases": list(cves),
            "affected": [{"package": {"ecosystem": eco, "name": name}, "ranges": [{"type": "ECOSYSTEM", "events": events}]}]}

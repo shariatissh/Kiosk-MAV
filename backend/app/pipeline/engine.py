@@ -182,7 +182,7 @@ def _quarantine(scratch_file: Path, quarantine_root: Path, session_id: str, rel_
 SCAN_GROUP_FILES = 64
 SCAN_GROUP_BYTES = 256 * 1024 * 1024
 SCAN_GROUP_SECONDS = 15.0
-# 2.12.1: the first group is small so the first verdicts show within seconds; each next group may be twice as big
+# 2.12.3: the first group is small so the first verdicts show within seconds; each next group may be twice as big
 # (files, bytes and copy seconds) until the limits above: 8, 16, 32, 64 files; 32, 64, 128, 256 MB; 3, 6, 12, 15 s.
 SCAN_GROUP_FIRST_FILES = 8
 SCAN_GROUP_FIRST_BYTES = 32 * 1024 * 1024

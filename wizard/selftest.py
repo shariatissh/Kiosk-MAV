@@ -32,12 +32,17 @@ def run_all_selftests() -> bool:
     init_db(cfg.paths.database_url)
     db = get_session_factory()()
 
-    results: list[tuple[str, bool, str]] = []
+    # 2.12.2: a check can be "not applicable" (None): the central console scans no drives and delivers no files
+    results: list[tuple[str, bool | None, str]] = []
+    role = cfg.deployment.role
 
     try:
         # 1. Active AV Engines Live EICAR Self-Tests
         engines = db.query(ScannerEngine).filter(ScannerEngine.enabled.is_(True)).all()
-        if not engines:
+        if role == "central":
+            results.append(("AV Engines (EICAR)", None, "central console: it builds engines, the kiosks scan "
+                            "(engine containers: sudo kiosk-mav-engine selftest <engine>)"))
+        elif not engines:
             results.append(("AV Engines (EICAR)", False, "No enabled AV engines registered!"))
         else:
             for eng in engines:
@@ -82,13 +87,28 @@ def run_all_selftests() -> bool:
 
         # 4. Storage Destinations Live Write & SHA-256 Probe
         dests = db.query(StorageDestination).filter(StorageDestination.enabled.is_(True)).all()
-        if not dests:
+        if role != "kiosk":
+            results.append(("Staging Destinations", None, f"{role}: does not deliver files to destinations"))
+        elif not dests:
             results.append(("Staging Destinations", False, "No active storage destinations configured!"))
         else:
+            from backend.app.storage.secure import SECURE_DRIVER, SecureStorageError
+
             for dst in dests:
-                drv = build_driver_from_row(dst)
-                res = drv.test_connection()
-                results.append((f"Destination: {dst.name} [{dst.driver}]", bool(res.get("ok")), str(res.get("message", ""))))
+                label = f"Destination: {dst.name} [{dst.driver}]"
+                if dst.driver == SECURE_DRIVER:
+                    # 2.12.2: secure org storage belongs to the user signed in at the kiosk; building its driver
+                    # here raised SecureStorageError and stopped the whole self-test before the table was shown
+                    results.append((label, None, "per user: checked when that user's transfer starts"))
+                    continue
+                try:
+                    drv = build_driver_from_row(dst)
+                    res = drv.test_connection()
+                    results.append((label, bool(res.get("ok")), str(res.get("message", ""))))
+                except SecureStorageError as exc:
+                    results.append((label, None, str(exc)))
+                except Exception as exc:  # one broken destination must not hide the other checks
+                    results.append((label, False, f"{exc.__class__.__name__}: {exc}"))
 
         # 5. USB Hardening (udev + USBGuard + mount helper)
         udev_ok = Path("/etc/udev/rules.d/99-kiosk-mav-usb.rules").exists()
@@ -100,7 +120,7 @@ def run_all_selftests() -> bool:
         results.append(
             (
                 "USB Hardening (udev/helper/USBGuard)",
-                udev_ok and helper_ok,
+                (udev_ok and helper_ok) if role == "kiosk" else None,
                 f"udev={'OK' if udev_ok else 'missing'}, helper={'OK' if helper_ok else 'missing'}, usbguard={'active' if ug_active else 'inactive'}",
             )
         )
@@ -140,9 +160,10 @@ def run_all_selftests() -> bool:
 
     all_passed = True
     for name, ok, detail in results:
-        if not ok:
+        if ok is False:
             all_passed = False
-        badge = "[bold green]PASS[/bold green]" if ok else "[bold red]FAIL[/bold red]"
+        badge = ("[bold green]PASS[/bold green]" if ok else "[dim]N/A[/dim]" if ok is None
+                 else "[bold red]FAIL[/bold red]")
         table.add_row(name, badge, detail)
 
     console.print(table)
