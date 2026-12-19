@@ -1,5 +1,5 @@
 """Single source of the text for the HTML and the Markdown version (plain Persian, see docs/FA-STYLE.md)."""
-VERSION = "2.12.0"
+VERSION = "2.12.2"
 
 SECTIONS = [
 dict(id="roles", title="۱. یک برنامه، سه نقش", diagram=None, src="docs/CENTRAL.md · backend/app/config.py (DeploymentConfig)",
@@ -104,7 +104,7 @@ dict(id="engines", title="۸. آنتی‌ویروس‌های کانتینری", 
    ["`kesl`", "Kaspersky Endpoint Security for Linux", "۲۰۴۸ MB", "۱", "`kesl-control --scan-file`"],
    ["`mdatp`", "Microsoft Defender for Endpoint", "۲۰۴۸ MB", "۱", "`mdatp scan custom`"]])],
  notes=["آنتی‌ویروس‌های بدون کانتینر (ICAP، REST، خط فرمان دلخواه، Sophos، Bitdefender) در همان صفحه‌ی تنظیمات قرار دارند و تغییری نکرده‌اند.",
-        "ویژگی‌های کانتینر: بدون کارت شبکه، بدون دسترسی ویژه، سقف حافظه‌ی سخت بدون swap، حداکثر ۱۰۲۴ برنامه‌ی هم‌زمان، و فقط یک پوشه‌ی مشترک با دستگاه: `/run/kiosk-mav-engines/:pack` که داخل کانتینر `/kmav/sock` دیده می‌شود. فقط کانتینر نسخه‌ی فعلی هنگام روشن شدن دستگاه شروع می‌شود.",
+        "ویژگی‌های کانتینر: بدون کارت شبکه، بدون دسترسی ویژه، سقف حافظه‌ی سخت بدون swap، حداکثر ۱۰۲۴ برنامه‌ی هم‌زمان، و فقط یک پوشه‌ی مشترک با دستگاه: `/run/kiosk-mav-engines/:pack` که داخل کانتینر `/kmav/sock` دیده می‌شود. فقط کانتینر نسخه‌ی فعلی هنگام روشن شدن دستگاه شروع می‌شود. چون پوشه‌ی `/run` در هر راه‌اندازی خالی می‌شود، `kiosk-mav-engine` پوشه‌ی مشترک هر بسته را با یک فایل `tmpfiles.d` دوباره می‌سازد و قبل از شروع کانتینر هم آن را می‌سازد (از نسخه‌ی 2.12.2).",
         "Kaspersky Scan Engine هنوز نیست؛ دستور ساخت کسپرسکی همان بسته‌ی Endpoint را به کار می‌برد."]),
 
 dict(id="containers", title="۹. مدیریت کانتینرها: ساخت، ارسال، نصب و برگشت", diagram="pipeline", src="docs/ENGINE-CONTAINERS.md · backend/app/central/engines.py · backend/app/enginepack/containers.py",

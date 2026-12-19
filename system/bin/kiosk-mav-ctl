@@ -24,7 +24,11 @@ case "$CMD" in
     ;;
   host-check)
     # 2.5.3: kernel USB CVE state + the whole hardening baseline (the same checks the central console shows)
-    (cd "$APP_DIR" && "$PY" - "${1:-}" <<'PYEOF'
+    # 2.12.2: needs root and the vault key like the service (settings are encrypted at rest); without them it
+    # stopped with "Secrets file is encrypted but no key is available"
+    need_root
+    (cd "$APP_DIR" && KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
+       KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key "$PY" - "${1:-}" <<'PYEOF'
 import json, sys
 from backend.app.hostsec import kernel_usb_cve_status
 from backend.app import hardening
@@ -33,7 +37,9 @@ k = kernel_usb_cve_status()
 if sys.argv[1:] == ["--json"]:
     print(json.dumps({"kernel": k, "hardening": hardening.run_checks(kernel=k)}, indent=2, ensure_ascii=False)); sys.exit(0)
 print(f"kernel {k['kernel']}: " + ", ".join(f"{f['cve']} ({f['name']}) {f['state']}" for f in k["findings"]))
-if k["advice"]:
+# the advice is about USB sticks plugged into a kiosk; a central console or MAV server takes none (health says
+# not applicable there too)
+if k["advice"] and get_config_manager().load().deployment.role == "kiosk":
     print("  ! " + k["advice"])
 print("hardening baseline:")
 mark = {"pass": "ok  ", "fail": "FAIL", "unknown": "??  ", "na": "n/a "}
@@ -201,7 +207,7 @@ PYEOF
     if [ "$ok" = 1 ]; then
       systemctl restart kiosk-mav.service 2>/dev/null || true
       echo "Done: this console now listens for devices on TCP $new (mutual TLS)."
-      command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active' && echo "ufw is active: sudo ufw allow $new/tcp"
+      command -v ufw >/dev/null 2>&1 && grep -q 'Status: active' <<<"$(ufw status 2>/dev/null)" && echo "ufw is active: sudo ufw allow $new/tcp"
     else
       echo "nginx did not start on port $new - going back to $cur." >&2
       manage central-port "$cur" >/dev/null

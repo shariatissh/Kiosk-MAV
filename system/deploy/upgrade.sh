@@ -66,7 +66,7 @@ wait_healthy() {  # $1 = expected version (or empty), $2 = seconds
   local i body
   for ((i = 0; i < ${2:-90}; i++)); do
     body="$(curl -fsS --max-time 3 http://127.0.0.1:8440/api/health 2>/dev/null || true)"
-    if [ -n "$body" ] && { [ -z "$1" ] || echo "$body" | grep -q "\"version\":\"$1\""; }; then
+    if [ -n "$body" ] && { [ -z "$1" ] || grep -q "\"version\":\"$1\"" <<<"$body"; }; then
       echo "$body"
       return 0
     fi
