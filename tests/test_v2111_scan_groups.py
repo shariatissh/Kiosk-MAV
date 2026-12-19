@@ -133,6 +133,9 @@ def test_pack_scanner_groups_only_when_the_engine_can(tmp_path, pack_env, monkey
     srv = _serve_at(os.path.join(pack_env["sockdir"], "fake-av.sock"), drv, m, digest="")
     try:
         s = _scanner("host")
+        # 2.12.6: the first scan after an engine start is a readiness probe (one start of its own); counted from here
+        assert s.scan_file(_file(tmp_path, "warm.txt", b"ok")).verdict == ScanVerdict.CLEAN
+        starts.write_text("")
         files = [_file(tmp_path, f"f{i}.txt", EICAR if i == 2 else b"ok") for i in range(5)]
         res = s.scan_many(files)
         assert [r.verdict for r in res] == [ScanVerdict.CLEAN] * 2 + [ScanVerdict.INFECTED] + [ScanVerdict.CLEAN] * 2
