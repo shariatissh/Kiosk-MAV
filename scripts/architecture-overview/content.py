@@ -1,5 +1,5 @@
 """Single source of the text for the HTML and the Markdown version (plain Persian, see docs/FA-STYLE.md)."""
-VERSION = "2.12.3"
+VERSION = "2.12.5"
 
 SECTIONS = [
 dict(id="roles", title="۱. یک برنامه، سه نقش", diagram=None, src="docs/CENTRAL.md · backend/app/config.py (DeploymentConfig)",

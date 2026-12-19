@@ -54,7 +54,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 ## Archives (2.2)
 - Archives are never extracted onto the drive. zip/tar are parsed by Python (`zipfile`/`tarfile`, regular
   files only); 7z, rar and AES zip by 7-Zip inside bubblewrap (no network, archive read-only, only the
-  target folder writable). Install `bubblewrap`; without it 7-Zip runs unsandboxed (shown in health).
+  target folder writable). Install `bubblewrap`; without it 7-Zip runs unsandboxed (shown in health). Where a fresh `/proc` cannot be mounted (systemd `ProtectKernelTunables`), the sandbox runs without `/proc` (2.12.5).
 - The listing is checked before anything is written (traversal, links, device files, entry count, declared
   size, ratio) and the real bytes are counted while writing. Archive passwords are passed to 7-Zip as an
   argument inside the kiosk service; they are never logged or stored.
