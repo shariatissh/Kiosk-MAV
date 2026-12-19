@@ -1,6 +1,6 @@
 # Kiosk-MAV documentation / مستندات Kiosk-MAV
 
-Version covered: **2.6.0**. Every document here is checked against the code of that version. The in-app guide
+Version covered: **2.12.5**. Every document here is checked against the code of that version. The in-app guide
 (the **?** button and the **Guide** page, Persian and English) explains each screen to the person using it; these
 files are for the people who install, run, audit and develop the appliance.
 
@@ -21,6 +21,7 @@ files are for the people who install, run, audit and develop the appliance.
 | Understand Engine Packs, engine runtimes and the RAM budget (2.6) / بسته‌های آنتی‌ویروس و محل اجرای آنتی‌ویروس | [ENGINE-PACKS.md](ENGINE-PACKS.md) |
 | The antivirus settings standard (base and advanced settings) / استاندارد تنظیمات آنتی‌ویروس‌ها | [ENGINE-SETTINGS.md](ENGINE-SETTINGS.md) |
 | Review the security design / بررسی امنیتی | [SECURITY.md](SECURITY.md) |
+| See the whole architecture in diagrams (kiosk, console, link, network, engine containers, updates) / شمای کامل معماری | [ARCHITECTURE-OVERVIEW.md](ARCHITECTURE-OVERVIEW.md) · [architecture-overview.html](architecture-overview.html) (آفلاین، رنگی، روشن/تاریک) |
 | Understand how it is built / معماری | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Look up a `config.yaml` setting / مرجع تنظیمات | [CONFIG.md](CONFIG.md) |
 | Develop, test or build a release / توسعه و تست | [DEVELOPMENT.md](DEVELOPMENT.md) |

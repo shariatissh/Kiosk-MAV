@@ -1,4 +1,9 @@
-# Architecture (2.6.0)
+# Architecture (2.12.5)
+
+A complete picture with diagrams (kiosk, console, the link between them, network, engine containers, updates) is in
+[ARCHITECTURE-OVERVIEW.md](ARCHITECTURE-OVERVIEW.md) (Persian, Mermaid) and the offline
+[architecture-overview.html](architecture-overview.html) (coloured SVG, light and dark).
+
 
 ## Processes on one appliance
 
@@ -27,8 +32,10 @@
   `system/bin/kiosk-mav-helperd`; every helper re-validates its arguments. Secrets (drive passwords, VNC one-time
   passwords) go over stdin only.
 - **Engine Packs** (2.6, optional): an antivirus engine with its database behind a shim on a Unix socket under
-  `/run/kiosk-mav-engines`, as a host process or (from 2.6.1) a Podman container with no network, read-only root
-  and a memory limit. The web service only streams files to the socket ([ENGINE-PACKS.md](ENGINE-PACKS.md)).
+  `/run/kiosk-mav-engines`, as a host process or (from 2.10) an Incus system container with no network device and
+  memory, CPU and process limits. The web service only streams files to the socket
+  ([ENGINE-PACKS.md](ENGINE-PACKS.md), [ENGINE-CONTAINERS.md](ENGINE-CONTAINERS.md)). Podman/Quadlet, planned in 2.6,
+  was replaced by Incus and is not used.
 - **ClamAV database slots** (2.6): `/var/lib/clamav/slot-a|slot-b` with `current` as the symlink clamd reads; the
   root helper switches it atomically and rolls back on a failed live test ([AV-UPDATES.md](AV-UPDATES.md)).
 - **kiosk-mav-net-guard.service**: at boot, rolls back an unconfirmed network change.
