@@ -11,6 +11,19 @@ the central console, the link between them, data flows, network, engine containe
 - `docs/ARCHITECTURE.md` and `docs/README.md` point to it; `ARCHITECTURE.md` no longer says the engine runtime is Podman.
 - Documentation only: no behaviour, screen or setting changed, so the in-app guide needs no change.
 
+## 2.12.3
+
+**Scan groups start small and grow** (Saeed, 2026-12-14, after testing 2.11.1 on the test kiosk: "slow at the start,
+faster after"; groups should grow step by step with size, time and count). In 2.11.1 the first group waited for up to
+64 files or 15 s of copying before ESET's 5 s start, so the first verdicts came late. Now the first group closes at
+8 files, 32 MB or 3 s of copying and each next group doubles (16/64 MB/6 s, 32/128 MB/12 s, then 64/256 MB/15 s);
+the disk-based byte limit still applies to every group. Engines that do not check groups still get one file at a
+time.
+- Measured on the test kiosk with 2.11.1 (ESET rebuilt): 20 small files 108.4 s one by one -> 5.1 s in a group;
+  62 files (53 MB) 317.5 s -> 7.4 s; the install self-test's mixed group named only the EICAR file.
+- Guide (Persian and English): scan screen, engine containers scan-speed step, "Checking files is very slow" tip.
+- Docs: ENGINE-PACKS.md. Tests: `test_groups_start_small_and_grow`, pipeline grouping case `[1, 2, 2]`.
+
 ## 2.12.2
 
 **What a reboot of the test kiosk and console showed** (Saeed, 2026-12-19: "fix every fault you see, reboot, and check

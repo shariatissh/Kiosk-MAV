@@ -18,7 +18,7 @@ def test_vendor_changelog_marks_patched():
 
 
 def test_ubuntu_lists_the_fix_by_patch_title_only():
-    """2.12.1: the kiosk's kernel 7.0.0-48 has the fix, but Ubuntu's changelog names only the patch title."""
+    """2.12.3: the kiosk's kernel 7.0.0-48 has the fix, but Ubuntu's changelog names only the patch title."""
     log = "linux (7.0.0-41.41) resolute\n  * scsi: core: Validate MODE SENSE lengths in scsi_cdl_enable()\n  * CVE-2026-1111\n"
     st = kernel_usb_cve_status("7.0.0-48-generic", changelog=log, distro="")
     assert st["ok"] and st["findings"][0]["state"] == "patched"

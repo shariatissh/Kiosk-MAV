@@ -228,6 +228,7 @@ def test_multi_engine_groups_keep_every_file_and_engine(tmp_path):
     ({"SCAN_GROUP_FILES": 2}, [2, 2, 1]),                 # by count
     ({"SCAN_GROUP_SECONDS": -1.0}, [1, 1, 1, 1, 1]),       # copying took "too long": each file closes its group
     ({}, [5]),
+    ({"SCAN_GROUP_FIRST_FILES": 1}, [1, 2, 2]),          # 2.12.3: groups grow 1, 2, 4 (only 2 files left)
 ])
 def test_pipeline_sends_groups_to_the_engines(env_ctx, monkeypatch, limit, expected):
     from backend.app.db import TransferSession, get_session_factory
@@ -261,6 +262,20 @@ def test_pipeline_sends_groups_to_the_engines(env_ctx, monkeypatch, limit, expec
     assert tx is not None and tx.status == "completed", tx.status_message
     assert tx.clean_files == 5 and calls == expected
     db.close()
+
+
+def test_groups_start_small_and_grow(tmp_path):
+    """2.12.3: the first group is small so verdicts show quickly; each next one doubles up to the caps."""
+    from backend.app.pipeline import engine
+
+    big = 256 * 1024 ** 2
+    seq = [engine._group_limits(n, engine.SCAN_GROUP_FILES, big) for n in range(6)]
+    assert [f for f, _, _ in seq] == [8, 16, 32, 64, 64, 64]
+    assert [b // 1024 ** 2 for _, b, _ in seq] == [32, 64, 128, 256, 256, 256]
+    assert [s for _, _, s in seq] == [3.0, 6.0, 12.0, 15.0, 15.0, 15.0]
+    assert engine._group_limits(0, 1, big)[0] == 1                       # no engine checks groups: one file each
+    assert engine._group_limits(5, 64, 20 * 1024 ** 2)[1] == 20 * 1024 ** 2  # the disk limit still wins
+    assert engine._group_limits(10 ** 6, 64, big)[0] == 64                  # no overflow on huge transfers
 
 
 def _eset_adapter(tmp_path: Path, cls_body: str) -> Path:

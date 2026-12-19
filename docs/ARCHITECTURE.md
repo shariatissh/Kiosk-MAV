@@ -1,4 +1,4 @@
-# Architecture (2.12.2)
+# Architecture (2.12.3)
 
 A complete picture with diagrams (kiosk, console, the link between them, network, engine containers, updates) is in
 [ARCHITECTURE-OVERVIEW.md](ARCHITECTURE-OVERVIEW.md) (Persian, Mermaid) and the offline
