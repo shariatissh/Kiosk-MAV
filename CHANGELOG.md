@@ -21,6 +21,9 @@ that everything is right; check that the status checks actually work")
   showing its table; it now shows N/A for it, and for engines/destinations/USB on a central console instead of FAIL.
   One broken destination no longer hides the other checks.
 - Test date bomb: the console vulnerability test used a fixed feed date and failed two weeks later.
+- CI: ShellCheck 0.12 (SC2337) flags `cmd | grep -q` under `pipefail` (grep may exit before the writer finishes and
+  the pipe then fails): the six places now feed grep with a here-string (dpkg status in the installer, the upgrade's
+  health wait, the kiosk's snap check and group check, `kiosk-mav-ctl central-port`'s ufw hint). main was red since.
 - Guide (admin): engine containers trouble "After a reboot an engine container is not running", kernel article tips;
   `sudo` added to host-check commands. Docs: SECURITY, ENGINE-CONTAINERS, ADMIN-GUIDE, CENTRAL.
 

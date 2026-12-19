@@ -207,7 +207,7 @@ PYEOF
     if [ "$ok" = 1 ]; then
       systemctl restart kiosk-mav.service 2>/dev/null || true
       echo "Done: this console now listens for devices on TCP $new (mutual TLS)."
-      command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active' && echo "ufw is active: sudo ufw allow $new/tcp"
+      command -v ufw >/dev/null 2>&1 && grep -q 'Status: active' <<<"$(ufw status 2>/dev/null)" && echo "ufw is active: sudo ufw allow $new/tcp"
     else
       echo "nginx did not start on port $new - going back to $cur." >&2
       manage central-port "$cur" >/dev/null
