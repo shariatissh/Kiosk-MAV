@@ -144,7 +144,7 @@ apt_try() {  # $1 = package; 0 = installed
 if [ "$ROLE" != central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
   for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
-    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || missing+=("$pkg")
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep "install ok installed" >/dev/null || missing+=("$pkg")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
     say "optional packages to install (${#missing[@]}): ${missing[*]}  (log: $APT_LOG; KIOSK_MAV_NO_APT=1 skips)"
@@ -174,7 +174,7 @@ if [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1 && ! 
 fi
 if [ "$ROLE" = central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v incus >/dev/null 2>&1; then
   for pkg in skopeo umoci; do
-    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || apt_try "$pkg" || true
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep "install ok installed" >/dev/null || apt_try "$pkg" || true
   done
 fi
 install -d -m 0700 -o root -g root /var/lib/kiosk-mav-engines

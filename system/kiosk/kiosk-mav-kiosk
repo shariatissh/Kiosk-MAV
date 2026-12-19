@@ -311,7 +311,7 @@ is_snap_browser() {  # $1 = path printed by find_browser
   [[ "$p" == /snap/* || "$p" == */snap/bin/* || "$r" == /snap/* || "$r" == */snap/bin/* ]] && return 0
   [[ "${r##*/}" == snap || "$r" == */snapd/* ]] && return 0
   # apt "chromium" on Ubuntu is a stub that hands over to snap
-  if [ -f "$r" ] && head -c 4096 "$r" 2>/dev/null | grep -aq 'snap'; then return 0; fi
+  if [ -f "$r" ] && head -c 4096 "$r" 2>/dev/null | grep -a 'snap' >/dev/null; then return 0; fi
   return 1
 }
 
@@ -383,7 +383,7 @@ cmd_selftest() {
   else c_fail "managed Chromium policy missing"; fail=1; fi
   local shell; shell="$(getent passwd "$DISPLAY_USER" | cut -d: -f7)"
   if [ "$shell" = /usr/sbin/nologin ] || [ "$shell" = /bin/false ]; then c_ok "$DISPLAY_USER has no login shell"; else c_fail "$DISPLAY_USER shell is '$shell'"; fail=1; fi
-  if id -nG "$DISPLAY_USER" 2>/dev/null | tr ' ' '\n' | grep -qxE 'tty|input|sudo|adm|disk'; then c_fail "$DISPLAY_USER is in a privileged group: $(id -nG "$DISPLAY_USER")"; fail=1; else c_ok "$DISPLAY_USER group membership minimal"; fi
+  if id -nG "$DISPLAY_USER" 2>/dev/null | tr ' ' '\n' | grep -xE 'tty|input|sudo|adm|disk' >/dev/null; then c_fail "$DISPLAY_USER is in a privileged group: $(id -nG "$DISPLAY_USER")"; fail=1; else c_ok "$DISPLAY_USER group membership minimal"; fi
   if [ "$(systemctl is-enabled ctrl-alt-del.target 2>/dev/null)" = masked ]; then c_ok "Ctrl+Alt+Del reboot masked"; else c_fail "ctrl-alt-del.target not masked"; fail=1; fi
   if [ "$(cat /proc/sys/kernel/sysrq 2>/dev/null)" = 0 ]; then c_ok "magic SysRq disabled"; else c_fail "kernel.sysrq=$(cat /proc/sys/kernel/sysrq 2>/dev/null)"; fail=1; fi
   if grep -q 'needs_root_rights=yes' /etc/X11/Xwrapper.config 2>/dev/null || grep -q 'allowed_users=anybody' /etc/X11/Xwrapper.config 2>/dev/null; then
