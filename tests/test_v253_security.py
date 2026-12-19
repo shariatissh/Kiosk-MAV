@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import json
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -205,8 +206,13 @@ def test_version_comparison():
     assert vulndb.cvss3_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") == 9.8
 
 
+# a fixed date would turn "stale" (vuln_feed_max_age_days) as time passes and fail this test on its own
+def _FRESH() -> str:  # three days ago: recent enough to never be stale, old enough for "newer file" tests
+    return (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _osv(id_, eco, name, events, sev=None, cves=()):
-    rec = {"id": id_, "modified": "2026-12-01T00:00:00Z", "summary": f"{name} issue", "aliases": list(cves),
+    rec = {"id": id_, "modified": _FRESH(), "summary": f"{name} issue", "aliases": list(cves),
            "affected": [{"package": {"ecosystem": eco, "name": name}, "ranges": [{"type": "ECOSYSTEM", "events": events}]}]}
     if sev:
         rec["severity"] = sev
