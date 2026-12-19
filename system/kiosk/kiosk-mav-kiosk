@@ -392,7 +392,7 @@ cmd_selftest() {
   if grep -rqs -- '--ignore-certificate-errors' /usr/local/bin/kiosk-mav-display-session "$PREFIX_LIB" 2>/dev/null; then c_fail "certificate errors are ignored somewhere"; fail=1; else c_ok "TLS errors are not ignored"; fi
   if systemctl is-enabled --quiet getty@tty1.service 2>/dev/null; then c_warn "getty@tty1 still enabled (conflicts with kiosk)"; fi
   if ! grep -qs '^password_pbkdf2\|^set superusers' /boot/grub/grub.cfg /etc/grub.d/40_custom 2>/dev/null; then
-    c_warn "GRUB has no password: anyone at the keyboard can edit boot entries (see docs/SECURITY.md)"
+    c_warn "GRUB has no password: anyone at the keyboard can edit boot entries (see the admin guide: \"Password-protecting the boot menu (GRUB)\", docs/SECURITY.md)"
   else c_ok "GRUB password set"; fi
   if systemctl is-active --quiet usbguard 2>/dev/null; then c_ok "USBGuard active (new USB keyboards/HID are blocked)"; else c_warn "USBGuard not active"; fi
   return $fail
