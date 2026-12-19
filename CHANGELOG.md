@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.12.4
+
+**GRUB password in one command** (Saeed, 2026-12-19: not on the test kiosk now, but explain how in the guide, simply,
+with pictures)
+- `sudo kiosk-mav-ctl grub-password set|status|remove`: asks the password twice (at least 8 characters), stores only
+  its PBKDF2 hash in `/etc/grub.d/01_kiosk-mav-password` (user `kioskadmin`), marks the normal Ubuntu entries
+  `--unrestricted` so the kiosk still starts by itself, keeps the Advanced options submenu (recovery mode = root
+  shell) and the GRUB console behind the password, backs up `/etc/grub.d` and `grub.cfg` first, and puts everything
+  back if `update-grub` fails or the normal entry would need a password.
+- Guide (admin, fa/en): new section **GRUB password: stop changes to the boot settings** with two pictures (the
+  command, and what start-up looks like), test step, forgotten-password and failure answers. The kiosk screen test's
+  warning names the command. Docs: SECURITY, ADMIN-GUIDE.
+
 ## 2.12.2
 
 **What a reboot of the test kiosk and console showed** (Saeed, 2026-12-19: "fix every fault you see, reboot, and check

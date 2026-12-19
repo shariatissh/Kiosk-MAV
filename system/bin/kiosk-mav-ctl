@@ -49,6 +49,78 @@ for r in hardening.run_checks(kernel=k):
         print(f"         fix: {r['command']}")
 PYEOF
     ) ;;
+  grub-password)
+    # 2.12.4: password for editing boot entries / the GRUB console (normal boot stays automatic, no password).
+    # Without it anyone at the keyboard can press "e" at boot, add init=/bin/bash and get a root shell.
+    need_root
+    GRUB_FILE=/etc/grub.d/01_kiosk-mav-password
+    GRUB_USER=kioskadmin
+    grub_unrestricted() {
+      # normal boot entries get --unrestricted, so only editing and the GRUB console ask for the password
+      local f
+      # (the "Advanced options" submenu, with recovery mode, stays protected: a submenu without --unrestricted
+      # asks for the password before it opens)
+      f=/etc/grub.d/10_linux
+      [ -f "$f" ] && ! grep -q -- '--unrestricted' "$f" && \
+        sed -i 's/^CLASS="--class gnu-linux --class gnu --class os"/CLASS="--class gnu-linux --class gnu --class os --unrestricted"/' "$f"
+      return 0
+    }
+    case "${1:-status}" in
+      status)
+        if [ -s "$GRUB_FILE" ] && grep -qs '^password_pbkdf2' /boot/grub/grub.cfg; then
+          echo "GRUB password: ON (user $GRUB_USER). Normal boot needs no password; editing a boot entry does."
+        elif [ -s "$GRUB_FILE" ]; then
+          echo "GRUB password: written but not active yet: run  sudo update-grub"
+        elif grep -qs '^password_pbkdf2\|^set superusers' /boot/grub/grub.cfg; then
+          echo "GRUB password: ON (set by hand, not by kiosk-mav-ctl)"
+        else
+          echo "GRUB password: OFF. Set it with: sudo kiosk-mav-ctl grub-password set"
+        fi ;;
+      set)
+        command -v grub-mkpasswd-pbkdf2 >/dev/null 2>&1 || { echo "grub-mkpasswd-pbkdf2 not found (package grub-common)" >&2; exit 1; }
+        command -v update-grub >/dev/null 2>&1 || { echo "update-grub not found: this machine does not boot with GRUB" >&2; exit 1; }
+        echo "This password is asked ONLY when someone tries to change the boot settings (key e or c at boot)."
+        echo "Normal start-up stays automatic. User name at the GRUB prompt: $GRUB_USER"
+        echo "Keep the password in the organisation's password safe: without it boot settings can only be changed"
+        echo "by starting from a USB installer."
+        read -r -s -p "New GRUB password (at least 8 characters): " p1; echo
+        read -r -s -p "Repeat the password: " p2; echo
+        [ "$p1" = "$p2" ] || { echo "The two passwords differ; nothing changed." >&2; exit 1; }
+        [ "${#p1}" -ge 8 ] || { echo "Too short (at least 8 characters); nothing changed." >&2; exit 1; }
+        hash="$(printf '%s\n%s\n' "$p1" "$p1" | grub-mkpasswd-pbkdf2 2>/dev/null | sed -n 's/.*\(grub\.pbkdf2\.sha512\.[0-9A-Za-z.]*\).*/\1/p')"
+        unset p1 p2
+        [ -n "$hash" ] || { echo "grub-mkpasswd-pbkdf2 gave no hash; nothing changed." >&2; exit 1; }
+        backup="/var/backups/kiosk-mav/grub-$(date +%Y%m%d-%H%M%S)"
+        install -d -m 0700 "$backup"
+        cp -a /etc/grub.d "$backup/" 2>/dev/null || true
+        cp -a /boot/grub/grub.cfg "$backup/" 2>/dev/null || true
+        umask 077
+        printf '#!/bin/sh\n# Kiosk-MAV: GRUB password (kiosk-mav-ctl grub-password). Remove with: kiosk-mav-ctl grub-password remove\ncat <<'"'"'EOF'"'"'\nset superusers="%s"\npassword_pbkdf2 %s %s\nEOF\n' \
+          "$GRUB_USER" "$GRUB_USER" "$hash" > "$GRUB_FILE"
+        chmod 0700 "$GRUB_FILE"
+        grub_unrestricted
+        if ! update-grub >/dev/null 2>&1; then
+          rm -f "$GRUB_FILE"; cp -a "$backup/grub.d/." /etc/grub.d/ 2>/dev/null || true; update-grub >/dev/null 2>&1 || true
+          echo "update-grub failed; everything was put back as it was (backup: $backup)." >&2; exit 1
+        fi
+        if ! grep -qs '^menuentry .*--unrestricted' /boot/grub/grub.cfg; then
+          # without it the kiosk would stop at every start and wait for the password: never leave it like that
+          rm -f "$GRUB_FILE"; cp -a "$backup/grub.d/." /etc/grub.d/ 2>/dev/null || true; update-grub >/dev/null 2>&1 || true
+          echo "The normal boot entry could not be left password-free on this system; nothing changed (backup: $backup)." >&2
+          exit 1
+        fi
+        chmod 0600 /boot/grub/grub.cfg 2>/dev/null || true
+        echo "Done. GRUB password is ON (user $GRUB_USER). Backup of the previous settings: $backup"
+        echo "Check it once: restart, press e on the menu: GRUB must ask for user and password; then press Esc."
+        ;;
+      remove)
+        [ -e "$GRUB_FILE" ] || { echo "No GRUB password set by kiosk-mav-ctl."; exit 0; }
+        rm -f "$GRUB_FILE"
+        update-grub >/dev/null 2>&1 || { echo "update-grub failed" >&2; exit 1; }
+        echo "GRUB password removed."
+        ;;
+      *) echo "usage: sudo kiosk-mav-ctl grub-password [status|set|remove]" >&2; exit 64 ;;
+    esac ;;
   harden)
     # 2.5.3: put back everything the installer hardens (what "host-check" / the central console reports as failed)
     need_root
@@ -264,6 +336,7 @@ Usage: kiosk-mav-ctl <command>
   network [status|undo|keep]  network settings, undo / keep a change made in the admin panel
   diagnostics [DIR]      save a diagnostic bundle (no secrets) to DIR (default /var/backups/kiosk-mav)
   host-check [--json]    hardening baseline + kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell)
+  grub-password [status|set|remove]  password for changing boot settings (normal boot stays automatic)
   harden                 put back the hardening the installer applies (sysctls, udev rule, tool owners, private files)
   upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
   rollback [backup-dir]  return to the previous version (schema downgraded, data kept)

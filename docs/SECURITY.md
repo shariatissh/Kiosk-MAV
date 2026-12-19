@@ -17,7 +17,7 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 
 ## Host checklist
 - BIOS/UEFI: admin password, boot only from internal disk, Secure Boot on, disable unused ports.
-- GRUB: password-protect editing, `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf` since 2.5.3; the
+- GRUB: password-protect editing (`sudo kiosk-mav-ctl grub-password set`, 2.12.4: normal boot entries stay `--unrestricted`, the Advanced/recovery submenu and the GRUB console need user `kioskadmin`; refuses to finish if the normal entry would ask for a password), `kernel.sysrq=0` (installed by `80-kiosk-mav-hardening.conf` since 2.5.3; the
   file and this note disagreed before).
 - `sudo kiosk-mav-ctl host-check` lists the hardening baseline (2.5.3); `sudo kiosk-mav-ctl harden` puts it back.
 

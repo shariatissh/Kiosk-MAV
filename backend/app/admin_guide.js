@@ -1407,6 +1407,35 @@
           trouble: [[T("«مقصد … درست نیست»", "“Target … is not valid”"), T("آن را به شکل host:port (مثل ksc.example.local:13000) یا https://نام/ بنویسید.", "Write host:port (like ksc.example.local:13000) or https://name/.")]],
           keywords: T("تنظیمات سیستم شبکه بازگشت خودکار مقصد دیگر ksc خاموش کردن ترمینال", "system network settings rollback time other targets ksc power terminal limits"),
         },
+        {
+          id: "grub-password", who: "admin", title: T("رمز GRUB: جلوگیری از دست بردن در تنظیمات بوت", "GRUB password: stop changes to the boot settings"),
+          summary: T("هر کسی که به صفحه‌کلید کیوسک دسترسی دارد، می‌تواند هنگام روشن شدن در منوی GRUB کلید e را بزند، یک خط به تنظیمات بوت اضافه کند و بدون هیچ رمزی مدیر کامل سیستم (root) شود. رمز GRUB جلوی این کار را می‌گیرد. کیوسک مثل قبل خودش روشن می‌شود و فقط برای تغییر تنظیمات بوت رمز خواسته می‌شود.", "Anyone at the kiosk's keyboard can press e on the GRUB menu at start-up, add one line to the boot settings and become the full system administrator (root) with no password. A GRUB password stops this. The kiosk still starts by itself; the password is asked only to change the boot settings."),
+          pages: [],
+          steps: [
+            T("یک رمز قوی انتخاب کنید (دست‌کم ۸ نویسه) و **پیش از هر کاری** آن را در گاوصندوق رمزهای سازمان ثبت کنید. بدون این رمز، تنظیمات بوت فقط با روشن کردن کیوسک از روی فلش نصب Ubuntu قابل تغییر است.", "Choose a strong password (at least 8 characters) and store it in the organisation's password safe **before anything else**. Without it the boot settings can only be changed by starting the kiosk from an Ubuntu install stick."),
+            T("روی خود کیوسک (یا با SSH) ترمینال را باز کنید و بزنید: `sudo kiosk-mav-ctl grub-password set`", "On the kiosk itself (or over SSH) open a terminal and run: `sudo kiosk-mav-ctl grub-password set`"),
+            T("رمز را دو بار بنویسید. هنگام نوشتن چیزی روی صفحه دیده نمی‌شود؛ این عادی است. اگر دو رمز یکی نباشد یا کوتاه باشد، هیچ چیزی تغییر نمی‌کند و می‌توانید دوباره امتحان کنید.", "Type the password twice. Nothing appears while you type; that is normal. If the two differ or it is too short, nothing changes and you can try again."),
+            T("پیام **Done. GRUB password is ON** یعنی کار تمام است. با `sudo kiosk-mav-ctl grub-password status` هم می‌توانید ببینید که **ON** است.", "The message **Done. GRUB password is ON** means it is finished. `sudo kiosk-mav-ctl grub-password status` should also say **ON**."),
+            T("یک بار امتحان کنید: کیوسک را دوباره راه بیندازید. باید مثل همیشه خودش بالا بیاید. اگر منوی GRUB دیده می‌شود و e را بزنید، باید نام کاربری و رمز بخواهد (نام کاربری: **kioskadmin**). با Esc برگردید.", "Test it once: restart the kiosk. It must start by itself as always. If the GRUB menu shows and you press e, it must ask for a user name and password (user name: **kioskadmin**). Press Esc to go back."),
+          ],
+          shots: [
+            { img: "admin-grub-set", cap: T("گذاشتن رمز GRUB با یک دستور روی خود کیوسک.", "Setting the GRUB password with one command on the kiosk.") },
+            { img: "admin-grub-boot", cap: T("هنگام روشن شدن: بوت عادی رمز نمی‌خواهد؛ فقط تغییر تنظیمات (e یا c) رمز می‌خواهد.", "At start-up: a normal boot needs no password; only changing the settings (e or c) does.") },
+          ],
+          tips: [
+            T("گزینه **Advanced options** (که حالت recovery را دارد و بدون رمز به root می‌رسد) هم رمز می‌خواهد. خود بوت عادی هیچ‌وقت رمز نمی‌خواهد. اگر دستور نتواند این را تضمین کند، هیچ تغییری نمی‌دهد و همه‌چیز را مثل قبل می‌گذارد، چون کیوسکی که هنگام روشن شدن منتظر رمز بماند از کار افتاده است.", "**Advanced options** (which holds recovery mode, a root shell without password) asks for the password too. A normal boot never does. If the command cannot guarantee that, it changes nothing and puts everything back, since a kiosk that waits for a password at start-up is out of service."),
+            T("پیش از تغییر، از تنظیمات قبلی در ‎/var/backups/kiosk-mav/grub-<تاریخ> پشتیبان گرفته می‌شود. رمز خودش جایی ذخیره نمی‌شود؛ فقط نسخهٔ رمزنگاری‌شدهٔ یک‌طرفهٔ آن (PBKDF2) در تنظیمات GRUB قرار می‌گیرد.", "Before the change the previous settings are backed up to /var/backups/kiosk-mav/grub-<date>. The password itself is not stored anywhere; only its one-way PBKDF2 hash goes into the GRUB settings."),
+            T("برای عوض کردن رمز، همان دستور `set` را دوباره بزنید. برای برداشتن رمز: `sudo kiosk-mav-ctl grub-password remove`.", "To change the password run `set` again. To remove it: `sudo kiosk-mav-ctl grub-password remove`."),
+            T("رمز GRUB فقط یکی از قفل‌هاست. رمز BIOS/UEFI، بوت فقط از دیسک داخلی و روشن بودن Secure Boot را هم در تنظیمات خود دستگاه بگذارید، وگرنه کسی می‌تواند با یک فلش کیوسک را بالا بیاورد.", "The GRUB password is one lock of several. Also set the BIOS/UEFI password, boot from the internal disk only and Secure Boot on in the machine's own setup, or someone can start the kiosk from a stick."),
+            T("آزمون صفحهٔ کیوسک (`sudo kiosk-mav-ctl selftest`) تا رمز گذاشته نشده هشدار «GRUB has no password» می‌دهد.", "The kiosk screen test (`sudo kiosk-mav-ctl selftest`) warns “GRUB has no password” until it is set."),
+          ],
+          example: T("رضا پیش از تحویل کیوسک به شعبه، رمز GRUB را در گاوصندوق رمزهای واحد IT ثبت می‌کند، دستور set را می‌زند و کیوسک را یک بار ریبوت می‌کند. کیوسک خودش بالا می‌آید و با زدن e نام کاربری می‌خواهد.", "Before handing the kiosk to the branch, Reza stores the GRUB password in the IT password safe, runs set and restarts the kiosk once. It starts by itself, and pressing e asks for a user name."),
+          trouble: [
+            [T("«update-grub failed» یا «could not be left password-free»", "“update-grub failed” or “could not be left password-free”"), T("هیچ چیزی تغییر نکرده و همه‌چیز مثل قبل است. خروجی `sudo update-grub` را برای پشتیبانی بفرستید.", "Nothing changed; everything is as before. Send the output of `sudo update-grub` to support.")],
+            [T("رمز GRUB را فراموش کرده‌ایم", "We forgot the GRUB password"), T("کیوسک عادی کار می‌کند و فقط تغییر تنظیمات بوت ممکن نیست. با SSH یا ترمینال مدیر `sudo kiosk-mav-ctl grub-password set` را با رمز تازه بزنید؛ رمز قبلی لازم نیست.", "The kiosk works normally; only boot changes are blocked. Over SSH or the admin terminal run `sudo kiosk-mav-ctl grub-password set` with a new password; the old one is not needed.")],
+          ],
+          keywords: T("رمز گراب grub بوت boot ریکاوری recovery root امنیت فیزیکی صفحه کلید kioskadmin bios uefi", "grub password boot recovery root physical security keyboard kioskadmin bios uefi"),
+        },
       ],
     },
     /* ================================================================ admin: connecting this device to a central console (2.5) */
