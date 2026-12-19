@@ -18,25 +18,45 @@ _lock = threading.Lock()
 _state: dict[str, object] = {}
 
 
+_BASE = ["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+         "--symlink", "usr/bin", "/bin"]
+
+
+def _try(bwrap: str, extra: list[str]) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run([bwrap, *_BASE, *extra, "--unshare-all", "--die-with-parent", "--", "/usr/bin/true"],
+                          capture_output=True, timeout=10)
+
+
 def sandbox_status() -> dict[str, object]:
+    """Checks once, with the same mounts ``wrap`` will use.
+
+    2.12.5: a fresh /proc cannot be mounted where the service's own /proc has read-only parts laid over it
+    (systemd ``ProtectKernelTunables=yes`` in kiosk-mav.service): bwrap then fails with "Can't mount proc on
+    /newroot/proc: Operation not permitted" and every video looked damaged. The check used to leave /proc out, so it
+    passed while every real run failed. Now it tries with /proc first and, when that is refused, without it
+    (ffprobe and the archive tools do not need /proc); everything else in the sandbox stays the same."""
     with _lock:
         if "available" in _state:
             return dict(_state)
         bwrap = shutil.which("bwrap")
         ok = False
+        proc_ok = False
         detail = "bubblewrap (bwrap) is not installed"
         if bwrap:
             try:
-                proc = subprocess.run(
-                    [bwrap, "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-                     "--symlink", "usr/bin", "/bin", "--unshare-all", "--die-with-parent", "--", "/usr/bin/true"],
-                    capture_output=True, timeout=10,
-                )
-                ok = proc.returncode == 0
-                detail = "bubblewrap sandbox active" if ok else f"bwrap present but not usable: {proc.stderr.decode(errors='replace')[:200]}"
+                first = _try(bwrap, ["--proc", "/proc"])
+                if first.returncode == 0:
+                    ok = proc_ok = True
+                    detail = "bubblewrap sandbox active"
+                else:
+                    second = _try(bwrap, [])
+                    ok = second.returncode == 0
+                    err = (second if not ok else first).stderr.decode(errors="replace")[:200]
+                    detail = ("bubblewrap sandbox active (without /proc: " + err.strip() + ")" if ok
+                              else f"bwrap present but not usable: {err}")
             except Exception as exc:
                 detail = f"bwrap check failed: {exc}"
-        _state.update({"available": ok, "binary": bwrap or "", "detail": detail})
+        _state.update({"available": ok, "proc": proc_ok, "binary": bwrap or "", "detail": detail})
         return dict(_state)
 
 
@@ -52,7 +72,7 @@ def wrap(cmd: list[str], read_only_files: list[Path], writable_dirs: list[Path] 
         "--symlink", "usr/bin", "/bin",
         "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
         "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
-        "--proc", "/proc",
+        *(["--proc", "/proc"] if st.get("proc") else []),
         "--dev", "/dev",
         "--tmpfs", "/tmp",  # noqa: S108  # nosec B108 - private tmpfs inside the sandbox
         "--unshare-all",

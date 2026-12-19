@@ -796,8 +796,12 @@
             T("بیرون آوردن فایل از قرنطینه فقط با تأیید دوباره روی خود دستگاه ممکن است.", "Taking a file out of quarantine needs a second confirmation on the appliance itself."),
             T("مدت نگه‌داری در «تنظیمات بررسی › پیشرفته › نگه‌داری قرنطینه» است.", "The retention time is in “Scan policy › Advanced › Keep quarantine for”."),
           ],
+          trouble: [
+            [T("فیلم سالم با «Invalid or corrupted video container (ffprobe failed): bwrap: Can't mount proc …» رد یا قرنطینه شده", "A good video was refused or quarantined with “Invalid or corrupted video container (ffprobe failed): bwrap: Can't mount proc …”"),
+             T("خود فیلم ایرادی نداشت. کیوسک هر فیلم را در یک محیط جدا و بسته (sandbox) با برنامه ffprobe باز می‌کند تا ساختارش را بررسی کند. تا نسخه ۲.۱۲.۳ این محیط روی کیوسک‌های واقعی باز نمی‌شد و در نتیجه همه فیلم‌ها خراب حساب می‌شدند. کیوسک را به ۲.۱۲.۵ ارتقا دهید و فیلم را دوباره منتقل کنید. از این نسخه، اگر خود محیط جدا باز نشود، فایل «قابل تأیید نیست» ثبت می‌شود، نه «خراب». در صفحه اول پنل مدیریت، ردیف **جعبه شنی** باید سبز باشد.", "The video was fine. The kiosk opens every video with ffprobe inside a closed sandbox to check its structure. Up to 2.12.3 that sandbox could not start on real kiosks, so every video was reported as damaged. Upgrade the kiosk to 2.12.5 and transfer the video again. From this version, if the sandbox itself fails, the file is recorded as “could not be verified”, not “damaged”. On the admin panel's first page the **Sandbox** row should be green.")],
+          ],
           example: T("فایل «invoice.jpg» از حافظه علی در قرنطینه است و KESL آن را پیدا کرده. واحد امنیت نمونه‌اش را لازم ندارد؛ رضا آن را پاک می‌کند.", "Ali's file “invoice.jpg” is in quarantine, found by KESL. The security team doesn't need a sample, so Reza deletes it."),
-          keywords: T("قرنطینه فایل آلوده بدافزار پاک کردن رمزنگاری نگه داری", "quarantine infected malware delete encrypted retention"),
+          keywords: T("قرنطینه فایل آلوده بدافزار پاک کردن رمزنگاری نگه داری فیلم ویدیو خراب ffprobe bwrap sandbox", "quarantine infected malware delete encrypted retention video damaged corrupted ffprobe bwrap sandbox"),
         },
         {
           id: "reports", who: "admin", title: T("گزارش انتقال‌ها و بررسی فایل‌ها", "Transfer and file-check reports"),

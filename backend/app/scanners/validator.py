@@ -316,6 +316,9 @@ def inspect_video_container_ffprobe(
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, shell=False)
         if proc.returncode != 0:
+            if (proc.stderr or "").startswith("bwrap:"):
+                # 2.12.5: the sandbox itself failed, ffprobe never ran: the file was not checked, it is not damaged
+                return None, f"Video could not be checked: the ffprobe sandbox failed ({proc.stderr[:200].strip()})", None
             return False, f"Invalid or corrupted video container (ffprobe failed): {(proc.stderr or '')[:200]}", None
         data = json.loads(proc.stdout or "{}")
     except subprocess.TimeoutExpired:
