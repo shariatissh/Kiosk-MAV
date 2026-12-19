@@ -146,8 +146,12 @@ def reserve(username: str, role: str, destination_id: int, name: str) -> FileTes
     return job
 
 
-def release(job: FileTestJob, phase: str | None = None, error: str = "") -> None:
-    """Ends a test: the file and anything opened from it are deleted, the slot is freed."""
+def release(job: FileTestJob, phase: str | None = None, error: str = "",
+            result: dict[str, Any] | None = None) -> None:
+    """Ends a test: the file and anything opened from it are deleted, the slot is freed.
+
+    The files go first and the end state is shown after, so a screen that sees "done" can trust that
+    nothing is left on disk; the slot is freed in the same step, so "Test another file" is never busy."""
     from backend.app.usb import archives
 
     drive = job.folder / "drive"
@@ -157,15 +161,17 @@ def release(job: FileTestJob, phase: str | None = None, error: str = "") -> None
         pass
     shutil.rmtree(job.folder, ignore_errors=True)
     with job.lock:
+        if result is not None:
+            job.result = result
         if phase:
             job.phase = phase
         if error:
             job.error = error
         job.finished = job.finished or time.monotonic()
         job.current = ""
-    with _jobs_lock:
-        if job in _running:
-            _running.remove(job)
+        with _jobs_lock:
+            if job in _running:
+                _running.remove(job)
 
 
 def get_job(job_id: str) -> FileTestJob | None:
@@ -182,12 +188,8 @@ def start(job: FileTestJob) -> None:
     def run() -> None:
         try:
             result = _run(job)
-            with job.lock:
-                job.result = result
-                job.phase = "done"
-                job.finished = time.monotonic()
             _audit(job, result.get("verdict", ""))
-            release(job)
+            release(job, "done", result=result)
         except FileTestCancelled:
             release(job, "cancelled")
         except Exception as exc:  # reported to the screen, never raised in the thread
