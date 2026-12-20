@@ -20,7 +20,7 @@ apt-get -qq install -y --no-install-recommends python3-minimal perl ca-certifica
 deb=""; for f in "$IN"/kesl*.deb; do [ -f "$f" ] && deb=$f; done
 [ -n "$deb" ] || { echo "missing the Kaspersky package (kesl_*.deb)" >&2; exit 2; }
 apt-get -qq install -y --no-install-recommends "$deb" >/dev/null 2>&1
-key=""; for f in "$IN"/*.key; do [ -f "$f" ] && key=$f; done
+key=""; for f in "$IN"/*.key; do [ -f "$f" ] && case "$(basename "$f")" in reserve-*) ;; *) key=$f;; esac; done
 [ -n "$key" ] || { [ -f "$IN/key.txt" ] && key=$(tr -d ' \r\n' < "$IN/key.txt"); }
 [ -n "$key" ] || { echo "missing the Kaspersky licence (*.key or key.txt)" >&2; exit 2; }
 cat > /root/autoinstall.ini <<EOF
@@ -60,6 +60,11 @@ if [ -f "$IN/updates.tgz" ]; then
   systemctl start kesl
   for _ in $(seq 1 30); do $B --app-info >/dev/null 2>&1 && break; sleep 2; done
 fi
+# 2.14: the next licence (reserve-*.key or reserve.txt) as KESL's reserve key: KESL makes it active by itself
+# when the active key expires
+rkey=""; for f in "$IN"/reserve-*.key; do [ -f "$f" ] && rkey=$f; done
+[ -n "$rkey" ] || { [ -f "$IN/reserve.txt" ] && rkey=$(tr -d ' \r\n' < "$IN/reserve.txt"); }
+[ -n "$rkey" ] && { echo "KMAV-STEP add the next licence as the reserve key"; $B/kesl-control --add-reserve-key "$rkey"; }
 echo "KMAV-STEP update the Kaspersky databases (several hundred MB without a seed)"
 timeout 2400 $B/kesl-control --start-task 6 -W || true
 $B/kesl-control --stop-task 6 >/dev/null 2>&1 || true
@@ -94,4 +99,6 @@ info=$(/opt/kaspersky/kesl/bin/kesl-control --app-info 2>&1 || true)
 echo "KMAV-ENGINE-VERSION $(echo "$info" | sed -n 's/^Version:[[:space:]]*//p' | head -1 | sed 's/[[:space:]]*$//')"
 db=$(echo "$info" | sed -n 's/^Last release date of databases:[[:space:]]*//p;s/^Anti-virus databases release date:[[:space:]]*//p;s/^Databases release date:[[:space:]]*//p' | head -1 | sed 's/[[:space:]]*$//')  # KESL 12.5 says "Last release date of databases"
 [ -n "$db" ] && echo "KMAV-DB-VERSION $db" && echo "KMAV-DB-BUILT $(date -u -d "$db" +%Y-%m-%dT%H:%M:%S+00:00 2>/dev/null || true)"
+# 2.14: the licence as KESL reports it (active and reserve key, expiry dates): the console shows it and warns
+$B/kesl-control -L --query 2>&1 | sed 's/^/KMAV-LICENCE /' || true
 true

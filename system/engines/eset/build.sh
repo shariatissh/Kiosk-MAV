@@ -16,7 +16,7 @@ chmod 0755 "$bin"
 E=/opt/eset/efs
 [ -x $E/sbin/cls/cls ] || { echo "ESET was not installed (no $E/sbin/cls/cls)" >&2; exit 3; }
 echo "KMAV-STEP activate the licence"
-lf=""; for f in "$IN"/*.lf; do [ -f "$f" ] && lf=$f; done
+lf=""; for f in "$IN"/*.lf; do [ -f "$f" ] && case "$(basename "$f")" in reserve-*) ;; *) lf=$f;; esac; done
 if [ -n "$lf" ]; then $E/sbin/lic -f "$lf"
 elif [ -f "$IN/key.txt" ]; then $E/sbin/lic -k "$(tr -d ' \r\n' < "$IN/key.txt")"
 else echo "missing the ESET licence (*.lf or key.txt)" >&2; exit 2; fi
@@ -98,4 +98,6 @@ echo "KMAV-ENGINE-VERSION ${v:-unknown}"
 dv=$(echo "$m" | grep -oE 'version [0-9.]+' | cut -d' ' -f2); dd=$(echo "$m" | grep -oE '[0-9]{8}')
 [ -n "$dv" ] && echo "KMAV-DB-VERSION $dv"
 [ -n "$dd" ] && echo "KMAV-DB-BUILT ${dd:0:4}-${dd:4:2}-${dd:6:2}T00:00:00+00:00"
+# 2.14: the licence as ESET reports it (Status, Validity = expiry day): the console shows it and warns before it ends
+$E/sbin/lic -s 2>&1 | sed 's/^/KMAV-LICENCE /' || true
 true

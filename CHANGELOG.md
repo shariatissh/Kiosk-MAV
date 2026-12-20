@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.14.0
+
+**Engine licences and installers without manual work** (Saeed, 2026-12-20: "the system itself must do this, for
+Kaspersky and ESET; I must not be told to hand over a file or do something")
+- Kept build inputs are **slots** (recipe `inputs`): an upload replaces only the slot of each file it brings, so a
+  new licence never drops the installer. The engine card lists **Files the console keeps** and what is missing.
+- **Refresh builds** (`kiosk-mav-engine refresh`, recipe `refresh.sh` for ESET and KESL): a new image from the last
+  published one that only runs the vendor's update (and activates a licence the console hands it). No installer,
+  no reinstall, no new activation (no licence seat used each night). Scheduled ESET/KESL builds are refreshes; a
+  failed scheduled refresh is followed by one full build. New button **Update now**; new route `…/rebuild` builds
+  from scratch with the kept files.
+- **Licence status** read at every build (`KMAV-LICENCE` lines: ESET `lic -s`, KESL `kesl-control -L --query`) and
+  kept with the published engine; the engine card shows Valid / N days left / Ended / Not activated, the end date
+  and the vendor's report.
+- **Alerts** `engine_licence` 30, 14, 7 and 1 days ahead and after the end (critical from 7 days), opened again at
+  each step after an acknowledgement, resolved when the new date is read; also to the SIEM through the audit chain.
+- **Next licence** given ahead of time: KESL takes it as its reserve key and switches by itself; for ESET the console
+  activates it a day before the end. **New licence** activates a licence at once in a refresh. Without a next
+  licence the console refreshes once a day before the end, so a renewal under the same key is read by itself.
+- **Installer from the vendor's site** (`central/vendorfetch.py`): ESET's official "latest" address by default,
+  changeable (internal mirror) or off; checked (HEAD) before every scheduled build and downloaded only when it
+  changed, then a full build. The download shows stage, bytes of total, percent, speed and time left, and has
+  **Cancel** (partial file deleted, previous installer kept); size and file type are checked before use.
+- **Cancel** for running builds and updates (the build container is deleted; nothing is published).
+- Helper operations `engine.refresh`, `engine.cancel-build`; audit `central.engine_licence_set`,
+  `central.engine_licence_switched`, `central.engine_licence_reminder`, `central.engine_installer_downloaded`,
+  `central.engine_build_cancelled`.
+- Guide (fa/en): new admin section **engine-licences**, problem **p-engine-licence**, updated **central-engines**
+  (automatic build, Update now, slots, cancel), ESET "not activated" note, two words, a "How do I…" entry and admin
+  search entries. docs/ENGINE-CONTAINERS.md: "Licences, installers and refresh builds".
+- Upgrade: nothing to do. Kept inputs from 2.13 are read as slots as they are; the first scheduled ESET/KESL build
+  after the upgrade is a refresh, and the licence shows after it (or after **Update now**).
+
 ## 2.13.0
 
 **File test for administrators** (Saeed, 2026-12-19: approved the mockups; "a file dropped on the admin panel should

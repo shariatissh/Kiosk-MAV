@@ -68,6 +68,9 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "engine.status": ([ENGINE_TOOL, "status"], 0, 0, 60),
     "engine.build": ([ENGINE_TOOL, "build"], 2, 3, 3600),
     "engine.fetch-clamav": ([ENGINE_TOOL, "fetch-clamav-db"], 1, 1, 3600),
+    # 2.14: a new image from the last published one (vendor update / licence only), and stopping a running build
+    "engine.refresh": ([ENGINE_TOOL, "refresh"], 3, 4, 3600),
+    "engine.cancel-build": ([ENGINE_TOOL, "cancel-build"], 1, 1, 300),
     # 2.10.1: what an administrator sees inside one engine container (the commands its recipe declares, or the
     # administrator's own list as JSON; they run inside the unprivileged container, never on the host)
     "engine.diag": ([ENGINE_TOOL, "diag"], 1, 2, 900),
@@ -143,13 +146,14 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
         return "argument not allowed"
     if op == "net.ping" and not (args[1].isdigit() and 1 <= int(args[1]) <= 10):
         return "argument not allowed"
-    if op in ("engine.rollback", "engine.build", "engine.diag") and not _PACK_RE.match(args[0]):
+    if op in ("engine.rollback", "engine.build", "engine.refresh", "engine.cancel-build", "engine.diag") and not _PACK_RE.match(args[0]):
         return "argument not allowed"
     if op == "engine.ctl" and not _PACK_RE.match(args[1]):
         return "argument not allowed"
     if op == "engine.diag" and len(args) == 2 and not _diag_ok(args[1]):
         return "argument not allowed"
-    engine_dirs = {"engine.install": args, "engine.build": args[1:], "engine.fetch-clamav": args}.get(op, [])
+    engine_dirs = {"engine.install": args, "engine.build": args[1:], "engine.refresh": args[1:],
+                   "engine.fetch-clamav": args}.get(op, [])
     if any(not _ENGINE_DIR_RE.match(a) or "/../" in a or a.endswith("/..") for a in engine_dirs):
         return "argument not allowed"
     if stdin is not None and (op not in STDIN_OPS or not stdin or len(stdin) > MAX_STDIN
