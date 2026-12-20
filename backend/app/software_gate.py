@@ -76,7 +76,7 @@ def check(db: Session, rel_path: str, sha256: str, username: str, user_role: str
         return Decision("block", "نرم‌افزار فقط وقتی منتقل می‌شود که همه آنتی‌ویروس‌ها آن را سالم بدانند؛ "
                                  f"برای این فایل همه آنتی‌ویروس‌ها نتیجه «سالم» نداده‌اند (کد فایل: {code}…).")
     row = db.query(ApprovedSoftware).filter(ApprovedSoftware.sha256 == sha256).first()
-    if approved_for(row, user_role):
+    if row is not None and approved_for(row, user_role):
         row.last_seen_at = utcnow()
         db.commit()
         return Decision("release", approval={
