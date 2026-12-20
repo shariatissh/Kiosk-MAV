@@ -105,7 +105,7 @@ container, or `auto_install` is on.
 |---|---|---|---|
 | `clamav` | `main`, `daily`, `bytecode` (`.cvd`/`.cld`, optional `.sign`) | clamd `INSTREAM` (no file on disk) | Ubuntu's clamd.conf has `EnableVersionCommand false` and `FIPSCryptoHashLimits true`; the recipe turns VERSION on and FIPS limits off when no `.sign` files exist (the `.cvd` RSA signature is still checked). |
 | `yara` | `*.yar` / `*.yara` | `yara -C` on compiled rules | An EICAR rule is always added for the self-test. A rule that does not compile fails the build. |
-| `eset` | `efs*.bin`, `*.lf` or `key.txt` | `cls --clean-mode=none --no-quarantine`; from 2.11.1 one `cls` run per group (`kmav-scan --batch`, `--batch-command`): exit 0 only when `Total: files - N` equals the files given and nothing was detected, exit 1 with one `MATCH` line per infected file, exit 2 on any doubt | `cls` needs about 5 s to start, whatever it scans, so a group costs what one file used to. Needs the internet at build time for activation and modules. The `eset_rtp` kernel module cannot load in an unprivileged container; on-demand scanning does not need it. |
+| `eset` | `efs*.bin` (downloaded from ESET from 2.14), `*.lf` or `key.txt` | `cls --clean-mode=none --no-quarantine`; from 2.11.1 one `cls` run per group (`kmav-scan --batch`, `--batch-command`): exit 0 only when `Total: files - N` equals the files given and nothing was detected, exit 1 with one `MATCH` line per infected file, exit 2 on any doubt | `cls` needs about 5 s to start, whatever it scans, so a group costs what one file used to. Needs the internet at build time for activation and modules. The `eset_rtp` kernel module cannot load in an unprivileged container; on-demand scanning does not need it. |
 | `kesl` | `kesl*.deb`, `*.key` or `key.txt` | `kesl-control --scan-file` | `kesl-setup.pl --autoinstall` with `DISABLE_PROTECTION=yes`, `DISABLE_FILEAV_ACTIONS=yes`, `USE_KSN=no`. KESL wants `kernel.yama.ptrace_scope=0`, a host-wide setting: check it on the kiosk. |
 | `mdatp` | `MicrosoftDefenderATPOnboardingLinuxServer.py`, optional `mdatp*.deb` | `mdatp scan custom --path` | `enforcementLevel: passive`, eBPF sensor off, no sample submission. Each mdatp version is supported for 9 months. Containers from one image may show as one device in the portal. |
 
@@ -115,6 +115,50 @@ before they are recommended; ClamAV and YARA were built, installed, upgraded and
 ClamAV databases: `kiosk-mav-engine fetch-clamav-db <out>` launches `docker:clamav/clamav:stable` (OCI) with
 `CLAMAV_NO_CLAMD` and `CLAMAV_NO_FRESHCLAMD`, pulls `/var/lib/clamav` and deletes the container and image. It needs
 **Incus 6.3+ with skopeo and umoci**. Useful where `database.clamav.net` answers 403 but Docker Hub is reachable.
+
+## Licences, installers and refresh builds (2.14)
+
+Nothing has to be handed over again once an engine has been built:
+
+- **Input slots.** Each recipe declares `inputs` (`installer`, `licence`, `seed`, `rules`, `databases`). The console
+  keeps the last inputs in `<data_dir>/central/engines/inputs/<pack>/`; an upload replaces only the slot of each
+  file it brings, and a full build always gets every kept input. File names `reserve-*` and `reserve.txt` are
+  reserved for the console.
+- **Refresh.** `kiosk-mav-engine refresh <pack> <out> <base> [<in>]` imports the published image
+  (`<base>/image.tar.gz`, taken from the bundle), launches it with the build network, pushes the current shim and
+  the recipe's `refresh.sh`, runs it, then publishes exactly like a build. ESET's `refresh.sh` only runs
+  `upd --update` (and `lic -f` / `lic -k` when the console hands it a licence); KESL's runs task 6 and
+  `--add-active-key` / `--add-reserve-key`. Nothing is installed and no new activation is made, so scheduled
+  builds need no installer and use no licence seat. Scheduled builds of ESET and KESL are refreshes; a failed
+  scheduled refresh is followed by one full build when the console holds the installer and the licence.
+- **Licence status.** `build.sh` and `refresh.sh` print the vendor's own report as `KMAV-LICENCE <line>` (ESET
+  `lic -s`, KESL `kesl-control -L --query`). `kiosk-mav-engine` puts the lines in `build.json`
+  (`licence_status`); `central/licences.py` parses state, expiry and reserve key and keeps them with the published
+  engine (`<pack>.json` → `licence`).
+- **Alerts.** Once an hour the console opens one console alert `engine_licence` when a licence has 30 days or less
+  (warning; critical from 7 days, after the end or when not activated). It opens again at each step (30, 14, 7, 1,
+  0 days) even after an acknowledgement (`central.engine_licence_reminder`) and resolves when the new date is read.
+- **Next licence.** `POST /api/central/engines/<pack>/licence` with `which=next` stores it in
+  `inputs/<pack>.next/`. KESL (`reserve: vendor`) gets it at once as its reserve key (refresh) and switches by
+  itself; once a later build shows the switch, the console moves it to the licence slot. ESET (`reserve: console`)
+  has no reserve key: a day before the end (or when ESET reports it is not activated) the console moves it to the
+  licence slot and activates it in a refresh (`central.engine_licence_switched`). Without a next licence, a day
+  before the end the console runs one more refresh so a renewal under the same key (ESET with a key) is read.
+- **New licence.** `which=current` replaces the licence slot and starts a refresh that activates it at once.
+- **Installer download.** `installer_download` in the recipe (`url`, `name`, `magic`, `min_mb`; ESET:
+  `https://download.eset.com/com/eset/apps/business/efs/linux/latest/efs.x86_64.bin`, KESL and Defender: no public
+  address). `central/vendorfetch.py` asks the address with HEAD (ETag, else Last-Modified and size), downloads in
+  the background with stage, bytes, speed and cancel, checks size and magic bytes, then replaces the installer
+  slot. Before every scheduled build it downloads a newer installer and builds from scratch; otherwise it refreshes.
+  The console's proxy settings (`HTTPS_PROXY`) apply. Routes: `PUT …/installer`, `POST …/installer/check`,
+  `POST …/installer/download`.
+- **Cancel.** `POST /api/central/engines/<pack>/cancel` cancels the installer download or the build
+  (`kiosk-mav-engine cancel-build <pack>` deletes the `kmav-build-<pack>-*` container; the job ends "cancelled",
+  nothing is published).
+
+Not yet verified on a real console: the official ESET address above (confirm it returns the installer from the
+console's network), KESL's exact `-L --query` wording for active and reserve keys (the parser accepts the common
+forms and the raw report is shown), and the seat count after refreshes in ESET Business Account.
 
 ## Installing Incus
 

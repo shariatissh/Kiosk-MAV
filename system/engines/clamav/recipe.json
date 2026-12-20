@@ -32,5 +32,12 @@
     "sigtool --info /var/lib/clamav/daily.c?d",
     "sigtool --info /var/lib/clamav/main.c?d",
     "grep -vE '^#|^$' /etc/clamav/clamd.conf"
-  ]
+  ],
+  "inputs": {
+    "databases": [
+      "*.cvd",
+      "*.cld",
+      "*.cud"
+    ]
+  }
 }

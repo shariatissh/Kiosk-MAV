@@ -5222,6 +5222,11 @@ const DEVICE_STATE = () => ({ online: ["ok", L("آنلاین", "Online")], offli
 function deviceStateChip(st) { const [k, l] = DEVICE_STATE()[st] || ["", st]; return stateChip(k, l); }
 const ROLE_NAMES = () => ({ kiosk: L("کیوسک", "Kiosk"), mav: L("سرور بررسی فایل", "File check server"), central: L("کنسول", "Console") });
 const SEV = () => ({ critical: ["err", L("بحرانی", "Critical")], warning: ["warn", L("هشدار", "Warning")], info: ["", L("اطلاع", "Info")] });
+function licAlertItem(e) {
+  const left = e.days_left;
+  const t = left == null ? L("فعال نیست", "not activated") : left < 0 ? L(`${num(-left)} روز پیش تمام شد`, `ended ${-left} day(s) ago`) : left === 0 ? L("امروز تمام می‌شود", "ends today") : L(`${num(left)} روز مانده`, `${left} day(s) left`);
+  return `${e.name} (${t}${e.next ? L("، لایسنس بعدی آماده است", ", next licence ready") : ""})`;
+}
 function alertText(a) {
   const d = a.detail || {};
   const list = (x) => (x || []).join(L("، ", ", "));
@@ -5243,6 +5248,7 @@ function alertText(a) {
     release_needed: [L("نسخه جدید Kiosk-MAV لازم است", "A new Kiosk-MAV release is needed"), list(d.components)],
     vuln_feed: [d.reason === "stale" ? L("بانک آسیب‌پذیری قدیمی است", "The vulnerability database is old") : L("بانک آسیب‌پذیری بارگذاری نشده است", "No vulnerability database is loaded"), d.age_days ? L(`${num(Math.round(d.age_days))} روز`, `${Math.round(d.age_days)} days`) : ""],
     vuln_feed_update: [L("نسخه تازه بانک آسیب‌پذیری آماده دانلود است", "A newer vulnerability database is ready to download"), [list(d.feeds), L("امنیت دستگاه‌ها › بانک آسیب‌پذیری › دریافت الان", "Device security › Vulnerability database › Download now")].filter(Boolean).join(" · ")],
+    engine_licence: [L("لایسنس آنتی‌ویروس رو به پایان است", "An antivirus licence is ending"), list((d.engines || []).map((e) => licAlertItem(e))) + " · " + L("دستگاه‌ها › آنتی‌ویروس‌های کانتینری", "Devices › Engine containers")],
     console_disk: [L("فضای دیسک خود کنسول رو به اتمام است", "The console's own disk is almost full"), d.total ? L(`${bytes(d.free)} آزاد از ${bytes(d.total)} (${num(d.free_percent)}٪) در ${d.path}`, `${bytes(d.free)} free of ${bytes(d.total)} (${d.free_percent}%) on ${d.path}`) : ""],
     support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), [d.user || "", d.message ? `«${d.message}»` : "", d.count > 1 ? L(`${num(d.count)} درخواست`, `${d.count} requests`) : "", d.at ? when(d.at) : ""].filter(Boolean).join(" · ")],
     drift_corrected: [L("تغییری که روی خود دستگاه داده شده بود به تنظیمات گروه برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
@@ -6531,8 +6537,8 @@ const AV_NAMES = { clamav: "ClamAV", kesl: "Kaspersky (KESL)", eset: "ESET" };
 const ENGINE_INPUTS = {
   clamav: () => L("بانک ویروس: از تصویر رسمی ClamAV در Docker Hub (پیشنهادی؛ بانک ویروس هر روز تازه است)، از فایل‌های .cvd که در صفحه «به‌روزرسانی آنتی‌ویروس» به کنسول داده‌اید، یا با بارگذاری main.cvd، daily.cvd و bytecode.cvd همین‌جا.", "Database: from the official ClamAV image on Docker Hub (recommended; refreshed daily), from the .cvd files you gave the console on “Antivirus updates”, or by uploading main.cvd, daily.cvd and bytecode.cvd here."),
   yara: () => L("قانون‌های YARA سازمان (فایل‌های .yar یا .yara). قانونی که کامپایل نشود ساخت را متوقف می‌کند. یک قانون آزمایشی EICAR همیشه اضافه می‌شود تا آزمایش سلامت کار کند.", "Your organisation's YARA rules (.yar or .yara). A rule that does not compile stops the build. An EICAR test rule is always added so the health test works."),
-  eset: () => L("بسته نصب ESET Server Security for Linux (فایل .bin از سایت ESET) و فایل لایسنس آفلاین (.lf)؛ اختیاری modules.tgz (ماژول‌های یک ESET به‌روز، راهنما) تا فقط تغییرات دانلود شود. محافظت بلادرنگ و ماژول‌های دیگر در کانتینر خاموش می‌شوند؛ فقط اسکن درخواستی می‌ماند.", "The ESET Server Security for Linux installer (.bin from ESET) and an offline licence file (.lf); optionally modules.tgz (the modules of an updated ESET, see the guide) so only the changes are downloaded. Real-time protection and the other modules are turned off in the container; only on-demand scanning stays."),
-  kesl: () => L("بسته نصب Kaspersky Endpoint Security for Linux (فایل .deb) و فایل کلید (.key)؛ اختیاری updates.tgz (بانک ویروس یک KESL به‌روز، راهنما) تا فقط تغییرات دانلود شود. محافظت بلادرنگ (File Threat Protection) و ماژول‌های دیگر خاموش می‌شوند.", "The Kaspersky Endpoint Security for Linux package (.deb) and a key file (.key); optionally updates.tgz (the databases of an updated KESL, see the guide) so only the changes are downloaded. File Threat Protection and the other modules are turned off."),
+  eset: () => L("فایل نصب ESET Server Security for Linux را کنسول خودش از سایت ESET می‌گیرد (فقط اگر کنسول اینترنت ندارد فایل .bin را بدهید). لایسنس: کلید لایسنس در فایلی به نام key.txt (پیشنهادی؛ تمدید با همان کلید خودکار به‌روز می‌شود) یا فایل لایسنس آفلاین (.lf)؛ اختیاری modules.tgz (ماژول‌های یک ESET به‌روز، راهنما) تا فقط تغییرات دانلود شود. هر فایلی که بدهید فقط جای فایل هم‌نوع خودش را می‌گیرد و بقیه سر جایشان می‌مانند. محافظت بلادرنگ و ماژول‌های دیگر در کانتینر خاموش می‌شوند؛ فقط اسکن درخواستی می‌ماند.", "ESET Server Security for Linux's installer is downloaded by the console from ESET (give the .bin only when the console has no internet). Licence: the licence key in a file named key.txt (recommended; a renewal under the same key updates by itself) or an offline licence file (.lf); optionally modules.tgz (the modules of an updated ESET, see the guide) so only the changes are downloaded. Each file you give replaces only the file of its own kind; the others stay. Real-time protection and the other modules are turned off in the container; only on-demand scanning stays."),
+  kesl: () => L("بسته نصب Kaspersky Endpoint Security for Linux (فایل .deb؛ اگر نشانی دانلود داخلی دارید، در «نشانی» بدهید تا کنسول خودش بگیرد) و فایل کلید (.key) یا key.txt با کد فعال‌سازی؛ اختیاری updates.tgz (بانک ویروس یک KESL به‌روز، راهنما) تا فقط تغییرات دانلود شود. هر فایلی که بدهید فقط جای فایل هم‌نوع خودش را می‌گیرد. محافظت بلادرنگ (File Threat Protection) و ماژول‌های دیگر خاموش می‌شوند.", "The Kaspersky Endpoint Security for Linux package (.deb; with an internal download address, set it under “Address” and the console takes it itself) and a key file (.key) or key.txt with an activation code; optionally updates.tgz (the databases of an updated KESL, see the guide) so only the changes are downloaded. Each file you give replaces only the file of its own kind. File Threat Protection and the other modules are turned off."),
   mdatp: () => L("بسته mdatp (فایل .deb از Microsoft) و اسکریپت ورود به سازمان (MicrosoftDefenderATPOnboardingLinuxServer.py، از Microsoft Defender portal). حالت فقط-اسکن (passive) و بدون حسگر eBPF تنظیم می‌شود.", "The mdatp package (.deb from Microsoft) and the onboarding script (MicrosoftDefenderATPOnboardingLinuxServer.py from the Microsoft Defender portal). Set to scan-only (passive) without the eBPF sensor."),
 };
 // 2.10.1: what a running build is doing right now (so a long build never looks stuck)
@@ -6545,9 +6551,18 @@ const BUILD_PHASES = [
   [/^publish /, () => L("ساختن ایمیج از کانتینر", "Making the image from the container")],
   [/^export the image file/, () => L("نوشتن فایل ایمیج", "Writing the image file")],
   [/^sign and publish/, () => L("امضا و انتشار برای دستگاه‌ها", "Signing and publishing for the devices")],
+  // 2.14: refresh of the last published image (no reinstall) and licences
+  [/^start from the last published image/, () => L("شروع از آخرین نسخه منتشرشده (بدون نصب دوباره)", "Starting from the last published version (no reinstall)")],
+  [/^run the vendor update/, () => L("به‌روزرسانی رسمی خود سازنده داخل کانتینر", "Running the vendor's own update in the container")],
+  [/^start ESET in the last published image/, () => L("راه‌اندازی ESET نسخه قبلی", "Starting ESET from the previous version")],
+  [/^start Kaspersky in the last published image/, () => L("راه‌اندازی کسپرسکی نسخه قبلی", "Starting Kaspersky from the previous version")],
+  [/^activate the new licence/, () => L("فعال کردن لایسنس جدید", "Activating the new licence")],
+  [/^add the next licence as the reserve key/, () => L("افزودن لایسنس بعدی به‌عنوان کلید رزرو", "Adding the next licence as the reserve key")],
+  [/^update the detection modules from ESET$/, () => L("به‌روزرسانی ماژول‌های ESET", "Updating ESET's modules")],
+  [/^update the Kaspersky databases$/, () => L("به‌روزرسانی بانک ویروس کسپرسکی", "Updating Kaspersky's databases")],
 ];
 function buildStepLabel(s) { const m = BUILD_PHASES.find(([re]) => re.test(s)); return m ? m[1]() : s; }
-function buildProgress(b) {
+function buildProgress(b, pid) {
   if (!b || b.state !== "building") return "";
   const pr = b.progress || {};
   const steps = pr.steps || [];
@@ -6559,7 +6574,8 @@ function buildProgress(b) {
     return `<div class="row" style="gap:8px;align-items:flex-start${known ? "" : ";padding-inline-start:22px"}">${last ? orb("solving", 16) : ic("check", "ic-sm")}<span class="${known ? "" : "small"}" ${known ? "" : 'dir="ltr"'}>${esc(buildStepLabel(s.text))}</span><span class="small muted mono" style="margin-inline-start:auto">${esc(s.at)}</span></div>`;
   }).join("");
   return `<div class="stack-sm" data-bprog style="border:1px solid var(--border);border-radius:10px;padding:10px">
-    <div class="row" style="justify-content:space-between"><b>${L("مراحل ساخت", "Build steps")}</b><span class="small muted">${L(`زمان سپری‌شده ${mins}`, `elapsed ${mins}`)}${pr.last_line_at ? ` · ${L("آخرین خروجی", "last output")} ${esc(pr.last_line_at)}` : ""}</span></div>
+    <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${b.mode === "refresh" ? L("مراحل به‌روزرسانی", "Update steps") : L("مراحل ساخت", "Build steps")}</b><span class="small muted">${L(`زمان سپری‌شده ${mins}`, `elapsed ${mins}`)}${pr.last_line_at ? ` · ${L("آخرین خروجی", "last output")} ${esc(pr.last_line_at)}` : ""}</span>
+      <button type="button" class="btn btn-quiet btn-sm" data-ecancel="${esc(pid || "")}">${ic("x", "ic-sm")}<span>${L("لغو", "Cancel")}</span></button></div>
     ${list || `<div class="wait-line">${orb("connecting", 16)}<span>${L("در حال آماده‌سازی…", "Getting ready…")}</span></div>`}
     ${(pr.tail || []).length ? `<pre class="pre" dir="ltr" style="margin:0;max-height:180px;overflow:auto;font-size:11px">${esc(pr.tail.join("\n"))}</pre>` : ""}
     <div class="small muted">${L("ساخت بسته به سرعت اینترنت کنسول از چند دقیقه تا بیش از یک ساعت طول می‌کشد (دانلود بانک ویروس سازنده). تا وقتی «آخرین خروجی» جلو می‌رود، کار در جریان است. می‌توانید از این صفحه بیرون بروید.", "Depending on the console's internet speed a build takes from a few minutes to over an hour (the vendor's database download). While “last output” keeps moving, the build is working. You can leave this page.")}</div></div>`;
@@ -6575,10 +6591,168 @@ function scheduleLine(e, tz) {
       ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
     <div class="small muted">${e.pack_id === "clamav" ? L("اگر بانک ویروس عوض نشده باشد نسخه جدیدی منتشر نمی‌شود.", "Nothing is published when the database did not change.") : auto ? "" : (e.kept_inputs || []).length ? L(`با فایل‌های آخرین ساخت: ${(e.kept_inputs || []).join("، ")}`, `Uses the files of the last build: ${(e.kept_inputs || []).join(", ")}`) : L("یک بار دستی بسازید؛ ساخت خودکار فایل‌های همان ساخت را دوباره به کار می‌برد.", "Build it once by hand; the automatic build reuses that build's files.")}${s.last_run ? ` · ${L("آخرین اجرای خودکار", "last automatic run")} ${esc(when(s.last_run))}` : ""}</div></div>`;
 }
+/* 2.14: licences and installers of the container engines: nothing to hand over again */
+const SLOT_NAMES = () => ({ installer: L("فایل نصب", "installer"), licence: L("لایسنس", "licence"), seed: L("ماژول‌های اولیه", "starting modules"), rules: L("قانون‌ها", "rules"), databases: L("بانک ویروس", "databases") });
+function inputsLine(e) {
+  const by = e.inputs || {};
+  const names = Object.keys(by);
+  if (!names.length || e.pack_id === "clamav") return "";
+  const sn = SLOT_NAMES();
+  const parts = names.map((k) => `${esc(sn[k] || k.replace(/^file:/, ""))}: <span class="mono ltr">${esc(by[k].join(", "))}</span>`);
+  const miss = (e.slots || []).filter((k) => (k === "installer" || k === "licence") && !by[k]);
+  return `<div class="small muted">${L("فایل‌هایی که کنسول نگه می‌دارد", "Files the console keeps")}: ${parts.join(" · ")}${miss.length ? ` · <span style="color:var(--danger)">${L("ندارد", "missing")}: ${esc(miss.map((k) => sn[k] || k).join("، "))}</span>` : ""}</div>`;
+}
+function licenceBlock(e) {
+  if (!e.licensed || !e.published) return "";
+  const lic = e.licence;
+  const left = lic?.days_left;
+  const chip = !lic ? stateChip("", L("هنوز خوانده نشده", "Not read yet"))
+    : lic.active === false ? stateChip("err", L("فعال نیست", "Not activated"))
+    : left == null ? stateChip("", lic.status || "—")
+    : left < 0 ? stateChip("err", L("تمام شده", "Ended"))
+    : left <= 7 ? stateChip("err", L(`${num(left)} روز مانده`, `${left} day(s) left`))
+    : left <= 30 ? stateChip("warn", L(`${num(left)} روز مانده`, `${left} day(s) left`))
+    : stateChip("ok", L("معتبر", "Valid"));
+  const nxt = (e.next_licence || []).length;
+  const res = lic?.reserve;
+  const nextText = nxt ? (e.reserve === "vendor" ? L("لایسنس بعدی به‌عنوان کلید رزرو داخل آنتی‌ویروس است و خودش سر موعد جایگزین می‌شود.", "The next licence is the engine's reserve key and takes over by itself when the current one ends.")
+      : L("لایسنس بعدی آماده است؛ کنسول یک روز پیش از پایان لایسنس فعلی خودش آن را فعال می‌کند.", "The next licence is ready; the console activates it by itself a day before the current one ends."))
+    : res ? L("یک کلید رزرو در آنتی‌ویروس هست.", "The engine holds a reserve key.") : "";
+  return `<div class="stack-sm" data-lic="${esc(e.pack_id)}" style="border-top:1px solid var(--border);padding-top:8px">
+    <div class="row wrap" style="gap:8px;justify-content:space-between"><div class="row wrap" style="gap:8px"><b>${L("لایسنس", "Licence")}</b>${chip}
+      <span class="small muted">${lic?.expires ? L(`تا ${esc(lic.expires)}`, `until ${esc(lic.expires)}`) : ""}${lic?.checked_at ? ` · ${L("خوانده‌شده", "read")} ${esc(when(lic.checked_at))}` : ""}</span></div>
+      <div class="row wrap" style="gap:8px"><button type="button" class="btn btn-secondary btn-sm" data-elic="current" data-pid="${esc(e.pack_id)}">${ic("key", "ic-sm")}<span>${L("لایسنس جدید", "New licence")}</span></button>
+        <button type="button" class="btn btn-quiet btn-sm" data-elic="next" data-pid="${esc(e.pack_id)}">${ic("plus", "ic-sm")}<span>${L("لایسنس بعدی", "Next licence")}</span></button>
+        ${nxt ? `<button type="button" class="btn btn-quiet btn-sm" data-elic-clear="${esc(e.pack_id)}" aria-label="${L("حذف لایسنس بعدی", "Remove the next licence")}">${ic("trash", "ic-sm")}</button>` : ""}</div></div>
+    ${nextText ? `<div class="small muted">${nextText}</div>` : ""}
+    ${lic?.raw?.length ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش لایسنس سازنده", "The vendor's licence report")}</summary><pre class="pre" dir="ltr" style="margin-top:6px;max-height:200px;overflow:auto;font-size:11px">${esc(lic.raw.join("\n"))}</pre></details>` : ""}</div>`;
+}
+const INSTALLER_STAGE = () => ({
+  queued: L("در صف", "Queued"), connecting: L("اتصال به سرور سازنده", "Connecting to the vendor"), checking_space: L("بررسی فضای دیسک کنسول", "Checking the console's disk space"),
+  downloading: L("در حال دانلود", "Downloading"), verifying: L("بررسی فایل دریافتی", "Checking the downloaded file"), saving: L("جایگزینی فایل نصب", "Replacing the installer"),
+  done: L("تمام شد", "Finished"), failed: L("ناموفق", "Failed"), cancelled: L("لغو شد", "Cancelled"),
+});
+function installerJobHtml(j, pid) {
+  if (!j || !j.state) return "";
+  const S_ = INSTALLER_STAGE();
+  if (j.state === "running") {
+    const pct = j.stage === "downloading" && j.size ? Math.min(100, Math.round((100 * j.bytes) / j.size)) : null;
+    const line = j.stage === "downloading"
+      ? [j.size ? L(`${bytes(j.bytes)} از ${bytes(j.size)} (${num(pct)}٪)`, `${bytes(j.bytes)} of ${bytes(j.size)} (${pct}%)`) : bytes(j.bytes), rateText(j.speed), j.size && j.speed ? etaText((j.size - j.bytes) / j.speed) : ""].filter(Boolean).join(" · ")
+      : S_[j.stage] || j.stage;
+    return `<div class="stack-sm" role="status" aria-live="polite" style="border:1px solid var(--border);border-radius:10px;padding:10px">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${L("دانلود فایل نصب از سازنده", "Downloading the installer from the vendor")}</b>
+        <button type="button" class="btn btn-quiet btn-sm" data-icancel="${esc(pid)}">${ic("x", "ic-sm")}<span>${L("لغو دانلود", "Cancel")}</span></button></div>
+      <div class="small muted">${L("مرحله", "Stage")}: ${esc(S_[j.stage] || j.stage)}${j.then_build ? " · " + L("بعد از آن ساخت شروع می‌شود", "the build follows") : ""}</div>
+      <div class="progress ${pct == null ? "indet" : ""}"><span style="width:${pct == null ? 30 : pct}%"></span></div>
+      <div class="small muted">${esc(line)}</div>
+      <div class="small muted">${L("می‌توانید از این صفحه بروید؛ دانلود روی خود کنسول ادامه پیدا می‌کند. با لغو، فایل نیمه‌کاره پاک می‌شود و فایل نصب قبلی سر جایش می‌ماند.", "You can leave this page; the download continues on the console. Cancelling deletes the partial file and keeps the previous installer.")}</div></div>`;
+  }
+  const kind = j.state === "done" ? "info" : j.state === "cancelled" ? "warn" : "err";
+  const msg = j.state === "done" ? (j.unchanged ? L("سازنده نسخه تازه‌ای منتشر نکرده است؛ فایل نصب کنسول همان آخرین نسخه است.", "The vendor has published nothing newer; the console's installer is the latest.") : L("فایل نصب تازه گرفته شد.", "A new installer was downloaded.")) : j.state === "cancelled" ? L("دانلود لغو شد؛ فایل نصب قبلی سر جایش است.", "The download was cancelled; the previous installer stays.") : esc(j.error || "");
+  return `<div class="banner ${kind}">${ic(kind === "info" ? "check" : "alert")}<div class="b-body"><div class="b-text">${msg} · ${esc(when(j.finished_at))}</div></div></div>`;
+}
+function installerBlock(e) {
+  const i = e.installer;
+  if (!i) return "";
+  const failedLast = i.last_error && (!i.downloaded_at || (i.last_error_at || "") > i.downloaded_at);
+  const chip = !i.url ? stateChip("off", L("دانلود خودکار خاموش", "Automatic download off"))
+    : failedLast ? stateChip("err", L("دانلود نشد", "Download failed")) : i.check_error ? stateChip("warn", L("بررسی نشد", "Could not check"))
+    : i.available ? stateChip("tint", L("نسخه تازه آماده دانلود", "Update available")) : i.downloaded_at ? stateChip("ok", L("به‌روز", "Up to date")) : stateChip("", L("هنوز دانلود نشده", "Not downloaded yet"));
+  return `<div class="stack-sm" style="border-top:1px solid var(--border);padding-top:8px">
+    <div class="row wrap" style="gap:8px;justify-content:space-between"><div class="row wrap" style="gap:8px"><b>${L("فایل نصب از سایت سازنده", "Installer from the vendor's site")}</b>${chip}</div>
+      <div class="row wrap" style="gap:8px">${i.url ? `<button type="button" class="btn btn-quiet btn-sm" data-icheck="${esc(e.pack_id)}">${ic("refresh", "ic-sm")}<span>${L("بررسی نسخه تازه", "Check for updates")}</span></button>
+        <button type="button" class="btn btn-secondary btn-sm" data-idl="${esc(e.pack_id)}" ${i.job?.state === "running" ? "disabled" : ""}>${ic("download", "ic-sm")}<span>${L("دریافت و ساختن", "Download and build")}</span></button>` : ""}
+        <button type="button" class="btn btn-quiet btn-sm" data-isrc="${esc(e.pack_id)}">${ic("sliders", "ic-sm")}<span>${L("نشانی", "Address")}</span></button></div></div>
+    <div class="small muted mono ltr" style="overflow-wrap:anywhere">${esc(i.url || L("بدون نشانی؛ فایل نصب را با «ساختن» بدهید.", "No address; give the installer with “Build”."))}</div>
+    <div class="small muted">${[i.downloaded_at ? L(`آخرین دانلود: ${when(i.downloaded_at)}${i.size ? ` (${bytes(i.size)})` : ""}`, `Last download: ${when(i.downloaded_at)}${i.size ? ` (${bytes(i.size)})` : ""}`) : "", i.checked_at ? L(`آخرین بررسی: ${when(i.checked_at)}`, `Last check: ${when(i.checked_at)}`) : "", i.url && i.auto ? L("پیش از هر ساخت خودکار بررسی می‌شود", "checked before every automatic build") : ""].filter(Boolean).map(esc).join(" · ")}</div>
+    ${failedLast || i.check_error ? `<div class="small" style="color:var(--danger)">${esc(failedLast ? i.last_error : i.check_error)}</div>` : ""}
+    <div data-ijob="${esc(e.pack_id)}">${installerJobHtml(i.job, e.pack_id)}</div></div>`;
+}
+function bindBuildCancel(box) {
+  $$("[data-ecancel]", box).forEach((b) => { if (b.dataset.bound) return; b.dataset.bound = "1"; b.addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L("ساخت لغو شود؟", "Cancel the build?"), text: L("کانتینر ساخت پاک می‌شود و چیزی منتشر نمی‌شود. دستگاه‌ها همان نسخه‌ای را که دارند نگه می‌دارند.", "The build container is deleted and nothing is published. The devices keep the version they run."), confirm: L("لغو ساخت", "Cancel the build"), danger: true }))) return;
+    try { await api(`/api/central/engines/${encodeURIComponent(b.dataset.ecancel)}/cancel`, { method: "POST" }); toast(L("ساخت لغو می‌شود…", "Cancelling…"), "ok"); } catch (err) { toast(err.message, "err"); }
+  }); });
+}
+function bindInstallerCancel(box) {
+  $$("[data-icancel]", box).forEach((c) => { if (c.dataset.bound) return; c.dataset.bound = "1"; c.addEventListener("click", async () => {
+    try { await api(`/api/central/engines/${encodeURIComponent(c.dataset.icancel)}/cancel`, { method: "POST" }); toast(L("دانلود لغو می‌شود…", "Cancelling…"), "ok"); } catch (err) { toast(err.message, "err"); }
+  }); });
+}
+function bindEngineLifecycle(box, d) {
+  const find = (pid) => d.engines.find((x) => x.pack_id === pid);
+  $$("[data-eref]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال شروع…", "Starting…"), async () => {
+    try { await api(`/api/central/engines/${encodeURIComponent(b.dataset.eref)}/refresh`, { method: "POST" }); toast(L("به‌روزرسانی شروع شد؛ وضعیتش همین‌جا دیده می‌شود.", "The update started; its state shows here."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  })));
+  bindBuildCancel(box);
+  $$("[data-elic]", box).forEach((b) => b.addEventListener("click", () => licenceSheet(find(b.dataset.pid), b.dataset.elic)));
+  $$("[data-elic-clear]", box).forEach((b) => b.addEventListener("click", async () => {
+    if (!(await confirmSheet({ title: L("لایسنس بعدی حذف شود؟", "Remove the next licence?"), text: L("فقط از کنسول پاک می‌شود. کلید رزروی که از قبل داخل آنتی‌ویروس است با ساخت بعدی از نو باقی نمی‌ماند.", "It is removed from the console only. A reserve key already inside the engine is gone after the next build from scratch."), confirm: L("حذف", "Remove"), danger: true }))) return;
+    try { await api(`/api/central/engines/${encodeURIComponent(b.dataset.elicClear)}/licence/next`, { method: "DELETE" }); toast(L("حذف شد.", "Removed."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+  $$("[data-icheck]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی…", "Checking…"), async () => {
+    try { const v = await api(`/api/central/engines/${encodeURIComponent(b.dataset.icheck)}/installer/check`, { method: "POST" });
+      toast(v.check_error ? v.check_error : v.available ? L("نسخه تازه آماده دانلود است.", "An update is available.") : L("فایل نصب کنسول همان آخرین نسخه است.", "The console's installer is the latest."), v.check_error ? "err" : "ok"); drawPage();
+    } catch (err) { toast(err.message, "err"); }
+  })));
+  $$("[data-idl]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال شروع…", "Starting…"), async () => {
+    try { await api(`/api/central/engines/${encodeURIComponent(b.dataset.idl)}/installer/download`, { method: "POST", json: { force: false, build: true } }); drawPage(); } catch (err) { toast(err.message, "err"); }
+  })));
+  $$("[data-isrc]", box).forEach((b) => b.addEventListener("click", () => installerSourceSheet(find(b.dataset.isrc))));
+  bindInstallerCancel(box);
+}
+function licenceSheet(e, which) {
+  const isNext = which === "next";
+  const eset = e.pack_id === "eset";
+  const s = sheet({ title: isNext ? L(`لایسنس بعدی ${e.engine?.name || e.pack_id}`, `Next licence for ${e.engine?.name || e.pack_id}`) : L(`لایسنس جدید ${e.engine?.name || e.pack_id}`, `New licence for ${e.engine?.name || e.pack_id}`),
+    body: `<p class="muted small">${isNext
+      ? (e.reserve === "vendor" ? L("لایسنسی که بعد از لایسنس فعلی به کار می‌رود. همین الان به‌عنوان کلید رزرو به آنتی‌ویروس داده می‌شود و خود آنتی‌ویروس وقتی لایسنس فعلی تمام شد به آن می‌رود. فایل کلید (.key) بهتر است، چون روی کیوسک‌ها بدون اینترنت هم فعال می‌شود.", "The licence that follows the current one. It is given to the engine as its reserve key now, and the engine switches to it when the current one ends. A key file (.key) is better: it activates on the kiosks without the internet too.")
+        : L("لایسنسی که بعد از لایسنس فعلی به کار می‌رود. کنسول آن را نگه می‌دارد و یک روز پیش از پایان لایسنس فعلی خودش فعالش می‌کند و نسخه جدید را به دستگاه‌ها می‌دهد. هر وقت خواستید، حتی ماه‌ها زودتر، آن را بدهید.", "The licence that follows the current one. The console keeps it, activates it by itself a day before the current one ends and hands the new version to the devices. Give it whenever you like, even months ahead."))
+      : L("لایسنس فعلی را عوض می‌کند و همین الان فعال می‌شود. فقط لایسنس عوض می‌شود: فایل نصب و بقیه فایل‌ها سر جایشان می‌مانند و آنتی‌ویروس از نو نصب نمی‌شود.", "Replaces the current licence and activates it now. Only the licence changes: the installer and the other files stay, and the engine is not reinstalled.")}</p>
+      ${field(eset ? L("کلید لایسنس", "Licence key") : L("کلید یا کد فعال‌سازی", "Key or activation code"), `<input class="input ltr mono" id="lic-code" maxlength="64" autocomplete="off" placeholder="${eset ? "XXXX-XXXX-XXXX-XXXX-XXXX" : "XXXXX-XXXXX-XXXXX-XXXXX"}">`, eset ? L("با کلید، لایسنسی که نزد ESET با همان کلید تمدید شود خودکار به‌روز می‌شود و کاری لازم نیست.", "With a key, a renewal at ESET under the same key updates by itself; nothing to do.") : "")}
+      <div class="small muted" style="text-align:center">${L("یا", "or")}</div>
+      <div class="field"><label>${eset ? L("فایل لایسنس آفلاین (.lf)", "Offline licence file (.lf)") : L("فایل کلید (.key)", "Key file (.key)")}</label><input type="file" id="lic-file" accept="${eset ? ".lf" : e.pack_id === "kesl" ? ".key" : ""}"></div>
+      <div class="field-error" id="lic-err" hidden></div>`,
+    foot: `<button type="button" class="btn btn-primary" id="lic-go">${ic("key")}<span>${isNext ? L("ذخیره لایسنس بعدی", "Save the next licence") : L("فعال کردن", "Activate")}</span></button>` });
+  const err = (m) => { const el = $("#lic-err", s.el); el.textContent = m; el.hidden = false; };
+  $("#lic-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ارسال…", "Sending…"), async () => {
+    const code = $("#lic-code", s.el).value.trim();
+    const file = ($("#lic-file", s.el).files || [])[0];
+    if (!code && !file) { err(L("کلید را بنویسید یا فایل لایسنس را انتخاب کنید.", "Type the key or choose the licence file.")); return; }
+    if (code && file) { err(L("فقط یکی را بدهید: کلید یا فایل.", "Give one: the key or the file.")); return; }
+    const fd = new FormData();
+    fd.append("which", which);
+    if (code) fd.append("code", code);
+    if (file) fd.append("files", file);
+    try {
+      const res = await fetch(`/api/central/engines/${encodeURIComponent(e.pack_id)}/licence`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
+      const txt = await res.text(); let data = {}; try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+      s.close();
+      const m = { refresh: L("لایسنس ذخیره شد و به‌روزرسانی برای فعال کردنش شروع شد.", "Saved; an update that activates it has started."), full: L("لایسنس ذخیره شد و ساخت شروع شد.", "Saved; the build has started."), download: L("لایسنس ذخیره شد؛ فایل نصب دانلود و بعد ساخته می‌شود.", "Saved; the installer is being downloaded, then the build starts."), queued: L("لایسنس ذخیره شد؛ بعد از ساختی که در جریان است به کار می‌رود.", "Saved; it is used after the build that is running."), stored: isNext ? L("لایسنس بعدی ذخیره شد.", "The next licence is saved.") : L("لایسنس ذخیره شد؛ برای ساختن، فایل نصب هم لازم است.", "Saved; a build also needs the installer.") }[data.build] || L("ذخیره شد.", "Saved.");
+      toast(m, "ok"); drawPage();
+    } catch (ex) { err(ex.message); }
+  }));
+}
+function installerSourceSheet(e) {
+  const i = e.installer || {};
+  const s = sheet({ title: L("نشانی دانلود فایل نصب", "Installer download address"),
+    body: `<p class="muted small">${L("کنسول فایل نصب را از این نشانی می‌گیرد: پیش از هر ساخت خودکار بررسی می‌کند سازنده نسخه تازه‌ای منتشر کرده یا نه و فقط در آن صورت دانلود و از نو می‌سازد. اگر کنسول به اینترنت دسترسی ندارد، نشانی آینه داخلی سازمان را بدهید یا خالی بگذارید و فایل نصب را با «ساختن» بدهید.", "The console takes the installer from this address: before every automatic build it checks whether the vendor published a newer one, and only then downloads it and builds from scratch. Without internet on the console, give your internal mirror's address, or leave it empty and give the installer with “Build”.")}</p>
+      ${field(L("نشانی", "Address"), `<input class="input ltr mono" id="is-url" maxlength="500" value="${esc(i.url || "")}" placeholder="https://">`, i.default_url ? L(`نشانی رسمی سازنده: ${esc(i.default_url)}`, `The vendor's official address: ${esc(i.default_url)}`) : L("این سازنده نشانی عمومی ثابتی ندارد؛ نشانی آینه داخلی یا نشانی‌ای که سازنده به شما داده را بنویسید.", "This vendor has no fixed public address; give your internal mirror or the address the vendor gave you."))}
+      <div class="group">${toggleRow("is-auto", L("پیش از هر ساخت خودکار بررسی شود", "Check before every automatic build"), L("اگر خاموش باشد، فقط با دکمه «دریافت و ساختن» دانلود می‌شود.", "When off, it downloads only with “Download and build”."), i.auto !== false)}</div>
+      <div class="field-error" id="is-err" hidden></div>`,
+    foot: `${i.default_url ? `<button type="button" class="btn btn-quiet" id="is-default">${L("نشانی رسمی", "Official address")}</button>` : ""}<button type="button" class="btn btn-primary" id="is-go">${L("ذخیره", "Save")}</button>` });
+  if ($("#is-default", s.el)) $("#is-default", s.el).addEventListener("click", () => { $("#is-url", s.el).value = i.default_url; });
+  $("#is-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
+    try { await api(`/api/central/engines/${encodeURIComponent(e.pack_id)}/installer`, { method: "PUT", json: { url: $("#is-url", s.el).value.trim(), auto: $("#is-auto", s.el).checked } }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); drawPage(); }
+    catch (err) { const el = $("#is-err", s.el); el.textContent = err.message; el.hidden = false; }
+  }));
+}
 PAGES.enginectr = async (box) => {
   const d = await api("/api/central/engines");
   const nm = (e) => e.engine?.name || e.pack_id;
-  const state = (b) => !b ? "" : b.state === "building" ? stateChip("tint", L("در حال ساخت…", "Building…")) : b.state === "failed" ? stateChip("err", L("ساخت ناموفق", "Build failed")) : stateChip("ok", L("ساخته شد", "Built"));
+  const state = (b) => !b ? "" : b.state === "building" ? stateChip("tint", b.mode === "refresh" ? L("در حال به‌روزرسانی…", "Updating…") : L("در حال ساخت…", "Building…")) : b.state === "failed" ? stateChip("err", L("ساخت ناموفق", "Build failed")) : b.state === "cancelled" ? stateChip("warn", L("لغو شد", "Cancelled")) : stateChip("ok", b.mode === "refresh" ? L("به‌روز شد", "Updated") : L("ساخته شد", "Built"));
   box.innerHTML = `${pageHead(L("آنتی‌ویروس‌های کانتینری", "Engine containers"), L("کنسول هر آنتی‌ویروس را همراه بانک ویروسش در یک کانتینر Incus بدون شبکه می‌سازد، با کلید خودش امضا می‌کند و به دستگاه‌ها می‌دهد. دستگاه نسخه جدید را کنار نسخه فعلی راه می‌اندازد و فقط اگر با فایل آزمایشی EICAR درست کار کرد جایگزین می‌کند.", "The console builds each engine with its database in an Incus container without a network, signs it with its own key and hands it to the devices. A device starts the new version next to the current one and switches only when it handles the EICAR test file correctly."))}
     ${d.incus ? "" : `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("Incus روی کنسول نصب نیست", "Incus is not installed on the console")}</div><div class="b-text">${L("برای ساختن آنتی‌ویروس‌ها Incus لازم است (راهنما، بخش «آنتی‌ویروس‌های کانتینری»).", "Building engines needs Incus (guide, “Engine containers”).")}</div></div></div>`}
     <div class="stack">${d.engines.map((e) => { const p = e.published, b = e.build; return `<div class="card stack-sm">
@@ -6587,12 +6761,17 @@ PAGES.enginectr = async (box) => {
         <div class="small muted">${p ? esc(`${L("سریال", "Serial")} ${p.serial} · ${p.engine?.version || ""} · ${L("بانک", "db")} ${p.db?.version || "—"} · ${when(p.published_at)} · ${bytes(p.size)} · ${p.actor}`) : L("هنوز ساخته نشده", "Not built yet")}</div>
         <div class="small muted">${L(`${num(e.devices.length)} دستگاه این آنتی‌ویروس را در کانتینر اجرا می‌کنند`, `${e.devices.length} device(s) run this engine in a container`)}${e.devices.length ? ": " + esc(e.devices.map((x) => `${x.device} (${x.serial ?? "?"})`).join("، ")) : ""}</div>
         ${b && b.state === "failed" ? `<div class="small" style="color:var(--danger)">${esc(b.message)}</div>` : ""}
+        ${b && b.state === "cancelled" ? `<div class="small muted">${L("ساخت لغو شد؛ چیزی منتشر نشد و دستگاه‌ها همان نسخه قبلی را دارند.", "The build was cancelled; nothing was published and the devices keep their version.")}</div>` : ""}
+        ${inputsLine(e)}
         ${b && b.state === "done" && b.unchanged ? `<div class="small muted">${L("ساخت خودکار: بانک ویروس عوض نشده بود؛ چیزی منتشر نشد.", "Automatic build: the database had not changed; nothing was published.")}</div>` : ""}
         <div class="hint">${ENGINE_INPUTS[e.pack_id] ? ENGINE_INPUTS[e.pack_id]() : ""}</div></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-eb="${esc(e.pack_id)}" ${b?.state === "building" ? "disabled" : ""}>${ic("package", "ic-sm")}<span>${L("ساختن", "Build")}</span></button>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${e.can_refresh ? `<button type="button" class="btn btn-primary btn-sm" data-eref="${esc(e.pack_id)}" ${b?.state === "building" ? "disabled" : ""}>${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی الان", "Update now")}</span></button>` : ""}
+        <button type="button" class="btn ${e.can_refresh ? "btn-secondary" : "btn-primary"} btn-sm" data-eb="${esc(e.pack_id)}" ${b?.state === "building" ? "disabled" : ""}>${ic("package", "ic-sm")}<span>${L("ساختن", "Build")}</span></button>
         ${p ? `<a class="btn btn-secondary btn-sm" href="/api/central/engines/${esc(e.pack_id)}/download">${ic("download", "ic-sm")}<span>${L("دانلود (.kmavengine)", "Download (.kmavengine)")}</span></a>` : ""}</div></div>
       ${p ? `<label class="row" style="gap:8px"><input type="checkbox" data-ea="${esc(e.pack_id)}" ${p.auto_install ? "checked" : ""}><span>${L("روی همه دستگاه‌های متصل هم نصب شود (دستگاه‌هایی که این آنتی‌ویروس را دارند همیشه نسخه جدید را می‌گیرند)", "Also install on every connected device (devices that already run this engine always get the new version)")}</span></label>` : ""}
-      ${buildProgress(b)}
+      ${buildProgress(b, e.pack_id)}
+      ${licenceBlock(e)}
+      ${installerBlock(e)}
       ${scheduleLine(e, d.tz)}
       ${b && b.log && b.state !== "building" ? `<details><summary class="muted small" style="cursor:pointer">${L("گزارش ساخت", "Build log")}</summary><pre class="pre" style="margin-top:8px;max-height:260px;overflow:auto">${esc(b.log)}</pre></details>` : ""}
     </div>`; }).join("")}</div>`;
@@ -6600,6 +6779,7 @@ PAGES.enginectr = async (box) => {
     try { await api(`/api/central/engines/${c.dataset.ea}/auto-install`, { method: "PUT", json: { on: c.checked } }); toast(L("ذخیره شد.", "Saved."), "ok"); } catch (err) { toast(err.message, "err"); c.checked = !c.checked; }
   }));
   $$("[data-eb]", box).forEach((b) => b.addEventListener("click", () => engineBuildSheet(d.engines.find((x) => x.pack_id === b.dataset.eb))));
+  bindEngineLifecycle(box, d);
   const saveSched = async (pid) => {
     const g = (k) => $(`[data-es-${k}="${pid}"]`, box);
     try {
@@ -6608,6 +6788,19 @@ PAGES.enginectr = async (box) => {
     } catch (err) { toast(err.message, "err"); drawPage(); }
   };
   $$("[data-es-on],[data-es-hour],[data-es-days],[data-es-src]", box).forEach((c) => c.addEventListener("change", () => saveSched(c.dataset.esOn || c.dataset.esHour || c.dataset.esDays || c.dataset.esSrc)));
+  if (d.engines.some((e) => e.installer?.job?.state === "running")) {
+    // 2.14: the installer download: refresh only its progress box every 2 s; redraw the page once it ends
+    const tickI = async () => {
+      if (S.admin !== "enginectr" || !document.body.contains(box)) return;
+      let n;
+      try { n = await api("/api/central/engines"); } catch { setTimeout(tickI, 6000); return; }
+      if (!n.engines.some((e) => e.installer?.job?.state === "running")) { drawPage(); return; }
+      n.engines.forEach((e) => { const el = $(`[data-ijob="${e.pack_id}"]`, box); if (el && e.installer) el.innerHTML = installerJobHtml(e.installer.job, e.pack_id); });
+      bindInstallerCancel(box);
+      setTimeout(tickI, 2000);
+    };
+    setTimeout(tickI, 2000);
+  }
   if (d.engines.some((e) => e.build?.state === "building")) {
     // refresh only the progress boxes every 4 s; redraw the page once a build ends
     const tickP = async () => {
@@ -6615,7 +6808,8 @@ PAGES.enginectr = async (box) => {
       let n;
       try { n = await api("/api/central/engines"); } catch { setTimeout(tickP, 8000); return; }
       if (n.engines.some((e, i) => (e.build?.state || "") !== (d.engines[i]?.build?.state || ""))) { drawPage(); return; }
-      $$("[data-bprog]", box).forEach((el, i) => { const e = n.engines.filter((x) => x.build?.state === "building")[i]; if (e) el.outerHTML = buildProgress(e.build); });
+      $$("[data-bprog]", box).forEach((el, i) => { const e = n.engines.filter((x) => x.build?.state === "building")[i]; if (e) el.outerHTML = buildProgress(e.build, e.pack_id); });
+      bindBuildCancel(box);
       startOrbs(box);
       setTimeout(tickP, 4000);
     };
@@ -6631,6 +6825,7 @@ function engineBuildSheet(e) {
         <option value="console">${L("فایل‌های .cvd که کنسول دارد", "The .cvd files the console holds")}</option>
         <option value="upload">${L("بارگذاری فایل‌های .cvd", "Upload .cvd files")}</option></select></div>` : ""}
       <div class="field" id="eb-files-f"><label>${L("فایل‌ها", "Files")}</label><input type="file" id="eb-files" multiple></div>
+      ${(e.inputs?.installer && e.inputs?.licence) ? `<p class="small muted">${L("کنسول فایل نصب و لایسنس را دارد؛ بدون انتخاب فایل، با همان‌ها از نو ساخته می‌شود. هر فایلی که انتخاب کنید فقط جای فایل هم‌نوع خودش را می‌گیرد.", "The console holds the installer and the licence; with no file chosen it builds from scratch with them. Each file you choose replaces only the file of its own kind.")}</p>` : ""}
       <p class="small muted">${L("ساخت روی کنسول چند دقیقه طول می‌کشد و به اینترنت نیاز دارد (بسته‌های Ubuntu و تصویر پایه). در این مدت می‌توانید از این صفحه بیرون بروید.", "A build takes a few minutes on the console and needs the internet (Ubuntu packages and the base image). You can leave this page meanwhile.")}</p>
       <div class="field-error" id="eb-err" hidden></div>`,
     foot: `<button type="button" class="btn btn-primary" id="eb-go">${ic("package")}<span>${L("شروع ساخت", "Start the build")}</span></button>` });
@@ -6641,6 +6836,13 @@ function engineBuildSheet(e) {
   $("#eb-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ارسال…", "Sending…"), async () => {
     const files = [...($("#eb-files", s.el).files || [])];
     const source = clam ? src.value : "upload";
+    const kept = e.inputs || {};
+    const keptComplete = (e.slots || []).includes("installer") ? Boolean(kept.installer && kept.licence) : false;
+    if (source === "upload" && !files.length && keptComplete) {
+      // 2.14: nothing chosen: build from scratch with the files the console keeps
+      try { await api(`/api/central/engines/${encodeURIComponent(e.pack_id)}/rebuild`, { method: "POST" }); s.close(); toast(L("ساخت از نو با فایل‌های کنسول شروع شد.", "A build from scratch with the console's files started."), "ok"); drawPage(); } catch (ex) { err(ex.message); }
+      return;
+    }
     if (source === "upload" && !files.length && e.pack_id !== "yara") { err(L("فایل‌های لازم را انتخاب کنید.", "Choose the required files.")); return; }
     const fd = new FormData();
     fd.append("source", source);
@@ -7465,6 +7667,9 @@ const SEARCH_INDEX = () => {
     set(L("فایل‌های رسمی ClamAV برای دستگاه‌ها", "Official ClamAV files for the devices"), "avupdates", null, null, "[data-cvd]", "cvd main.cvd daily.cvd clamav update offline آپدیت"),
     set(L("کلیدهای عمومی سازمان", "Organisation public keys"), "avupdates", null, null, "#up-keys", "kmavpack trusted keys ed25519 کلید"),
     set(L("ساختن آنتی‌ویروس کانتینری", "Build an engine container"), "enginectr", null, null, "[data-eb]", "incus container engine build kmavengine clamav yara eset kaspersky defender کانتینر ساخت موتور"),
+    set(L("لایسنس آنتی‌ویروس (جدید یا بعدی)", "Antivirus licence (new or next)"), "enginectr", null, null, "[data-lic]", "licence license key lf reserve renew expiry eset kaspersky لایسنس مجوز کلید تمدید انقضا رزرو لایسنس بعدی"),
+    set(L("دانلود خودکار فایل نصب آنتی‌ویروس", "Automatic installer download"), "enginectr", null, null, "[data-isrc]", "installer download efs bin deb mirror vendor latest فایل نصب دانلود آینه سازنده"),
+    set(L("به‌روزرسانی آنتی‌ویروس کانتینری بدون نصب دوباره", "Update an engine container without reinstalling"), "enginectr", null, null, "[data-eref]", "refresh update now rebuild cancel build به روزرسانی الان لغو ساخت"),
     set(L("بارگذاری فایل بانک آسیب‌پذیری (OSV)", "Send a vulnerability database file (OSV)"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-up", "osv all.zip upload cve offline بانک آسیب پذیری آفلاین"),
     set(L("بررسی دوره‌ای آسیب‌پذیری", "Periodic vulnerability check"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "#sec-hours", "periodic interval hours vulnerability scan دوره ای"),
     set(L("به‌روزرسانی بانک آسیب‌پذیری از اینترنت", "Vulnerability database updates from the internet"), "security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "[data-umode]", "online refresh download internet mirror automatic notify progress دریافت اینترنت آینه خودکار خبر بده دانلود پیشرفت"),

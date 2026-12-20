@@ -18,6 +18,18 @@ last lines it printed (2.10.1: read live from ``.progress.log`` that ``kiosk-mav
 day on the console's clock, every N days). The last uploaded inputs (installer, licence, optional seed) are kept
 in ``inputs/<pack>/`` (only the service reads them) and reused; ClamAV uses its database source. A scheduled
 ClamAV build whose daily database did not change publishes nothing, so devices do not download the same thing.
+
+2.14, nothing to hand over again:
+* the kept inputs are **slots** (recipe ``inputs``: installer, licence, seed, ...). An upload replaces only the slot
+  of each file it brings: a new licence never drops the installer;
+* a **refresh** (``kiosk-mav-engine refresh``) starts from the last published image and only runs the vendor's own
+  update (and activates a licence the console hands it). Nothing is reinstalled and no new activation is made, so
+  scheduled builds no longer need the installer and no longer use a licence seat each night. A full build is made
+  only for a new installer, when there is no image yet, or when the administrator asks for one;
+* the licence the vendor reports at every build is kept with the published engine (central/licences.py shows it,
+  warns 30/14/7/1 days ahead and switches to the **next licence** in time);
+* the installer can come from the vendor's own download address (central/vendorfetch.py, with progress and cancel);
+* a running build can be cancelled (the build container is deleted; nothing is published).
 """
 
 from __future__ import annotations
@@ -32,6 +44,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from fnmatch import fnmatch
 
 from backend.app.config import get_config_manager
 from backend.app.enginepack import containers, contract
@@ -102,6 +116,37 @@ def kept_inputs(pack_id: str) -> list[str]:
     return sorted(p.name for p in d.iterdir() if p.is_file()) if d.is_dir() else []
 
 
+def next_licence_dir(pack_id: str) -> Path:
+    """2.14: the licence that follows the current one (given ahead of time)."""
+    return root() / "inputs" / f"{pack_id}.next"
+
+
+def next_licence(pack_id: str) -> list[str]:
+    d = next_licence_dir(pack_id)
+    return sorted(p.name for p in d.iterdir() if p.is_file()) if d.is_dir() else []
+
+
+def slot_of(r: dict[str, Any], name: str) -> str:
+    """Which input slot a file name belongs to (recipe ``inputs``); a name no pattern matches is its own slot."""
+    for slot, pats in (r.get("inputs") or {}).items():
+        if any(fnmatch(name, pat) for pat in pats):
+            return slot
+    return "file:" + name
+
+
+def inputs_by_slot(pack_id: str) -> dict[str, list[str]]:
+    r = recipe(pack_id)
+    out: dict[str, list[str]] = {}
+    for n in kept_inputs(pack_id):
+        out.setdefault(slot_of(r, n), []).append(n)
+    return out
+
+
+def can_refresh(pack_id: str) -> bool:
+    """A refresh needs the recipe's refresh step and a published image to start from."""
+    return (recipes_dir() / pack_id / "refresh.sh").is_file() and info(pack_id) is not None and bundle_file(pack_id).exists()
+
+
 DEFAULT_SCHEDULE = {"enabled": False, "hour": 3, "every_days": 1, "source": "official"}
 
 
@@ -117,7 +162,7 @@ def set_schedule(pack_id: str, enabled: bool, hour: int, every_days: int, source
         raise BuildRejected("hour must be 0-23 and the interval 1-30 days")
     if pack_id == "clamav" and source not in ("official", "console"):
         raise BuildRejected("ClamAV builds on a schedule from the official image or the console's databases")
-    if enabled and pack_id not in ("clamav", "yara") and not kept_inputs(pack_id):
+    if enabled and pack_id not in ("clamav", "yara") and not kept_inputs(pack_id) and not can_refresh(pack_id):
         raise BuildRejected("build this engine once by hand first: the schedule reuses the files of the last build")
     s = schedule(pack_id)
     s.update(enabled=bool(enabled), hour=int(hour), every_days=int(every_days), source=source if pack_id == "clamav" else "kept")
@@ -151,18 +196,42 @@ def tick(now: datetime | None = None) -> list[str]:
         _write(_schedule_file(pid), s)
         try:
             src = s.get("source", "official") if pid == "clamav" else "kept"
-            inp = None
             if src == "kept":
-                inp = root() / f".in-{pid}-{secrets.token_hex(4)}"
-                inp.mkdir(parents=True, mode=0o750)
-                for p in kept_inputs_dir(pid).iterdir() if kept_inputs_dir(pid).is_dir() else []:
-                    if p.is_file():
-                        shutil.copyfile(p, inp / p.name)
-            start_build(pid, inp, src, "schedule")
+                from backend.app.central import vendorfetch
+
+                # 2.14: a newer installer at the vendor's address is downloaded first (then a full build);
+                # otherwise the last published image is refreshed (no installer, no new activation)
+                if vendorfetch.auto_url(pid):
+                    vendorfetch.start(pid, "schedule", then_build=True)
+                    started.append(pid)
+                    continue
+                if can_refresh(pid):
+                    start_build(pid, None, "kept", "schedule", mode="refresh")
+                    started.append(pid)
+                    continue
+            start_build(pid, kept_copy(pid) if src == "kept" else None, src, "schedule")
             started.append(pid)
         except BuildRejected:
             continue
     return started
+
+
+def kept_copy(pack_id: str) -> Path:
+    """A fresh build input folder holding every kept input (a full build)."""
+    inp = root() / f".in-{pack_id}-{secrets.token_hex(4)}"
+    inp.mkdir(parents=True, mode=0o750)
+    d = kept_inputs_dir(pack_id)
+    for p in d.iterdir() if d.is_dir() else []:
+        if p.is_file():
+            shutil.copyfile(p, inp / p.name)
+    for n in next_licence(pack_id) if recipe(pack_id).get("reserve") == "vendor" else []:
+        shutil.copyfile(next_licence_dir(pack_id) / n, inp / reserve_name(n))
+    return inp
+
+
+def reserve_name(name: str) -> str:
+    """How a next licence is handed to a recipe whose vendor keeps a reserve key (KESL)."""
+    return "reserve.txt" if name == "key.txt" else "reserve-" + name
 
 
 def _read(p: Path) -> dict[str, Any] | None:
@@ -215,9 +284,16 @@ def status() -> list[dict[str, Any]]:
         if job:
             job.pop("input", None)
             job.pop("work", None)
+        from backend.app.central import licences, vendorfetch
+
+        pub = info(pid)
         out.append({"pack_id": pid, "engine": r.get("engine", {}), "needs": r.get("needs", {}),
-                    "resources": r.get("resources", {}), "published": info(pid), "build": job,
-                    "schedule": schedule(pid), "kept_inputs": kept_inputs(pid)})
+                    "resources": r.get("resources", {}), "published": pub, "build": job,
+                    "schedule": schedule(pid), "kept_inputs": kept_inputs(pid), "inputs": inputs_by_slot(pid),
+                    "slots": sorted((r.get("inputs") or {}).keys()), "can_refresh": can_refresh(pid),
+                    "licensed": bool((r.get("needs") or {}).get("licence")), "reserve": r.get("reserve", ""),
+                    "next_licence": next_licence(pid), "licence": licences.view(pub),
+                    "installer": vendorfetch.view(pid) if r.get("installer_download") else None})
     return out
 
 
@@ -241,28 +317,64 @@ def set_auto_install(pack_id: str, on: bool) -> dict[str, Any]:
     return m
 
 
+def _check_names(files: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
+    out = []
+    for name, path in files:
+        base = Path(name or "").name
+        if not INPUT_NAME_RE.match(base) or base.startswith("reserve-") or base == "reserve.txt":
+            raise BuildRejected(f"file name not allowed: {base[:60] or '?'}")
+        out.append((base, path))
+    return out
+
+
+def keep_inputs(pack_id: str, files: list[tuple[str, Path]]) -> list[str]:
+    """2.14: puts uploaded files into the kept inputs, replacing only the slot of each file (a new licence keeps
+    the installer, a new installer keeps the licence). Returns the slots that changed."""
+    r = recipe(pack_id)
+    files = _check_names(files)
+    k = kept_inputs_dir(pack_id)
+    tmp = k.with_name(f".{pack_id}.{secrets.token_hex(3)}")
+    tmp.mkdir(parents=True, mode=0o700)
+    new_slots = {slot_of(r, n) for n, _ in files}
+    for n in kept_inputs(pack_id):
+        if slot_of(r, n) not in new_slots:
+            shutil.copyfile(k / n, tmp / n)
+    for n, path in files:
+        shutil.copyfile(path, tmp / n)
+    for p in tmp.iterdir():
+        p.chmod(0o600)
+    old = k.with_name(f".{pack_id}.old-{secrets.token_hex(3)}")
+    if k.exists():
+        k.replace(old)
+    tmp.replace(k)
+    shutil.rmtree(old, ignore_errors=True)
+    return sorted(new_slots)
+
+
 def save_inputs(pack_id: str, files: list[tuple[str, Path]], keep: bool = True) -> Path:
     """Puts uploaded inputs (databases, rules, installer, licence) in a fresh build input folder. 2.10.1: a copy
-    is kept for scheduled builds (it replaces the previous set; ClamAV databases are not kept, they age)."""
+    is kept for scheduled builds (ClamAV databases are not kept, they age). 2.14: the copy replaces only the slots
+    of the uploaded files, and the build gets every kept input, so an upload of one file is enough."""
     recipe(pack_id)
+    files = _check_names(files)
+    if keep and pack_id != "clamav":
+        keep_inputs(pack_id, files)
+        for _, path in files:
+            Path(path).unlink(missing_ok=True)
+        return kept_copy(pack_id)
     d = root() / f".in-{pack_id}-{secrets.token_hex(4)}"
     d.mkdir(parents=True, mode=0o750)
     for name, path in files:
-        base = Path(name or "").name
-        if not INPUT_NAME_RE.match(base):
-            shutil.rmtree(d, ignore_errors=True)
-            raise BuildRejected(f"file name not allowed: {base[:60] or '?'}")
-        shutil.move(str(path), d / base)
-    if keep and pack_id != "clamav":
-        k = kept_inputs_dir(pack_id)
-        tmp = k.with_name(f".{pack_id}.{secrets.token_hex(3)}")
-        tmp.mkdir(parents=True, mode=0o700)
-        for p in d.iterdir():
-            shutil.copyfile(p, tmp / p.name)
-            (tmp / p.name).chmod(0o600)
-        shutil.rmtree(k, ignore_errors=True)
-        tmp.replace(k)
+        shutil.move(str(path), d / name)
     return d
+
+
+def missing_slots(pack_id: str) -> list[str]:
+    """Slots a full build needs and the console does not hold (installer and licence of licensed engines)."""
+    r = recipe(pack_id)
+    have = inputs_by_slot(pack_id)
+    need = [x for x in ("installer", "licence") if x in (r.get("inputs") or {})]
+    return [x for x in need if x not in have]
 
 
 def _cvd_version(d: Path) -> str:
@@ -290,28 +402,70 @@ def clamav_from_console(dest: Path) -> list[str]:
     return names
 
 
-def start_build(pack_id: str, input_dir: Path | None, source: str, actor: str) -> dict[str, Any]:
+def start_build(pack_id: str, input_dir: Path | None, source: str, actor: str, mode: str = "full") -> dict[str, Any]:
+    """``mode`` "full": install from the inputs in a fresh Ubuntu container; "refresh" (2.14): start from the last
+    published image and only run the vendor's update (plus a licence in ``input_dir``, if any)."""
     r = recipe(pack_id)
+    if mode not in ("full", "refresh"):
+        raise BuildRejected("unknown build mode")
+    if mode == "refresh" and not can_refresh(pack_id):
+        raise BuildRejected("there is no published image to refresh yet; build this engine from scratch once")
     with _lock:
         if pack_id in _running:
             raise BuildRejected("a build of this engine is already running")
         job = {"state": "building", "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               "actor": actor, "source": source, "message": "", "log": "",
+               "actor": actor, "source": source, "mode": mode, "message": "", "log": "",
                "input": str(input_dir) if input_dir else "", "work": ""}
         _write(_job_file(pack_id), job)
-        t = threading.Thread(target=_build, args=(r, input_dir, source, actor), daemon=True, name=f"engine-build-{pack_id}")
+        t = threading.Thread(target=_build, args=(r, input_dir, source, actor, mode), daemon=True, name=f"engine-build-{pack_id}")
         _running[pack_id] = t
         t.start()
     return job
 
 
-def _build(r: dict[str, Any], input_dir: Path | None, source: str, actor: str) -> None:
+def cancel_build(pack_id: str, actor: str) -> bool:
+    """2.14: stops a running build: the build container is deleted, the recipe stops, nothing is published."""
+    recipe(pack_id)
+    if pack_id not in _running:
+        return False
+    from backend.app.privileged import run_privileged
+
+    job = _read(_job_file(pack_id)) or {}
+    job["cancel_by"] = actor
+    _write(_job_file(pack_id), job)
+    _cancelled.add(pack_id)
+    run_privileged("engine.cancel-build", [pack_id], timeout=300)
+    return True
+
+
+_cancelled: set[str] = set()
+
+
+def _extract_base(pack_id: str) -> Path:
+    """The image of the published bundle, for a refresh."""
+    base = root() / f".base-{pack_id}-{secrets.token_hex(4)}"
+    base.mkdir(parents=True, mode=0o750)
+    with tarfile.open(bundle_file(pack_id)) as tf:
+        m = tf.getmember("image.tar.gz")
+        if not m.isreg():
+            raise BuildRejected("the published bundle is damaged")
+        src = tf.extractfile(m)
+        assert src is not None
+        with (base / "image.tar.gz").open("wb") as fh:
+            shutil.copyfileobj(src, fh, 1024 * 1024)
+    return base
+
+
+def _build(r: dict[str, Any], input_dir: Path | None, source: str, actor: str, mode: str = "full") -> None:
     from backend.app.audit import record_audit
     from backend.app.privileged import run_privileged
 
     pack_id = r["pack_id"]
     job = _read(_job_file(pack_id)) or {}
     work = root() / f".build-{pack_id}-{secrets.token_hex(4)}"
+    base: Path | None = None
+    fallback = False
+    _cancelled.discard(pack_id)
     try:
         if input_dir is None:
             input_dir = root() / f".in-{pack_id}-{secrets.token_hex(4)}"
@@ -333,34 +487,61 @@ def _build(r: dict[str, Any], input_dir: Path | None, source: str, actor: str) -
                 job.update(state="done", message=f"no new database (daily {have}); nothing to publish",
                            finished_at=datetime.now(timezone.utc).isoformat(timespec="seconds"), unchanged=True)
                 return
-        res = run_privileged("engine.build", [pack_id, str(work), str(input_dir)], timeout=3600)
+        if mode == "refresh":
+            base = _extract_base(pack_id)
+            res = run_privileged("engine.refresh", [pack_id, str(work), str(base), str(input_dir)], timeout=3600)
+        else:
+            res = run_privileged("engine.build", [pack_id, str(work), str(input_dir)], timeout=3600)
         job["log"] = (job.get("log", "") + res.stdout + res.stderr)[-12000:]
         info_ = containers.parse_output(res.stdout)
+        if pack_id in _cancelled:
+            raise _Cancelled()
         if not res.ok or "build" not in info_:
             raise BuildRejected(info_.get("engine_error") or res.stderr.strip()[-500:] or "the build failed")
         built = json.loads((work / "build.json").read_text(encoding="utf-8"))
         job["log"] += "\n" + datetime.now().strftime("%H:%M:%S") + " KMAV-STEP sign and publish for the devices\n"
-        meta = publish(pack_id, built, work / "image.tar.gz", actor)
+        meta = publish(pack_id, built, work / "image.tar.gz", actor, mode=mode)
         job.update(state="done", message=f"serial {meta['serial']}", finished_at=meta["published_at"])
         record_audit(action="central.engine_built", actor=actor, severity="WARNING", resource_type="engine_pack",
                      resource_id=pack_id, details={"serial": meta["serial"], "version": meta["engine"]["version"],
-                                                   "db": meta["db"]["version"], "digest": meta["digest"], "source": source})
+                                                   "db": meta["db"]["version"], "digest": meta["digest"], "source": source,
+                                                   "mode": mode, "licence_expires": (meta.get("licence") or {}).get("expires", "")})
+    except _Cancelled:
+        job.update(state="cancelled", message="cancelled; nothing was published and the devices keep their version",
+                   finished_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        record_audit(action="central.engine_build_cancelled", actor=job.get("cancel_by") or actor, severity="WARNING",
+                     resource_type="engine_pack", resource_id=pack_id, details={"source": source, "mode": mode})
     except Exception as exc:  # the build reports every failure to the admin
         job.update(state="failed", message=str(exc)[:600], finished_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         record_audit(action="central.engine_build_failed", actor=actor, severity="ERROR", resource_type="engine_pack",
-                     resource_id=pack_id, details={"message": str(exc)[:300], "source": source})
+                     resource_id=pack_id, details={"message": str(exc)[:300], "source": source, "mode": mode})
+        # 2.14: a scheduled refresh that fails (an image the vendor's update cannot handle) is followed by one full
+        # build from the kept inputs, when the console holds them
+        fallback = mode == "refresh" and actor == "schedule" and not missing_slots(pack_id)
     finally:
         job.pop("input", None)
         job.pop("work", None)
         _write(_job_file(pack_id), job)
         shutil.rmtree(work, ignore_errors=True)
+        if base is not None:
+            shutil.rmtree(base, ignore_errors=True)
         if input_dir is not None:
             shutil.rmtree(input_dir, ignore_errors=True)
+        _cancelled.discard(pack_id)
         with _lock:
             _running.pop(pack_id, None)
+    if fallback:
+        try:
+            start_build(pack_id, kept_copy(pack_id), source, actor, mode="full")
+        except BuildRejected:
+            pass
 
 
-def publish(pack_id: str, built: dict[str, Any], image: Path, actor: str) -> dict[str, Any]:
+class _Cancelled(Exception):
+    pass
+
+
+def publish(pack_id: str, built: dict[str, Any], image: Path, actor: str, mode: str = "full") -> dict[str, Any]:
     """Signs the manifest of a finished build and writes the bundle devices download."""
     prev = info(pack_id)
     # serials only ever grow (devices refuse an older or equal one), also after the published bundle was removed
@@ -396,8 +577,16 @@ def publish(pack_id: str, built: dict[str, Any], image: Path, actor: str) -> dic
     meta = {"pack_id": pack_id, "serial": serial, "published_at": now, "actor": actor, "engine": manifest["engine"],
             "db": manifest["db"], "digest": manifest["image"]["digest"], "resources": manifest["resources"],
             "sha256": containers.sha256_file(dest), "size": dest.stat().st_size,
-            "auto_install": bool(prev.get("auto_install")) if prev else False}
+            "auto_install": bool(prev.get("auto_install")) if prev else False, "mode": mode}
+    from backend.app.central import licences
+
+    lic = licences.parse(pack_id, built.get("licence_status") or [])
+    if lic:
+        meta["licence"] = lic
+    elif prev and prev.get("licence"):
+        meta["licence"] = prev["licence"]  # the recipe reported nothing this time: keep what is known
     _write(_meta_file(pack_id), meta)
+    licences.after_publish(pack_id, prev, meta)
     return meta
 
 
@@ -406,3 +595,7 @@ def remove(pack_id: str) -> None:
     for p in (bundle_file(pack_id), _meta_file(pack_id), _job_file(pack_id), _schedule_file(pack_id)):
         p.unlink(missing_ok=True)
     shutil.rmtree(kept_inputs_dir(pack_id), ignore_errors=True)
+    shutil.rmtree(next_licence_dir(pack_id), ignore_errors=True)
+    from backend.app.central import vendorfetch
+
+    vendorfetch.forget(pack_id)

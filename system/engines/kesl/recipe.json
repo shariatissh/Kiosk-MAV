@@ -43,5 +43,24 @@
     "/opt/kaspersky/kesl/bin/kesl-control -L --query",
     "/opt/kaspersky/kesl/bin/kesl-control --get-task-list",
     "systemctl --no-pager --lines=0 status kesl"
-  ]
+  ],
+  "inputs": {
+    "installer": [
+      "kesl*.deb"
+    ],
+    "licence": [
+      "*.key",
+      "key.txt"
+    ],
+    "seed": [
+      "updates.tgz"
+    ]
+  },
+  "reserve": "vendor",
+  "installer_download": {
+    "url": "",
+    "name": "kesl_latest_amd64.deb",
+    "magic": "!<arch>\n",
+    "min_mb": 20
+  }
 }

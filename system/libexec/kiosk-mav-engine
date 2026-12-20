@@ -6,6 +6,10 @@ builder also calls ``build`` through the helper. Nothing is ever passed through 
 
     kiosk-mav-engine build   <recipe-id> <out-dir> [<input-dir>]   central console: build an engine image
     kiosk-mav-engine fetch-clamav-db <out-dir>                      central console: official ClamAV databases
+    kiosk-mav-engine refresh <recipe-id> <out-dir> <base-dir> [<input-dir>]
+                                                                    central console (2.14): new image from the last
+                                                                    published one (vendor update, licence), no reinstall
+    kiosk-mav-engine cancel-build <recipe-id>                       central console (2.14): stop a running build
     kiosk-mav-engine install <bundle-dir>                           kiosk: import a verified pack and start it
     kiosk-mav-engine rollback <pack-id>                             back to the previous engine container
     kiosk-mav-engine start|stop|restart|remove <pack-id>
@@ -62,6 +66,9 @@ POOL = os.environ.get("KMAV_INCUS_POOL", "default")
 PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 KMAV_LINE = re.compile(r"^KMAV-(ENGINE-VERSION|DB-VERSION|DB-BUILT) (.{1,200})$")
+# 2.14: the vendor's own licence status (ESET `lic -s`, KESL `kesl-control -L --query`), one line each; the console
+# reads the expiry date from it (central/licences.py)
+LICENCE_LINE = re.compile(r"^KMAV-LICENCE (.{1,300})$")
 SHIM_FILES = ("backend/app/__init__.py", "backend/app/enginepack/__init__.py", "backend/app/enginepack/protocol.py",
               "backend/app/enginepack/shim.py")
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
@@ -401,72 +408,144 @@ def cmd_build(rid: str, out_dir: str, input_dir: str = "") -> int:
     say(f"KMAV-STEP launch {name} from {BASE_IMAGE}")
     incus("launch", BASE_IMAGE, name, timeout=1800)
     try:
-        for _ in range(60):  # wait for the network (apt inside the build container)
-            if subprocess.run([INCUS, "exec", name, "--", "getent", "hosts", "archive.ubuntu.com"], capture_output=True, env=ENV).returncode == 0:
-                break
-            time.sleep(2)
-        incus("exec", name, "--", "mkdir", "-p", "/opt/kmav-shim/backend/app/enginepack", "/etc/kmav", "/kmav/sock", "/root/kmav-input")
-        for rel in SHIM_FILES:
-            incus("file", "push", str(APP_ROOT / rel), f"{name}/opt/kmav-shim/{rel}")
-        args = recipe.get("shim_args", [])
-        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-            raise EngineError("recipe shim_args must be a list of strings")
-        _push_text(name, SHIM_LAUNCHER, "/opt/kmav-shim/kmav-shim.py")
-        _push_text(name, json.dumps(args), "/etc/kmav/shim-args.json")
-        # 2.10.1: what the recipe declares for administrators (diagnostic commands, an optional vendor web UI)
-        _push_text(name, json.dumps({"pack_id": rid, "diag": recipe.get("diag") or [], "web": recipe.get("web") or None}),
-                   "/etc/kmav/engine.json")
-        _push_text(name, SHIM_UNIT, "/etc/systemd/system/kmav-shim.service")
+        _wait_network(name)
+        _push_shim(name, rid, recipe)
         incus("file", "push", str(RECIPES / rid / "build.sh"), f"{name}/root/kmav-build.sh")
-        if input_dir:
-            src = Path(input_dir)
-            for f in sorted(src.iterdir()):
-                if f.is_file() and not f.is_symlink() and not f.name.startswith("."):
-                    incus("file", "push", str(f), f"{name}/root/kmav-input/{f.name}", timeout=1800)
+        _push_inputs(name, input_dir)
         say("KMAV-STEP run the recipe")
-        rc, rout, rerr = run_streamed([INCUS, "exec", name, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "bash",
-                                       "/root/kmav-build.sh"], timeout=3600)
-        sys.stdout.write(rout[-20000:])
-        if rc != 0:
-            raise EngineError(f"recipe {rid} failed (exit {rc}): {rerr.strip()[-800:]}")
-        facts: dict[str, str] = {}
-        for line in rout.splitlines():
-            m = KMAV_LINE.match(line.strip())
-            if m:
-                facts[m.group(1)] = m.group(2).strip()
-        if "ENGINE-VERSION" not in facts:
-            raise EngineError("the recipe did not report the engine version")
-        incus("exec", name, "--", "sh", "-c",
-              "rm -rf /root/kmav-input /root/kmav-build.sh /var/lib/apt/lists/* /var/cache/apt/*.bin; apt-get clean; "
-              "systemctl enable kmav-shim.service; truncate -s0 /etc/machine-id; rm -f /var/lib/dbus/machine-id")
-        say("KMAV-STEP stop the build container")
-        incus("stop", name, timeout=300)
-        alias = f"kmav-engine-{rid}-{time.strftime('%Y%m%d%H%M%S')}"
-        say(f"KMAV-STEP publish {alias}")
-        incus("publish", name, "--alias", alias, timeout=3600)
-        info = json.loads(incus("image", "list", alias, "-f", "json"))[0]
-        fp = info["fingerprint"]
-        say("KMAV-STEP export the image file")
-        incus("image", "export", fp, str(out / "image"), timeout=3600)
-        tars = [p for p in out.iterdir() if p.name.startswith("image") and p.is_file()]
-        if len(tars) != 1:
-            raise EngineError("expected one unified image file")
-        img = tars[0].rename(out / "image.tar.gz") if tars[0].name != "image.tar.gz" else tars[0]
-        if sha256_file(img) != fp:
-            raise EngineError("the exported image does not match its fingerprint")
-        incus("image", "delete", fp, check=False)  # the console keeps the file, not a second copy in Incus
-        build = {"pack_id": rid, "engine": {"name": recipe["engine"]["name"], "vendor": recipe["engine"].get("vendor", ""),
-                                             "version": facts["ENGINE-VERSION"]},
-                 "db": {"version": facts.get("DB-VERSION", ""), "built_at": facts.get("DB-BUILT", "")},
-                 "image": {"ref": alias, "digest": "sha256:" + fp}, "runtimes": ["container"],
-                 "resources": recipe.get("resources", {}), "size": img.stat().st_size,
-                 "container": {"ptrace_read": bool((recipe.get("container") or {}).get("ptrace_read"))}}
-        (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
-        say("KMAV-BUILD " + json.dumps(build))
-        return 0
+        return _run_and_publish(name, rid, recipe, out, "/root/kmav-build.sh")
     finally:
         _give_to_service(out)
         incus("delete", "-f", name, check=False)
+
+
+def _wait_network(name: str) -> None:
+    for _ in range(60):  # wait for the network (apt and the vendor's servers inside the build container)
+        if subprocess.run([INCUS, "exec", name, "--", "getent", "hosts", "archive.ubuntu.com"], capture_output=True, env=ENV).returncode == 0:
+            return
+        time.sleep(2)
+
+
+def _push_shim(name: str, rid: str, recipe: dict) -> None:
+    incus("exec", name, "--", "mkdir", "-p", "/opt/kmav-shim/backend/app/enginepack", "/etc/kmav", "/kmav/sock", "/root/kmav-input")
+    for rel in SHIM_FILES:
+        incus("file", "push", str(APP_ROOT / rel), f"{name}/opt/kmav-shim/{rel}")
+    args = recipe.get("shim_args", [])
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise EngineError("recipe shim_args must be a list of strings")
+    _push_text(name, SHIM_LAUNCHER, "/opt/kmav-shim/kmav-shim.py")
+    _push_text(name, json.dumps(args), "/etc/kmav/shim-args.json")
+    # 2.10.1: what the recipe declares for administrators (diagnostic commands, an optional vendor web UI)
+    _push_text(name, json.dumps({"pack_id": rid, "diag": recipe.get("diag") or [], "web": recipe.get("web") or None}),
+               "/etc/kmav/engine.json")
+    _push_text(name, SHIM_UNIT, "/etc/systemd/system/kmav-shim.service")
+
+
+def _push_inputs(name: str, input_dir: str) -> None:
+    if input_dir:
+        for f in sorted(Path(input_dir).iterdir()):
+            if f.is_file() and not f.is_symlink() and not f.name.startswith("."):
+                incus("file", "push", str(f), f"{name}/root/kmav-input/{f.name}", timeout=1800)
+
+
+def _run_and_publish(name: str, rid: str, recipe: dict, out: Path, script: str) -> int:
+    """Runs the recipe script in the build container, then turns the container into the signed image's file."""
+    rc, rout, rerr = run_streamed([INCUS, "exec", name, "--env", "DEBIAN_FRONTEND=noninteractive", "--", "bash",
+                                   script], timeout=3600)
+    sys.stdout.write(rout[-20000:])
+    if rc != 0:
+        raise EngineError(f"recipe {rid} failed (exit {rc}): {rerr.strip()[-800:]}")
+    facts: dict[str, str] = {}
+    licence: list[str] = []
+    for line in rout.splitlines():
+        m = KMAV_LINE.match(line.strip())
+        if m:
+            facts[m.group(1)] = m.group(2).strip()
+        m = LICENCE_LINE.match(line.strip())
+        if m and len(licence) < 80:
+            licence.append(m.group(1).strip())
+    if "ENGINE-VERSION" not in facts:
+        raise EngineError("the recipe did not report the engine version")
+    incus("exec", name, "--", "sh", "-c",
+          "rm -rf /root/kmav-input /root/kmav-build.sh /var/lib/apt/lists/* /var/cache/apt/*.bin; apt-get clean; "
+          "systemctl enable kmav-shim.service; truncate -s0 /etc/machine-id; rm -f /var/lib/dbus/machine-id")
+    say("KMAV-STEP stop the build container")
+    incus("stop", name, timeout=300)
+    alias = f"kmav-engine-{rid}-{time.strftime('%Y%m%d%H%M%S')}"
+    say(f"KMAV-STEP publish {alias}")
+    incus("publish", name, "--alias", alias, timeout=3600)
+    info = json.loads(incus("image", "list", alias, "-f", "json"))[0]
+    fp = info["fingerprint"]
+    say("KMAV-STEP export the image file")
+    incus("image", "export", fp, str(out / "image"), timeout=3600)
+    tars = [p for p in out.iterdir() if p.name.startswith("image") and p.is_file()]
+    if len(tars) != 1:
+        raise EngineError("expected one unified image file")
+    img = tars[0].rename(out / "image.tar.gz") if tars[0].name != "image.tar.gz" else tars[0]
+    if sha256_file(img) != fp:
+        raise EngineError("the exported image does not match its fingerprint")
+    incus("image", "delete", fp, check=False)  # the console keeps the file, not a second copy in Incus
+    build = {"pack_id": rid, "engine": {"name": recipe["engine"]["name"], "vendor": recipe["engine"].get("vendor", ""),
+                                         "version": facts["ENGINE-VERSION"]},
+             "db": {"version": facts.get("DB-VERSION", ""), "built_at": facts.get("DB-BUILT", "")},
+             "image": {"ref": alias, "digest": "sha256:" + fp}, "runtimes": ["container"],
+             "resources": recipe.get("resources", {}), "size": img.stat().st_size,
+             "container": {"ptrace_read": bool((recipe.get("container") or {}).get("ptrace_read"))},
+             "licence_status": licence}
+    (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
+    say("KMAV-BUILD " + json.dumps(build))
+    return 0
+
+
+def cmd_refresh(rid: str, out_dir: str, base_dir: str, input_dir: str = "") -> int:
+    """2.14: a new image from the last published one. The vendor's product stays installed and activated as it is
+    (no installer, no new activation, so no new licence seat); the recipe's refresh.sh only runs the vendor's own
+    update and, when the console hands it a licence, activates that one. The shim files are pushed again, so an
+    upgraded console also refreshes the adapter inside the image."""
+    recipe = load_recipe(rid)
+    if not (RECIPES / rid / "refresh.sh").is_file():
+        raise EngineError(f"recipe {rid} has no refresh step")
+    out = _under(out_dir, CENTRAL_ENGINES)
+    base = _under(base_dir, CENTRAL_ENGINES)
+    if input_dir:
+        _under(input_dir, CENTRAL_ENGINES)
+    image = base / "image.tar.gz"
+    if not image.is_file() or image.is_symlink():
+        raise EngineError("the last published image is missing")
+    if out.exists() and any(out.iterdir()):
+        raise EngineError("the output folder must be empty")
+    out.mkdir(parents=True, exist_ok=True)
+    start_progress(out)
+    ensure_incus()
+    ensure_build_bridge()
+    ensure_build_network()
+    alias = f"kmav-base-{rid}-{secrets.token_hex(3)}"
+    name = f"kmav-build-{rid}-{secrets.token_hex(3)}"
+    say("KMAV-STEP start from the last published image")
+    incus("image", "import", str(image), "--alias", alias, timeout=3600)
+    try:
+        incus("launch", alias, name, timeout=1800)
+        _wait_network(name)
+        _push_shim(name, rid, recipe)
+        incus("file", "push", str(RECIPES / rid / "refresh.sh"), f"{name}/root/kmav-build.sh")
+        _push_inputs(name, input_dir)
+        say("KMAV-STEP run the vendor update")
+        return _run_and_publish(name, rid, recipe, out, "/root/kmav-build.sh")
+    finally:
+        _give_to_service(out)
+        incus("delete", "-f", name, check=False)
+        incus("image", "delete", alias, check=False)
+
+
+def cmd_cancel_build(rid: str) -> int:
+    """2.14: deleting the build container stops the recipe at once; the console then reports "cancelled" and
+    nothing is published (the devices keep what they run)."""
+    load_recipe(rid)
+    names = [i["name"] for i in json.loads(incus("list", f"^kmav-build-{re.escape(rid)}-", "-f", "json") or "[]")]
+    for n in names:
+        incus("delete", "-f", n, check=False)
+    print(json.dumps({"stopped": names}))
+    return 0
 
 
 # ------------------------------------------------------------------------------------------------- install (kiosk)
@@ -861,6 +940,10 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "build" and len(rest) in (2, 3):
             return cmd_build(*rest)
+        if cmd == "refresh" and len(rest) in (3, 4):
+            return cmd_refresh(*rest)
+        if cmd == "cancel-build" and len(rest) == 1:
+            return cmd_cancel_build(rest[0])
         if cmd == "fetch-clamav-db" and len(rest) == 1:
             return cmd_fetch_clamav(rest[0])
         if cmd == "install" and len(rest) == 1:

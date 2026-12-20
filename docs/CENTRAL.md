@@ -202,6 +202,9 @@ One open alert per device and kind. Critical: `offline`, `not_ready`, `profile_r
 `vuln_feed` (no vulnerability database, or an old one). 2.8.4 console-level: `console_disk` (warning below 10 % or
 2 GB free on the data disk, critical below 3 % or 512 MB: SQLite fails with "disk I/O error" when it is full) and
 `vuln_feed_update` (info, `notify` mode: a newer vulnerability database is published).
+2.14 console-level: `engine_licence` (an engine licence has 30 days or less, has ended or is not activated;
+critical from 7 days; opened again at 30, 14, 7, 1 and 0 days even after an acknowledgement; see
+[ENGINE-CONTAINERS.md](ENGINE-CONTAINERS.md#licences-installers-and-refresh-builds-214)).
 Info events (closed with "Seen"): `threats_blocked`, `drift_corrected`, `device_left`. Every alert is an audit
 record, so it reaches the SIEM when forwarding is on.
 

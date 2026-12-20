@@ -39,5 +39,11 @@
     "yara --version",
     "ls -la /etc/kmav",
     "head -c 2000 /etc/kmav/rules.yar 2>/dev/null; ls /etc/kmav/rules* 2>/dev/null"
-  ]
+  ],
+  "inputs": {
+    "rules": [
+      "*.yar",
+      "*.yara"
+    ]
+  }
 }

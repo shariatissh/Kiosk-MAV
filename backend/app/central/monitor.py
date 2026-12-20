@@ -35,6 +35,8 @@ SEVERITY = {
     "vuln_feed_update": "info", "console_disk": "warning",
     # 2.8.8: power and availability (central/power.py on the device)
     "unexpected_shutdown": "warning", "service_crash": "warning", "powered_off": "info",
+    # 2.14: an engine licence ends within 30 days (critical from 7 days or once it has ended; central/licences.py)
+    "engine_licence": "warning",
 }
 # 2.8.4: the console's data disk (database, vulnerability files, antivirus packages). Below these it alerts.
 DISK_WARN_FREE = (0.10, 2 * 1024 ** 3)   # 10 % or 2 GB free, whichever is larger
@@ -361,6 +363,16 @@ class Monitor:
                 engines.tick()
             except Exception:
                 log.exception("scheduled engine build check failed")
+            db = get_session_factory()()
+            try:  # 2.14: engine licences (alerts 30/14/7/1 days ahead, next licence, same-key renewals)
+                from backend.app.central import licences
+
+                licences.tick(db)
+            except Exception:
+                log.exception("engine licence check failed")
+                db.rollback()
+            finally:
+                db.close()
 
 
 monitor = Monitor()

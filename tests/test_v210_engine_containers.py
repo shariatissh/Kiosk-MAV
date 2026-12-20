@@ -616,7 +616,10 @@ def test_build_schedule_and_kept_inputs(env_ctx, tmp_path, monkeypatch):
     at3 = datetime(2026, 12, 14, 3, 5, tzinfo=tz)
     assert engines._due(engines.schedule("eset"), at3) and not engines._due(engines.schedule("eset"), at3.replace(hour=4))
     started = []
-    monkeypatch.setattr(engines, "start_build", lambda pid, inp, src, actor: started.append((pid, sorted(p.name for p in inp.iterdir()) if inp else None, src, actor)))
+    from backend.app.central import vendorfetch
+
+    vendorfetch.set_source("eset", "", True)  # 2.14: no installer download here (tested in test_v214_licences)
+    monkeypatch.setattr(engines, "start_build", lambda pid, inp, src, actor, mode="full": started.append((pid, sorted(p.name for p in inp.iterdir()) if inp else None, src, actor)))
     assert engines.tick(at3) == ["eset"]
     assert started == [("eset", ["efs.x86_64.bin"], "kept", "schedule")]
     assert engines.tick(at3 + timedelta(minutes=1)) == []           # once per run

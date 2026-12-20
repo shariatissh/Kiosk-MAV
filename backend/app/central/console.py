@@ -1303,6 +1303,129 @@ def api_engine_schedule(pack_id: str, payload: EngineScheduleIn, admin: CurrentU
     return s
 
 
+@router.post("/engines/{pack_id}/refresh")
+def api_engine_refresh(pack_id: str, admin: CurrentUser = Depends(central_admin)):
+    """2.14: a new image from the last published one: only the vendor's update runs (no files needed)."""
+    try:
+        job = engines.start_build(pack_id, None, "kept", admin.username, mode="refresh")
+    except engines.BuildRejected as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    record_audit(action="central.engine_build_started", actor=admin.username, severity="INFO", resource_type="engine_pack",
+                 resource_id=pack_id, details={"source": "kept", "mode": "refresh"})
+    return job
+
+
+@router.post("/engines/{pack_id}/rebuild")
+def api_engine_rebuild(pack_id: str, admin: CurrentUser = Depends(central_admin)):
+    """2.14: a build from scratch with the files the console keeps (nothing to upload)."""
+    try:
+        missing = engines.missing_slots(pack_id)
+        if missing:
+            raise engines.BuildRejected("the console does not hold: " + ", ".join(missing))
+        job = engines.start_build(pack_id, engines.kept_copy(pack_id), "kept", admin.username)
+    except engines.BuildRejected as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    record_audit(action="central.engine_build_started", actor=admin.username, severity="INFO", resource_type="engine_pack",
+                 resource_id=pack_id, details={"source": "kept", "mode": "full"})
+    return job
+
+
+@router.post("/engines/{pack_id}/cancel")
+def api_engine_cancel(pack_id: str, admin: CurrentUser = Depends(central_admin)):
+    """2.14: stops the running build or installer download of this engine."""
+    from backend.app.central import vendorfetch
+
+    try:
+        engines.recipe(pack_id)
+    except engines.BuildRejected:
+        raise HTTPException(status_code=404, detail="Unknown engine") from None
+    done = vendorfetch.cancel(pack_id) or engines.cancel_build(pack_id, admin.username)
+    if not done:
+        raise HTTPException(status_code=409, detail="nothing is running for this engine")
+    return {"ok": True}
+
+
+@router.post("/engines/{pack_id}/licence")
+def api_engine_licence(pack_id: str, which: str = Form("current"), code: str = Form(""),
+                       files: list[UploadFile] | None = File(None), admin: CurrentUser = Depends(central_admin)):
+    """2.14: a licence (file or typed key) as the current licence (activated at once, nothing else is needed) or as
+    the next licence (used when the current one ends)."""
+    from backend.app.central import licences
+
+    if which not in ("current", "next"):
+        raise HTTPException(status_code=400, detail="which must be current or next")
+    try:
+        engines.recipe(pack_id)
+    except engines.BuildRejected:
+        raise HTTPException(status_code=404, detail="Unknown engine") from None
+    tmpdir, saved = _save_uploads(files or [], 1024 * 1024) if files else (None, [])
+    try:
+        fn = licences.set_current if which == "current" else licences.set_next
+        return fn(pack_id, saved, code, admin.username)
+    except (licences.LicenceRejected, engines.BuildRejected) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+@router.delete("/engines/{pack_id}/licence/next")
+def api_engine_licence_next_clear(pack_id: str, admin: CurrentUser = Depends(central_admin)):
+    from backend.app.central import licences
+
+    try:
+        licences.clear_next(pack_id, admin.username)
+    except engines.BuildRejected:
+        raise HTTPException(status_code=404, detail="Unknown engine") from None
+    return {"ok": True}
+
+
+class InstallerSourceIn(BaseModel):
+    url: str = ""
+    auto: bool = True
+
+
+@router.put("/engines/{pack_id}/installer")
+def api_engine_installer_source(pack_id: str, payload: InstallerSourceIn, admin: CurrentUser = Depends(central_admin)):
+    """2.14: where the console downloads this engine's installer (the vendor's address, an internal mirror, or none)."""
+    from backend.app.central import vendorfetch
+
+    try:
+        v = vendorfetch.set_source(pack_id, payload.url, payload.auto)
+    except (vendorfetch.FetchError, engines.BuildRejected) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    record_audit(action="central.engine_installer_source", actor=admin.username, severity="WARNING",
+                 resource_type="engine_pack", resource_id=pack_id, details={"url": v["url"], "auto": v["auto"]})
+    return v
+
+
+@router.post("/engines/{pack_id}/installer/check")
+def api_engine_installer_check(pack_id: str, _admin: CurrentUser = Depends(central_admin)):
+    from backend.app.central import vendorfetch
+
+    try:
+        return vendorfetch.check(pack_id)
+    except (vendorfetch.FetchError, engines.BuildRejected) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+class InstallerDownloadIn(BaseModel):
+    force: bool = False
+    build: bool = True
+
+
+@router.post("/engines/{pack_id}/installer/download")
+def api_engine_installer_download(pack_id: str, payload: InstallerDownloadIn | None = None,
+                                  admin: CurrentUser = Depends(central_admin)):
+    from backend.app.central import vendorfetch
+
+    p = payload or InstallerDownloadIn()
+    try:
+        return vendorfetch.start(pack_id, admin.username, force=p.force, then_build=p.build)
+    except (vendorfetch.FetchError, engines.BuildRejected) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
 @router.put("/engines/{pack_id}/auto-install")
 def api_engine_auto_install(pack_id: str, payload: AutoInstallIn, admin: CurrentUser = Depends(central_admin)):
     try:

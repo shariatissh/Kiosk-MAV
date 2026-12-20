@@ -39,5 +39,19 @@
     "mdatp version",
     "mdatp threat list",
     "systemctl --no-pager --lines=0 status mdatp"
-  ]
+  ],
+  "inputs": {
+    "installer": [
+      "mdatp*.deb"
+    ],
+    "licence": [
+      "MicrosoftDefenderATPOnboardingLinuxServer.py"
+    ]
+  },
+  "installer_download": {
+    "url": "",
+    "name": "mdatp_latest_amd64.deb",
+    "magic": "!<arch>\n",
+    "min_mb": 20
+  }
 }
