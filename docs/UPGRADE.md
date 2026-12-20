@@ -15,6 +15,20 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.15.0
+
+- Database migration `0013_v215` (runs by itself): table `software_requests`, column
+  `role_profiles.software_approvals`, column `approved_software.roles_json`.
+- "Software and programs: Only approved files" is now **With an administrator's approval** ("hold and release"): a
+  clean software file waits on the kiosk, encrypted, and is delivered by itself after approval; the user no longer
+  transfers it again. Nothing gets weaker silently: a role that already had software on keeps **two different
+  administrators**; set it to one in the role editor if that is enough. New roles default to one.
+- Files approved before stay approved for every role with software on. Old open requests (a user brought a file,
+  nobody approved it yet) are closed, because no copy of those files was kept: the user brings the file once more
+  and it waits on the kiosk from then on.
+- Held files are stored in `<quarantine_dir>/_software/` (deleted after approval, rejection or 7 days).
+- Menu: *File protection › Approved software* is now **Software approval**.
+
 # Upgrading to 2.12.6
 
 - `/etc/sysctl.d/80-kiosk-mav-hardening.conf` is replaced by `/etc/sysctl.d/99-zz-kiosk-mav-hardening.conf` (same
@@ -178,7 +192,8 @@ setup. Read the sections below for every version between yours and the new one. 
   tick the format again in the roles (deleting it unticks it).
 - Software (programs, installers, scripts, disk images, firmware) stays impossible until you turn on "Software: only
   approved files" for a role; see the guide section *Approved software*. Make sure at least two administrator
-  accounts exist before you rely on it.
+  accounts exist before you rely on it. (Since 2.15 the option is called "With an administrator's approval"; see the
+  2.15.0 notes below.)
 - Nothing is downloaded; no new system packages.
 
 # Upgrading to 2.6.0

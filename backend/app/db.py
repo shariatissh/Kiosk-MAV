@@ -55,6 +55,8 @@ class RoleProfile(Base):
     archive_action: Mapped[str] = mapped_column(String(16), default="extract", server_default="extract")
     # 2.7: block | approved (software formats count only for approved SHA-256s; scanners/software.py)
     software_action: Mapped[str] = mapped_column(String(16), default="block", server_default="block")
+    # 2.15: how many different administrators must approve a held software file (1 or 2)
+    software_approvals: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -129,10 +131,12 @@ class CustomFormat(Base):
 
 
 class ApprovedSoftware(Base):
-    """2.7: one exact file (by SHA-256) that two administrators agreed may be transferred as software.
+    """2.7: one exact file (by SHA-256) that may be transferred as software without waiting (2.15: for the roles in
+    ``roles_json``). Before 2.15 users' requests were rows here too; they now live in ``software_requests``.
 
-    status: requested (a user brought it; nobody agreed yet) -> pending (one admin agreed) -> approved (a
-    second, different admin confirmed). rejected / revoked end it. Only ``approved`` releases the file."""
+    status: pending (added in advance for a role that needs two administrators; a second, different admin confirms)
+    -> approved. rejected / revoked end it. Only ``approved`` releases the file. ("requested" rows from before 2.15
+    are closed by migration 0013.)"""
 
     __tablename__ = "approved_software"
 
@@ -153,6 +157,53 @@ class ApprovedSoftware(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 2.15: the roles this exact file is allowed for without asking again ("[]" = every role with software on,
+    # which is what every approval before 2.15 meant)
+    roles_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+
+
+class SoftwareRequest(Base):
+    """2.15 "hold and release": a software file that every antivirus called clean but nobody approved yet.
+
+    The transfer finishes without it; the file waits here, encrypted (same vault format as the quarantine), and is
+    written to the transfer's destination by itself as soon as enough administrators approve it.
+
+    status: waiting -> approved (being delivered, or delivery failed and can be retried) -> delivered;
+    waiting -> rejected | expired (the encrypted copy is deleted)."""
+
+    __tablename__ = "software_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(16), unique=True, index=True, nullable=False)
+    session_id: Mapped[str] = mapped_column(String(64), index=True, default="")
+    sha256: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), default="")
+    rel_path: Mapped[str] = mapped_column(Text, default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    username: Mapped[str] = mapped_column(String(128), index=True, default="")
+    auth_provider: Mapped[str] = mapped_column(String(32), default="local")
+    user_role: Mapped[str] = mapped_column(String(64), default="")
+    destination_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    destination_name: Mapped[str] = mapped_column(String(128), default="")
+    dest_rel_path: Mapped[str] = mapped_column(Text, default="")
+    project_name: Mapped[str] = mapped_column(String(255), default="")
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    scan_json: Mapped[str] = mapped_column(Text, default="[]")
+    info_json: Mapped[str] = mapped_column(Text, default="{}")
+    vault_path: Mapped[str] = mapped_column(Text, default="")
+    wrapped_key: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="waiting", index=True)
+    approvals_needed: Mapped[int] = mapped_column(Integer, default=1)
+    approvals_json: Mapped[str] = mapped_column(Text, default="[]")
+    scope: Mapped[str] = mapped_column(String(16), default="once")
+    decided_by: Mapped[str] = mapped_column(String(128), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    delivered_path: Mapped[str] = mapped_column(Text, default="")
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class User(Base):

@@ -264,6 +264,28 @@ def api_list_transfers(
     return [_serialize_session(r) for r in rows]
 
 
+class SoftwareReasonIn(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/software-requests/{code}/reason")
+def api_software_reason(code: str, payload: SoftwareReasonIn, user: CurrentUser = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    """2.15: the person who brought a held software file says why it is needed (the administrator sees it)."""
+    from backend.app.db import SoftwareRequest
+
+    row = db.query(SoftwareRequest).filter(SoftwareRequest.code == code).first()
+    if row is None or row.username != user.username or (row.auth_provider or "local") != user.provider:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.status != "waiting":
+        raise HTTPException(status_code=409, detail="درباره این درخواست تصمیم گرفته شده است.")
+    row.reason = payload.reason.strip()[:500]
+    db.commit()
+    record_audit(action="software.reason", actor=user.username, resource_type="software_request",
+                 resource_id=row.code, details={"reason": row.reason})
+    return {"ok": True, "code": row.code, "reason": row.reason}
+
+
 @router.get("/{session_id}")
 def api_get_transfer(
     session_id: str,
@@ -292,6 +314,14 @@ def api_get_transfer(
         }
         for f in files
     ]
+    # 2.15: software files of this transfer that wait for (or got) an administrator's approval
+    from backend.app.db import SoftwareRequest
+    from backend.app.software_release import serialize as serialize_request
+
+    data["software_requests"] = [
+        serialize_request(db, r, admin_view=user.is_admin)
+        for r in db.query(SoftwareRequest).filter(SoftwareRequest.session_id == session_id)
+        .order_by(SoftwareRequest.id.asc()).all()]
     data["manifest"] = json.loads(row.manifest_json) if row.manifest_json else None
     # 2.11: whether the signed receipt was also written into the destination folder (always before 2.11)
     data["has_receipt"] = bool(row.manifest_json and row.manifest_signature)

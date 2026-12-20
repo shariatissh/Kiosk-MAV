@@ -87,8 +87,14 @@ A complete picture with diagrams (kiosk, console, the link between them, network
 4. **Per file**, streamed one at a time: copy to scratch with SHA-256 → structure validation (ffprobe for media,
    trailing data) → optional image CDR → scan by every enabled engine in parallel → coverage decision (enough clean
    verdicts, no detection, no engine error) → upload into the destination's hidden `.inflight` folder → read back and
-   compare SHA-256. A damaged or other-format file found here is left out and the session goes on (2.12). A software file (2.7) is released only if every engine said clean and its SHA-256 is approved
-   by two administrators (`backend/app/software_gate.py`); otherwise it is held and a request recorded.
+   compare SHA-256. A damaged or other-format file found here is left out and the session goes on (2.12). A software file (2.7) is released only if every engine said clean and its SHA-256 is on
+   the approved list for the user's role (`backend/app/software_gate.py`). Since 2.15 any other clean software file
+   is **held**: encrypted into `<quarantine_dir>/_software/` with the quarantine vault format, and turned into a
+   `software_requests` row only if the transfer completes (a rolled-back transfer deletes it). On approval
+   (`backend/app/software_release.py`) a background thread decrypts it, checks the SHA-256, scans it again with every
+   engine, writes it through the destination's driver into `<transfer folder>/approved-<code>/` (staged, read back and
+   verified like every file, with its own signed receipt) and deletes the held copy. The janitor expires undecided
+   requests after 7 days.
 5. **Finish**: the signed receipt, `_SCAN_MANIFEST.json` (hash of every file, drive serial, engine database
    versions) with a detached Ed25519 signature, is stored in the database (`transfer_sessions.manifest_json`,
    `manifest_sig_json`) and, only when the destination has `write_manifest` on (2.11; org drives: the setting on

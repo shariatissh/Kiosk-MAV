@@ -263,6 +263,11 @@ class Janitor:
                 for child in scratch_root.iterdir():
                     if child.name in ("_archives", "mav"):  # 2.2 opened archives (until eject); 2.5 MAV uploads
                         continue
+                    if child.name.startswith("sw_"):  # 2.15: an approved software file being delivered
+                        from backend.app.software_release import _delivering
+
+                        if _delivering:
+                            continue
                     if child.is_dir() and child.name not in active_ids:
                         shutil.rmtree(child, ignore_errors=True)
                         report["scratch_dirs"] += 1
@@ -281,6 +286,12 @@ class Janitor:
                 q.wrapped_key = ""
                 report["quarantine_purged"] += 1
             db.commit()
+
+            # 4b. 2.15: held software nobody decided on (and copies a crash left behind)
+            from backend.app.software_gate import vault_dir
+            from backend.app.software_release import expire as expire_software
+
+            report["software_expired"] = expire_software(db, now, vault_dir(Path(cfg.paths.quarantine_dir)))
 
             # 5. transfer history retention
             cutoff = now - timedelta(days=pol.transfer_retention_days)

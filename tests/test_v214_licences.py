@@ -516,4 +516,4 @@ def test_ui_guide_and_docs():
     assert "## 2.14.0" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     from backend.app import __version__
 
-    assert __version__ == "2.14.0"
+    assert __version__ >= "2.14.0"

@@ -252,6 +252,8 @@ def run_transfer_pipeline(
     started_monotonic = time.monotonic()
     usb_serial = ""
     c = _Counters(0, 0)
+    held_software: list[software_gate.HeldFile] = []  # 2.15: become approval requests only if the transfer completes
+    held_codes: set[str] = set()
     # 2.8: live screen. ``stage`` says what happens to the current file; ``events`` are the latest decisions
     # (every outcome, not only clean files) with a sequence number, so a screen that missed a message still
     # gets them from the next one.
@@ -682,25 +684,42 @@ def run_transfer_pipeline(
                             db.commit()
                             raise RuntimeError(f"Fail-Closed on '{rel_path}': {decision.reason}")
 
-                        # 2.7: software (programs, scripts, disk images, firmware) needs every antivirus clean AND an
-                        # exact SHA-256 approved by two administrators; otherwise it is left out and a request recorded.
+                        # 2.15: software (programs, scripts, disk images, firmware) needs every antivirus clean. A file
+                        # approved for this role goes through; any other clean one is held, encrypted, for an
+                        # administrator, and the transfer goes on without it (software_gate).
                         software_approval: dict[str, Any] | None = None
                         if software_gate.is_software(rel_path):
-                            released, why, software_approval = software_gate.check(
-                                db, rel_path, file_sha256, size_bytes, username, scan_results, len(active_scanners))
-                            if not released:
-                                c.blocked += 1
+                            sw = software_gate.check(db, rel_path, file_sha256, username, user_role, scan_results,
+                                                     len(active_scanners))
+                            if sw.action == "release":
+                                software_approval = sw.approval
+                            else:
                                 c.processed += 1
+                                if sw.action == "hold" and not sw.waiting_code:
+                                    held_code = next((h.code for h in held_software if h.sha256 == file_sha256), "")
+                                    if not held_code:
+                                        h = software_gate.hold(db, scratch_file, quarantine_root, rel_path, file_sha256,
+                                                               size_bytes, scan_results, held_codes)
+                                        held_software.append(h)
+                                        held_code = h.code
+                                    why, fstatus = software_gate.held_reason(held_code), "held_approval"
+                                elif sw.action == "hold":
+                                    why, fstatus = sw.reason, "held_approval"
+                                else:
+                                    why, fstatus = sw.reason, "blocked_policy"
+                                    c.blocked += 1
                                 db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                                    sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
+                                                    sha256=file_sha256, detected_mime=val.detected_mime, status=fstatus,
                                                     reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
                                 db.commit()
-                                record_audit(action="transfer.software_held", actor=username, severity="WARNING",
-                                             resource_type="transfer_session", resource_id=session_id,
-                                             details={"file": rel_path, "sha256": file_sha256, "usb_serial": usb_serial,
-                                                      "reason": why})
+                                if fstatus == "blocked_policy":
+                                    record_audit(action="transfer.software_held", actor=username, severity="WARNING",
+                                                 resource_type="transfer_session", resource_id=session_id,
+                                                 details={"file": rel_path, "sha256": file_sha256,
+                                                          "usb_serial": usb_serial, "reason": why})
                                 manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
-                                                       "status": "blocked_policy", "reason": why})
+                                                       "status": fstatus, "reason": why})
+                                _outcome(rel_path, fstatus, size_bytes, why)
                                 continue
 
                         # Optional CDR for still images (Phase 4)
@@ -775,6 +794,8 @@ def run_transfer_pipeline(
 
         # 5. Finalise
         if abort_status:
+            software_gate.discard(held_software)  # nothing from a rolled-back transfer waits for approval
+            held_software = []
             if storage_started and storage_driver:
                 storage_driver.abort_session()
             rolled_back = c.clean
@@ -812,7 +833,7 @@ def run_transfer_pipeline(
             "av_engines": engine_snapshots,
             "summary": {"total_files": c.total_files, "clean_files": c.clean, "skipped_junk_files": c.junk,
                         "blocked_policy_files": c.blocked, "infected_files": c.infected,
-                        "transferred_bytes": c.transferred},
+                        "held_for_approval_files": len(held_software), "transferred_bytes": c.transferred},
             "files": [dict(f, source_archive=archive_origins[f["path"]]) if f.get("path") in archive_origins else f
                       for f in manifest_files],
         }
@@ -829,10 +850,19 @@ def run_transfer_pipeline(
             extra_files={"_SCAN_MANIFEST.json" + SIG_SUFFIX: sig_bytes} if in_folder else None,
         )
 
+        if held_software:  # 2.15: the held files now wait for an administrator, next to this transfer's folder
+            software_gate.record_requests(
+                db, held_software, session_id=session_id, username=username, auth_provider=auth_provider,
+                user_role=user_role, destination_id=destination_id, destination_name=session_row.destination_name,
+                dest_rel_path=software_gate.committed_rel_path(final_rel_path, final_committed_path),
+                project_name=project_name)
+            held_software = []
         session_row.status = "completed"
         session_row.status_message = (
             f"Completed safely: {c.clean} clean file(s) committed"
             + (f" ({c.infected} quarantined)" if c.infected else "")
+            + (f" ({n_held} software file(s) waiting for approval)" if (n_held := sum(
+                1 for f in manifest_files if f.get("status") == "held_approval")) else "")
         )
         session_row.destination_path = final_committed_path
         session_row.manifest_json = manifest_bytes.decode("utf-8")
@@ -849,6 +879,8 @@ def run_transfer_pipeline(
                               "receipt_in_folder": in_folder})
         _emit("completed", session_row.status_message, destination_path=final_committed_path, stage="done")
     except Exception as exc:
+        software_gate.discard(held_software)
+        held_software = []
         if storage_started and storage_driver:
             try:
                 storage_driver.abort_session()

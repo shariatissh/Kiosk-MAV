@@ -454,6 +454,7 @@ class RoleProfileCreate(BaseModel):
     active_content_action: Literal["block", "allow"] = "block"
     archive_action: Literal["extract", "block"] = "extract"
     software_action: Literal["block", "approved"] = "block"
+    software_approvals: int = Field(default=1, ge=1, le=2)  # 2.15: administrators who must approve a held file
 
 
 class RoleProfileUpdate(BaseModel):
@@ -468,6 +469,7 @@ class RoleProfileUpdate(BaseModel):
     active_content_action: Literal["block", "allow"] | None = None
     archive_action: Literal["extract", "block"] | None = None
     software_action: Literal["block", "approved"] | None = None
+    software_approvals: int | None = Field(default=None, ge=1, le=2)
 
 
 def _validated_role_extensions(raw: list[str], software_on: bool = False) -> list[str]:
@@ -632,6 +634,7 @@ def _serialize_role(r: RoleProfile) -> dict[str, Any]:
         "active_content_action": r.active_content_action or "block",
         "archive_action": r.archive_action or "extract",
         "software_action": r.software_action or "block",
+        "software_approvals": 2 if (getattr(r, "software_approvals", 1) or 1) >= 2 else 1,
     }
 
 
@@ -669,6 +672,7 @@ def api_create_role(
         active_content_action=payload.active_content_action,
         archive_action=payload.archive_action,
         software_action=payload.software_action,
+        software_approvals=payload.software_approvals,
         is_system=False,
     )
     db.add(row)
@@ -714,6 +718,8 @@ def api_update_role(
         row.max_files_per_session = payload.max_files_per_session
     if payload.software_action is not None:
         row.software_action = payload.software_action
+    if payload.software_approvals is not None:
+        row.software_approvals = payload.software_approvals
     software_on = (row.software_action or "block") == "approved"
     if payload.allowed_extensions is not None:
         row.allowed_extensions_json = json.dumps(_validated_role_extensions(payload.allowed_extensions, software_on))
@@ -771,45 +777,115 @@ def api_delete_role(
 
 
 def _software_waiting(db: Session) -> int:
-    from backend.app.db import ApprovedSoftware
+    from backend.app.db import ApprovedSoftware, SoftwareRequest
 
-    return db.query(ApprovedSoftware).filter(ApprovedSoftware.status.in_(("requested", "pending"))).count()
+    return (db.query(SoftwareRequest).filter(SoftwareRequest.status == "waiting").count()
+            + db.query(ApprovedSoftware).filter(ApprovedSoftware.status == "pending").count())
 
 
-# ---- 2.7: approved software (two administrators agree on one exact file, by SHA-256) ----
+# ---- 2.15: software "hold and release" (software_gate / software_release) + the approved list ----
 class SoftwareIn(BaseModel):
     sha256: str = Field(..., min_length=64, max_length=64)
     file_name: str = Field(default="", max_length=255)
     note: str = Field(default="", max_length=500)
+    roles: list[str] = Field(default_factory=list, max_length=100)  # [] = every role with software on
 
 
 class SoftwareDecision(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class SoftwareRequestDecision(BaseModel):
+    scope: Literal["once", "role"] = "once"
+    note: str = Field(default="", max_length=500)
+
+
+def _software_roles(db: Session) -> list[RoleProfile]:
+    return [x for x in db.query(RoleProfile).order_by(RoleProfile.id.asc()).all()
+            if (x.software_action or "block") == "approved"]
+
+
 def _serialize_software(r) -> dict[str, Any]:
+    from backend.app.software_gate import roles_of
+
     return {"id": r.id, "sha256": r.sha256, "file_name": r.file_name, "size_bytes": r.size_bytes, "note": r.note,
             "status": r.status, "requested_by": r.requested_by, "request_count": r.request_count,
             "scan": json.loads(r.scan_json or "[]"), "proposed_by": r.proposed_by, "proposed_at": r.proposed_at,
             "approved_by": r.approved_by, "approved_at": r.approved_at, "closed_by": r.closed_by,
-            "closed_at": r.closed_at, "created_at": r.created_at, "last_seen_at": r.last_seen_at}
+            "closed_at": r.closed_at, "created_at": r.created_at, "last_seen_at": r.last_seen_at,
+            "roles": roles_of(r)}
+
+
+def _list_needs(db: Session, roles: list[str]) -> int:
+    """Approvals an entry of the approved list needs: the strictest of the roles it is for."""
+    pool = [r for r in _software_roles(db) if not roles or r.name in roles]
+    return max([2 if (getattr(r, "software_approvals", 1) or 1) >= 2 else 1 for r in pool] or [1])
 
 
 @router.get("/software")
-def api_list_software(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
-    from backend.app.db import ApprovedSoftware
+def api_list_software(admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.db import ApprovedSoftware, SoftwareRequest
+    from backend.app.software_release import admin_usernames, serialize
 
-    order = {"requested": 0, "pending": 1, "approved": 2, "rejected": 3, "revoked": 4}
-    rows = db.query(ApprovedSoftware).all()
+    order = {"pending": 0, "approved": 1, "rejected": 2, "revoked": 3, "requested": 4}
+    rows = [r for r in db.query(ApprovedSoftware).all() if r.status != "requested"]
     rows.sort(key=lambda r: (order.get(r.status, 9), -(r.id or 0)))
-    roles = [x.display_name or x.name for x in db.query(RoleProfile).all() if (x.software_action or "block") == "approved"]
-    return {"items": [_serialize_software(r) for r in rows], "roles_with_software": roles}
+    open_reqs = (db.query(SoftwareRequest).filter(SoftwareRequest.status.in_(("waiting", "approved")))
+                 .order_by(SoftwareRequest.id.asc()).all())
+    closed = (db.query(SoftwareRequest).filter(SoftwareRequest.status.notin_(("waiting", "approved")))
+              .order_by(SoftwareRequest.id.desc()).limit(100).all())
+    roles = _software_roles(db)
+    return {
+        "requests": [serialize(db, r) for r in open_reqs], "closed": [serialize(db, r) for r in closed],
+        "items": [_serialize_software(r) for r in rows],
+        "roles_with_software": [x.display_name or x.name for x in roles],
+        "software_roles": [{"name": x.name, "label": x.display_name or x.name,
+                            "approvals": 2 if (getattr(x, "software_approvals", 1) or 1) >= 2 else 1} for x in roles],
+        "admins": len(admin_usernames(db)), "me": admin.username,
+    }
+
+
+def _release_call(fn, *args):
+    from backend.app.software_release import ReleaseError
+
+    try:
+        return fn(*args)
+    except ReleaseError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+
+@router.post("/software/requests/{req_id}/approve")
+def api_approve_software_request(req_id: int, payload: SoftwareRequestDecision,
+                                 admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app import software_release
+
+    row = _release_call(software_release.approve, db, req_id, admin.username, payload.scope, payload.note)
+    return software_release.serialize(db, row)
+
+
+@router.post("/software/requests/{req_id}/reject")
+def api_reject_software_request(req_id: int, payload: SoftwareDecision,
+                                admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app import software_release
+
+    row = _release_call(software_release.reject, db, req_id, admin.username, payload.note)
+    return software_release.serialize(db, row)
+
+
+@router.post("/software/requests/{req_id}/retry")
+def api_retry_software_request(req_id: int, admin: CurrentUser = Depends(require_admin),
+                               db: Session = Depends(get_db)):
+    from backend.app import software_release
+
+    row = _release_call(software_release.retry, db, req_id, admin.username)
+    return software_release.serialize(db, row)
 
 
 @router.post("/software")
 def api_add_software(payload: SoftwareIn, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
-    """An administrator proposes a file by its SHA-256 (e.g. from the vendor's download page). A second
-    administrator must confirm it before it counts."""
+    """Approve a file in advance by its SHA-256 (e.g. from the vendor's download page), for some roles or for all.
+    It counts at once when those roles need one approval; with a role that needs two, another administrator
+    confirms it."""
     import re
 
     from backend.app.db import ApprovedSoftware, utcnow
@@ -817,6 +893,11 @@ def api_add_software(payload: SoftwareIn, admin: CurrentUser = Depends(require_a
     h = payload.sha256.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", h):
         raise HTTPException(status_code=400, detail="کد فایل (SHA-256) باید دقیقاً ۶۴ نویسه از 0 تا 9 و a تا f باشد.")
+    known = {r.name for r in _software_roles(db)}
+    roles = [r for r in dict.fromkeys(x.strip() for x in payload.roles) if r]
+    unknown = [r for r in roles if r not in known]
+    if unknown:
+        raise HTTPException(status_code=400, detail="این نقش‌ها نرم‌افزار ندارند: " + "، ".join(unknown))
     row = db.query(ApprovedSoftware).filter(ApprovedSoftware.sha256 == h).first()
     if row and row.status in ("pending", "approved"):
         raise HTTPException(status_code=409, detail="این فایل از قبل در فهرست هست.")
@@ -825,11 +906,18 @@ def api_add_software(payload: SoftwareIn, admin: CurrentUser = Depends(require_a
         db.add(row)
     row.file_name = payload.file_name.strip() or row.file_name
     row.note = payload.note.strip() or row.note
-    row.status, row.proposed_by, row.proposed_at = "pending", admin.username, utcnow()
-    row.approved_by, row.approved_at, row.closed_by, row.closed_at = "", None, "", None
+    row.roles_json = json.dumps(roles, ensure_ascii=False)
+    row.proposed_by, row.proposed_at = admin.username, utcnow()
+    row.closed_by, row.closed_at = "", None
+    if _list_needs(db, roles) >= 2:
+        row.status, row.approved_by, row.approved_at = "pending", "", None
+        action = "admin.software_proposed"
+    else:
+        row.status, row.approved_by, row.approved_at = "approved", admin.username, utcnow()
+        action = "admin.software_approved"
     db.commit()
     db.refresh(row)
-    record_audit(action="admin.software_proposed", actor=admin.username, severity="WARNING",
+    record_audit(action=action, actor=admin.username, severity="WARNING",
                  resource_type="approved_software", resource_id=h, details=_serialize_software(row), db=db)
     return _serialize_software(row)
 
@@ -837,39 +925,31 @@ def api_add_software(payload: SoftwareIn, admin: CurrentUser = Depends(require_a
 @router.post("/software/{item_id}/approve")
 def api_approve_software(item_id: int, payload: SoftwareDecision, admin: CurrentUser = Depends(require_admin),
                          db: Session = Depends(get_db)):
-    """requested -> pending (first admin agrees) -> approved (a second, different admin confirms)."""
+    """Second approval of a file added in advance for a role that needs two administrators."""
     from backend.app.db import ApprovedSoftware, utcnow
 
     row = db.query(ApprovedSoftware).filter(ApprovedSoftware.id == item_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Not found")
-    if row.requested_by and row.requested_by == admin.username:
-        raise HTTPException(status_code=403, detail="کسی که فایل را آورده نمی‌تواند خودش آن را تأیید کند.")
+    if row.status != "pending":
+        raise HTTPException(status_code=409, detail="این فایل منتظر تأیید دوم نیست.")
+    if row.proposed_by == admin.username:
+        raise HTTPException(status_code=409, detail=(
+            "شما این فایل را اضافه کرده‌اید. تأیید دوم باید با حساب یک مدیر دیگر انجام شود."))
     if payload.note.strip():
         row.note = payload.note.strip()
-    if row.status in ("requested", "rejected", "revoked"):
-        row.status, row.proposed_by, row.proposed_at = "pending", admin.username, utcnow()
-        row.approved_by, row.approved_at, row.closed_by, row.closed_at = "", None, "", None
-        action = "admin.software_proposed"
-    elif row.status == "pending":
-        if row.proposed_by == admin.username:
-            raise HTTPException(status_code=409, detail=(
-                "شما این فایل را پیشنهاد داده‌اید. تأیید نهایی باید با حساب یک مدیر دیگر انجام شود."))
-        row.status, row.approved_by, row.approved_at = "approved", admin.username, utcnow()
-        action = "admin.software_approved"
-    else:
-        raise HTTPException(status_code=409, detail="این فایل از قبل تأیید شده است.")
+    row.status, row.approved_by, row.approved_at = "approved", admin.username, utcnow()
     db.commit()
     db.refresh(row)
-    record_audit(action=action, actor=admin.username, severity="WARNING", resource_type="approved_software",
-                 resource_id=row.sha256, details=_serialize_software(row), db=db)
+    record_audit(action="admin.software_approved", actor=admin.username, severity="WARNING",
+                 resource_type="approved_software", resource_id=row.sha256, details=_serialize_software(row), db=db)
     return _serialize_software(row)
 
 
 @router.post("/software/{item_id}/reject")
 def api_reject_software(item_id: int, payload: SoftwareDecision, admin: CurrentUser = Depends(require_admin),
                         db: Session = Depends(get_db)):
-    """Turns down a request or a proposal, or revokes an approved file (it stops being released at once)."""
+    """Turns down a proposal, or removes a file from the approved list (it is held for approval again from now on)."""
     from backend.app.db import ApprovedSoftware, utcnow
 
     row = db.query(ApprovedSoftware).filter(ApprovedSoftware.id == item_id).first()

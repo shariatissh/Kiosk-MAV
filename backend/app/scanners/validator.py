@@ -234,7 +234,7 @@ def fast_preflight_validate_file(
                                 reason=f"کیوسک نمی‌تواند محتوای فرمت «.{ext}» را بررسی کند، پس آن را قبول نمی‌کند")
 
     # 2.7: an allowed software format IS a program, so a program signature is expected; it is released only
-    # when its exact SHA-256 was approved by two administrators (pipeline/engine.py), whatever its header says.
+    # when every engine says clean and administrators approved it (software_gate.py, 2.15 hold and release), whatever its header says.
     if ext in SOFTWARE_EXTS:
         if not claimed_ok:
             return ValidationResult(status=ValidationStatus.SPOOFED, detected_mime=detected_mime, verdict="disguised",

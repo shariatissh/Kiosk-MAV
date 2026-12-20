@@ -3,17 +3,14 @@
 These files run code by design, so a content check can only prove *what kind* of file it is, never that it is
 safe. Saeed's decision (2026-12-07): they may be transferred only with strict guards, all of them required:
 
-1. the user's role has "Software: only approved files" switched on (off by default; the formats below can
-   not be ticked for any other role);
+1. the user's role has "Software: with an administrator's approval" switched on (off by default; the formats below
+   can not be ticked for any other role);
 2. every antivirus that scanned the file says clean (not just the policy's minimum number);
-3. the file's exact SHA-256 is on the **approved software** list;
-4. an entry joins that list only after two different administrators agreed (one proposes, another confirms;
-   neither may be the person who brought the file);
-5. every step is audited (WARNING), and the signed transfer manifest names both approvers.
+3. its exact SHA-256 is on the approved list for the user's role, or (2.15, "hold and release") it waits on the
+   kiosk, encrypted, until one or two administrators (a role setting) approve it, and is then delivered by itself;
+4. every step is audited (WARNING), and the signed receipt names the approvers.
 
-When a user brings an unapproved file, the transfer leaves it out and the kiosk records an approval request
-with the file's code (SHA-256), name, size and antivirus results, so the administrators do not need to
-type a hash by hand.
+See software_gate.py and software_release.py.
 """
 
 from __future__ import annotations
