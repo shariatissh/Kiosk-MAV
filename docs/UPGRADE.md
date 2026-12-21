@@ -15,6 +15,12 @@ Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the ins
 setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
 (without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
 
+# Upgrading to 2.16.0
+
+- Nothing to do: no database migration and no setting changes. *File protection › File test* now takes several
+  files at once (up to 100, 500 MB together), tested as one transfer. A page left open from 2.15 still works (one
+  file per test); reload it to drop several.
+
 # Upgrading to 2.15.0
 
 - Database migration `0013_v215` (runs by itself): table `software_requests`, column

@@ -1,7 +1,9 @@
 """2.13: the administrator's "File test" page (File protection › File test).
 
-An administrator drops one file, picks a role and a destination, and sees what the kiosk would do with that file in
-a real transfer, and why. The file runs through the **same code** as a transfer, in a dry run:
+An administrator drops one or more files (2.16: up to ``MAX_UPLOADS`` in one test), picks a role and a destination,
+and sees what the kiosk would do with each file in a real transfer, and why. Several files are tested together as
+**one transfer**: the role's limits on file count and total size apply to them as a whole, and a file that stops the
+transfer stops it for all of them. The file runs through the **same code** as a transfer, in a dry run:
 
   archives opened as the role says (``usb.monitor.collect_selected_files``) -> quick check of names, formats and real
   content (``pipeline.preflight.evaluate_preflight``) -> deep content check (``scanners.validator.validate_media_file``)
@@ -10,8 +12,12 @@ a real transfer, and why. The file runs through the **same code** as a transfer,
 
 Nothing is transferred, quarantined, recorded as a transfer or requested for approval. The file lives only in the
 scratch folder (``<scratch>/filetest/<id>``) and is deleted as soon as the test ends (and at start-up if the kiosk
-stopped in the middle). One test runs at a time on the whole kiosk, the file is at most ``MAX_MB``, and the only record
-is one ``admin.file_test`` audit line with the file's name and the verdict. The live screen polls
+stopped in the middle). One test runs at a time on the whole kiosk, its files together are at most ``MAX_MB``, and the
+only record is one ``admin.file_test`` audit line with the files' names and the verdict.
+
+Upload (2.16): the page sends the files one after another to the same address, each as a raw body. The first request
+takes the kiosk's test slot and answers with the test's id; the next ones name that id (``test_id``); the one with
+``last=1`` starts the test. A test whose upload stopped half way frees the slot by itself after ``IDLE_SECONDS``. The live screen polls
 ``GET /api/admin/file-test/{id}``: phases, each engine's state and the result are real, nothing is invented.
 """
 
@@ -34,7 +40,9 @@ from backend.app.auth.security import CurrentUser, require_admin
 from backend.app.config import get_config_manager
 from backend.app.db import get_db
 
-MAX_MB = 500                 # largest file an administrator may test
+MAX_MB = 500                 # the files of one test together (2.16: one file before)
+MAX_UPLOADS = 100            # 2.16: files an administrator may drop into one test
+IDLE_SECONDS = 120           # 2.16: an upload that stopped half way frees the kiosk's test slot after this
 MAX_FILES = 1000             # files inside one archive that a test checks
 KEEP_SECONDS = 15 * 60       # a finished result stays readable this long (the file itself is already gone)
 PHASES = ("open", "type", "content", "antivirus", "decide")
@@ -93,6 +101,9 @@ class FileTestJob:
     files_total: int = 0
     files_done: int = 0
     current: str = ""
+    uploads: list[dict[str, Any]] = field(default_factory=list)   # 2.16: the dropped files, {"name", "size"}
+    touched: float = field(default_factory=time.monotonic)        # last byte received (upload phase)
+    receiving: bool = False
     engines: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] | None = None
     error: str = ""
@@ -111,6 +122,7 @@ class FileTestJob:
         with self.lock:
             out: dict[str, Any] = {
                 "id": self.id, "phase": self.phase, "name": self.name, "size": self.size,
+                "count": len(self.uploads), "names": [u["name"] for u in self.uploads[:MAX_UPLOADS]],
                 "elapsed": round((self.finished or now) - self.started, 1),
                 "files_total": self.files_total, "files_done": self.files_done, "current": self.current,
                 "engines": [dict(e) for e in self.engines],
@@ -130,6 +142,11 @@ _running: list[FileTestJob] = []   # at most one: the test that holds the kiosk'
 
 def reserve(username: str, role: str, destination_id: int, name: str) -> FileTestJob:
     """Takes the kiosk's single test slot before the upload starts (FileTestBusy when another test runs)."""
+    with _jobs_lock:
+        stale = [j for j in _running if j.phase == "upload" and not j.receiving
+                 and time.monotonic() - j.touched > IDLE_SECONDS]
+    for j in stale:   # the page that started this upload went away; nothing of it is kept
+        release(j, "cancelled")
     with _jobs_lock:
         now = time.monotonic()
         for jid, j in list(_jobs.items()):
@@ -179,9 +196,28 @@ def get_job(job_id: str) -> FileTestJob | None:
         return _jobs.get(job_id)
 
 
+def drive_dir(job: FileTestJob) -> Path:
+    """The uploaded files sit together in a folder that plays the part of the USB drive."""
+    return job.folder / "drive"
+
+
 def drive_path(job: FileTestJob) -> Path:
-    """The uploaded file sits alone in a folder that plays the part of the USB drive."""
-    return job.folder / "drive" / job.name
+    """The first uploaded file (2.13 had only one)."""
+    return drive_dir(job) / job.name
+
+
+def unique_name(job: FileTestJob, raw: str) -> str:
+    """Two dropped files with the same name (from two folders) both stay: the second becomes ``name (2).ext``."""
+    name = safe_name(raw).rstrip(":") or "file"   # "x::" is how the kiosk names an archive's folder
+    taken = {u["name"].lower() for u in job.uploads}
+    if name.lower() not in taken:
+        return name
+    p = PurePosixPath(name)
+    stem, suf = (p.stem, p.suffix) if p.stem else (name, "")
+    i = 2
+    while f"{stem} ({i}){suf}".lower() in taken:
+        i += 1
+    return f"{stem} ({i}){suf}"
 
 
 def start(job: FileTestJob) -> None:
@@ -202,10 +238,16 @@ def start(job: FileTestJob) -> None:
 def _audit(job: FileTestJob, verdict: str) -> None:
     from backend.app.audit import record_audit
 
-    # only the file's name and the verdict (plus the role and destination it was tested against); no content,
-    # no hash, nothing that could rebuild the file
-    record_audit(action="admin.file_test", actor=job.username, resource_type="file_test", resource_id=job.name[:200],
-                 details={"file": job.name, "verdict": verdict, "role": job.role, "destination_id": job.destination_id})
+    # only the files' names and the verdict (plus the role and destination they were tested against); no content,
+    # no hash, nothing that could rebuild a file
+    names = [u["name"] for u in job.uploads] or [job.name]
+    rid = names[0] if len(names) == 1 else f"{names[0]} (+{len(names) - 1})"
+    details: dict[str, Any] = {"file": names[0], "verdict": verdict, "role": job.role,
+                               "destination_id": job.destination_id}
+    if len(names) > 1:
+        details.update(files=names[:MAX_UPLOADS], count=len(names))
+    record_audit(action="admin.file_test", actor=job.username, resource_type="file_test", resource_id=rid[:200],
+                 details=details)
 
 
 # ------------------------------------------------------------------------------------------------- the dry run
@@ -300,8 +342,12 @@ def _run(job: FileTestJob) -> dict[str, Any]:
     try:
         policy, role_pol = apply_role_to_policy(job.role, global_policy=cfg.policy, db=db)
         dest = db.query(StorageDestination).filter(StorageDestination.id == job.destination_id).first()
-        top = drive_path(job)
-        job.sha256 = _sha256(top)
+        drive = drive_dir(job)
+        if not job.uploads:   # 2.13 callers that wrote a single file themselves
+            job.uploads = [{"name": job.name, "size": job.size}]
+        tops = [drive / u["name"] for u in job.uploads]
+        shas = {u["name"]: _sha256(t) for u, t in zip(job.uploads, tops, strict=True)}
+        job.sha256 = shas[job.uploads[0]["name"]]
         start_problems: list[dict[str, Any]] = []
 
         # the transfer's start conditions: healthy engines, destination switched on and allowed for the role
@@ -313,21 +359,38 @@ def _run(job: FileTestJob) -> dict[str, Any]:
         elif role_pol.allowed_destination_ids and dest.id not in role_pol.allowed_destination_ids:
             start_problems.append({"code": "dest_role", "reason": dest.name})
 
-        # 1. archives open like on a drive (the role decides), the file sits alone in a folder playing the drive
+        # 1. archives open like on a drive (the role decides); the files sit together in a folder playing the drive.
+        # Each dropped file is walked on its own so every file found (an archive's content too) is known to belong
+        # to the file that was dropped.
         job.set_phase("open")
-        drive = top.parent
         expand = role_pol.archive_action == "extract"
-        listed = collect_selected_files(drive, None, expand_archives=expand, allowed_exts=role_pol.allowed_extensions,
-                                        actor=job.username, quiet=True)
-        if len(listed) > MAX_FILES:
-            raise ValueError(f"the archive holds {len(listed)} files; a test checks at most {MAX_FILES}")
-        opened = expand and not (len(listed) == 1 and listed[0][0] == top)
+        listed: list[tuple[Path, str, int]] = []
+        owner: dict[str, int] = {}          # path in the test -> index of the dropped file it came from
+        for i, u in enumerate(job.uploads):
+            if job.cancel.is_set():
+                raise FileTestCancelled()
+            with job.lock:
+                job.current = u["name"]
+            part = collect_selected_files(drive, [u["name"]], expand_archives=expand,
+                                          allowed_exts=role_pol.allowed_extensions, actor=job.username, quiet=True)
+            for src, rel, size in part:
+                if rel in owner:   # two archives opening into the same folder name (a.zip and a.rar)
+                    head, _, rest = rel.partition("/")
+                    k = 2
+                    while f"{head}-{k}/{rest}" in owner:
+                        k += 1
+                    rel = f"{head}-{k}/{rest}"
+                owner[rel] = i
+                listed.append((src, rel, size))
+            if len(listed) > MAX_FILES:
+                raise ValueError(f"the files hold {len(listed)} files; a test checks at most {MAX_FILES}")
         with job.lock:
             job.files_total = len(listed)
+            job.current = ""
         entries: dict[str, dict[str, Any]] = {}
         for src, rel, size in listed:
             entries[rel] = _file_entry(rel, size, _real_type(src))
-        archive_left = opened and all(src != top for src, _, _ in listed)
+            entries[rel]["upload"] = owner[rel]
 
         # 2. quick check: names, role formats, real content against the name, size limits
         job.set_phase("type")
@@ -418,7 +481,7 @@ def _run(job: FileTestJob) -> dict[str, Any]:
 
                 all_clean = bool(res) and len(res) >= max(1, len(scanners)) and all(
                     r.verdict == ScanVerdict.CLEAN for r in res)
-                sha = job.sha256 if srcs[rel] == top else _sha256(srcs[rel])
+                sha = shas[rel] if rel in shas and srcs[rel] in tops else _sha256(srcs[rel])
                 row = db.query(ApprovedSoftware).filter(ApprovedSoftware.sha256 == sha).first()
                 if not all_clean:
                     e.update(outcome="not_transferred", rule={"code": "software", "value": "not_clean"},
@@ -441,7 +504,7 @@ def _run(job: FileTestJob) -> dict[str, Any]:
         verdict = "start" if start_problems else ORDER[worst]
         if not files:
             verdict = "start" if start_problems else "not_transferred"
-        # what happens to the whole transfer the file would be in
+        # what happens to the whole transfer the files would be in
         effect = "none"
         if start_problems:
             effect = "no_start"
@@ -452,17 +515,38 @@ def _run(job: FileTestJob) -> dict[str, Any]:
         elif any(f["outcome"] == "disguised" for f in files):
             effect = "stops" if policy.spoof_action == "strict_abort_rollback" else "continues"
         counts = {k: sum(1 for f in files if f["outcome"] == k) for k in ORDER if k != "start"}
+        allowed = _allowed(policy)
+
+        # 2.16: one answer per dropped file (its own verdict, its files, each engine's answer for it)
+        uploads: list[dict[str, Any]] = []
+        for i, (u, t) in enumerate(zip(job.uploads, tops, strict=True)):
+            mine = [f for f in files if f.get("upload") == i]
+            w = min((ORDER.index(f["outcome"] or "pass") for f in mine), default=ORDER.index("not_transferred"))
+            opened = expand and not (len(mine) == 1 and srcs.get(mine[0]["path"]) == t)
+            ext = _ext(u["name"])
+            uploads.append({
+                "index": i, "name": u["name"], "size": u["size"], "sha256": shas[u["name"]], "ext": ext,
+                "real": _real_type(t), "claimed": _claimed(ext), "match": _matches(t, ext),
+                "allows_ext": ext in allowed, "verdict": ORDER[w],
+                "archive": {"opened": opened, "files": len(mine),
+                            "left_out": opened and all(srcs.get(f["path"]) != t for f in mine),
+                            "action": role_pol.archive_action} if opened or _is_archive(u["name"]) else None,
+                "paths": [f["path"] for f in mine],
+                "counts": {k: sum(1 for f in mine if f["outcome"] == k) for k in ORDER if k != "start"},
+                "engines": _engines_of(mine, scanners),
+            })
+        first = uploads[0]
         return {
             "verdict": verdict, "effect": effect, "start_problems": start_problems,
-            "name": job.name, "size": job.size, "sha256": job.sha256, "ext": _ext(job.name),
-            "real": _real_type(top), "claimed": _claimed(_ext(job.name)), "match": _matches(top, _ext(job.name)),
-            "archive": {"opened": opened, "files": len(listed), "left_out": archive_left,
-                                                 "action": role_pol.archive_action} if opened or _is_archive(job.name)
-            else None,
-            "role": {"name": role_pol.name, "display_name": role_pol.display_name,
-                     "allows_ext": _ext(job.name) in _allowed(policy),
+            # the first dropped file's answer at the top, as in 2.13 (the page shows it alone when only one was sent)
+            "name": first["name"], "size": first["size"], "sha256": first["sha256"], "ext": first["ext"],
+            "real": first["real"], "claimed": first["claimed"], "match": first["match"], "archive": first["archive"],
+            "uploads": uploads, "count": len(uploads), "total_size": sum(u["size"] for u in uploads),
+            "role": {"name": role_pol.name, "display_name": role_pol.display_name, "allows_ext": first["allows_ext"],
                      "archive_action": role_pol.archive_action, "active_content_action": role_pol.active_content_action,
-                     "software_action": role_pol.software_action, "max_file_size_mb": role_pol.max_file_size_mb},
+                     "software_action": role_pol.software_action, "max_file_size_mb": role_pol.max_file_size_mb,
+                     "max_files_per_session": role_pol.max_files_per_session,
+                     "max_session_size_mb": role_pol.max_session_size_mb},
             "destination": {"id": dest.id, "name": dest.name, "driver": dest.driver, "enabled": dest.enabled}
             if dest else None,
             "policy": {"malware_action": policy.malware_action, "spoof_action": policy.spoof_action,
@@ -474,6 +558,29 @@ def _run(job: FileTestJob) -> dict[str, Any]:
         }
     finally:
         db.close()
+
+
+def _engines_of(files: list[dict[str, Any]], scanners: list[Any]) -> list[dict[str, Any]]:
+    """Each engine's answer for one dropped file (all the files found in it): the worst answer, the first threat,
+    the time it spent. Same shape as the live screen's engine rows."""
+    out: list[dict[str, Any]] = []
+    for s in scanners:
+        rows = [e for f in files for e in f.get("engines", []) if e["engine"] == s.name]
+        if not rows:
+            out.append({"id": s.engine_id, "name": s.name, "type": s.engine_type, "required": bool(s.required),
+                        "state": "done", "verdict": "none", "found": 0, "threat": "", "db_version": "", "ms": 0,
+                        "details": ""})
+            continue
+        bad = [r for r in rows if r["verdict"] == "infected"]
+        err = [r for r in rows if r["verdict"] == "error"]
+        skip = [r for r in rows if r["verdict"].startswith("skipped")]
+        out.append({"id": s.engine_id, "name": s.name, "type": s.engine_type, "required": bool(s.required),
+                    "state": "done", "verdict": "infected" if bad else "error" if err else "skipped" if skip else "clean",
+                    "found": len(bad), "threat": bad[0]["threat"] if bad else "",
+                    "db_version": next((r["db_version"] for r in rows if r["db_version"]), ""),
+                    "ms": sum(int(r["ms"] or 0) for r in rows),
+                    "details": (err[0]["details"] if err else skip[0]["details"] if skip else "")[:300]})
+    return out
 
 
 def _claimed(ext: str) -> dict[str, str]:
@@ -552,7 +659,7 @@ def api_options(admin: CurrentUser = Depends(_admin), db: Session = Depends(get_
     with _jobs_lock:
         busy = _running[0].username if _running else ""
     return {
-        "max_mb": MAX_MB, "busy_by": busy,
+        "max_mb": MAX_MB, "max_files": MAX_UPLOADS, "busy_by": busy,
         "roles": [{"name": r.name, "display_name": r.display_name or r.name, "is_admin": bool(r.is_admin)} for r in roles],
         "destinations": [{"id": d.id, "name": d.name, "driver": d.driver, "enabled": bool(d.enabled),
                           "is_default": bool(d.is_default)} for d in dests],
@@ -560,54 +667,91 @@ def api_options(admin: CurrentUser = Depends(_admin), db: Session = Depends(get_
 
 
 @router.post("")
-async def api_start(request: Request, role: str, destination_id: int, admin: CurrentUser = Depends(_admin),
+async def api_start(request: Request, role: str, destination_id: int, test_id: str = "", last: bool = True,
+                    count: int = 1, total: int = 0, admin: CurrentUser = Depends(_admin),
                     db: Session = Depends(get_db)):
-    """Starts a test. The page sends the file as the raw body (``application/octet-stream``, its name URL-encoded in
-    ``X-File-Name``). The kiosk's single test slot is taken before a byte is written, so two uploads never fill the
-    scratch disk at once; the file is refused as soon as it passes ``MAX_MB``."""
+    """Sends one file of a test. The page sends each file as the raw body (``application/octet-stream``, its name
+    URL-encoded in ``X-File-Name``).
+
+    2.16, several files: the first request (no ``test_id``) takes the kiosk's single test slot before a byte is
+    written, so two uploads never fill the scratch disk at once, and may say how many files (``count``) and bytes
+    (``total``) will follow so a test that cannot fit is refused at once. The next requests name the test
+    (``test_id``); the one with ``last=1`` (the default, so one request is a whole single-file test) starts it. The
+    files together are refused as soon as they pass ``MAX_MB``; any refused upload ends the whole test and frees the
+    slot."""
     from urllib.parse import unquote
 
     from backend.app.db import RoleProfile, StorageDestination
 
-    if not db.query(RoleProfile).filter(RoleProfile.name == role).first():
-        raise HTTPException(status_code=400, detail={"code": "ROLE", "message": "Unknown role"})
-    if not db.query(StorageDestination).filter(StorageDestination.id == destination_id).first():
-        raise HTTPException(status_code=400, detail={"code": "DESTINATION", "message": "Unknown destination"})
     limit = MAX_MB * 1024 * 1024
+    too_big = HTTPException(status_code=413, detail={"code": "TOO_BIG",
+                                                     "message": f"The files are larger than {MAX_MB} MB together"})
     size = request.headers.get("content-length", "")
-    if size.isdigit() and int(size) > limit:
-        raise HTTPException(status_code=413, detail={"code": "TOO_BIG", "message": f"The file is larger than {MAX_MB} MB"})
-    cfg = get_config_manager().config
-    root = work_root()
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if size.isdigit():
-        usage = shutil.disk_usage(root)
-        if ((usage.used + int(size)) / usage.total) * 100 >= cfg.policy.scratch_max_usage_percent \
-                or usage.free < int(size) + 256 * 1024 * 1024:
-            raise HTTPException(status_code=507, detail={"code": "NO_SPACE", "message": "Not enough scratch space"})
+    if test_id:
+        job = get_job(test_id)
+        if job is None or job.username != admin.username or job.phase != "upload" or job.receiving:
+            raise HTTPException(status_code=404, detail={"code": "GONE", "message": "This test is no longer kept"})
+        if len(job.uploads) >= MAX_UPLOADS:
+            release(job, "failed", "upload")
+            raise HTTPException(status_code=400, detail={"code": "TOO_MANY", "max": MAX_UPLOADS,
+                                                         "message": f"At most {MAX_UPLOADS} files in one test"})
+        if size.isdigit() and job.size + int(size) > limit:
+            release(job, "failed", "upload")
+            raise too_big
+    else:
+        if not db.query(RoleProfile).filter(RoleProfile.name == role).first():
+            raise HTTPException(status_code=400, detail={"code": "ROLE", "message": "Unknown role"})
+        if not db.query(StorageDestination).filter(StorageDestination.id == destination_id).first():
+            raise HTTPException(status_code=400, detail={"code": "DESTINATION", "message": "Unknown destination"})
+        if count > MAX_UPLOADS:
+            raise HTTPException(status_code=400, detail={"code": "TOO_MANY", "max": MAX_UPLOADS,
+                                                         "message": f"At most {MAX_UPLOADS} files in one test"})
+        need = max(int(size) if size.isdigit() else 0, max(0, total))
+        if need > limit:
+            raise too_big
+        cfg = get_config_manager().config
+        root = work_root()
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if need:
+            usage = shutil.disk_usage(root)
+            if ((usage.used + need) / usage.total) * 100 >= cfg.policy.scratch_max_usage_percent \
+                    or usage.free < need + 256 * 1024 * 1024:
+                raise HTTPException(status_code=507, detail={"code": "NO_SPACE", "message": "Not enough scratch space"})
+        try:
+            job = reserve(admin.username, role, destination_id, unquote(request.headers.get("x-file-name", "")))
+        except FileTestBusy as exc:
+            raise HTTPException(status_code=409, detail={"code": "BUSY", "by": exc.by,
+                                                         "message": "Another file test is running"}) from exc
+    name = unique_name(job, unquote(request.headers.get("x-file-name", "")))
+    target = drive_dir(job) / name
+    received = 0
+    job.receiving = True
     try:
-        job = reserve(admin.username, role, destination_id, unquote(request.headers.get("x-file-name", "")))
-    except FileTestBusy as exc:
-        raise HTTPException(status_code=409, detail={"code": "BUSY", "by": exc.by,
-                                                     "message": "Another file test is running"}) from exc
-    target = drive_path(job)
-    total = 0
-    try:
-        target.parent.mkdir(parents=True, mode=0o700)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with target.open("xb") as out:
             async for chunk in request.stream():
-                total += len(chunk)
-                if total > limit:
-                    raise HTTPException(status_code=413, detail={"code": "TOO_BIG",
-                                                                 "message": f"The file is larger than {MAX_MB} MB"})
+                received += len(chunk)
+                if job.size + received > limit:
+                    raise too_big
+                if job.cancel.is_set():
+                    raise HTTPException(status_code=409, detail={"code": "CANCELLED", "message": "The test was stopped"})
                 out.write(chunk)
-        if total == 0:
-            raise HTTPException(status_code=400, detail={"code": "EMPTY", "message": "The file is empty"})
+        if received == 0:
+            raise HTTPException(status_code=400, detail={"code": "EMPTY", "message": "The file is empty",
+                                                         "name": name})
     except BaseException:
+        job.receiving = False
         release(job, "failed", "upload")
         raise
-    job.size = total
-    start(job)
+    with job.lock:
+        if not job.uploads:
+            job.name = name
+        job.uploads.append({"name": name, "size": received})
+        job.size += received
+        job.touched = time.monotonic()
+        job.receiving = False
+    if last:
+        start(job)
     return job.snapshot()
 
 
@@ -625,4 +769,6 @@ def api_cancel(job_id: str, admin: CurrentUser = Depends(_admin)):
     if job is None or job.username != admin.username:
         raise HTTPException(status_code=404, detail={"code": "GONE", "message": "This test is no longer kept"})
     job.cancel.set()
+    if job.phase == "upload" and not job.receiving:   # 2.16: between two files no thread runs yet; end it here
+        release(job, "cancelled")
     return {"ok": True}

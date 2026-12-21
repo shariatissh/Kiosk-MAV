@@ -4170,8 +4170,8 @@ PAGES.filetest = async (box) => {
   ft.opts = opts;
   if (!ft.role || !opts.roles.some((r) => r.name === ft.role)) ft.role = (opts.roles.find((r) => !r.is_admin) || opts.roles[0] || {}).name || "";
   if (!ft.dest || !opts.destinations.some((d) => d.id === ft.dest)) ft.dest = (opts.destinations.find((d) => d.enabled) || opts.destinations[0] || {}).id || 0;
-  box.innerHTML = `<div id="ft-root">${pageHead(L("آزمایش فایل", "File test"), L("یک فایل را بیندازید تا ببینید کیوسک در انتقال واقعی با آن چه می‌کند و چرا. فایل ذخیره نمی‌شود.", "Drop a file to see what the kiosk would do with it in a real transfer, and why. The file is not kept."))}<div id="ft-body" class="stack"></div></div>`;
-  if (ft.snap && ft.snap.phase === "done") ftResult(); else if (ft.running) ftLive(); else ftEmpty();
+  box.innerHTML = `<div id="ft-root">${pageHead(L("آزمایش فایل", "File test"), L("یک یا چند فایل را بیندازید تا ببینید کیوسک در انتقال واقعی با هر کدام چه می‌کند و چرا. فایل‌ها ذخیره نمی‌شوند.", "Drop one or more files to see what the kiosk would do with each in a real transfer, and why. The files are not kept."))}<div id="ft-body" class="stack"></div></div>`;
+  if (ft.snap && ft.snap.phase === "done" && ft.snap.result) ftResult(); else if (ft.running) ftLive(); else ftEmpty();
 };
 const ftRole = () => (S.cache.ft.opts.roles.find((r) => r.name === S.cache.ft.role) || {});
 const ftDest = () => (S.cache.ft.opts.destinations.find((d) => d.id === S.cache.ft.dest) || {});
@@ -4198,17 +4198,17 @@ function ftEmpty() {
     <div class="card">${ftSelects()}</div>
     <label class="mav-drop ft-drop" id="ft-drop" for="ft-file" ${noDest ? 'aria-disabled="true"' : ""}>
       <span class="d-icon">${ic("arrow-up")}</span>
-      <span class="d-title">${L("فایل را اینجا بکشید و رها کنید", "Drag and drop the file here")}</span>
-      <span class="d-text">${L(`یا <b>برای انتخاب فایل بزنید</b> · هر بار یک فایل، تا ${num(opts.max_mb)} مگابایت`, `or <b>tap to choose a file</b> · one file at a time, up to ${opts.max_mb} MB`)}</span>
-      <input type="file" id="ft-file" hidden ${noDest ? "disabled" : ""} /></label>
+      <span class="d-title">${L("فایل‌ها را اینجا بکشید و رها کنید", "Drag and drop the files here")}</span>
+      <span class="d-text">${L(`یا <b>برای انتخاب فایل بزنید</b> · یک یا چند فایل (تا ${num(opts.max_files || 1)} فایل)، روی هم تا ${num(opts.max_mb)} مگابایت`, `or <b>tap to choose files</b> · one or more (up to ${opts.max_files || 1} files), ${opts.max_mb} MB together`)}</span>
+      <input type="file" id="ft-file" multiple hidden ${noDest ? "disabled" : ""} /></label>
     <div class="ft-sec-head"><div class="section-title">${L("کیوسک این‌ها را بررسی می‌کند، درست مثل یک انتقال واقعی", "The kiosk checks these, exactly as in a real transfer")}</div></div>
     <div class="ft-checks">
       <div class="ft-check"><span class="item-icon">${ic("file-type", "ic-sm")}</span><b>${L("نوع واقعی فایل", "The file's real type")}</b><span>${L("محتوای فایل با پسوند نامش مقایسه می‌شود تا فایل جعلی (مثلاً برنامه‌ای با نام عکس) پیدا شود.", "The content is compared with the name's extension to find a disguised file (a program named as a photo, for example).")}</span></div>
-      <div class="ft-check"><span class="item-icon">${ic("key", "ic-sm")}</span><b>${L("قوانین نقش", "The role's rules")}</b><span>${L("فرمت مجاز، فایل فشرده، ماکرو و سقف حجم نقش انتخاب‌شده.", "Allowed formats, archives, macros and the size limit of the chosen role.")}</span></div>
+      <div class="ft-check"><span class="item-icon">${ic("key", "ic-sm")}</span><b>${L("قوانین نقش", "The role's rules")}</b><span>${L("فرمت مجاز، فایل فشرده، ماکرو و سقف حجم نقش انتخاب‌شده؛ برای چند فایل، سقف تعداد و حجم کل یک انتقال هم.", "Allowed formats, archives, macros and the size limit of the chosen role; for several files, a transfer's file count and total size limits too.")}</span></div>
       <div class="ft-check"><span class="item-icon">${ic("bug", "ic-sm")}</span><b>${L("همهٔ آنتی‌ویروس‌ها", "Every antivirus")}</b><span>${L("هر آنتی‌ویروس روشن و YARA جداگانه بررسی می‌کند و نتیجه‌اش جدا نشان داده می‌شود.", "Every enabled antivirus and YARA checks it, and each answer is shown on its own.")}</span></div>
       <div class="ft-check"><span class="item-icon">${ic("server", "ic-sm")}</span><b>${L("تنظیمات بررسی و مقصد", "Scan policy and destination")}</b><span>${L("با فایل آلوده یا جعلی چه شود، چند آنتی‌ویروس لازم است، و اینکه مقصد برای این نقش باز است.", "What happens to an infected or disguised file, how many engines are needed, and whether the destination is open to this role.")}</span></div>
     </div>
-    <div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("فایل ذخیره نمی‌شود", "The file is not kept")}</div><div class="b-text">${L("فایل فقط در فضای موقت کیوسک بررسی و بلافاصله پاک می‌شود. چیزی به مقصد یا قرنطینه نمی‌رود و در گزارش انتقال‌ها نمی‌آید؛ فقط یک خط «آزمایش فایل» با نام فایل و حکم در «رویدادهای سیستم» ثبت می‌شود.", "The file is checked only in the kiosk's scratch space and deleted right away. Nothing goes to a destination or quarantine and nothing appears in the transfer reports; only one “File test” line with the file's name and the verdict is written to System events.")}</div></div></div>`;
+    <div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("فایل‌ها ذخیره نمی‌شوند", "The files are not kept")}</div><div class="b-text">${L("چند فایلی که با هم می‌اندازید، درست مثل یک انتقال با هم آزموده می‌شوند. فایل‌ها فقط در فضای موقت کیوسک بررسی و بلافاصله پاک می‌شوند. چیزی به مقصد یا قرنطینه نمی‌رود و در گزارش انتقال‌ها نمی‌آید؛ فقط یک خط «آزمایش فایل» با نام فایل‌ها و حکم در «رویدادهای سیستم» ثبت می‌شود.", "Files you drop together are tested together, just like one transfer. They are checked only in the kiosk's scratch space and deleted right away. Nothing goes to a destination or quarantine and nothing appears in the transfer reports; only one “File test” line with the files' names and the verdict is written to System events.")}</div></div></div>`;
   ftBindSelects(body);
   $$("[data-open-page]", body).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
   if (noDest) return;
@@ -4218,52 +4218,84 @@ function ftEmpty() {
   drop.addEventListener("drop", (e) => ftPick(Array.from(e.dataTransfer.files || [])));
   $("#ft-file", body).addEventListener("change", (e) => { ftPick(Array.from(e.target.files || [])); e.target.value = ""; });
 }
-function ftPick(files) {
+/* 2.16: one or more files; several are tested together, as one transfer. Empty files (and folders, which a browser
+   hands over as empty "files") are left out with a message; the count and total size are checked before sending. */
+function ftPick(picked) {
+  const { opts } = S.cache.ft;
+  const empty = picked.filter((f) => !f.size);
+  const files = picked.filter((f) => f.size);
+  if (empty.length) toast(empty.length === 1 ? L(`«${empty[0].name}» خالی است (یا پوشه است) و کنار گذاشته شد.`, `“${empty[0].name}” is empty (or a folder) and was left out.`) : L(`${num(empty.length)} مورد خالی (یا پوشه) کنار گذاشته شد.`, `${empty.length} empty items (or folders) were left out.`), "warn");
   if (!files.length) return;
-  if (files.length > 1) toast(L("هر بار یک فایل آزموده می‌شود؛ فقط اولی فرستاده شد.", "One file at a time; only the first one was sent."), "warn");
-  const f = files[0];
-  const max = S.cache.ft.opts.max_mb * 1048576;
-  if (f.size > max) { toast(L(`«${f.name}» بزرگ‌تر از ${num(S.cache.ft.opts.max_mb)} مگابایت است.`, `“${f.name}” is larger than ${S.cache.ft.opts.max_mb} MB.`), "warn"); return; }
-  if (!f.size) { toast(L(`«${f.name}» خالی است.`, `“${f.name}” is empty.`), "warn"); return; }
-  ftStart(f);
+  const maxN = opts.max_files || 1; const max = opts.max_mb * 1048576;
+  if (files.length > maxN) { toast(L(`در هر آزمایش حداکثر ${num(maxN)} فایل؛ ${num(files.length)} فایل انتخاب شد.`, `At most ${maxN} files in one test; ${files.length} were chosen.`), "warn"); return; }
+  const total = files.reduce((a, f) => a + f.size, 0);
+  if (total > max) { toast(files.length === 1 ? L(`«${files[0].name}» بزرگ‌تر از ${num(opts.max_mb)} مگابایت است.`, `“${files[0].name}” is larger than ${opts.max_mb} MB.`) : L(`این ${num(files.length)} فایل روی هم ${bytes(total)} است؛ سقف هر آزمایش ${num(opts.max_mb)} مگابایت است.`, `These ${files.length} files come to ${bytes(total)}; one test takes at most ${opts.max_mb} MB.`), "warn"); return; }
+  ftStart(files);
+}
+/* What the file bar shows: the file, or "N files" with their total size. */
+function ftBarFile() {
+  const ft = S.cache.ft; const fs = ft.files || []; const res = ft.snap?.result;
+  if (fs.length > 1) return { name: L(`${num(fs.length)} فایل`, `${fs.length} files`), size: fs.reduce((a, f) => a + f.size, 0), many: true };
+  if (fs.length === 1) return fs[0];
+  if (res?.count > 1) return { name: L(`${num(res.count)} فایل`, `${res.count} files`), size: res.total_size, many: true };
+  return { name: res?.name || "", size: res?.size || 0 };
 }
 function ftFileBar(f, actions = "") {
   const ft = S.cache.ft;
-  return `<div class="ft-file"><span class="item-icon neutral ft-fi">${ic("file")}</span>
+  return `<div class="ft-file"><span class="item-icon neutral ft-fi">${ic(f.many ? "folder" : "file")}</span>
     <div class="ft-fn"><div class="f-name"><bdi dir="auto">${esc(f.name)}</bdi></div><div class="f-meta">${esc([bytes(f.size), L(`نقش «${ftRole().display_name || ft.role}»`, `role “${ftRole().display_name || ft.role}”`), L(`مقصد «${ftDest().name || ""}»`, `destination “${ftDest().name || ""}”`)].join(" · "))}</div></div>
     ${actions ? `<div class="f-end">${actions}</div>` : ""}</div>`;
 }
-function ftStart(file) {
+/* Sends the files one after another: the first takes the kiosk's test slot and gets the test's id, the next ones
+   name it, and the last one (last=1) starts the test. A refused file ends the whole test on the kiosk. */
+function ftStart(files) {
   const ft = S.cache.ft;
   clearTimeout(S.timers.ft);
-  Object.assign(ft, { file, snap: { phase: "upload", engines: [], phases_done: [] }, running: true, sent: 0, t0: Date.now(), id: null, xhr: null });
+  const total = files.reduce((a, f) => a + f.size, 0);
+  Object.assign(ft, { files, total, pick: null, snap: { phase: "upload", engines: [], phases_done: [] }, running: true, sent: 0, done: 0, idx: 0, t0: Date.now(), id: null, xhr: null, stopped: false });
   ftLive();
-  const xhr = new XMLHttpRequest();
-  ft.xhr = xhr;
-  xhr.open("POST", `/api/admin/file-test?${qs({ role: ft.role, destination_id: ft.dest })}`);
-  xhr.setRequestHeader("Content-Type", "application/octet-stream");
-  xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
-  xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
-  xhr.withCredentials = true;
-  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { ft.sent = ev.loaded; ftLiveUpdate(); } };
-  const fail = (msg) => { ft.running = false; ft.xhr = null; ftEmpty(); toast(msg, "err"); };
-  xhr.onerror = () => fail(L("ارتباط با کیوسک قطع شد؛ دوباره بفرستید.", "The connection to the kiosk broke; send it again."));
-  xhr.onabort = () => { ft.running = false; ft.xhr = null; ftEmpty(); };
-  xhr.onload = () => {
-    ft.xhr = null;
-    let data = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
-    if (xhr.status === 401) { signedOut(L("نشست شما تمام شد؛ دوباره وارد شوید.", "Your session ended. Please sign in again.")); return; }
-    if (xhr.status >= 400) {
-      const d = data.detail || {};
-      fail(d.code === "BUSY" ? L(`«${d.by}» همین حالا فایلی را می‌آزماید؛ چند ثانیه بعد دوباره امتحان کنید.`, `“${d.by}” is testing a file right now; try again in a few seconds.`)
-        : d.code === "NO_SPACE" || xhr.status === 507 ? L("فضای موقت کیوسک برای این فایل کافی نیست.", "The kiosk's scratch space is too full for this file.")
-        : xhr.status === 413 ? L(`فایل بزرگ‌تر از ${num(ft.opts.max_mb)} مگابایت است.`, `The file is larger than ${ft.opts.max_mb} MB.`)
-        : d.message || (typeof d === "string" ? d : `HTTP ${xhr.status}`));
-      return;
-    }
-    ft.id = data.id; ft.snap = data; ftLiveUpdate(); ftPoll();
+  const fail = (msg) => {
+    ft.running = false; ft.xhr = null; ftEmpty(); toast(msg, "err");
+    if (ft.id) api(`/api/admin/file-test/${ft.id}/cancel`, { method: "POST" }).catch(() => { /* already ended */ });
   };
-  xhr.send(file);
+  const sendOne = (i) => {
+    const file = files[i]; const last = i === files.length - 1;
+    ft.idx = i;
+    const xhr = new XMLHttpRequest();
+    ft.xhr = xhr;
+    const q = { role: ft.role, destination_id: ft.dest, last: last ? 1 : 0 };
+    if (ft.id) q.test_id = ft.id; else Object.assign(q, { count: files.length, total });
+    xhr.open("POST", `/api/admin/file-test?${qs(q)}`);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+    xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { ft.sent = ft.done + ev.loaded; ftLiveUpdate(); } };
+    xhr.onerror = () => fail(L("ارتباط با کیوسک قطع شد؛ دوباره بفرستید.", "The connection to the kiosk broke; send it again."));
+    xhr.onabort = () => { ft.running = false; ft.xhr = null; ftEmpty(); if (ft.id) api(`/api/admin/file-test/${ft.id}/cancel`, { method: "POST" }).catch(() => { /* already ended */ }); };
+    xhr.onload = () => {
+      ft.xhr = null;
+      let data = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
+      if (xhr.status === 401) { signedOut(L("نشست شما تمام شد؛ دوباره وارد شوید.", "Your session ended. Please sign in again.")); return; }
+      if (xhr.status >= 400) {
+        const d = data.detail || {};
+        ft.id = null;   // the kiosk already ended the test
+        fail(d.code === "BUSY" ? L(`«${d.by}» همین حالا فایلی را می‌آزماید؛ چند ثانیه بعد دوباره امتحان کنید.`, `“${d.by}” is testing a file right now; try again in a few seconds.`)
+          : d.code === "NO_SPACE" || xhr.status === 507 ? L("فضای موقت کیوسک برای این فایل‌ها کافی نیست.", "The kiosk's scratch space is too full for these files.")
+          : d.code === "TOO_MANY" ? L(`در هر آزمایش حداکثر ${num(d.max || ft.opts.max_files)} فایل.`, `At most ${d.max || ft.opts.max_files} files in one test.`)
+          : d.code === "EMPTY" ? L(`«${file.name}» خالی است.`, `“${file.name}” is empty.`)
+          : d.code === "GONE" ? L("آزمایش نیمه‌کاره ماند و کیوسک آن را بست؛ دوباره بفرستید.", "The test was left half way and the kiosk closed it; send the files again.")
+          : xhr.status === 413 ? L(`فایل‌ها روی هم بزرگ‌تر از ${num(ft.opts.max_mb)} مگابایت‌اند.`, `The files are larger than ${ft.opts.max_mb} MB together.`)
+          : d.message || (typeof d === "string" ? d : `HTTP ${xhr.status}`));
+        return;
+      }
+      ft.id = data.id; ft.done += file.size; ft.sent = ft.done;
+      if (!last) { ft.snap = { ...data, phase: "upload" }; ftLiveUpdate(); sendOne(i + 1); return; }
+      ft.snap = data; ftLiveUpdate(); ftPoll();
+    };
+    xhr.send(file);
+  };
+  sendOne(0);
 }
 function ftPoll() {
   const ft = S.cache.ft;
@@ -4289,7 +4321,7 @@ function ftPoll() {
 function ftLive() {
   const body = $("#ft-body"); if (!body) return;
   const ft = S.cache.ft;
-  body.innerHTML = `${ftFileBar(ft.file)}
+  body.innerHTML = `${ftFileBar(ftBarFile())}
     <section class="lv" aria-live="polite">
       <ol class="lv-phases ft-phases">${FT_PHASES().map((p) => `<li data-ph="${p.id}"><span class="lv-ph-ic">${ic(p.icon, "ic-sm")}</span><span class="lv-ph-txt"><span class="lv-ph-t">${esc(p.t)}</span><span class="lv-ph-n" data-phn="${p.id}"></span></span></li>`).join("")}</ol>
       <div class="lv-now">${orb("working", 34, "")}<div class="grow" style="min-width:0"><div class="lv-now-t" id="ft-now"></div><div class="lv-now-p" id="ft-cur"></div></div><span class="lv-clock" id="ft-clock">0:00</span></div>
@@ -4315,10 +4347,11 @@ function ftLiveUpdate() {
     li.classList.toggle("done", i < c); li.classList.toggle("now", i === c);
   });
   const upN = $('[data-phn="upload"]');
-  if (upN) upN.textContent = ft.id ? L("رسید", "Arrived") : ft.file ? `${num(Math.round((100 * ft.sent) / Math.max(ft.file.size, 1)))}٪`.replace("٪", L("٪", "%")) : "";
+  const sending = snap.phase === "upload" && ft.files;
+  if (upN) upN.textContent = !sending && ft.id ? L("رسید", "Arrived") : ft.files ? `${num(Math.round((100 * ft.sent) / Math.max(ft.total, 1)))}٪`.replace("٪", L("٪", "%")) : "";
   const now = $("#ft-now"); const curEl = $("#ft-cur"); const meter = $("#ft-meter");
   const NOW = {
-    upload: L("فایل به کیوسک فرستاده می‌شود", "Sending the file to the kiosk"),
+    upload: ft.files?.length > 1 ? L(`فایل‌ها به کیوسک فرستاده می‌شوند (${num(ft.idx + 1)} از ${num(ft.files.length)})`, `Sending the files to the kiosk (${ft.idx + 1} of ${ft.files.length})`) : L("فایل به کیوسک فرستاده می‌شود", "Sending the file to the kiosk"),
     open: L("باز کردن فایل (فایل فشرده طبق نقش باز می‌شود)", "Opening the file (archives open as the role says)"),
     type: L("تشخیص نوع واقعی و بررسی قوانین نقش", "Finding the real type and checking the role's rules"),
     content: L("بررسی ساختار و محتوای فایل", "Checking the file's structure and content"),
@@ -4326,11 +4359,11 @@ function ftLiveUpdate() {
     decide: L("حکم نهایی، طبق تنظیمات بررسی", "The verdict, by the scan policy"),
   };
   if (now) now.textContent = NOW[snap.phase] || NOW.decide;
-  if (curEl) curEl.textContent = snap.current || (snap.files_total > 1 ? L(`${num(snap.files_total)} فایل داخل فایل فشرده`, `${snap.files_total} files inside the archive`) : "");
+  if (curEl) curEl.textContent = sending ? ft.files[ft.idx]?.name || "" : snap.current || (snap.files_total > 1 ? (ft.files?.length > 1 ? L(`${num(snap.files_total)} فایل در این آزمایش`, `${snap.files_total} files in this test`) : L(`${num(snap.files_total)} فایل داخل فایل فشرده`, `${snap.files_total} files inside the archive`)) : "");
   if (meter) {
-    if (!ft.id && ft.file) {
-      const pct = Math.round((100 * ft.sent) / Math.max(ft.file.size, 1)); const sp = ft.sent / Math.max((Date.now() - ft.t0) / 1000, 0.1);
-      meter.innerHTML = `<div class="progress"><span style="width:${pct}%"></span></div><div class="lv-meter-line">${esc([L(`${bytes(ft.sent)} از ${bytes(ft.file.size)}`, `${bytes(ft.sent)} of ${bytes(ft.file.size)}`), rateText(sp), etaText((ft.file.size - ft.sent) / sp)].filter(Boolean).join(" · "))}</div>`;
+    if (sending) {
+      const pct = Math.round((100 * ft.sent) / Math.max(ft.total, 1)); const sp = ft.sent / Math.max((Date.now() - ft.t0) / 1000, 0.1);
+      meter.innerHTML = `<div class="progress"><span style="width:${pct}%"></span></div><div class="lv-meter-line">${esc([L(`${bytes(ft.sent)} از ${bytes(ft.total)}`, `${bytes(ft.sent)} of ${bytes(ft.total)}`), rateText(sp), etaText((ft.total - ft.sent) / sp)].filter(Boolean).join(" · "))}</div>`;
     } else meter.innerHTML = "";
   }
   const engs = $("#ft-engs");
@@ -4338,14 +4371,14 @@ function ftLiveUpdate() {
     const list = snap.engines || [];
     engs.hidden = !list.length;
     engs.innerHTML = list.map((e) => `<div class="item"><span class="item-icon ${e.state === "done" ? ftEngKind(e.verdict) : ""}">${e.state === "run" ? orb("working", 20, "") : ic(e.state === "done" ? ftEngIcon(e.verdict) : "history", "ic-sm")}</span>
-      <div class="grow"><div class="item-title">${esc(e.name)}</div><div class="item-sub">${esc(e.state === "wait" ? L("در نوبت", "Waiting") : e.state === "run" ? L("در حال بررسی…", "Checking…") : [e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", ftSecs(e.ms)].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow"><div class="item-title">${esc(e.name)}</div><div class="item-sub">${esc(e.state === "wait" ? L("در نوبت", "Waiting") : e.state === "run" ? L("در حال بررسی…", "Checking…") : [e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", e.ms ? ftSecs(e.ms) : ""].filter(Boolean).join(" · "))}</div></div>
       <span class="item-end">${e.state === "done" ? stateChip(ftEngKind(e.verdict), ftEngLabel(e.verdict)) : ""}</span></div>`).join("");
     startOrbs(engs);
   }
 }
-const ftEngKind = (v) => ({ clean: "ok", infected: "err", error: "warn", skipped: "warn", skipped_oversize: "warn" }[v] || "warn");
+const ftEngKind = (v) => ({ none: "", clean: "ok", infected: "err", error: "warn", skipped: "warn", skipped_oversize: "warn" }[v] || "warn");
 const ftEngIcon = (v) => ({ clean: "check", infected: "bug" }[v] || "alert");
-const ftEngLabel = (v) => ({ clean: L("پاک", "Clean"), infected: L("ویروس یافت", "Threat found"), error: L("خطا", "Error"), skipped: L("بررسی نکرد (فایل بزرگ)", "Skipped (too big)"), skipped_oversize: L("بررسی نکرد (فایل بزرگ)", "Skipped (too big)") }[v] || v);
+const ftEngLabel = (v) => ({ none: L("بررسی نکرد (فایل سیستمی)", "Not checked (system file)"), clean: L("پاک", "Clean"), infected: L("ویروس یافت", "Threat found"), error: L("خطا", "Error"), skipped: L("بررسی نکرد (فایل بزرگ)", "Skipped (too big)"), skipped_oversize: L("بررسی نکرد (فایل بزرگ)", "Skipped (too big)") }[v] || v);
 
 /* The rule that decided: its words, where it lives and the button that opens it (lit up). */
 function ftRule(res, f) {
@@ -4460,13 +4493,23 @@ function ftHeroText(res, f) {
     default: return "";
   }
 }
+/* 2.16: one dropped file's answer, shaped like a whole single-file result so the same screen shows it. */
+function ftView(all, u) {
+  return { ...all, name: u.name, size: u.size, sha256: u.sha256, ext: u.ext, real: u.real, claimed: u.claimed, match: u.match,
+    archive: u.archive, verdict: u.verdict, counts: u.counts, files: all.files.filter((x) => x.upload === u.index),
+    start_problems: [], role: { ...all.role, allows_ext: u.allows_ext }, engines_of: u.engines };
+}
 function ftResult() {
   const body = $("#ft-body"); if (!body) return;
-  const ft = S.cache.ft; const snap = ft.snap; const res = snap.result;
+  const ft = S.cache.ft; const snap = ft.snap; const all = snap.result;
+  const ups = all.uploads || [];
+  if (ups.length > 1 && (ft.pick == null || !ups[ft.pick])) { ftResultMany(); return; }
+  const many = ups.length > 1;
+  const res = many ? ftView(all, ups[ft.pick]) : all;
   const f = res.files[0];  // worst first
   const top = res.files.find((x) => x.path === res.name) || f;
   const [k, icon, title] = FT_VERDICT()[res.verdict] || FT_VERDICT().not_transferred;
-  const engs = snap.engines || [];
+  const engs = many ? res.engines_of : (snap.engines || []);
   const nBad = engs.filter((e) => e.verdict === "infected").length;
   const nClean = engs.filter((e) => e.verdict === "clean").length;
   const engChip = !engs.length ? stateChip("warn", L("هیچ آنتی‌ویروسی روشن نیست", "No engine is enabled"))
@@ -4483,7 +4526,7 @@ function ftResult() {
   const vsNote = !res.match && res.verdict === "disguised" ? L("فایلی که اسم نوع دیگری گرفته معمولاً برای رد شدن از کنترل فرمت است. حکم «جعلی» به آنتی‌ویروس وابسته نیست.", "A file named as another kind is usually trying to get past the format rule. The “disguised” verdict does not depend on the antivirus.")
     : top?.note ? (S.lang === "en" && top.note.real ? `Note: really ${top.note.real}; checked as what it is.` : top.note.text) : "";
   const engRows = engs.map((e) => `<div class="item"><span class="item-icon ${ftEngKind(e.verdict)}">${ic(ftEngIcon(e.verdict), "ic-sm")}</span>
-      <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", ftSecs(e.ms)].filter(Boolean).join(" · "))}</div>
+      <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", e.ms ? ftSecs(e.ms) : ""].filter(Boolean).join(" · "))}</div>
       ${e.threat ? `<div class="item-sub"><span class="mono ltr ft-threat">${esc(e.threat)}</span></div>` : ""}${e.details && e.verdict !== "clean" ? `<div class="item-sub">${esc(e.details)}</div>` : ""}</div>
       <span class="item-end">${stateChip(ftEngKind(e.verdict), ftEngLabel(e.verdict))}</span></div>`).join("")
     || `<div class="item no-icon"><div class="grow muted">${L("هیچ آنتی‌ویروسی روشن نیست؛ در انتقال واقعی هیچ فایلی منتقل نمی‌شود.", "No engine is enabled; a real transfer would send nothing.")}</div></div>`;
@@ -4505,10 +4548,12 @@ function ftResult() {
       <dt>${L("نقش", "Role")}</dt><dd class="small ltr">${esc(res.role.name)} · archives=${esc(res.role.archive_action)} · active_content=${esc(res.role.active_content_action)} · software=${esc(res.role.software_action)}</dd>
       ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(p.reason)}</dd>`).join("")}
     </dl></details></div>`;
-  body.innerHTML = `${ftFileBar(ft.file || { name: res.name, size: res.size }, `<button type="button" class="btn btn-secondary btn-sm" id="ft-change">${ic("sliders", "ic-sm")}<span>${L("تغییر نقش یا مقصد", "Change role or destination")}</span></button><button type="button" class="btn btn-primary btn-sm" id="ft-again">${ic("arrow-up", "ic-sm")}<span>${L("آزمایش فایل دیگر", "Test another file")}</span></button>`)}
+  const backBtn = many ? `<button type="button" class="btn btn-secondary btn-sm" id="ft-back">${ic("chev-right", "ic-sm flip")}<span>${L(`همهٔ ${num(ups.length)} فایل`, `All ${ups.length} files`)}</span></button>` : "";
+  const manyNote = many ? `<div class="ft-note">${esc(all.start_problems.length ? L("این فایل با بقیهٔ فایل‌ها یک انتقال است و آن انتقال اصلاً شروع نمی‌شود؛ دلیلش در فهرست همهٔ فایل‌ها آمده است. این صفحه نشان می‌دهد خود این فایل چه حکمی می‌گرفت.", "This file is one transfer with the other files, and that transfer would not start; the reason is on the list of all files. This page shows the verdict this file itself would get.") : L(`این فایل با ${num(ups.length - 1)} فایل دیگر یک انتقال است؛ اینکه کل انتقال متوقف می‌شود یا ادامه می‌یابد به همهٔ آن‌ها بستگی دارد.`, `This file is one transfer with ${ups.length - 1} other file(s); whether the whole transfer stops or goes on depends on all of them.`))}</div>` : "";
+  body.innerHTML = `${ftFileBar(many ? { name: res.name, size: res.size } : ftBarFile(), `${backBtn}<button type="button" class="btn btn-secondary btn-sm" id="ft-change">${ic("sliders", "ic-sm")}<span>${L("تغییر نقش یا مقصد", "Change role or destination")}</span></button><button type="button" class="btn btn-primary btn-sm" id="ft-again">${ic("arrow-up", "ic-sm")}<span>${many ? L("آزمایش فایل‌های دیگر", "Test other files") : L("آزمایش فایل دیگر", "Test another file")}</span></button>`)}
     <div class="ft-hero ${k}" role="status"><span class="h-icon">${ic(icon)}</span><div>
       <div class="h-title">${esc(title)}</div>
-      <div class="h-text">${ftHeroText(res, f)}</div>
+      <div class="h-text">${ftHeroText(res, f)}</div>${manyNote}
       <div class="h-real">${typeChip}${engChip}${res.start_problems.length ? `<span class="chip warn">${ic("alert", "ic-sm")}${esc(L("انتقال شروع نمی‌شود", "Transfer would not start"))}</span>` : ""}</div></div></div>
     <div class="cols">
       <div class="stack">
@@ -4533,23 +4578,119 @@ function ftResult() {
       </div>
     </div>
     <div class="ft-foot">${ic("lock", "ic-sm")}<span>${L("این فایل فقط در فضای موقت بررسی و بلافاصله پاک شد؛ نه به مقصد رفت، نه به قرنطینه. فقط یک خط «آزمایش فایل» در رویدادهای سیستم ثبت شد.", "This file was checked only in scratch space and deleted right away; it went neither to a destination nor to quarantine. Only one “File test” line was written to System events.")}</span></div>`;
-  $("#ft-again", body).addEventListener("click", () => { ft.snap = null; ft.file = null; ftEmpty(); window.scrollTo(0, 0); });
+  $("#ft-again", body).addEventListener("click", () => { ft.snap = null; ft.files = null; ft.pick = null; ftEmpty(); window.scrollTo(0, 0); });
+  $("#ft-change", body).addEventListener("click", ftChangeSheet);
+  const back = $("#ft-back", body);
+  if (back) back.addEventListener("click", () => { ft.pick = null; ftResult(); window.scrollTo(0, 0); });
+  const go = $("#ft-rule-go", body);
+  if (go && rule) go.addEventListener("click", () => { const g = rule[5]; if (g.guide) openGuide(g.guide); else searchGo({ go: g }); });
+}
+/* 2.16: several files tested as one transfer: what happens to the transfer, then one row per file (worst first);
+   a row opens that file's full answer (the single-file screen) with a way back. */
+const FT_ORDER = ["start", "infected", "disguised", "stops", "not_transferred", "held", "ignored", "pass"];
+/* One short line on why a dropped file got its verdict (the full reason is on its own page). */
+function ftUpWhy(u, worst) {
+  if (u.verdict === "infected") {
+    const bad = (u.engines || []).filter((e) => e.verdict === "infected");
+    return L(`${bad[0]?.threat || ""} (${num(bad.length)} آنتی‌ویروس)`, `${bad[0]?.threat || ""} (${bad.length} engine${bad.length === 1 ? "" : "s"})`);
+  }
+  if (u.verdict === "disguised" && !u.match) return L(`در واقع ${ftRealName(u.real)}`, `really ${ftRealName(u.real)}`);
+  if (u.verdict === "ignored") return L("فایل سیستمی؛ همیشه کنار گذاشته می‌شود", "a system file; always left out");
+  if (u.verdict === "pass") return u.archive?.opened ? "" : ftRealName(u.real);
+  return worst?.reason || "";
+}
+function ftResultMany() {
+  const body = $("#ft-body"); if (!body) return;
+  const ft = S.cache.ft; const snap = ft.snap; const res = snap.result;
+  const ups = [...res.uploads].sort((a, b) => FT_ORDER.indexOf(a.verdict) - FT_ORDER.indexOf(b.verdict) || a.index - b.index);
+  const [k, icon, title] = FT_VERDICT()[res.verdict] || FT_VERDICT().not_transferred;
+  const n = (v) => res.uploads.filter((u) => u.verdict === v).length;
+  const blocked = res.effect === "stops" || res.effect === "no_start";   // even a good file does not arrive
+  const parts = [
+    [n("pass"), blocked ? L("به‌تنهایی مشکلی ندارد", "without problems") : L("منتقل می‌شود", "transferred")], [n("held"), L("منتظر تأیید مدیر می‌ماند", "waiting for approval")],
+    [n("not_transferred"), L("منتقل نمی‌شود", "left out")], [n("ignored"), L("فایل سیستمی است و نادیده گرفته می‌شود", "system file, ignored")],
+    [n("disguised"), L("جعلی است", "disguised")], [n("infected"), L("ویروس دارد", "with a virus")],
+    [n("stops"), L("انتقال را متوقف می‌کند", "stopping the transfer")],
+  ].filter(([c]) => c).map(([c, t]) => L(`${num(c)} فایل ${t}`, `${c} ${t}`));
+  const effect = res.effect === "no_start" ? L("ولی خود انتقال شروع نمی‌شود؛ دلیلش در «قانونی که این حکم را داد» آمده است.", "but the transfer itself would not start; the reason is under “The rule that decided”.")
+    : res.effect === "stops" ? L("با این نتیجه کل این انتقال متوقف و برگردانده می‌شود و حتی فایل‌های سالم هم به مقصد نمی‌رسند.", "With this, the whole transfer stops and is rolled back, and even the clean files do not reach the destination.")
+    : res.effect === "continues" ? L(`فایل‌های مشکل‌دار کنار می‌روند و بقیه به «${res.destination?.name || ""}» می‌روند.`, `The problem files are set aside and the rest go to “${res.destination?.name || ""}”.`)
+    : n("pass") === res.uploads.length ? L(`همه در انتقال واقعی به «${res.destination?.name || ""}» می‌روند.`, `In a real transfer they all go to “${res.destination?.name || ""}”.`) : "";
+  const hero = L(`${num(res.uploads.length)} فایل با هم، درست مثل یک انتقال، آزموده شد: ${parts.join("، ")}. `, `${res.uploads.length} files were tested together, just like one transfer: ${parts.join(", ")}. `) + effect;
+  const engs = snap.engines || [];
+  const nBad = engs.filter((e) => e.verdict === "infected").length;
+  const nClean = engs.filter((e) => e.verdict === "clean").length;
+  const engChip = !engs.length ? stateChip("warn", L("هیچ آنتی‌ویروسی روشن نیست", "No engine is enabled"))
+    : nBad ? `<span class="chip err">${ic("bug", "ic-sm")}${esc(L(`${num(nBad)} از ${num(engs.length)} آنتی‌ویروس: ویروس`, `${nBad} of ${engs.length} engines: threat`))}</span>`
+    : `<span class="chip ${nClean === engs.length ? "ok" : "warn"}">${ic(nClean === engs.length ? "check" : "alert", "ic-sm")}${esc(L(`${num(nClean)} از ${num(engs.length)} آنتی‌ویروس: پاک`, `${nClean} of ${engs.length} engines: clean`))}</span>`;
+  const rows = ups.map((u) => {
+    const [kk, ii] = FT_VERDICT()[u.verdict] || FT_VERDICT().not_transferred;
+    const ll = u.verdict === "pass" && blocked ? L("بی‌مشکل", "Fine") : (FT_OUTCOME()[u.verdict] || ["", u.verdict])[1];
+    const worst = res.files.find((x) => x.upload === u.index && x.outcome === u.verdict && x.outcome !== "pass");
+    const sub = [bytes(u.size), u.archive?.opened ? L(`فایل فشرده؛ ${num(u.archive.files)} فایل داخلش`, `archive; ${u.archive.files} files inside`) : "",
+      ftUpWhy(u, worst)].filter(Boolean).join(" · ");
+    return `<button type="button" class="item" data-up="${u.index}"><span class="item-icon ${kk === "neutral" ? "neutral" : kk}">${ic(ii, "ic-sm")}</span>
+      <span class="grow" style="min-width:0"><span class="item-title truncate" style="display:block"><bdi dir="auto">${esc(u.name)}</bdi></span><span class="item-sub" dir="auto">${esc(sub)}</span></span>
+      <span class="item-end">${stateChip(kk === "neutral" ? "" : kk, ll)}${ic("chev-left", "flip faint")}</span></button>`;
+  }).join("");
+  const sp = res.start_problems[0];
+  const rule = sp ? ftRule(res, null) : null;
+  const acts = sp ? ftActions(res, null) : [
+    L("روی هر فایل بزنید تا ببینید چرا این حکم را گرفت، کدام قانون تصمیم گرفت و چه باید کرد.", "Tap a file to see why it got its verdict, which rule decided and what to do."),
+    ...(res.effect === "stops" ? [L("یک فایل که انتقال را متوقف می‌کند، کل انتقال را برمی‌گرداند؛ فایل‌های مشکل‌دار را جدا کنید یا «تنظیمات بررسی» را ببینید.", "One file that stops the transfer rolls back the whole transfer; take the problem files out, or see “Scan policy”.")] : []),
+  ];
+  const engRows = engs.map((e) => `<div class="item"><span class="item-icon ${ftEngKind(e.verdict)}">${ic(ftEngIcon(e.verdict), "ic-sm")}</span>
+      <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", e.ms ? ftSecs(e.ms) : "", e.found ? L(`در ${num(e.found)} فایل ویروس یافت`, `threat in ${e.found} file(s)`) : ""].filter(Boolean).join(" · "))}</div></div>
+      <span class="item-end">${stateChip(ftEngKind(e.verdict), ftEngLabel(e.verdict))}</span></div>`).join("")
+    || `<div class="item no-icon"><div class="grow muted">${L("هیچ آنتی‌ویروسی روشن نیست؛ در انتقال واقعی هیچ فایلی منتقل نمی‌شود.", "No engine is enabled; a real transfer would send nothing.")}</div></div>`;
+  const tech = `<div class="group"><details class="ft-tech"><summary>${ic("chev-down", "ic-sm")}${L("جزئیات فنی (زمان، تنظیمات)", "Technical details (time, settings)")}</summary>
+    <dl class="kv ft-kv"><dt>${L("تعداد فایل", "Files")}</dt><dd>${esc(L(`${num(res.uploads.length)} فایل فرستاده‌شده، ${num(res.files.length)} فایل بررسی‌شده`, `${res.uploads.length} sent, ${res.files.length} checked`))}</dd>
+      <dt>${L("حجم کل", "Total size")}</dt><dd>${esc(bytes(res.total_size))}</dd>
+      <dt>${L("مدت آزمایش", "Test time")}</dt><dd>${esc(duration(res.seconds))}</dd>
+      <dt>${L("تنظیمات بررسی", "Scan policy")}</dt><dd class="small ltr">malware_action=${esc(res.policy.malware_action)} · spoof_action=${esc(res.policy.spoof_action)} · min_clean=${esc(res.policy.min_clean_verdicts_per_file)}</dd>
+      <dt>${L("نقش", "Role")}</dt><dd class="small ltr">${esc(res.role.name)} · max_files=${esc(res.role.max_files_per_session || "∞")} · max_total_mb=${esc(res.role.max_session_size_mb || "∞")}</dd>
+      ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(p.reason)}</dd>`).join("")}
+    </dl></details></div>`;
+  body.innerHTML = `${ftFileBar(ftBarFile(), `<button type="button" class="btn btn-secondary btn-sm" id="ft-change">${ic("sliders", "ic-sm")}<span>${L("تغییر نقش یا مقصد", "Change role or destination")}</span></button><button type="button" class="btn btn-primary btn-sm" id="ft-again">${ic("arrow-up", "ic-sm")}<span>${L("آزمایش فایل‌های دیگر", "Test other files")}</span></button>`)}
+    <div class="ft-hero ${k}" role="status"><span class="h-icon">${ic(icon)}</span><div>
+      <div class="h-title">${esc(res.verdict === "pass" ? L("همه عبور می‌کنند", "All go through") : title)}</div>
+      <div class="h-text">${esc(hero)}</div>
+      <div class="h-real">${engChip}${sp ? `<span class="chip warn">${ic("alert", "ic-sm")}${esc(L("انتقال شروع نمی‌شود", "Transfer would not start"))}</span>` : ""}</div></div></div>
+    <div class="cols">
+      <div class="stack">
+        <div><div class="ft-sec-head"><div class="section-title">${L("حکم هر فایل", "Each file's verdict")}</div><span class="ft-eng-sum muted small">${esc(L("برای جزئیات روی فایل بزنید", "Tap a file for details"))}</span></div>
+        <div class="group ft-ups">${rows}</div></div>
+        <div><div class="ft-sec-head"><div class="section-title">${L("نتیجهٔ هر آنتی‌ویروس", "Each antivirus engine")}</div>${engs.length ? `<span class="ft-eng-sum">${engChip}</span>` : ""}</div>
+        <div class="group">${engRows}</div></div>
+      </div>
+      <div class="stack">
+        ${rule ? `<div><div class="ft-sec-head"><div class="section-title">${L("قانونی که این حکم را داد", "The rule that decided")}</div></div>
+        <div class="group ft-rule"><div class="item"><span class="item-icon ${rule[1] || "neutral"}">${ic(rule[0], "ic-sm")}</span><div class="grow"><div class="item-title">${esc(rule[2])}</div><div class="item-sub">${esc(rule[3])}</div></div>
+          <span class="item-end"><button type="button" class="btn btn-tinted btn-sm" id="ft-rule-go">${esc(rule[4])}${ic("chev-left", "ic-sm flip")}</button></span></div></div></div>` : ""}
+        <div><div class="ft-sec-head"><div class="section-title">${L("چه کار کنید", "What to do")}</div></div>
+        <div class="group">${acts.map((t, i) => `<div class="ft-act"><span class="n">${num(i + 1)}</span><p>${esc(t)}</p></div>`).join("")}</div></div>
+        ${tech}
+      </div>
+    </div>
+    <div class="ft-foot">${ic("lock", "ic-sm")}<span>${L("این فایل‌ها فقط در فضای موقت بررسی و بلافاصله پاک شدند؛ نه به مقصد رفتند، نه به قرنطینه. فقط یک خط «آزمایش فایل» با نام فایل‌ها در رویدادهای سیستم ثبت شد.", "These files were checked only in scratch space and deleted right away; they went neither to a destination nor to quarantine. Only one “File test” line with their names was written to System events.")}</span></div>`;
+  $$("[data-up]", body).forEach((b) => b.addEventListener("click", () => { ft.pick = Number(b.dataset.up); ftResult(); window.scrollTo(0, 0); }));
+  $("#ft-again", body).addEventListener("click", () => { ft.snap = null; ft.files = null; ft.pick = null; ftEmpty(); window.scrollTo(0, 0); });
   $("#ft-change", body).addEventListener("click", ftChangeSheet);
   const go = $("#ft-rule-go", body);
   if (go && rule) go.addEventListener("click", () => { const g = rule[5]; if (g.guide) openGuide(g.guide); else searchGo({ go: g }); });
 }
 function ftChangeSheet() {
   const ft = S.cache.ft;
-  if (!ft.file) { ftEmpty(); return; }
+  if (!ft.files?.length) { ftEmpty(); return; }
   const s = sheet({
     title: L("تغییر نقش یا مقصد", "Change role or destination"),
-    sub: L("همان فایل با نقش یا مقصد تازه دوباره آزموده می‌شود.", "The same file is tested again with the new role or destination."),
+    sub: ft.files.length > 1 ? L(`همین ${num(ft.files.length)} فایل با نقش یا مقصد تازه دوباره آزموده می‌شوند.`, `The same ${ft.files.length} files are tested again with the new role or destination.`) : L("همان فایل با نقش یا مقصد تازه دوباره آزموده می‌شود.", "The same file is tested again with the new role or destination."),
     body: ftSelects(),
     foot: `<button type="button" class="btn btn-secondary" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ft-rerun">${ic("refresh", "ic-sm")}<span>${L("آزمایش دوباره", "Test again")}</span></button>`,
   });
   const root = s?.el || document;
   ftBindSelects(root);
-  $("#ft-rerun", root).addEventListener("click", () => { if (s?.close) s.close(); else $$("[data-close]", root).forEach((b) => b.click()); ftStart(ft.file); });
+  $("#ft-rerun", root).addEventListener("click", () => { if (s?.close) s.close(); else $$("[data-close]", root).forEach((b) => b.click()); ftStart(ft.files); });
 }
 
 PAGES.quarantine = async (box) => {
@@ -7856,7 +7997,7 @@ const SEARCH_INDEX = () => {
     { ...set(L("حداکثر پر شدن فضای موقت", "Scratch space limit"), "policy", null, null, "#pol-scratch", "scratch disk space"), sub: POL(A) },
     { ...set(L("نگه‌داری قرنطینه", "Keep quarantine for"), "policy", null, null, "#pol-qdays", "quarantine retention days قرنطینه"), sub: POL(A) },
     { ...set(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), "policy", null, null, "#pol-tdays", "retention records history days"), sub: POL(A) },
-    set(L("آزمایش یک فایل (چرا رد شد؟)", "Test one file (why was it refused?)"), "filetest", null, null, "#ft-drop", "file test try verdict why refused blocked dry run simulate role destination آزمایش فایل تست امتحان حکم چرا رد شد شبیه سازی"),
+    set(L("آزمایش یک یا چند فایل (چرا رد شد؟)", "Test one or more files (why was it refused?)"), "filetest", null, null, "#ft-drop", "file test try verdict why refused blocked dry run simulate role destination several multiple files batch آزمایش فایل تست امتحان حکم چرا رد شد شبیه سازی چند فایل چندتایی"),
     set(L("آزمایش با قوانین کدام نقش؟", "Test with which role's rules?"), "filetest", null, null, "#ft-role", "file test role destination نقش مقصد آزمایش"),
     set(L("ورود با حساب محلی", "Local accounts"), "auth", "general", G, "#au-local", "local accounts"),
     set(L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), "auth", "general", G, "#au-totp", "totp 2fa mfa two-step admin authenticator qr دومرحله ای مدیر اجباری"),

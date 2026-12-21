@@ -62,7 +62,7 @@ A complete picture with diagrams (kiosk, console, the link between them, network
 | `backend/app/storage/` | destination drivers (SMB, SFTP, NFS, local) and secure org storage |
 | `backend/app/central/` | 2.5 console (`console.py`, `ca.py`, `profile.py`, `state.py`, `monitor.py`, `packs.py`) and device agent (`agent.py`) |
 | `backend/app/mav.py` | web MAV upload and scan (role mav) |
-| `backend/app/filetest.py` | 2.13 administrator's File test: dry run of the transfer checks on one uploaded file, live job API |
+| `backend/app/filetest.py` | 2.13 administrator's File test: dry run of the transfer checks on one or more uploaded files (2.16: as one transfer), live job API |
 | `backend/app/setup.py` | first-run setup API |
 | `backend/app/system_router.py`, `sysdiag.py` | system & network console, diagnostics |
 | `backend/app/fleet.py` | pre-2.5 signed policy bundles from a fleet server (still supported) |
@@ -131,7 +131,14 @@ hold the receipt, an administrator downloads it (`GET /api/transfers/{id}/receip
 ### File test (2.13)
 
 `POST /api/admin/file-test?role=…&destination_id=…` (raw body, name in `X-File-Name`) takes the kiosk's single test
-slot, streams the file into `<scratch>/filetest/<id>/drive/` and starts a thread; the page polls
+slot, streams the file into `<scratch>/filetest/<id>/drive/` and starts a thread. 2.16, several files: the first
+request (`last=0`, optional `count`/`total` checked up front) takes the slot, the next ones add a file to the same
+folder (`test_id=…`), the one with `last=1` starts the thread; `MAX_MB` counts all files, `MAX_UPLOADS` limits their
+number, a test idle in `upload` for `IDLE_SECONDS` is released by the next `reserve()`. In `open` each dropped file is
+walked on its own (`collect_selected_files(drive, [name])`) so every file found knows which dropped file it came from
+(`upload` index; a clash of archive folder names gets `-2`); the whole set then goes through the later phases as one
+transfer (role quotas included). The result keeps the first file's fields at the top and adds `uploads` (per dropped
+file: verdict, counts, paths, per-engine answers via `_engines_of`); the page polls
 `GET /api/admin/file-test/{id}` every 0.4 s. Phases: `open` (archives as the role says, `collect_selected_files`
 with `quiet=True`), `type` (`evaluate_preflight`), `content` (`validate_media_file`), `antivirus` (each engine's
 `scan_many` in parallel within the RAM limit; each engine's row goes `wait` → `run` → `done` when it really does),
