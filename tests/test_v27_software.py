@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 import time
 from pathlib import Path
@@ -82,53 +81,17 @@ def _transfer(client, env_ctx, who, paths):
     return st
 
 
-def test_software_needs_two_admins_and_clean_scan(env_ctx):
-    client, hdr, tech, role_id = _setup(env_ctx)
-    mock_usb: Path = env_ctx["mock_usb"]
-    exe = make_exe(b"tool v1")
-    (mock_usb / "setup.exe").write_bytes(exe)
-    sha = hashlib.sha256(exe).hexdigest()
-
-    # 1. unapproved: left out, request recorded with the antivirus result
-    _transfer(client, env_ctx, tech, ["setup.exe"])
-    items = client.get("/api/admin/software", headers=hdr).json()["items"]
-    req = next(i for i in items if i["sha256"] == sha)
-    assert req["status"] == "requested" and req["requested_by"] == "tech" and req["scan"]
-
-    # 2. one admin agrees -> pending; the same admin cannot confirm
-    r = client.post(f"/api/admin/software/{req['id']}/approve", headers=hdr, json={})
-    assert r.json()["status"] == "pending"
-    assert client.post(f"/api/admin/software/{req['id']}/approve", headers=hdr, json={}).status_code == 409
-    _transfer(client, env_ctx, tech, ["setup.exe"])
-    assert not list(env_ctx["staging_dir"].rglob("setup.exe"))
-
-    # 3. a second admin confirms -> released, manifest names both
-    hdr2 = _login(client, "admin2", "Sx7-second-Admin!")
-    r = client.post(f"/api/admin/software/{req['id']}/approve", headers=hdr2, json={})
-    assert r.json()["status"] == "approved"
-    st = _transfer(client, env_ctx, tech, ["setup.exe"])
-    assert st["status"] == "completed", st["status_message"]
-    assert list(env_ctx["staging_dir"].rglob("setup.exe"))
-    manifests = [json.loads(p.read_text()) for p in env_ctx["staging_dir"].rglob("_SCAN_MANIFEST.json")]
-    entry = next(f for m in manifests for f in m["files"] if f.get("software_approval"))
-    assert entry["software_approval"]["proposed_by"] == "admin" and entry["software_approval"]["approved_by"] == "admin2"
-
-    # 4. revoked -> no longer released
-    assert client.post(f"/api/admin/software/{req['id']}/reject", headers=hdr, json={}).json()["status"] == "revoked"
-
-
 def test_infected_or_other_software_is_not_released(env_ctx):
     client, hdr, tech, _ = _setup(env_ctx)
     mock_usb: Path = env_ctx["mock_usb"]
     bad = make_exe(EICAR_TEST_STRING.encode("ascii"))
     (mock_usb / "bad.exe").write_bytes(bad)
     sha = hashlib.sha256(bad).hexdigest()
-    hdr2 = _login(client, "admin2", "Sx7-second-Admin!")
-    client.post("/api/admin/software", headers=hdr, json={"sha256": sha, "file_name": "bad.exe"})
-    item = next(i for i in client.get("/api/admin/software", headers=hdr).json()["items"] if i["sha256"] == sha)
-    assert client.post(f"/api/admin/software/{item['id']}/approve", headers=hdr2, json={}).json()["status"] == "approved"
+    r = client.post("/api/admin/software", headers=hdr, json={"sha256": sha, "file_name": "bad.exe"})
+    assert r.json()["status"] == "approved"  # 2.15: the role needs one approval
     _transfer(client, env_ctx, tech, ["bad.exe"])
     assert not list(env_ctx["staging_dir"].rglob("bad.exe"))  # approved hash, but an antivirus found malware
+    assert not client.get("/api/admin/software", headers=hdr).json()["requests"]  # and nothing is held
 
 
 def test_switching_software_off_unticks_and_disables(env_ctx):

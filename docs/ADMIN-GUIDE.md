@@ -32,7 +32,7 @@ and bookmarks keep working.
 | Group | Pages |
 | :--- | :--- |
 | (daily, no title) | Overview · Support requests |
-| File protection | Antivirus engines · Scan policy · File test (2.13) · Quarantine · Approved software |
+| File protection | Antivirus engines · Scan policy · File test (2.13) · Quarantine · Software approval (2.15) |
 | Transfer | Roles & formats · Destinations · Secure org storage |
 | Reports | Transfers · File checks · System events |
 | Administration | Users · Sign-in methods · System & network · Settings |
@@ -96,9 +96,17 @@ destination). Use it to answer "why was my file refused?" and to try a role befo
   carries a risk level (low / medium / high); high asks for confirmation and is audited. **Role templates** (Media,
   Office work, Engineering and CAD, Maps and GIS, IT and operations, Research and science, Medical) tick the usual
   formats for a kind of work and never a high-risk one. The format search also finds program names (AutoCAD, Excel).
-- **Software (2.7)**: programs, installers, scripts, disk images and firmware only for a role with "Software: only
-  approved files"; released only when every antivirus says clean and two different administrators approved the
-  exact SHA-256 on *File protection › Approved software*. Unapproved files are held and appear there as requests.
+- **Software (2.7, redesigned in 2.15 as "hold and release")**: programs, installers, scripts, disk images and
+  firmware only for a role with "Software and programs: With an administrator's approval", and only when every
+  antivirus says clean. A file not on the approved list for that role is kept on the kiosk, encrypted, while the rest
+  of the transfer finishes; the user gets a tracking code (R-xxxxxx) and may write why it is needed. On *File
+  protection › Software approval* the administrator sees who brought it, destination, reason, real kind, product and
+  version, the publisher named in its Authenticode signature (read, not verified), every antivirus result, history
+  and the SHA-256, and approves **This once** or **this exact file for this role from now on**. With enough approvals
+  (one or two different administrators, per role; the requester only when there are not enough others) the file is
+  scanned again with today's databases and written to `<transfer folder>/approved-<code>/` on the same destination.
+  **Turn down and delete** removes the held copy; undecided requests are deleted after 7 days. **Add by file code**
+  approves a file in advance for chosen roles.
 - **Scan policy**: action on malware and on disguised files (stop the whole session and roll back, or quarantine the
   file), fail-closed on engine errors and on stale databases, minimum healthy engines, minimum clean verdicts per
   file, deep media validation (ffprobe), large unknown data after a file's end.

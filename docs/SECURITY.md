@@ -126,12 +126,21 @@ cannot become a way around the rules or a place where files pile up:
 - Risky but genuine contents (private keys, PKCS#12, Access/VBA, NumPy pickles, dangerous e-mail attachments,
   scripts in EPUB, remote glTF URIs, SQL that runs commands) are *active content*: blocked unless the role allows it.
 - Software (programs, installers, scripts, disk images, firmware) is never selectable by default and never part of a
-  template. With "Software: only approved files" on a role, a software file is released only when every enabled
-  engine returned CLEAN (errors and size skips count as not clean) **and** its SHA-256 has status `approved` in
-  `approved_software`, which needs two different administrator accounts (`proposed_by` ≠ `approved_by`, neither the
-  requester). Revoking takes effect immediately. Every step is audited and the manifest records both approvers.
+  template. With "Software and programs: With an administrator's approval" on a role, a software file is considered
+  only when every enabled engine returned CLEAN (errors and size skips count as not clean). It is released at once
+  only if its SHA-256 is `approved` in `approved_software` for the user's role (`roles_json`, "[]" = every software
+  role, the meaning of every approval before 2.15). Otherwise (2.15, "hold and release") it is kept encrypted
+  (AES-256-GCM per-file key wrapped by the vault key, as the quarantine) and needs 1 or 2 approvals (a role setting;
+  upgraded roles keep 2) from different administrator accounts; the requester may approve only when there are not
+  enough other active administrators, audited as `software.self_approved`. Before delivery the file's SHA-256 is
+  checked and every engine scans it again; a detection sends it to the quarantine instead. Held copies are deleted on
+  rejection, after 7 days undecided, and when the transfer is rolled back. Every step is audited and the delivered
+  file's signed receipt names the approvers. Removing a file from the approved list takes effect immediately.
+- The publisher shown for a Windows program is the subject of the leaf certificate in its Authenticode blob, read
+  offline without chain or digest verification; the UI and guide say so and point to comparing the SHA-256 with the
+  vendor's published value.
 - For formats without a fixed signature (img, bin, fw, rom, cap) the approved SHA-256 is the only identity proof.
-  Authenticode/GPG signature verification is a possible later addition.
+  Authenticode/GPG signature verification (and auto-release for trusted publishers) is a possible later addition.
 
 ## ESET (2.8.2)
 - The web service runs ESET's `cls` scanner itself, always with `--clean-mode=none --no-quarantine --no-symlink`,

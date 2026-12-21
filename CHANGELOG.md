@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.15.0
+
+**Software approval redesigned: "hold and release"** (Saeed, 2026-12-20: the approval step for executable files
+"has become very stupid; propose a more logical and correct way"; chose the proposal with one administrator by default)
+- What was wrong in 2.7: an unapproved software file was dropped and the user had to come back with the drive and
+  transfer it again after approval; two administrators were always required (a one-administrator site could never
+  bring software; an IT administrator who brought the file needed two others); administrators approved a bare name,
+  size and hash without knowing who, why or where; an approval counted for every role forever; nobody was told; and
+  it was set up in three places.
+- Now a software file every antivirus calls clean and that is not on the approved list for the user's role is
+  **held**: encrypted on the kiosk (quarantine vault format) while the rest of the transfer finishes. It becomes a
+  request only if the transfer completes. The user gets a **tracking code** (R-xxxxxx) on the result screen and can
+  write **why it is needed**; *My transfers* shows its state (waiting, approved and delivered with its folder, turned
+  down with the administrator's note, expired).
+- New admin page **File protection › Software approval** (was *Approved software*): each request shows who brought it
+  and their role, destination and project, reason, real kind, product / version / maker from the Windows version
+  resource, the publisher named in the Authenticode signature (read offline, not verified, and said so), every
+  antivirus result, history of the same file, the SHA-256 and, for scripts, the first 40 lines. **This once** or
+  **this exact file for this role from now on**; **Approve and send**, **Turn down and delete** (with a note for the
+  user), **Send again** after a delivery error.
+- On the last approval the file is decrypted, its SHA-256 checked, scanned again by every engine with today's
+  databases and written through the destination's driver to `<transfer folder>/approved-<code>/` (staged, read back,
+  signed receipt naming the approvers). A detection at that moment sends it to the quarantine instead.
+- **Approvals per role**: one administrator (default) or two different administrators, set under the role's
+  *Software and programs*. The requester cannot approve unless there are not enough other active administrators
+  (audited as `software.self_approved`).
+- The approved list is per role (`roles_json`); **Add by file code** picks roles and counts at once unless one of
+  them needs two administrators. Revoking still takes effect immediately.
+- Undecided requests are deleted after 7 days by the janitor (also copies a crash left behind).
+- File test: new verdict **Waits for an administrator** for clean software not yet approved for the role.
+- Audit: `software.held`, `software.reason`, `software.approved`, `software.self_approved`, `software.delivered`,
+  `software.delivery_failed`, `software.delivery_retry`, `software.rejected`, `software.expired`,
+  `software.malware_on_release`. Transfer manifest summary gains `held_for_approval_files`.
+- Guide (fa/en): admin section **approved-software** rewritten (title *Software approval*), new user section
+  **software-wait**, *My transfers*, *My file was left out*, roles and format sections, File test, words, search
+  entries. Docs: ADMIN-GUIDE, ARCHITECTURE, ARCHITECTURE-OVERVIEW, SECURITY, UPGRADE, README.
+- Upgrade: migration `0013_v215`. Roles that already had software keep two administrators; old open requests are
+  closed (no copy of those files existed). See docs/UPGRADE.md.
+
 ## 2.14.0
 
 **Engine licences and installers without manual work** (Saeed, 2026-12-20: "the system itself must do this, for

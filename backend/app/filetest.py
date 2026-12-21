@@ -40,7 +40,7 @@ KEEP_SECONDS = 15 * 60       # a finished result stays readable this long (the f
 PHASES = ("open", "type", "content", "antivirus", "decide")
 
 # The verdict of the whole test, worst first. "start" = the transfer would not even start.
-ORDER = ("start", "infected", "disguised", "stops", "not_transferred", "ignored", "pass")
+ORDER = ("start", "infected", "disguised", "stops", "not_transferred", "held", "ignored", "pass")  # 2.15: held = waits for an administrator
 
 
 class FileTestBusy(Exception):
@@ -414,15 +414,19 @@ def _run(job: FileTestJob) -> dict[str, Any]:
                                                                        "value": int(policy.min_clean_verdicts_per_file)})
                 continue
             if is_software(rel):
+                from backend.app.software_gate import approved_for
+
                 all_clean = bool(res) and len(res) >= max(1, len(scanners)) and all(
                     r.verdict == ScanVerdict.CLEAN for r in res)
                 sha = job.sha256 if srcs[rel] == top else _sha256(srcs[rel])
                 row = db.query(ApprovedSoftware).filter(ApprovedSoftware.sha256 == sha).first()
-                if not (all_clean and row is not None and row.status == "approved"):
-                    state = row.status if row is not None else "none"
-                    e.update(outcome="not_transferred", rule={"code": "software", "value": state},
-                             reason="نرم‌افزار فقط با تأیید دو مدیر منتقل می‌شود" if all_clean
-                             else "همهٔ آنتی‌ویروس‌ها نتیجهٔ «سالم» ندادند")
+                if not all_clean:
+                    e.update(outcome="not_transferred", rule={"code": "software", "value": "not_clean"},
+                             reason="همهٔ آنتی‌ویروس‌ها نتیجهٔ «سالم» ندادند")
+                    continue
+                if not approved_for(row, role_pol.name):  # 2.15: held for an administrator, the rest goes on
+                    e.update(outcome="held", rule={"code": "software", "value": "held"},
+                             reason="در کیوسک نگه داشته می‌شود تا مدیر تأیید کند؛ بعد خودش به مقصد می‌رود")
                     continue
                 e["software_approved"] = True
             e.update(outcome="pass", reason=decision.reason, rule={"code": "role_format"})

@@ -204,6 +204,21 @@ function confirmSheet({ title, text, confirm, danger = false, details = "" }) {
   });
 }
 
+/* 2.15: like confirmSheet, with one optional text line; resolves to the text ("" allowed) or null when cancelled */
+function promptSheet({ title, text, label, confirm, danger = false, details = "" }) {
+  return new Promise((resolve) => {
+    let done = false;
+    const s = sheet({
+      title,
+      body: `<p class="muted">${esc(text)}</p>${details ? `<p class="small">${details}</p>` : ""}${field(label, `<input class="input" id="prompt-text" maxlength="500" />`)}`,
+      foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
+             <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" data-ok>${esc(confirm)}</button>`,
+      onClose: () => { if (!done) resolve(null); },
+    });
+    s.el.querySelector("[data-ok]").addEventListener("click", () => { done = true; const v = (s.el.querySelector("#prompt-text")?.value || "").trim(); s.close(); resolve(v); });
+  });
+}
+
 /* Row actions: one "Manage" button opens a small glass menu with one labelled line per action. */
 function menu(anchor, items) {
   $$(".menu").forEach((m) => m.remove());
@@ -1226,6 +1241,7 @@ function liveKind(mode, k) {
     clean: ["ok", L("سالم، منتقل شد", "Clean, sent"), "ok"], blocked_policy: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
     spoofed: ["err", L("جعلی", "Disguised"), "err"], infected: ["err", L("آلوده", "Infected"), "err"],
     skipped_junk: ["", L("فایل سیستمی", "System file"), ""],
+    held_approval: ["warn", L("منتظر تأیید مدیر", "Waiting for approval"), "warn"],
   };
   return map[k] || ["", k, ""];
 }
@@ -1724,6 +1740,7 @@ function onLive(p) {
     if (f.tv) f.tv.running = false;
     if (f.ws) { try { f.ws.close(1000); } catch { /* closed */ } }
     rerenderFlow();
+    if (p.status === "completed") loadHeldSoftware(f);
     return;
   }
   if (S.view === "kiosk" && f.step === 5) updateLive();
@@ -1794,12 +1811,17 @@ function resultView(p) {
     text = esc(p.message || L("خطایی رخ داد. دوباره امتحان کنید یا به مدیر سیستم خبر دهید.", "Something went wrong. Try again or tell your administrator."));
   }
   const ok = st === "completed";
+  const held = ok ? (f.swReqs || []) : [];
+  if (held.length) {
+    text += " " + L(`${num(held.length)} نرم‌افزار منتظر تأیید مدیر است (پایین را ببینید).`, `${held.length} software file(s) wait for an administrator (see below).`);
+  }
   return {
     html: `<div class="result ${kind}">
         <div class="r-icon">${ic(icon)}</div>
         <div class="r-title">${title}</div>
         <div class="r-text">${text}</div>
         ${ok && p.destination_path ? `<div class="path-box">${esc(p.destination_path)}</div>` : ""}
+        ${held.length ? heldSoftwareBlock(held) : ""}
         ${f.ejected ? `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("حافظه را بردارید", "You can remove the drive")}</div></div></div>` : ""}
         <div class="r-actions">
           ${!f.ejected && f.deviceId ? `<button type="button" class="btn ${ok ? "btn-primary" : "btn-secondary"} btn-lg" id="res-eject">${ic("eject")}<span>${L("جدا کردن امن حافظه", "Eject the drive")}</span></button>` : ""}
@@ -1815,8 +1837,47 @@ function resultView(p) {
       $("#res-out").addEventListener("click", signOut);
       const det = $("#res-details");
       if (det) det.addEventListener("click", () => showTransfer(f.txId));
+      bindHeldSoftware(document);
     },
   };
+}
+/* 2.15: software files held for an administrator ("hold and release"). The user gets a tracking code and may say
+   why the file is needed; after approval the kiosk writes it to the same destination, so nobody comes back. */
+async function loadHeldSoftware(f) {
+  try {
+    const t = await api(`/api/transfers/${encodeURIComponent(f.txId)}`);
+    f.swReqs = (t.software_requests || []).filter((r) => r.status === "waiting");
+    if (f.swReqs.length && S.flow === f) rerenderFlow();
+  } catch { /* the result screen works without it */ }
+}
+function heldSoftwareBlock(list) {
+  return `<div class="banner warn sw-held" style="text-align:start;margin-top:14px">${ic("package")}<div class="b-body" style="width:100%">
+    <div class="b-title">${L(`${num(list.length)} نرم‌افزار منتظر تأیید مدیر است`, `${list.length} software file(s) waiting for an administrator`)}</div>
+    <div class="b-text">${L("آنتی‌ویروس‌ها این فایل‌ها را سالم دانستند و آن‌ها امن و رمزشده در کیوسک نگه داشته شدند. <b>لازم نیست دوباره بیایید:</b> بعد از تأیید مدیر، خودشان به همین مقصد می‌روند. نتیجه را در «انتقال‌های من» می‌بینید.", "Every antivirus called these files clean; they are kept on the kiosk, encrypted. <b>You do not need to come back:</b> once an administrator approves, they go to the same destination by themselves. See the result in “My transfers”.")}</div>
+    ${list.map((r) => `<div class="sw-req" style="margin-top:10px">
+      <div class="item" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;background:var(--fill-2)"><span class="item-icon neutral">${ic("package", "ic-sm")}</span>
+        <span class="grow" style="min-width:0"><span class="item-title truncate" style="display:block">${esc(r.file_name)} · ${bytes(r.size_bytes)}</span>
+        <span class="item-sub">${L("کد پیگیری", "Tracking code")}: <b class="ltr">${esc(r.code)}</b></span></span></div>
+      <label class="small muted" style="display:block;margin-top:8px" for="sw-why-${esc(r.code)}">${L("برای چه لازم است؟ (مدیر این را می‌بیند و زودتر تصمیم می‌گیرد)", "Why is it needed? (the administrator sees this and can decide sooner)")}</label>
+      <div style="display:flex;gap:8px;align-items:flex-start;margin-top:4px">
+        <textarea class="input" id="sw-why-${esc(r.code)}" rows="2" maxlength="500" style="flex:1" placeholder="${L("مثلاً: نصب روی سیستم اتاق سرور، درخواست واحد پشتیبانی", "e.g. to install on the server-room PC, asked by IT support")}">${esc(r.reason || "")}</textarea>
+        <button type="button" class="btn btn-secondary" data-sw-save="${esc(r.code)}">${L("ثبت دلیل", "Save reason")}</button></div></div>`).join("")}
+  </div></div>`;
+}
+function bindHeldSoftware(root) {
+  $$("[data-sw-save]", root).forEach((b) => b.addEventListener("click", (e) => {
+    const code = b.dataset.swSave;
+    const box = document.getElementById(`sw-why-${code}`);
+    const reason = (box?.value || "").trim();
+    if (!reason) { toast(L("دلیل را بنویسید.", "Write the reason."), "err"); return; }
+    busy(e.currentTarget, L("در حال ثبت…", "Saving…"), async () => {
+      try {
+        await api(`/api/transfers/software-requests/${encodeURIComponent(code)}/reason`, { method: "POST", json: { reason } });
+        const r = (S.flow?.swReqs || []).find((x) => x.code === code); if (r) r.reason = reason;
+        toast(L("دلیل ثبت شد و مدیر آن را می‌بیند.", "Saved; the administrator sees it."), "ok");
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }));
 }
 function transferFilesLink(id) {
   return id ? `<div style="text-align:center;margin-top:12px"><button type="button" class="btn btn-plain" id="res-details">${ic("file-text", "ic-sm")}<span>${L("گزارش فایل به فایل", "File-by-file report")}</span></button></div>` : "";
@@ -1841,7 +1902,29 @@ function fileStatus(st) {
   return ({
     clean: ["ok", L("سالم", "Clean")], skipped_junk: ["", L("سیستمی", "System file")], blocked_policy: ["warn", L("غیرمجاز", "Not allowed")],
     infected: ["err", L("آلوده", "Infected")], spoofed: ["err", L("جعلی", "Disguised")], error: ["err", L("خطا", "Error")],
+    held_approval: ["warn", L("منتظر تأیید مدیر", "Waiting for approval")],
   })[st] || ["", st];
+}
+
+/* 2.15: where a held software file of this transfer stands, in words for the person who brought it */
+function swRequestState(r) {
+  return ({
+    waiting: ["warn", L("منتظر تأیید مدیر", "Waiting for approval")],
+    approved: ["tint", L("تأیید شد، در حال ارسال به مقصد", "Approved, being sent")],
+    delivered: ["ok", L("تأیید شد و به مقصد رسید", "Approved and delivered")],
+    rejected: ["err", L("رد شد", "Turned down")],
+    expired: ["", L("کسی تأیید نکرد و پاک شد", "Nobody approved it; deleted")],
+  })[r.status] || ["", r.status];
+}
+function swRequestRow(r) {
+  const [k, label] = swRequestState(r);
+  const extra = r.status === "delivered" ? `<div class="path-box" style="margin-top:6px">${esc(r.delivered_path || "")}</div>`
+    : r.status === "rejected" && r.note ? `<div class="small muted">${L("توضیح مدیر", "Administrator's note")}: ${esc(r.note)}</div>`
+    : r.status === "waiting" ? `<div class="small muted">${L(`اگر تا ${when(r.expires_at)} کسی تأیید نکند، فایل پاک می‌شود.`, `If nobody approves it by ${when(r.expires_at)}, it is deleted.`)}</div>` : "";
+  return `<div class="item" style="align-items:flex-start"><span class="item-icon ${k === "tint" ? "" : k || "neutral"}">${ic("package", "ic-sm")}</span>
+    <span class="grow" style="min-width:0"><span class="item-title" style="display:block;overflow-wrap:anywhere">${esc(r.file_name)}</span>
+      <span class="item-sub">${L("کد پیگیری", "Tracking code")}: <span class="ltr">${esc(r.code)}</span>${r.reason ? ` · ${esc(r.reason)}` : ""}</span>${extra}</span>
+    <span class="item-end">${stateChip(k, label)}</span></div>`;
 }
 
 function renderHistory(main) {
@@ -1889,6 +1972,7 @@ async function showTransfer(id) {
             <div style="margin-top:6px"><button type="button" class="btn btn-secondary btn-sm" id="tx-receipt">${ic("download", "ic-sm")}<span>${L("دریافت رسید امضاشده", "Download signed receipt")}</span></button></div></dd>` : ""}
           <dt>${L("شناسه", "ID")}</dt><dd class="mono">${esc(t.id)}</dd>
         </dl>
+        ${(t.software_requests || []).length ? `<div class="group" style="margin-bottom:12px">${t.software_requests.map(swRequestRow).join("")}</div>` : ""}
         <div class="table-card" style="box-shadow:none;border:0.5px solid var(--line)"><div class="table-scroll"><table class="table">
           <thead><tr><th>${L("فایل", "File")}</th><th>${L("وضعیت", "Status")}</th><th>${L("نتیجه بررسی", "Check result")}</th></tr></thead>
           <tbody>${files.map((x) => {
@@ -2252,7 +2336,7 @@ const NAV = () => (isCentral() ? CENTRAL_NAV() : isMav() ? MAV_NAV() : KIOSK_NAV
    The first group has no title (daily look); every page id is unchanged, so guide links and search still work. */
 const KIOSK_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["filetest", "flask", L("آزمایش فایل", "File test")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("نرم‌افزارهای تأییدشده", "Approved software")]] },
+  { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["filetest", "flask", L("آزمایش فایل", "File test")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("تأیید نرم‌افزار", "Software approval")]] },
   { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
   { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
@@ -2351,7 +2435,7 @@ PAGES.overview = async (box) => {
         <div class="b-text">${esc(hk.failed_ids.map((x) => HARDENING_NAMES()[x] || x).join(L("، ", ", ")))}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" id="ov-harden-show">${L("دیدن ایرادها و راه حلشان", "See the problems and fixes")}</button></div></div></div>` : ""}
       ${(o.scanners_stale || []).length ? `<div class="banner warn" id="ov-stale">${ic("alert")}<div class="b-body"><div class="b-title">${L(`بانک ویروس ${o.scanners_stale.map((x) => `«${esc(x.name)}»`).join("، ")} قدیمی است`, `The database of ${o.scanners_stale.map((x) => `“${esc(x.name)}”`).join(", ")} is too old`)}</div><div class="b-text">${o.scanners_stale.some((x) => x.required) ? L("آنتی‌ویروس الزامی که بانک ویروسش قدیمی است آماده حساب نمی‌شود، و تا به‌روز نشود انتقال‌ها متوقف می‌مانند.", "A required engine with an old database is not counted as healthy and stops transfers.") : L("تا این آنتی‌ویروس به‌روز نشود، نتیجه‌اش در بررسی‌ها حساب نمی‌شود.", "This engine is left out of checks until it is updated.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="engines">${L("رفتن به آنتی‌ویروس‌ها", "Go to antivirus engines")}</button></div></div></div>` : ""}
       ${o.support_open ? `<div class="banner warn" id="ov-support">${ic("lifebuoy")}<div class="b-body"><div class="b-title">${L(`${num(o.support_open)} درخواست پشتیبانی منتظر است`, `${o.support_open} support request(s) waiting`)}</div><div class="b-text">${L("کسی از روی کیوسک کمک خواسته است.", "Someone at the kiosk asked for help.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="support">${L("دیدن درخواست‌ها", "See requests")}</button></div></div></div>` : ""}
-      ${o.software_waiting ? `<div class="banner warn" id="ov-software">${ic("package")}<div class="b-body"><div class="b-title">${L(`${num(o.software_waiting)} نرم‌افزار منتظر تأیید است`, `${o.software_waiting} software file(s) waiting for approval`)}</div><div class="b-text">${L("کاربری برنامه یا فایل نصب آورده و برای انتقال آن تأیید دو مدیر لازم است.", "Someone brought a program or installer; two administrators must approve it before it can be transferred.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="software">${L("دیدن نرم‌افزارها", "See software")}</button></div></div></div>` : ""}
+      ${o.software_waiting ? `<div class="banner warn" id="ov-software">${ic("package")}<div class="b-body"><div class="b-title">${L(`${num(o.software_waiting)} نرم‌افزار منتظر تأیید است`, `${o.software_waiting} software file(s) waiting for approval`)}</div><div class="b-text">${L("کاربری برنامه یا فایل نصب آورده؛ فایل سالم است و در کیوسک منتظر تصمیم شماست. با تأیید، خودش به مقصد کاربر می‌رود.", "Someone brought a program or installer; it is clean and waits on the kiosk for your decision. Once approved it goes to the user's destination by itself.")} <button type="button" class="btn btn-quiet btn-sm" data-open-page="software">${L("بررسی درخواست‌ها", "Review requests")}</button></div></div></div>` : ""}
       <div class="kpis">
         <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس آماده", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
         <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد برای بررسی", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
@@ -3101,7 +3185,7 @@ const FMT_GROUPS = () => ({
   certs: [L("گواهی دیجیتال و کلید", "Certificates and keys"), "key"],
   it: [L("فناوری اطلاعات (ترافیک شبکه، رویداد ویندوز، SQL)", "IT (network captures, Windows events, SQL)"), "terminal"],
   database: [L("پایگاه داده (SQLite، Access)", "Databases (SQLite, Access)"), "server"],
-  software: [L("نرم‌افزار و فایل اجرایی (فقط فایل‌هایی که دو مدیر تأیید کرده‌اند)", "Software (only files two administrators approved)"), "package"],
+  software: [L("نرم‌افزار و فایل اجرایی (فقط با تأیید مدیر)", "Software (only with an administrator's approval)"), "package"],
   custom: [L("فرمت‌های سفارشی (فقط چند بایت اول فایل بررسی می‌شود)", "Custom formats (signature check only)"), "sliders"],
   other: [L("سایر", "Other"), "file"],
 });
@@ -3128,7 +3212,7 @@ PAGES.roles = async (box) => {
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
             ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
-            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", L("نرم‌افزار تأییدشده مجاز", "Approved software allowed")) : ""}</div>
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", r.software_approvals >= 2 ? L("نرم‌افزار با تأیید دو مدیر", "Software, 2 approvals") : L("نرم‌افزار با تأیید مدیر", "Software, admin approval")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی ندارد؛ کاربران این نقش هیچ فایلی منتقل نمی‌کنند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -3189,7 +3273,7 @@ function roleSheet(existing) {
         <div class="muted small hidden" id="fmt-none" style="padding:12px 4px">${L("هیچ فرمتی با این جستجو پیدا نشد. فقط فرمت‌هایی که کیوسک می‌تواند بررسی کند در فهرست هستند.", "No format matches. Only formats the kiosk can verify are in the list.")}</div>
         <div class="stack" style="gap:10px">${Object.entries(groups).map(([g, exts]) => `
           <div class="fmt-group" data-group="${g}"><div class="fmt-head"><span class="item-icon neutral" style="width:30px;height:30px">${ic((G[g] || G.other)[1], "ic-sm")}</span>
-            <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>${g === "software" ? `<span class="muted small" data-soft-note>${L("اول بخش «نرم‌افزار و فایل‌های اجرایی» پایین همین صفحه را روی «فقط فایل‌های تأییدشده» بگذارید.", "First set “Software and programs” below to “Only approved files”.")}</span>` : ""}
+            <span class="fh-title grow">${esc((G[g] || G.other)[0])}</span>${g === "software" ? `<span class="muted small" data-soft-note>${L("اول بخش «نرم‌افزار و فایل‌های اجرایی» پایین همین صفحه را روی «با تأیید مدیر» بگذارید.", "First set “Software and programs” below to “With an administrator's approval”.")}</span>` : ""}
             <button type="button" class="btn btn-plain btn-sm" data-gall="${g}">${L("همه", "All")}</button><button type="button" class="btn btn-plain btn-sm" data-gnone="${g}">${L("هیچ", "None")}</button></div>
             <div class="fmt-chips">${exts.map((e) => `<button type="button" class="fmt-chip${meta[e]?.risk === "high" ? " risk-high" : meta[e]?.risk === "medium" ? " risk-med" : ""}" data-ext="${e}" aria-pressed="${picked.has(e)}" ${chipTitle(e) ? `title="${esc(chipTitle(e))}"` : ""}>.${e}${meta[e]?.risk === "high" ? `<span class="sr-only"> (${esc(L("پرخطر", "high risk"))})</span>` : ""}</button>`).join("")}</div></div>`).join("")}</div>
         <div class="fmt-legend muted small"><span class="fmt-chip risk-med" aria-hidden="true">.ext</span> ${L("خطر متوسط", "medium risk")} <span class="fmt-chip risk-high" aria-hidden="true">.ext</span> ${L("پرخطر (موقع ذخیره تأیید می‌خواهد)", "high risk (asks you to confirm on save)")} · ${L("نشانگر را روی هر فرمت نگه دارید تا نام و توضیحش را ببینید.", "Hover a format to see its name and notes.")}</div>
@@ -3207,8 +3291,14 @@ function roleSheet(existing) {
       <div><div class="section-title">${L("نرم‌افزار و فایل‌های اجرایی (برنامه، فایل نصب، اسکریپت، ایمیج دیسک، فرم‌ور)", "Software and programs (programs, installers, scripts, disk images, firmware)")}</div>
         <div class="choices" role="radiogroup" id="role-software">
           <button type="button" class="choice" role="radio" data-soft="block" aria-checked="${soft === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("هرگز منتقل نشوند (پیشنهادی)", "Never transfer them (recommended)")}</span><span class="c-text" style="display:block">${L("برای بیشتر نقش‌ها همین درست است. فرمت‌های گروه نرم‌افزار برای این نقش قابل انتخاب نیستند.", "Right for most roles. The software formats cannot be ticked for this role.")}</span></span></button>
-          <button type="button" class="choice" role="radio" data-soft="approved" aria-checked="${soft === "approved"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("فقط فایل‌های تأییدشده", "Only approved files")}</span><span class="c-text" style="display:block">${L("برای واحدی مثل فناوری اطلاعات که باید به‌روزرسانی، فایل نصب یا فرم‌ور بیاورد. فایلی منتقل می‌شود که همه آنتی‌ویروس‌ها سالم بدانند و دو مدیر مختلف دقیقاً همان فایل را در صفحه «نرم‌افزارهای تأییدشده» تأیید کرده باشند. بعد فرمت‌های لازم را در گروه نرم‌افزار بالا علامت بزنید.", "For a team such as IT that must bring updates, installers or firmware. A file is transferred only when every antivirus says clean and two different administrators approved that exact file on the “Approved software” page. Then tick the formats you need in the software group above.")}</span></span></button>
-        </div></div>
+          <button type="button" class="choice" role="radio" data-soft="approved" aria-checked="${soft === "approved"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("با تأیید مدیر", "With an administrator's approval")}</span><span class="c-text" style="display:block">${L("برای واحدی مثل فناوری اطلاعات که باید به‌روزرسانی، فایل نصب یا فرم‌ور بیاورد. فایلی که همه آنتی‌ویروس‌ها سالم بدانند، رمزشده در کیوسک نگه داشته می‌شود و بقیه انتقال ادامه پیدا می‌کند. مدیر در صفحه «تأیید نرم‌افزار» همه اطلاعات فایل را می‌بیند و با تأییدش فایل خودش به مقصد کاربر می‌رود؛ کاربر لازم نیست دوباره بیاید. اگر تا ۷ روز کسی تصمیم نگیرد، فایل پاک می‌شود. بعد فرمت‌های لازم را در گروه نرم‌افزار بالا علامت بزنید.", "For a team such as IT that must bring updates, installers or firmware. A file every antivirus calls clean is kept on the kiosk, encrypted, and the rest of the transfer goes on. An administrator sees all its details on the “Software approval” page; once approved it goes to the user's destination by itself, with no second visit. Undecided files are deleted after 7 days. Then tick the formats you need in the software group above.")}</span></span></button>
+        </div>
+        <div id="role-sw-approvals" style="margin-top:10px"><div class="small muted" style="margin-bottom:6px">${L("چند مدیر باید تأیید کنند؟", "How many administrators must approve?")}</div>
+          <div class="seg" role="radiogroup">
+            <button type="button" role="radio" data-swn="1" aria-checked="${(existing?.software_approvals || 1) < 2}">${L("یک مدیر (پیشنهادی)", "One administrator (recommended)")}</button>
+            <button type="button" role="radio" data-swn="2" aria-checked="${(existing?.software_approvals || 1) >= 2}">${L("دو مدیر مختلف", "Two different administrators")}</button>
+          </div>
+          <div class="small muted" style="margin-top:6px">${L("کسی که فایل را آورده نمی‌تواند خودش تأیید کند، مگر این‌که به اندازه کافی مدیر دیگری در کیوسک نباشد (این مورد جدا در رویدادها ثبت می‌شود).", "The person who brought the file cannot approve it, unless the kiosk has too few other administrators (that case is logged separately).")}</div></div></div>
       <div><div class="section-title">${L("سقف‌ها", "Limits")}</div>
         <div class="form-grid">
           ${field(L("بزرگ‌ترین فایل", "Largest file"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="role-file" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`)}
@@ -3270,7 +3360,9 @@ function roleSheet(existing) {
     $$('[data-group="software"] [data-ext]', s.el).forEach((c) => { c.disabled = soft !== "approved"; });
     const note = $("[data-soft-note]", s.el); if (note) note.hidden = soft === "approved";
     $$('[data-gall="software"], [data-gnone="software"]', s.el).forEach((b) => { b.disabled = soft !== "approved"; });
+    const n = $("#role-sw-approvals", s.el); if (n) n.hidden = soft !== "approved";
   };
+  $$("[data-swn]", s.el).forEach((b) => b.addEventListener("click", () => $$("[data-swn]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)))));
   $$("[data-soft]", s.el).forEach((b) => b.addEventListener("click", () => {
     soft = b.dataset.soft;
     $$("[data-soft]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
@@ -3299,6 +3391,7 @@ function roleSheet(existing) {
       active_content_action: ($$("[data-act]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.act || "block",
       archive_action: ($$("[data-arc]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.arc || "extract",
       software_action: soft,
+      software_approvals: Number(($$("[data-swn]", s.el).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.swn || 1),
     };
     try {
       if (existing) await api(`/api/admin/roles/${existing.id}`, { method: "PUT", json: body });
@@ -4056,6 +4149,7 @@ const FT_VERDICT = () => ({
   pass: ["ok", "check-circle", L("عبور می‌کند", "Goes through")],
   ignored: ["neutral", "info", L("نادیده گرفته می‌شود", "Ignored")],
   not_transferred: ["warn", "alert", L("منتقل نمی‌شود", "Will not be transferred")],
+  held: ["warn", "package", L("منتظر تأیید مدیر می‌ماند", "Waits for an administrator")],
   stops: ["err", "octagon", L("انتقال را متوقف می‌کند", "Stops the transfer")],
   disguised: ["err", "shield-alert", L("جعلی است", "Disguised")],
   infected: ["err", "bug", L("ویروس دارد", "Has a virus")],
@@ -4063,7 +4157,7 @@ const FT_VERDICT = () => ({
 });
 const FT_OUTCOME = () => ({
   pass: ["ok", L("منتقل می‌شود", "Transferred")], ignored: ["", L("فایل سیستمی، نادیده", "System file, ignored")],
-  not_transferred: ["warn", L("منتقل نمی‌شود", "Not transferred")], stops: ["err", L("انتقال را متوقف می‌کند", "Stops the transfer")],
+  not_transferred: ["warn", L("منتقل نمی‌شود", "Not transferred")], held: ["warn", L("منتظر تأیید مدیر", "Waits for approval")], stops: ["err", L("انتقال را متوقف می‌کند", "Stops the transfer")],
   disguised: ["err", L("جعلی", "Disguised")], infected: ["err", L("ویروس", "Virus")],
 });
 const ftFa = (x, fa, en) => (S.lang === "en" ? (x?.[en] || x?.[fa] || "") : (x?.[fa] || x?.[en] || ""));
@@ -4276,7 +4370,7 @@ function ftRule(res, f) {
     archive: ["key", "warn", L("فایل فشرده باز نشد (رمز دارد، خراب است یا بیش از حد تودرتوست)", "The archive could not be opened (password, damaged or nested too deep)"), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role} › ${L("فایل‌های فشرده", "Archives")}`, L("رفتن به نقش", "Go to the role"), roleGo],
     size: ["key", "warn", L(`حجم فایل از سقف نقش «${role}» بیشتر است`, `The file is bigger than role “${role}” allows`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
     active_content: ["key", "warn", L(`ماکرو و محتوای فعال در نقش «${role}» مجاز نیست`, `Macros and active content are not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
-    software: ["package", "warn", L("نرم‌افزار فقط وقتی منتقل می‌شود که دو مدیر همین فایل را تأیید کرده باشند", "Software goes through only when two administrators approved this exact file"), L("نرم‌افزارهای تأییدشده", "Approved software"), L("رفتن به نرم‌افزارها", "Go to software"), { page: "software" }],
+software: ["package", "warn", v === "held" ? L("نرم‌افزار سالم تا تأیید مدیر در کیوسک نگه داشته می‌شود", "Clean software waits on the kiosk for an administrator") : L("نرم‌افزار فقط وقتی منتقل می‌شود که همهٔ آنتی‌ویروس‌ها آن را سالم بدانند", "Software goes through only when every antivirus says clean"), L("تأیید نرم‌افزار", "Software approval"), L("رفتن به تأیید نرم‌افزار", "Go to software approval"), { page: "software" }],
     spoof_action: ["shield", "err", v === "strict_abort_rollback" ? L("فایل جعلی: کل انتقال متوقف شود", "Disguised file: stop the whole transfer") : L("فایل جعلی: فقط همان فایل قرنطینه شود", "Disguised file: quarantine only that file"), POL(T, L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="spoof_action"]' }],
     malware_action: ["bug", "err", v === "strict_abort_rollback" ? L("اگر حتی یک آنتی‌ویروس ویروس بیابد: کل انتقال متوقف شود", "If any engine finds a threat: stop the whole transfer") : L("اگر حتی یک آنتی‌ویروس ویروس بیابد: فقط همان فایل قرنطینه شود", "If any engine finds a threat: quarantine only that file"), POL(T, L("وقتی بدافزار پیدا شد", "When malware is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="malware_action"]' }],
     votes: ["bug", "warn", L(`دست‌کم ${num(v || 1)} آنتی‌ویروس باید فایل را سالم بدانند`, `At least ${v || 1} engine(s) must call the file clean`), POL(E, L("چند آنتی‌ویروس باید فایل را سالم بدانند", "Fewest “clean” verdicts per file")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: "#pol-votes" }],
@@ -4317,7 +4411,7 @@ function ftActions(res, f) {
     return [
       L("این فایل را منتقل نکنید و از صاحب حافظه بپرسید از کجا آمده است.", "Do not transfer this file; ask the drive's owner where it came from."),
       ["executable", "installer", "script", "shortcut"].includes(g)
-        ? L("اگر این برنامه واقعاً باید وارد سازمان شود، با نام و پسوند درست از راه «نرم‌افزارهای تأییدشده» وارد شود، نه با تغییر نام.", "If this program really must come in, it goes through “Approved software” under its real name, not renamed.")
+        ? L("اگر این برنامه واقعاً باید وارد سازمان شود، با نام و پسوند درست و با نقشی که نرم‌افزار دارد بیاید تا با «تأیید نرم‌افزار» وارد شود، نه با تغییر نام.", "If this program really must come in, it comes under its real name, by a role with software on, through “Software approval”; never renamed.")
         : g === "archive" ? L("اگر محتوای این فایل فشرده لازم است، با پسوند درست (مثلاً .zip) بیاورند تا کیوسک بازش کند و تک‌تک فایل‌ها را بررسی کند.", "If the archive's content is needed, bring it with its real extension (.zip, for example) so the kiosk opens it and checks every file.")
         : L("اگر این نوع سند لازم است، با پسوند درست بیاورند و فرمتش را به نقش اضافه کنید.", "If this kind of document is needed, bring it with its real extension and add the format to the role."),
       L("نتیجهٔ آنتی‌ویروس‌ها روی حکم «جعلی» اثری ندارد؛ پاک بودن از نظر آنتی‌ویروس یعنی فقط بدافزار شناخته‌شده‌ای در آن نیست.", "The antivirus answers do not change the “disguised” verdict; “clean” only means no known malware was found."),
@@ -4336,7 +4430,8 @@ function ftActions(res, f) {
     trailing: [L("بعد از پایان این فایل دادهٔ ناشناختهٔ زیادی چسبیده است. از منبع نسخهٔ تمیز بگیرید.", "A lot of unknown data follows the end of this file. Get a clean copy from the source.")],
     size: [L("سقف حجم فایل نقش را در «نقش‌ها و فرمت‌ها» ببینید.", "See the role's file size limit in “Roles & formats”.")],
     active_content: [L("از فرستنده نسخهٔ بدون ماکرو (مثلاً PDF یا docx) بخواهید.", "Ask the sender for a copy without macros (a PDF or docx, for example)."), L("اگر این نقش واقعاً به ماکرو نیاز دارد، «ماکرو و محتوای فعال» را برای همان نقش مجاز کنید.", "If this role really needs macros, allow “Macros and active content” for that role.")],
-    software: [L("در «نرم‌افزارهای تأییدشده» این فایل را دو مدیر جدا تأیید کنند. در انتقال واقعی، درخواست تأیید خودکار ساخته می‌شود؛ آزمایش فایل درخواستی نمی‌سازد.", "Two different administrators approve this file in “Approved software”. A real transfer files the approval request automatically; a file test does not."), L("نرم‌افزار فقط وقتی منتقل می‌شود که همهٔ آنتی‌ویروس‌ها آن را پاک بدانند.", "Software goes through only when every engine says clean.")],
+    software: v === "held" ? [L("در انتقال واقعی این فایل رمزشده در کیوسک می‌ماند و درخواستش در «تأیید نرم‌افزار» می‌آید؛ با تأیید مدیر خودش به مقصد کاربر می‌رود. آزمایش فایل درخواستی نمی‌سازد.", "In a real transfer the file waits on the kiosk, encrypted, and its request shows in “Software approval”; once approved it goes to the user's destination by itself. A file test files no request."), L("اگر این فایل همیشه لازم است، در «تأیید نرم‌افزار» با «افزودن با کد فایل» از قبل برای همین نقش تأییدش کنید تا بدون انتظار منتقل شود.", "If this file is always needed, approve it in advance for this role with “Add by file code” in “Software approval”, so it goes through without waiting.")]
+      : [L("نرم‌افزار فقط وقتی منتقل یا نگه داشته می‌شود که همهٔ آنتی‌ویروس‌ها آن را سالم بدانند؛ نتیجهٔ هر آنتی‌ویروس پایین آمده است.", "Software is transferred or held only when every antivirus says clean; each engine's result is below.")],
     archive: [L("فایل فشردهٔ رمزدار در انتقال واقعی رمز را از کاربر می‌پرسد؛ آزمایش فایل رمز نمی‌پرسد.", "In a real transfer a password-protected archive asks the user for its password; a file test does not.")],
     name: [L("نام فایل را ساده کنید (یک پسوند، بدون نویسه‌های پنهان) و دوباره بیازمایید.", "Rename the file simply (one extension, no hidden characters) and test again.")],
     unsupported: [L("برای فرمت مخصوص سازمان، یک «فرمت سفارشی» با امضای آن بسازید.", "For an organisation's own format, create a “Custom format” with its signature.")],
@@ -4350,7 +4445,7 @@ function ftHeroText(res, f) {
   if (res.archive?.opened && res.files.length > 1) {
     const k = res.counts;
     const head = L(`این فایل فشرده باز می‌شود و ${num(res.files.length)} فایل داخلش جداگانه بررسی می‌شوند: ${num(k.pass)} منتقل می‌شود`, `This archive is opened and its ${res.files.length} files are checked one by one: ${k.pass} transferred`)
-      + [k.not_transferred ? L(`، ${num(k.not_transferred)} منتقل نمی‌شود`, `, ${k.not_transferred} left out`) : "", k.disguised ? L(`، ${num(k.disguised)} جعلی`, `, ${k.disguised} disguised`) : "", k.infected ? L(`، ${num(k.infected)} ویروسی`, `, ${k.infected} infected`) : "", k.stops ? L(`، ${num(k.stops)} انتقال را متوقف می‌کند`, `, ${k.stops} stop the transfer`) : ""].join("") + ".";
+      + [k.not_transferred ? L(`، ${num(k.not_transferred)} منتقل نمی‌شود`, `, ${k.not_transferred} left out`) : "", k.held ? L(`، ${num(k.held)} منتظر تأیید مدیر`, `, ${k.held} wait for approval`) : "", k.disguised ? L(`، ${num(k.disguised)} جعلی`, `, ${k.disguised} disguised`) : "", k.infected ? L(`، ${num(k.infected)} ویروسی`, `, ${k.infected} infected`) : "", k.stops ? L(`، ${num(k.stops)} انتقال را متوقف می‌کند`, `, ${k.stops} stop the transfer`) : ""].join("") + ".";
     return head + (res.effect === "stops" ? " " + L("با این نتیجه کل انتقال متوقف و برگردانده می‌شود.", "With this, the whole transfer stops and is rolled back.") : "");
   }
   switch (res.verdict) {
@@ -4359,6 +4454,7 @@ function ftHeroText(res, f) {
     case "infected": return L(`${num(nInf)} آنتی‌ویروس در این فایل بدافزار پیدا کردند. کیوسک آن را منتقل نمی‌کند و به قرنطینه می‌برد؛ ${eff}`, `${nInf} engine(s) found malware in this file. The kiosk does not transfer it and quarantines it; ${eff}`);
     case "not_transferred": return L("این فایل منتقل نمی‌شود و فقط کنار می‌رود (به قرنطینه نمی‌رود)؛ بقیهٔ فایل‌های انتقال ادامه می‌یابند.", "This file is left out (not quarantined); the other files of the transfer go on.");
     case "ignored": return L("این فایل سیستمی است و کیوسک آن را بی‌صدا کنار می‌گذارد.", "This is a system file; the kiosk quietly leaves it out.");
+    case "held": return L("این نرم‌افزار سالم است ولی هنوز برای این نقش تأیید نشده. در انتقال واقعی رمزشده در کیوسک نگه داشته می‌شود، بقیهٔ فایل‌ها منتقل می‌شوند و بعد از تأیید مدیر خودش به همان مقصد می‌رود.", "This software is clean but not yet approved for this role. In a real transfer it waits on the kiosk, encrypted, the other files go on, and after an administrator approves it goes to the same destination by itself.");
     case "stops": return L("کیوسک نتوانست این فایل را کامل بررسی کند و فایلی را که کامل بررسی نشده منتقل نمی‌کند؛ کل انتقال متوقف و برگردانده می‌شود.", "The kiosk could not fully check this file and never sends a file that was not fully checked; the whole transfer stops and is rolled back.");
     case "start": return L("پیش از رسیدن به این فایل، خود انتقال شروع نمی‌شود. دلیلش در «قانونی که این حکم را داد» آمده است.", "The transfer would not even start; the reason is under “The rule that decided”.");
     default: return "";
@@ -4478,76 +4574,197 @@ PAGES.quarantine = async (box) => {
   }));
 };
 
-/* ---------------------------------------------------------------- approved software (2.7)
- * Programs, installers, scripts, disk images and firmware are released only when every antivirus says clean
- * and two different administrators approved that exact file (SHA-256). Requests appear here by themselves. */
+/* ---------------------------------------------------------------- software approval (2.15, "hold and release")
+ * A software file (program, installer, script, disk image, firmware) that every antivirus called clean is kept on
+ * the kiosk, encrypted, until an administrator decides. The card shows what is needed to decide: who brought it,
+ * for which destination, why, what it really is, the publisher named in its signature and every antivirus result.
+ * Approving writes it to the user's destination by itself. The approved list lets a file through without asking. */
 const SOFT_STATUS = () => ({
-  requested: ["warn", L("درخواست تازه", "New request")], pending: ["tint", L("یک تأیید از دو", "1 of 2 approvals")],
+  pending: ["tint", L("منتظر تأیید دوم", "Waiting for a second approval")],
   approved: ["ok", L("تأییدشده", "Approved")], rejected: ["", L("ردشده", "Turned down")], revoked: ["", L("لغوشده", "Revoked")],
 });
+const SW_KIND = () => ({
+  pe: L("برنامه ویندوز", "Windows program"), win_pkg: L("بسته نصب ویندوز", "Windows installer package"),
+  script: L("اسکریپت (متن دستورها)", "Script (text commands)"), linux_pkg: L("بسته نصب لینوکس", "Linux package"),
+  java: L("برنامه جاوا یا اندروید", "Java or Android app"), disk: L("ایمیج دیسک", "Disk image"), firmware: L("فرم‌ور (نرم‌افزار داخلی دستگاه)", "Firmware"),
+});
+const SW_REQ_STATUS = () => ({
+  waiting: ["warn", L("منتظر تأیید", "Waiting")], approved: ["tint", L("تأیید شد، در حال ارسال", "Approved, sending")],
+  delivered: ["ok", L("به مقصد رسید", "Delivered")], rejected: ["", L("ردشده", "Turned down")], expired: ["", L("منقضی و پاک‌شده", "Expired, deleted")],
+});
+function swScanChips(sc) {
+  return (sc || []).map((x) => stateChip(x.verdict === "clean" ? "ok" : x.verdict === "infected" ? "err" : "warn",
+    `${x.engine}: ${x.verdict === "clean" ? L("سالم", "clean") : x.verdict === "infected" ? L("آلوده", "infected") : x.verdict}`)).join(" ");
+}
+function swKindText(info) {
+  const k = SW_KIND()[info?.kind] || L("نرم‌افزار", "Software");
+  const v = info?.version || {};
+  const prod = [v.ProductName || v.FileDescription, v.ProductVersion || v.FileVersion].filter(Boolean).join(" ");
+  return `${esc(k)}${prod ? ` · <bdi dir="ltr">${esc(prod)}</bdi>` : ""}${v.CompanyName ? ` · ${L("سازنده طبق فایل", "maker per file")}: <bdi dir="ltr">${esc(v.CompanyName)}</bdi>` : ""}`;
+}
+function swSignText(info) {
+  if (info?.kind !== "pe") return `<span class="muted">${L("برای این نوع فایل بررسی نمی‌شود", "Not checked for this kind of file")}</span>`;
+  const sg = info.signature || {};
+  if (sg.state === "named" && sg.publisher) {
+    return `${stateChip("tint", L("امضا دارد", "Signed"))} <bdi dir="ltr">${esc(sg.publisher)}</bdi>${sg.issuer ? ` <span class="muted small">(${L("صادرکننده", "issuer")}: <bdi dir="ltr">${esc(sg.issuer)}</bdi>${sg.valid_until ? ` · ${L("تا", "until")} ${esc(sg.valid_until)}` : ""})</span>` : ""}
+      <div class="small muted">${L("این نام از خود امضا خوانده شده است. کیوسک بدون اینترنت درستی امضا را بررسی نمی‌کند؛ اگر نام ناشر برایتان مهم است، کد فایل را با کدی که سازنده منتشر کرده مقایسه کنید.", "This name is read from the signature itself. Offline, the kiosk does not verify the signature; if the publisher matters, compare the file code with the one the vendor published.")}</div>`;
+  }
+  if (sg.state === "unreadable") return stateChip("warn", L("امضا دارد ولی خوانده نشد", "Has a signature that could not be read"));
+  return stateChip("warn", L("امضای دیجیتال ندارد", "Not signed"));
+}
+function swHistoryText(h) {
+  if (!h) return "";
+  const parts = [h.delivered ? L(`${num(h.delivered)} بار تأیید و ارسال شده`, `approved ${h.delivered} time(s)`) : "",
+    h.rejected ? L(`${num(h.rejected)} بار رد شده`, `turned down ${h.rejected} time(s)`) : "",
+    h.expired ? L(`${num(h.expired)} بار بی‌تصمیم مانده`, `left undecided ${h.expired} time(s)`) : ""].filter(Boolean);
+  return parts.length ? esc(parts.join(L("، ", ", "))) : L("اولین بار است که این فایل آورده می‌شود", "First time this file is brought");
+}
+function swRequestCard(r, me, admins) {
+  const [k, label] = SW_REQ_STATUS()[r.status] || ["", r.status];
+  const got = (r.approvals || []).length;
+  const chip = r.status === "waiting" && r.approvals_needed > 1 ? stateChip("tint", L(`${num(got)} از ${num(r.approvals_needed)} تأیید`, `${got} of ${r.approvals_needed} approvals`))
+    : r.status === "approved" && r.error ? stateChip("err", L("ارسال نشد", "Not sent")) : stateChip(k, label);
+  const iApproved = (r.approvals || []).some((a) => a.by === me);
+  const isRequester = r.username === me;
+  const blockedSelf = isRequester && admins - 1 >= r.approvals_needed;
+  const canApprove = r.status === "waiting" && !iApproved && !blockedSelf;
+  const last = r.status === "waiting" && got + 1 >= r.approvals_needed;
+  const info = r.info || {};
+  return `<div class="card sw-card" style="margin-bottom:14px" data-sw-card="${r.id}">
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="item-icon warn">${ic("package", "ic-sm")}</span>
+      <span class="item-title" style="font-size:17px;overflow-wrap:anywhere"><bdi dir="ltr">${esc(r.file_name)}</bdi></span>${chip}</div>
+    <div class="small muted" style="margin-top:4px">${L("کد پیگیری", "Tracking code")} <b class="ltr">${esc(r.code)}</b> · ${esc(when(r.created_at))} · ${esc(bytes(r.size_bytes))}</div>
+    <dl class="kv" style="margin-top:12px">
+      <dt>${L("آورنده", "Brought by")}</dt><dd><bdi>${esc(r.username)}</bdi> · ${L("نقش", "role")} «${esc(r.user_role_label)}»</dd>
+      <dt>${L("مقصد", "Destination")}</dt><dd>${esc(r.destination_name)}${r.project_name ? ` · ${esc(r.project_name)}` : ""}</dd>
+      <dt>${L("دلیل", "Reason")}</dt><dd>${r.reason ? esc(r.reason) : `<span class="muted">${L("کاربر دلیلی ننوشته است", "The user wrote no reason")}</span>`}</dd>
+      <dt>${L("نوع واقعی", "Real kind")}</dt><dd>${swKindText(info)}</dd>
+      <dt>${L("امضای دیجیتال", "Digital signature")}</dt><dd>${swSignText(info)}</dd>
+      <dt>${L("آنتی‌ویروس‌ها", "Antivirus")}</dt><dd>${swScanChips(r.scan)}</dd>
+      <dt>${L("سابقه", "History")}</dt><dd>${swHistoryText(r.history)}${r.listed ? ` · ${L("در فهرست تأییدشده برای نقش دیگری هست", "on the approved list for another role")}` : ""}</dd>
+      <dt>${L("کد فایل", "File code")}</dt><dd class="mono small ltr" style="overflow-wrap:anywhere">${esc(r.sha256)}</dd>
+      ${got ? `<dt>${L("تأییدها", "Approvals")}</dt><dd>${(r.approvals || []).map((a) => `<bdi>${esc(a.by)}</bdi> (${esc(when(a.at))})${a.self ? ` ${stateChip("warn", L("خود آورنده", "the requester"))}` : ""}`).join(L("، ", ", "))}</dd>` : ""}
+      ${r.status === "waiting" ? `<dt>${L("پاک‌شدن خودکار", "Deleted if undecided")}</dt><dd>${esc(when(r.expires_at))}</dd>` : ""}
+    </dl>
+    ${info.preview ? `<details class="fold" style="margin-top:6px"><summary><span class="grow item-title">${L("چند خط اول اسکریپت", "First lines of the script")}</span>${ic("chev-down", "chev")}</summary><pre class="ltr mono small" style="white-space:pre-wrap;max-height:260px;overflow:auto;padding:10px;margin:0">${esc(info.preview)}</pre></details>` : ""}
+    ${r.status === "approved" ? `<div class="banner ${r.error ? "err" : ""}" style="margin-top:10px">${ic(r.error ? "alert" : "activity")}<div class="b-body"><div class="b-text">${r.error ? `${L("ارسال به مقصد انجام نشد", "Could not send to the destination")}: ${esc(r.error)}` : L("دوباره با آنتی‌ویروس‌ها بررسی و به مقصد فرستاده می‌شود…", "Being scanned again and sent to the destination…")}</div></div></div>
+      <div class="row" style="gap:8px;margin-top:10px">${r.error ? `<button type="button" class="btn btn-primary" data-sw-retry="${r.id}">${ic("refresh", "ic-sm")}<span>${L("دوباره بفرست", "Send again")}</span></button>` : ""}<button type="button" class="btn btn-danger-text" data-sw-reject="${r.id}">${ic("x", "ic-sm")}<span>${L("رد و پاک کردن", "Turn down and delete")}</span></button></div>` : ""}
+    ${r.status === "waiting" ? `
+      ${canApprove ? `<div class="choices" role="radiogroup" style="margin-top:12px" data-sw-scope="${r.id}">
+        <button type="button" class="choice" role="radio" data-scope="once" aria-checked="true"><span class="c-icon">${ic("check")}</span><span><span class="c-title">${L("فقط همین یک بار", "This once")}</span><span class="c-text" style="display:block">${L("دفعه بعد که کسی همین فایل را بیاورد، دوباره تأیید لازم است.", "If anyone brings this file again, it needs approval again.")}</span></span></button>
+        <button type="button" class="choice" role="radio" data-scope="role" aria-checked="false"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L(`این فایل برای نقش «${r.user_role_label}» از این به بعد هم مجاز باشد`, `Allow this exact file for role “${r.user_role_label}” from now on`)}</span><span class="c-text" style="display:block">${L("فقط دقیقاً همین فایل (همین کد). هر نسخه دیگری دوباره تأیید می‌خواهد. هر وقت خواستید در «فهرست فایل‌های تأییدشده» پایین همین صفحه لغوش کنید.", "Only this exact file (this code); any other version needs approval again. Revoke it any time in the approved list below.")}</span></span></button>
+      </div>` : ""}
+      ${iApproved ? `<div class="small" style="color:var(--warn);margin-top:10px">${L("شما تأیید کرده‌اید؛ تأیید بعدی باید با حساب یک مدیر دیگر باشد.", "You approved it; the next approval must come from another administrator's account.")}</div>` : ""}
+      ${blockedSelf ? `<div class="small" style="color:var(--warn);margin-top:10px">${L("این فایل را خودتان آورده‌اید؛ یک مدیر دیگر باید تأییدش کند.", "You brought this file; another administrator must approve it.")}</div>` : ""}
+      <div class="row wrap" style="gap:8px;margin-top:12px">
+        ${canApprove ? `<button type="button" class="btn btn-primary" data-sw-approve="${r.id}">${ic("check", "ic-sm")}<span>${last ? L("تأیید و ارسال به مقصد", "Approve and send") : L(`تأیید (${num(got + 1)} از ${num(r.approvals_needed)})`, `Approve (${got + 1} of ${r.approvals_needed})`)}</span></button>` : ""}
+        <button type="button" class="btn btn-danger-text" data-sw-reject="${r.id}">${ic("x", "ic-sm")}<span>${L("رد و پاک کردن", "Turn down and delete")}</span></button>
+      </div>` : ""}
+  </div>`;
+}
 PAGES.software = async (box) => {
   const data = await api("/api/admin/software");
-  const me = S.user?.username || "";
+  const me = data.me || S.user?.username || "";
   const ST = SOFT_STATUS();
-  const scanText = (sc) => (sc || []).map((x) => `<bdi>${esc(x.engine)}</bdi>: ${esc(x.verdict === "clean" ? L("سالم", "clean") : x.verdict)}`).join(L("، ", ", "));
-  box.innerHTML = `${pageHead(L("نرم‌افزارهای تأییدشده", "Approved software"), L("برنامه، فایل نصب، اسکریپت، ایمیج دیسک و فرم‌ور فقط وقتی منتقل می‌شوند که همه آنتی‌ویروس‌ها سالم بدانند و دو مدیر مختلف دقیقاً همان فایل را تأیید کرده باشند. وقتی کاربری چنین فایلی بیاورد، درخواستش خودکار همین‌جا می‌آید.", "Programs, installers, scripts, disk images and firmware are transferred only when every antivirus says clean and two different administrators approved that exact file. When a user brings one, the request appears here by itself."),
-    `<button type="button" class="btn btn-primary" id="add-soft">${ic("plus")}<span>${L("افزودن با کد فایل", "Add by file code")}</span></button>`)}
-    ${data.roles_with_software.length ? `<div class="banner" style="margin-bottom:14px">${ic("info")}<div>${L("نقش‌هایی که نرم‌افزار تأییدشده برایشان روشن است: ", "Roles with approved software on: ")}${esc(data.roles_with_software.join(L("، ", ", ")))}</div></div>`
-      : `<div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("هنوز هیچ نقشی نرم‌افزار تأییدشده ندارد، پس تأیید این‌جا هنوز اثری ندارد. در «نقش‌ها و فرمت‌ها» بخش «نرم‌افزار و فایل‌های اجرایی» را برای نقش لازم روی «فقط فایل‌های تأییدشده» بگذارید.", "No role has approved software on yet, so an approval here has no effect. In “Roles & formats” set “Software and programs” to “Only approved files” for the role that needs it.")}</div></div>`}
+  const roleLabel = Object.fromEntries((data.software_roles || []).map((r) => [r.name, r.label]));
+  const roleNames = (roles) => (roles && roles.length ? roles.map((x) => roleLabel[x] || x).join(L("، ", ", ")) : L("همه نقش‌هایی که نرم‌افزار دارند", "every role with software on"));
+  const reqs = data.requests || [];
+  box.innerHTML = `${pageHead(L("تأیید نرم‌افزار", "Software approval"), L("برنامه، فایل نصب، اسکریپت، ایمیج دیسک و فرم‌ور فقط برای نقشی که نرم‌افزار دارد و فقط وقتی همه آنتی‌ویروس‌ها سالم بدانند پذیرفته می‌شوند. چنین فایلی رمزشده در کیوسک منتظر تصمیم شما می‌ماند و بقیه انتقال ادامه پیدا می‌کند. با تأیید شما، فایل دوباره با آنتی‌ویروس‌ها بررسی می‌شود و خودش به مقصد کاربر می‌رود؛ کاربر لازم نیست دوباره بیاید.", "Programs, installers, scripts, disk images and firmware are accepted only for a role with software on and only when every antivirus says clean. Such a file waits on the kiosk, encrypted, for your decision while the rest of the transfer goes on. When you approve, it is scanned again and goes to the user's destination by itself; the user does not come back."),
+    `<button type="button" class="btn btn-secondary" id="add-soft">${ic("plus")}<span>${L("افزودن با کد فایل", "Add by file code")}</span></button>`)}
+    ${data.software_roles.length ? `<div class="banner" style="margin-bottom:14px">${ic("info")}<div>${L("نقش‌هایی که نرم‌افزار دارند: ", "Roles with software on: ")}${data.software_roles.map((r) => `${esc(r.label)} (${r.approvals >= 2 ? L("دو مدیر", "two administrators") : L("یک مدیر", "one administrator")})`).join(L("، ", ", "))}</div></div>`
+      : `<div class="banner warn" style="margin-bottom:14px">${ic("alert")}<div>${L("هنوز هیچ نقشی نرم‌افزار ندارد، پس کسی نمی‌تواند نرم‌افزار بیاورد. در «نقش‌ها و فرمت‌ها» بخش «نرم‌افزار و فایل‌های اجرایی» را برای نقش لازم روی «با تأیید مدیر» بگذارید.", "No role has software on yet, so nobody can bring software. In “Roles & formats” set “Software and programs” to “With an administrator's approval” for the role that needs it.")}</div></div>`}
+    <div class="section-title" id="sw-requests">${L("منتظر تصمیم", "Waiting for a decision")}${reqs.length ? ` (${num(reqs.length)})` : ""}</div>
+    ${reqs.length ? reqs.map((r) => swRequestCard(r, me, data.admins || 1)).join("")
+      : `<div class="card" style="margin-bottom:14px">${emptyState("package", L("درخواستی منتظر نیست", "Nothing is waiting"), L("وقتی کاربری با نقش مجاز برنامه یا فایل نصب بیاورد، فایل این‌جا با همه اطلاعاتش منتظر تصمیم شما می‌ماند.", "When a user with an allowed role brings a program or installer, it waits here with all its details for your decision."))}</div>`}
+    <div class="section-title" style="margin-top:18px">${L("فهرست فایل‌های تأییدشده", "Approved list")}</div>
+    <div class="small muted" style="margin-bottom:8px">${L("فایل‌هایی که بدون انتظار منتقل می‌شوند (دقیقاً همین کد، برای نقش‌های نوشته‌شده)، به شرط این‌که همه آنتی‌ویروس‌ها سالم بدانند.", "Files that go through without waiting (this exact code, for the roles shown), as long as every antivirus says clean.")}</div>
     ${data.items.length ? `<div class="group">${data.items.map((r) => {
       const [kind, label] = ST[r.status] || ["", r.status];
-      const mine = r.proposed_by === me;
-      const canApprove = r.status !== "approved" && !(r.status === "pending" && mine) && r.requested_by !== me;
+      const canSecond = r.status === "pending" && r.proposed_by !== me;
       return `<div class="item">
-      <span class="item-icon ${r.status === "approved" ? "ok" : r.status === "requested" || r.status === "pending" ? "warn" : "neutral"}">${ic("package", "ic-sm")}</span>
+      <span class="item-icon ${r.status === "approved" ? "ok" : r.status === "pending" ? "warn" : "neutral"}">${ic("package", "ic-sm")}</span>
       <div class="grow" style="min-width:0">
-        <div class="row wrap"><span class="item-title truncate">${esc(r.file_name || L("(بی‌نام)", "(no name)"))}</span>${stateChip(kind, label)}${r.size_bytes ? `<span class="muted small">${esc(bytes(r.size_bytes))}</span>` : ""}</div>
+        <div class="row wrap"><span class="item-title truncate">${esc(r.file_name || L("(بی‌نام)", "(no name)"))}</span>${stateChip(kind, label)}</div>
         <div class="item-sub mono small ltr" style="overflow-wrap:anywhere">SHA-256 ${esc(r.sha256)}</div>
-        ${r.requested_by ? `<div class="item-sub">${L("آورده شده توسط", "Brought by")} <bdi>${esc(r.requested_by)}</bdi> · ${L(`${num(r.request_count)} بار`, `${r.request_count} time(s)`)}${r.last_seen_at ? " · " + esc(when(r.last_seen_at)) : ""}</div>` : ""}
-        ${r.scan && r.scan.length ? `<div class="item-sub">${L("آنتی‌ویروس‌ها: ", "Antivirus: ")}${scanText(r.scan)}</div>` : ""}
-        ${r.proposed_by ? `<div class="item-sub">${L("تأیید اول: ", "First approval: ")}<bdi>${esc(r.proposed_by)}</bdi>${r.approved_by ? ` · ${L("تأیید دوم: ", "Second approval: ")}<bdi>${esc(r.approved_by)}</bdi>` : ""}</div>` : ""}
+        <div class="item-sub">${L("برای", "For")}: ${esc(roleNames(r.roles))}</div>
+        ${r.proposed_by ? `<div class="item-sub">${L("ثبت: ", "Added by: ")}<bdi>${esc(r.proposed_by)}</bdi>${r.approved_by && r.approved_by !== r.proposed_by ? ` · ${L("تأیید: ", "approved by: ")}<bdi>${esc(r.approved_by)}</bdi>` : ""}</div>` : ""}
         ${r.note ? `<div class="item-sub">${esc(r.note)}</div>` : ""}
-        ${r.status === "pending" && mine ? `<div class="item-sub" style="color:var(--warn)">${L("تأیید دوم باید با حساب یک مدیر دیگر انجام شود.", "The second approval must come from another administrator's account.")}</div>` : ""}
+        ${r.status === "pending" && !canSecond ? `<div class="item-sub" style="color:var(--warn)">${L("تأیید دوم باید با حساب یک مدیر دیگر انجام شود.", "The second approval must come from another administrator's account.")}</div>` : ""}
       </div>
-      <span class="item-end row" style="gap:6px">${canApprove ? `<button type="button" class="btn btn-secondary btn-sm" data-sapprove="${r.id}">${ic("check", "ic-sm")}<span>${r.status === "pending" ? L("تأیید دوم", "Second approval") : L("تأیید", "Approve")}</span></button>` : ""}
+      <span class="item-end row" style="gap:6px">${canSecond ? `<button type="button" class="btn btn-secondary btn-sm" data-sapprove="${r.id}">${ic("check", "ic-sm")}<span>${L("تأیید دوم", "Second approval")}</span></button>` : ""}
         ${r.status === "rejected" || r.status === "revoked" ? "" : `<button type="button" class="btn btn-danger-text btn-sm" data-sreject="${r.id}">${ic("x", "ic-sm")}<span>${r.status === "approved" ? L("لغو تأیید", "Revoke") : L("رد", "Turn down")}</span></button>`}</span></div>`;
     }).join("")}</div>`
-    : `<div class="card">${emptyState("package", L("هنوز درخواستی نیامده", "No request yet"), L("وقتی کاربری با نقش مجاز برنامه یا فایل نصبی بیاورد، درخواستش این‌جا نشان داده می‌شود. می‌توانید با «افزودن با کد فایل» هم از قبل فایلی را پیشنهاد دهید.", "When a user with an allowed role brings a program or installer, the request shows here. You can also propose a file in advance with “Add by file code”."))}</div>`}`;
-  $("#add-soft").addEventListener("click", softwareSheet);
+    : `<div class="card">${emptyState("package", L("فهرست خالی است", "The list is empty"), L("با «فقط همین یک بار» چیزی به این فهرست اضافه نمی‌شود. برای فایلی که مرتب لازم است، هنگام تأیید گزینه «از این به بعد هم مجاز باشد» را بزنید یا با «افزودن با کد فایل» از قبل اضافه‌اش کنید.", "“This once” adds nothing here. For a file needed often, choose “from now on” when approving, or add it in advance with “Add by file code”."))}</div>`}
+    ${(data.closed || []).length ? `<details class="fold" style="margin-top:18px"><summary><span class="item-icon neutral">${ic("history", "ic-sm")}</span><span class="grow item-title">${L("درخواست‌های بسته‌شده", "Closed requests")} (${num(data.closed.length)})</span>${ic("chev-down", "chev")}</summary>
+      <div class="fold-body"><div class="group">${data.closed.map((r) => {
+        const [k, label] = SW_REQ_STATUS()[r.status] || ["", r.status];
+        return `<div class="item"><span class="grow" style="min-width:0"><span class="item-title truncate" style="display:block"><bdi dir="ltr">${esc(r.file_name)}</bdi> · <span class="ltr">${esc(r.code)}</span></span>
+          <span class="item-sub"><bdi>${esc(r.username)}</bdi> · ${esc(when(r.created_at))}${r.decided_by ? ` · ${L("تصمیم", "decided by")}: <bdi>${esc(r.decided_by)}</bdi>` : ""}${r.note ? ` · ${esc(r.note)}` : ""}${r.delivered_path ? ` · <span class="ltr">${esc(r.delivered_path)}</span>` : ""}</span></span>
+          <span class="item-end">${stateChip(k, label)}</span></div>`;
+      }).join("")}</div></div></details>` : ""}`;
+  $("#add-soft").addEventListener("click", () => softwareSheet(data.software_roles || []));
+  const find = (id) => reqs.find((x) => x.id === Number(id));
+  $$("[data-sw-scope]", box).forEach((g) => $$("[data-scope]", g).forEach((b) => b.addEventListener("click", () => $$("[data-scope]", g).forEach((x) => x.setAttribute("aria-checked", String(x === b))))));
+  $$("[data-sw-approve]", box).forEach((b) => b.addEventListener("click", (e) => {
+    const id = b.dataset.swApprove;
+    const scope = ($$(`[data-sw-scope="${id}"] [data-scope]`, box).find((x) => x.getAttribute("aria-checked") === "true") || {}).dataset?.scope || "once";
+    busy(e.currentTarget, L("در حال ثبت…", "Saving…"), async () => {
+      try {
+        const r = await api(`/api/admin/software/requests/${id}/approve`, { method: "POST", json: { scope } });
+        toast(r.status === "approved" ? L("تأیید شد. فایل دوباره بررسی و به مقصد فرستاده می‌شود.", "Approved. The file is scanned again and sent to the destination.") : L("تأیید شما ثبت شد؛ یک مدیر دیگر هم باید تأیید کند.", "Your approval is saved; another administrator must approve too."), "ok");
+        drawPage();
+        if (r.status === "approved") setTimeout(() => { if (S.view === "admin" && S.admin === "software") drawPage(); }, 2500);
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }));
+  $$("[data-sw-reject]", box).forEach((b) => b.addEventListener("click", async () => {
+    const r = find(b.dataset.swReject);
+    const note = await promptSheet({ title: L("این نرم‌افزار رد شود؟", "Turn this software down?"), text: L("فایل نگه‌داشته پاک می‌شود و کاربر در «انتقال‌های من» می‌بیند که رد شده است. اگر بخواهید، دلیل را برایش بنویسید.", "The held file is deleted and the user sees in “My transfers” that it was turned down. You may tell them why."), label: L("توضیح برای کاربر (اختیاری)", "Note for the user (optional)"), confirm: L("رد و پاک کردن", "Turn down and delete"), danger: true, details: esc(`${r.file_name} · ${r.code}`) });
+    if (note === null) return;
+    try { await api(`/api/admin/software/requests/${r.id}/reject`, { method: "POST", json: { note } }); toast(L("رد شد و فایل پاک شد.", "Turned down; the file was deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+  }));
+  $$("[data-sw-retry]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, L("در حال ارسال…", "Sending…"), async () => {
+    try { await api(`/api/admin/software/requests/${b.dataset.swRetry}/retry`, { method: "POST" }); toast(L("دوباره فرستاده می‌شود.", "Sending again."), "ok"); setTimeout(() => drawPage(), 2500); } catch (err) { toast(err.message, "err"); }
+  })));
   $$("[data-sapprove]", box).forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.sapprove));
-    const second = r.status === "pending";
     if (!(await confirmSheet({
-      title: second ? L("تأیید دوم این نرم‌افزار؟", "Give the second approval?") : L("این نرم‌افزار تأیید شود؟", "Approve this software?"),
-      text: second ? L("بعد از تأیید شما، دقیقاً همین فایل (با همین کد) برای نقش‌هایی که نرم‌افزار تأییدشده دارند منتقل می‌شود، به شرط این‌که همه آنتی‌ویروس‌ها سالم بدانند.", "After your approval, this exact file (this code) can be transferred by roles with approved software, as long as every antivirus says clean.")
-        : L("این تأیید اول است. فایل وقتی منتقل می‌شود که یک مدیر دیگر هم آن را تأیید کند. پیش از تأیید مطمئن شوید فایل از منبع درست آمده است، مثلاً کد آن را با کدی که سازنده منتشر کرده مقایسه کنید.", "This is the first approval. The file is transferred only after another administrator approves it too. Before approving, make sure it comes from the right source, e.g. compare its code with the one the vendor published."),
-      details: esc(`${r.file_name}  ${r.sha256}`), confirm: second ? L("تأیید دوم", "Second approval") : L("تأیید", "Approve"),
+      title: L("تأیید دوم این فایل؟", "Give the second approval?"),
+      text: L(`بعد از تأیید شما، دقیقاً همین فایل (همین کد) برای ${roleNames(r.roles)} بدون انتظار منتقل می‌شود، به شرط این‌که همه آنتی‌ویروس‌ها سالم بدانند. پیش از تأیید، کد را با کدی که سازنده منتشر کرده مقایسه کنید.`, `After your approval, this exact file (this code) goes through without waiting for ${roleNames(r.roles)}, as long as every antivirus says clean. Before approving, compare the code with the one the vendor published.`),
+      details: esc(`${r.file_name}  ${r.sha256}`), confirm: L("تأیید دوم", "Second approval"),
     }))) return;
     try { await api(`/api/admin/software/${r.id}/approve`, { method: "POST", json: {} }); toast(L("ثبت شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
   $$("[data-sreject]", box).forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.sreject));
     const revoke = r.status === "approved";
-    if (!(await confirmSheet({ title: revoke ? L("تأیید این نرم‌افزار لغو شود؟", "Revoke this approval?") : L("این درخواست رد شود؟", "Turn this request down?"),
-      text: revoke ? L("از همین حالا این فایل دیگر منتقل نمی‌شود.", "From now on this file is no longer transferred.") : L("فایل منتقل نمی‌شود و درخواست بسته می‌شود. بعداً هم می‌توانید دوباره تأییدش کنید.", "The file is not transferred and the request is closed. You can still approve it later."),
+    if (!(await confirmSheet({ title: revoke ? L("این فایل از فهرست تأییدشده برداشته شود؟", "Remove this file from the approved list?") : L("این پیشنهاد رد شود؟", "Turn this proposal down?"),
+      text: revoke ? L("از همین حالا اگر کسی این فایل را بیاورد، دوباره منتظر تأیید می‌ماند.", "From now on, anyone who brings this file waits for approval again.") : L("فایل به فهرست اضافه نمی‌شود.", "The file is not added to the list."),
       details: esc(r.file_name), confirm: revoke ? L("لغو تأیید", "Revoke") : L("رد", "Turn down"), danger: true }))) return;
     try { await api(`/api/admin/software/${r.id}/reject`, { method: "POST", json: {} }); toast(L("ثبت شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 };
-function softwareSheet() {
+function softwareSheet(roles) {
+  const strict = roles.some((r) => r.approvals >= 2);
   const s = sheet({
     title: L("افزودن نرم‌افزار با کد فایل", "Add software by file code"),
     body: `${field(L("کد فایل (SHA-256)", "File code (SHA-256)"), `<input class="input ltr mono" id="sw-sha" placeholder="e3b0c44298fc1c149afbf4c8996fb924…" />`, L("۶۴ نویسه. سازنده‌های نرم‌افزار معمولاً این کد را کنار لینک دانلود منتشر می‌کنند. در ویندوز با دستور Get-FileHash و در لینوکس با sha256sum هم به دست می‌آید.", "64 characters. Vendors usually publish it next to the download. On Windows Get-FileHash, on Linux sha256sum gives it too."))}
       ${field(L("نام فایل", "File name"), `<input class="input ltr" id="sw-name" placeholder="firmware-2.4.1.bin" />`)}
-      ${field(L("یادداشت (برای مدیر دوم)", "Note (for the second administrator)"), `<input class="input" id="sw-note" placeholder="${L("مثلاً: به‌روزرسانی فرم‌ور سوییچ، از سایت سازنده", "e.g. switch firmware update, from the vendor site")}" />`)}
-      <div class="hint">${L("این کار فقط تأیید اول است؛ یک مدیر دیگر باید آن را در همین صفحه تأیید کند.", "This is only the first approval; another administrator must approve it on this page.")}</div>
+      ${field(L("یادداشت", "Note"), `<input class="input" id="sw-note" placeholder="${L("مثلاً: به‌روزرسانی فرم‌ور سوییچ، از سایت سازنده", "e.g. switch firmware update, from the vendor site")}" />`)}
+      <div><div class="small muted" style="margin-bottom:6px">${L("برای کدام نقش‌ها؟ (هیچ‌کدام را نزنید = همه نقش‌هایی که نرم‌افزار دارند)", "For which roles? (none ticked = every role with software on)")}</div>
+        <div class="group">${roles.length ? roles.map((r) => `<label class="item" for="swr-${esc(r.name)}"><input type="checkbox" class="tick" id="swr-${esc(r.name)}" data-swrole="${esc(r.name)}"/><div class="grow"><div class="item-title">${esc(r.label)}</div><div class="item-sub">${r.approvals >= 2 ? L("دو مدیر لازم است", "needs two administrators") : L("یک مدیر کافی است", "one administrator is enough")}</div></div></label>`).join("")
+          : `<div class="item"><span class="muted">${L("هنوز هیچ نقشی نرم‌افزار ندارد.", "No role has software on yet.")}</span></div>`}</div></div>
+      <div class="hint">${strict ? L("اگر نقشی که انتخاب می‌کنید دو مدیر بخواهد، این کار تأیید اول است و یک مدیر دیگر باید در همین صفحه تأیید دوم را بدهد.", "If a role you choose needs two administrators, this is the first approval and another administrator gives the second on this page.") : L("با ذخیره، فایل از همین حالا بدون انتظار منتقل می‌شود (اگر همه آنتی‌ویروس‌ها سالم بدانند).", "Once saved, the file goes through without waiting (if every antivirus says clean).")}</div>
       <div class="missing-line hidden" id="sw-err" role="alert"></div>`,
-    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="sw-save">${L("ثبت تأیید اول", "Save first approval")}</button>`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="sw-save">${L("ذخیره", "Save")}</button>`,
   });
   $("#sw-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     try {
-      await api("/api/admin/software", { method: "POST", json: { sha256: val("sw-sha").trim(), file_name: val("sw-name").trim(), note: val("sw-note").trim() } });
-      s.close(); toast(L("ثبت شد. حالا یک مدیر دیگر باید آن را تأیید کند.", "Saved. Another administrator must now approve it."), "ok"); drawPage();
+      const picked = $$("[data-swrole]", s.el).filter((x) => x.checked).map((x) => x.dataset.swrole);
+      const r = await api("/api/admin/software", { method: "POST", json: { sha256: val("sw-sha").trim(), file_name: val("sw-name").trim(), note: val("sw-note").trim(), roles: picked } });
+      s.close();
+      toast(r.status === "pending" ? L("ثبت شد. حالا یک مدیر دیگر باید آن را تأیید کند.", "Saved. Another administrator must now approve it.") : L("ثبت شد و از همین حالا مجاز است.", "Saved; it is allowed from now on."), "ok");
+      drawPage();
     } catch (ex) { const el = $("#sw-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
   }));
 }
@@ -7701,7 +7918,8 @@ const SEARCH_INDEX = () => {
     set(L("فرمت‌های مهندسی، نقشه، علمی، پزشکی، ایمیل و گواهی", "CAD, GIS, science, medical, e-mail and certificate formats"), "roles", "roles", null, "#add-role", "dwg dxf step stl ifc shp kml gpx dicom dcm hdf5 netcdf eml ics pem crt pcap evtx sqlite autocad اتوکد نقشه جی آی اس تصویر پزشکی گواهی"),
     set(L("سطح خطر فرمت‌ها", "Format risk levels"), "roles", "roles", null, "#add-role", "risk high medium dangerous macro پرخطر خطر متوسط"),
     set(L("نرم‌افزار و فایل‌های اجرایی در نقش", "Software and programs in a role"), "roles", "roles", null, "#add-role", "software exe msi iso firmware script installer نرم افزار برنامه نصب فرم ور اسکریپت ایمیج"),
-    set(L("افزودن نرم‌افزار با کد فایل (SHA-256)", "Add software by file code (SHA-256)"), "software", null, null, "#add-soft", "approve software hash sha256 exe msi iso firmware two admins تأیید نرم افزار هش دو مدیر"),
+    set(L("افزودن نرم‌افزار با کد فایل (SHA-256)", "Add software by file code (SHA-256)"), "software", null, null, "#add-soft", "approve software hash sha256 exe msi iso firmware in advance تأیید نرم افزار هش از قبل"),
+    set(L("درخواست‌های تأیید نرم‌افزار", "Software approval requests"), "software", null, null, "#sw-requests", "held software waiting approve reject installer exe tracking code R- approved software نرم افزار منتظر تأیید رد کد پیگیری نگه داشته نرم افزارهای تأییدشده"),
     set(L("فرمت سفارشی تازه", "New custom format"), "roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "#add-cfmt", "custom format new signature"),
     set(L("کاربر تازه", "New user"), "users", "users", null, "#add-user", "new user account create"),
     set(L("ثبت حافظه سازمانی", "Register an org drive"), "securestore", null, null, "#reg-drive", "register org drive usb serial marker ثبت فلش هارد سازمانی سریال"),
@@ -7735,7 +7953,7 @@ const OLD_WORDS = [["تنظیمات بررسی", "سیاست"], ["آنتی‌و�
   ["تنظیمات گروه", "پروفایل"], ["تنظیماتشان", "پروفایل"], ["ایمن‌سازی", "هاردنینگ"], ["ارتباط", "تماس"],
   ["دست‌نخوردگی سوابق", "زنجیره ممیزی"], ["مدیر محلی", "ادمین"], ["بازنشسته", "کنار گذاشتن"],
   ["قدیمی", "کهنه"], ["قطع", "بی‌ارتباط"], ["(آینه)", "آینه داخلی"], ["اگر کاری انجام نشود", "بی‌کاری"],
-  ["حداکثر مدت ماندن در حساب", "طول نشست"], ["بایت‌های شناسایی", "امضای ابتدای فایل"], ["نصب بسته", "اعمال بسته"]];
+  ["حداکثر مدت ماندن در حساب", "طول نشست"], ["بایت‌های شناسایی", "امضای ابتدای فایل"], ["نصب بسته", "اعمال بسته"], ["تأیید نرم‌افزار", "نرم‌افزارهای تأییدشده approved software"]];
 function withOldWords(text) {
   const extra = OLD_WORDS.filter(([now]) => text.includes(now)).map(([, old]) => old);
   return extra.length ? `${text} ${extra.join(" ")}` : text;
