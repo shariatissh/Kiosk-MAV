@@ -96,22 +96,27 @@ The SCSI CDL probe bug (Linux ≥ 6.5) is reachable at plug time, before Kiosk-M
 
 ## File test (2.13)
 
-*File protection › File test* lets an administrator see what the kiosk would do with one file. It is built so that it
+*File protection › File test* lets an administrator see what the kiosk would do with one or more files (2.16). It is built so that it
 cannot become a way around the rules or a place where files pile up:
 
 - Administrators only (`require_admin`: admin role, management network, two-step sign-in and lockdown rules), and
-  only on an install with role `kiosk` (404 elsewhere). `POST /api/admin/file-test` takes the raw file
-  (`X-File-Name`), `GET /api/admin/file-test/{id}` and `POST …/cancel` work only for the administrator who started it.
+  only on an install with role `kiosk` (404 elsewhere). `POST /api/admin/file-test` takes one raw file
+  per request (`X-File-Name`); with several files the first request takes the slot and the next ones must name its
+  `test_id`, which works only for the administrator who started it and only while it is still receiving files.
+  `GET /api/admin/file-test/{id}` and `POST …/cancel` work only for that administrator.
 - The file is never transferred, quarantined, recorded as a transfer or turned into a software approval request; it
   runs through the same code as a transfer (`collect_selected_files`, `evaluate_preflight`, `validate_media_file`,
   `scan_many`, `evaluate_scan_results`, the software and CDR rules) but stops before any write.
 - It is written only to `<scratch_dir>/filetest/<id>/` (0700), with the kiosk's scratch limit checked first, and the
   folder and any archive content opened from it are removed when the test ends, fails or is cancelled; a folder left
   by a restart is removed at start-up.
-- At most 500 MB (`filetest.MAX_MB`, also nginx `client_max_body_size 510m` on that one location) and one test at a
-  time on the whole kiosk, so a test cannot fill the scratch disk or starve transfers of engines.
-- The only record is one `admin.file_test` audit event with the file name, verdict, role and destination id; no hash
-  or content. Opening an archive in a test writes no `usb.archive_*` events (`quiet=True`).
+- At most 500 MB for all the files of a test together (`filetest.MAX_MB`, counted across requests; nginx
+  `client_max_body_size 510m` on that one location) and at most 100 files (`MAX_UPLOADS`), and one test at a time on
+  the whole kiosk, so a test cannot fill the scratch disk or starve transfers of engines. Any refused file ends the
+  whole test; an upload left half way gives the slot back after `IDLE_SECONDS` (2 minutes) and its files are
+  deleted. File names are reduced to a plain name (`safe_name`), duplicates become `name (2).ext`.
+- The only record is one `admin.file_test` audit event per test with the file name(s), verdict, role and destination
+  id; no hash or content. Opening an archive in a test writes no `usb.archive_*` events (`quiet=True`).
 
 ## Enterprise formats and software (2.7)
 

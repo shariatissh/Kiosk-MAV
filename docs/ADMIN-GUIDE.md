@@ -77,17 +77,20 @@ Tabs worth knowing:
 
 ## Rules that decide what passes
 
-**File test (2.13, kiosk only, *File protection › File test*)**: drop one file (up to 500 MB), pick a role and a
-destination, and the kiosk runs the transfer's own checks on it in a dry run: archives opened as the role says, real
+**File test (2.13, kiosk only, *File protection › File test*)**: drop one or more files (2.16: up to 100 files,
+500 MB together), pick a role and a destination, and the kiosk runs the transfer's own checks on them in a dry run: archives opened as the role says, real
 type against the extension, the role's formats, size, macro and software rules, the structure check, every enabled
 engine and YARA (each shown live with its time and database), and the scan policy's decisions. The result shows the
 verdict (Goes through / Will not be transferred / Disguised / Has a virus / Stops the transfer / Ignored / The
 transfer would not start), what happens to the rest of the transfer, the rule that decided with a button that opens
 and lights up that setting, numbered "What to do" lines and the SHA-256 under *Technical details*. **Change role or
-destination** tests the same file again. Nothing is transferred, quarantined, reported as a transfer or requested for
-approval; the file lives only in `<scratch>/filetest/` and is deleted when the test ends (leftovers at start-up). One
-test runs at a time on the kiosk; the only record is one `admin.file_test` audit event (file name, verdict, role,
-destination). Use it to answer "why was my file refused?" and to try a role before changing it.
+destination** tests the same files again. Several files are tested together **as one transfer** (the role's file
+count and total size limits apply; one file that stops the transfer stops it for all): the page first shows the
+transfer's verdict and one row per file (worst first, a clean file in a stopping transfer says *Fine*); a row opens
+that file's own details page, **All N files** goes back. Nothing is transferred, quarantined, reported as a transfer or
+requested for approval; the files live only in `<scratch>/filetest/` and are deleted when the test ends (leftovers at
+start-up; an upload left half way after 2 minutes). One test runs at a time on the kiosk; the only record is one
+`admin.file_test` audit event per test (file names, verdict, role, destination). Use it to answer "why was my file refused?" and to try a role before changing it.
 
 - **Allowed formats live on roles only** (Roles & formats). There is no global list since 2.1; each role also has
   size limits, destinations, and what to do with active content (macros, scripts), archives and software.

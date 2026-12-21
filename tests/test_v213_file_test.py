@@ -193,7 +193,11 @@ def test_page_guide_and_search_are_wired():
     assert 'id: "file-test"' in guide and '"admin:filetest"' in guide
     assert "admin-filetest" in guide
     for lang in ("fa", "en"):
-        assert (ROOT / f"backend/app/guide_img/admin-filetest-{lang}.webp").is_file()
+        for img in ("admin-filetest", "admin-filetest-result", "admin-filetest-many"):
+            assert (ROOT / f"backend/app/guide_img/{img}-{lang}.webp").is_file()
+    # 2.16: several files in one test, said on the page and in the guide
+    assert 'id="ft-file" multiple' in app and "function ftResultMany" in app and "max_files" in app
+    assert '{ img: "admin-filetest-many"' in guide and "۱۰۰ فایل" in guide and "100 files" in guide
 
 
 def test_nginx_lets_the_file_test_upload_through():
@@ -201,3 +205,122 @@ def test_nginx_lets_the_file_test_upload_through():
     block = conf.split("location = /api/admin/file-test {", 1)[1].split("}", 1)[0]
     assert "client_max_body_size 510m" in block and "proxy_request_buffering off" in block
     assert filetest.MAX_MB <= 500
+
+
+# ---------------------------------------------------------------------------------------------- 2.16: several files
+def _send_many(client: TestClient, admin: dict, files: list[tuple[str, bytes]], role: str, dest: int) -> dict:
+    """Sends the files as the page does: the first takes the slot, the next name the test, the last starts it."""
+    jid = ""
+    total = sum(len(d) for _, d in files)
+    for i, (name, data) in enumerate(files):
+        q = f"role={role}&destination_id={dest}&last={int(i == len(files) - 1)}"
+        q += f"&test_id={jid}" if jid else f"&count={len(files)}&total={total}"
+        r = client.post(f"/api/admin/file-test?{q}", content=data,
+                        headers={**admin, "Content-Type": "application/octet-stream", "X-File-Name": quote(name)})
+        assert r.status_code == 200, r.text
+        jid = r.json()["id"]
+        assert r.json()["count"] == i + 1
+    for _ in range(400):
+        snap = client.get(f"/api/admin/file-test/{jid}", headers=admin).json()
+        if snap["phase"] in ("done", "failed", "cancelled"):
+            assert snap["phase"] == "done", snap
+            return snap
+        time.sleep(0.05)
+    raise AssertionError("file test did not finish")
+
+
+def test_several_files_in_one_test_each_with_its_own_answer(env_ctx):
+    client, admin, dest = _setup(env_ctx)
+    _role(client, admin, ["jpg", "txt"])
+    jpg = _generate_valid_jpeg_bytes()
+    snap = _send_many(client, admin, [("a.jpg", jpg), ("photo.jpg", ELF), ("note.txt", EICAR_TEST_STRING.encode()),
+                                      ("a.jpg", jpg)], "finance", dest)
+    res = snap["result"]
+    assert res["count"] == 4 and snap["count"] == 4
+    by = {u["name"]: u for u in res["uploads"]}
+    assert set(by) == {"a.jpg", "photo.jpg", "note.txt", "a (2).jpg"}   # same name twice: both kept
+    assert by["a.jpg"]["verdict"] == "pass" and by["a (2).jpg"]["verdict"] == "pass"
+    assert by["photo.jpg"]["verdict"] == "disguised" and by["photo.jpg"]["match"] is False
+    assert by["note.txt"]["verdict"] == "infected"
+    assert by["note.txt"]["engines"][0]["verdict"] == "infected" and by["a.jpg"]["engines"][0]["verdict"] == "clean"
+    assert all(len(u["sha256"]) == 64 and u["paths"] == [u["name"]] for u in res["uploads"])
+    # one transfer: the worst file decides what happens to all of them
+    assert res["verdict"] == "infected" and res["effect"] == "stops"
+    assert res["counts"]["pass"] == 2 and res["total_size"] == 2 * len(jpg) + len(ELF) + len(EICAR_TEST_STRING)
+    db = get_session_factory()()
+    try:
+        lines = db.query(AuditLog).filter(AuditLog.action == "admin.file_test").all()
+        assert len(lines) == 1   # one line for the whole test
+        d = json.loads(lines[0].details_json) if isinstance(lines[0].details_json, str) else lines[0].details_json
+        assert d["count"] == 4 and "note.txt" in d["files"] and "sha256" not in d
+        assert db.query(TransferSession).count() == 0 and db.query(QuarantineRecord).count() == 0
+    finally:
+        db.close()
+    root = filetest.work_root()
+    assert not root.exists() or not any(root.iterdir())
+
+
+def test_several_files_meet_the_roles_transfer_limits_and_archives_stay_apart(env_ctx):
+    client, admin, dest = _setup(env_ctx)
+    _role(client, admin, ["jpg"], max_files_per_session=2)
+    jpg = _generate_valid_jpeg_bytes()
+    res = _send_many(client, admin, [("1.jpg", jpg), ("2.jpg", jpg), ("3.jpg", jpg)], "finance", dest)["result"]
+    assert res["verdict"] == "start" and res["start_problems"][0]["code"] == "quota"
+    assert all(u["verdict"] == "pass" for u in res["uploads"])   # each file is fine on its own
+
+    _role(client, admin, ["jpg"], name="photos")
+    zips = []
+    for inner in (jpg, ELF):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("x.jpg", inner)
+        zips.append(buf.getvalue())
+    res = _send_many(client, admin, [("a.zip", zips[0]), ("a.ZIP", zips[1])], "photos", dest)["result"]
+    by = {u["name"]: u for u in res["uploads"]}
+    assert set(by) == {"a.zip", "a (2).ZIP"}
+    assert by["a.zip"]["archive"]["opened"] and by["a.zip"]["verdict"] == "pass"
+    assert by["a (2).ZIP"]["verdict"] == "disguised"
+    paths = [p for u in res["uploads"] for p in u["paths"]]
+    assert len(paths) == len(set(paths)) == 2
+
+
+def test_several_files_limits_cancel_and_a_dropped_upload_frees_the_slot(env_ctx, monkeypatch):
+    client, admin, dest = _setup(env_ctx)
+    _role(client, admin, ["jpg"])
+    hdr = {**admin, "Content-Type": "application/octet-stream", "X-File-Name": "a.jpg"}
+    url = f"/api/admin/file-test?role=finance&destination_id={dest}"
+    free = lambda: client.get("/api/admin/file-test/options", headers=admin).json()["busy_by"] == ""  # noqa: E731
+
+    r = client.post(f"{url}&count={filetest.MAX_UPLOADS + 1}&last=0", content=b"x", headers=hdr)
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "TOO_MANY"
+    r = client.post(f"{url}&total={filetest.MAX_MB * 1048576 + 1}&last=0", content=b"x", headers=hdr)
+    assert r.status_code == 413 and free()
+
+    # the files together may not pass MAX_MB: the whole test ends and the slot is free
+    monkeypatch.setattr(filetest, "MAX_MB", 1)
+    jid = client.post(f"{url}&last=0", content=b"x" * 700_000, headers=hdr).json()["id"]
+    r = client.post(f"{url}&test_id={jid}&last=1", content=b"y" * 700_000, headers=hdr)
+    assert r.status_code == 413 and free()
+    monkeypatch.setattr(filetest, "MAX_MB", 500)
+
+    # another administrator cannot add to a test that is not theirs
+    jid = client.post(f"{url}&last=0", content=b"x", headers=hdr).json()["id"]
+    other = filetest.get_job(jid)
+    other.username = "someone-else"
+    assert client.post(f"{url}&test_id={jid}", content=b"x", headers=hdr).status_code == 404
+    other.username = "admin"
+    # stopped between two files: nothing is kept and the slot is free
+    assert client.post(f"/api/admin/file-test/{jid}/cancel", headers=admin).status_code == 200
+    assert client.get(f"/api/admin/file-test/{jid}", headers=admin).json()["phase"] == "cancelled" and free()
+    assert client.post(f"{url}&test_id={jid}", content=b"x", headers=hdr).status_code == 404
+
+    # a page that went away half way: the next test takes the slot after IDLE_SECONDS
+    client.post(f"{url}&last=0", content=b"x", headers=hdr)
+    assert not free()
+    monkeypatch.setattr(filetest, "IDLE_SECONDS", 0)
+    assert client.post(f"{url}&last=0", content=b"x", headers=hdr).status_code == 200
+    monkeypatch.setattr(filetest, "IDLE_SECONDS", 120)
+    for j in list(filetest._running):
+        filetest.release(j, "cancelled")
+    root = filetest.work_root()
+    assert not root.exists() or not any(root.iterdir())

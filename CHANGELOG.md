@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.16.0
+
+**File test takes several files at once** (Saeed, 2026-12-21: "why does File test accept only one file per run?")
+- Why it was one file: only the 2.13 design (one big verdict, one "name says / real content", the raw-body upload
+  carried one file). The checks themselves already handled many files (an archive's content, up to 1,000).
+- Now one test takes up to **100 files, 500 MB together**: drop or choose several (the box takes many; empty items and
+  folders are left out with a message). They are tested together **as one transfer**, as if a user picked them
+  together from a drive: the role's file count and total size limits for one transfer apply (start problem `quota`),
+  and one file that stops the transfer stops it for all of them.
+- Result for several files: the transfer's verdict (worst among the files), how many files get which verdict and
+  whether the transfer goes on or stops; **Each file's verdict** lists one row per file (worst first) with a short
+  reason; tapping a row opens the same details page as a single-file test for that file (its real type, its
+  engines, the rule that decided, what to do) with **All N files** to go back. A clean file in a transfer that stops
+  is shown as **Fine** rather than "Transferred". One file still gets the 2.13 screen.
+- Same-named files from two folders are both tested (`name (2).ext`); two archives that would open into the same
+  folder name stay apart. **Change role or destination** retests the same set of files.
+- Upload: the files go one after another to the same address (`POST /api/admin/file-test`); the first takes the
+  kiosk's single test slot (optional `count` and `total` refuse a test that cannot fit before a byte is written), the
+  next name it (`test_id`), the one with `last=1` (default, so a 2.13 client still works) starts it. A refused file
+  ends the whole test. An upload left half way frees the slot after 2 minutes (`IDLE_SECONDS`) and deletes its files;
+  **Stop the test** between two files ends it at once. `GET /api/admin/file-test/options` gains `max_files`.
+- Result API: `uploads` (one entry per dropped file: name, size, SHA-256, real type, match, archive, verdict, counts,
+  paths, per-engine answers), `count`, `total_size`; each entry in `files` names its `upload`. The top-level single-file
+  fields stay, describing the first file. Audit: still one `admin.file_test` event per test, now with `files` and
+  `count` when there are several names (no hash, no content).
+- Guide (fa/en): admin section **file-test** (steps, two new tips, four new troubles, keywords), a new picture
+  `admin-filetest-many` and the two existing pictures retaken; the File test word and search entry. Docs: ADMIN-GUIDE,
+  ARCHITECTURE, SECURITY, UPGRADE. Tests: `tests/test_v213_file_test.py` (three new tests). nginx unchanged (each file is
+  its own request; same location). No settings or database migration.
+
 ## 2.15.0
 
 **Software approval redesigned: "hold and release"** (Saeed, 2026-12-20: the approval step for executable files
