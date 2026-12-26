@@ -5,6 +5,7 @@ administrators had approved its SHA-256. Saeed (2026-12-20) found that illogical
 
 * a software file is never released unless **every** antivirus that ran called it clean (unchanged);
 * a file already approved for the user's role (approved software list, by exact SHA-256) is released at once;
+* so is a Windows program with a correct signature of a publisher the administrators trust for that role (2.17);
 * otherwise it is **held**: an encrypted copy (same vault format as the quarantine) waits on the kiosk, the rest of
   the transfer finishes, and the user gets a tracking code and may write why the file is needed;
 * administrators see who brought it, for which destination, why, what it really is (product, version, the
@@ -68,7 +69,7 @@ class Decision:
 
 
 def check(db: Session, rel_path: str, sha256: str, username: str, user_role: str,
-          results: list[ScanResult], engines_expected: int, provider: str = "local") -> Decision:
+          results: list[ScanResult], engines_expected: int, provider: str = "local", path: Path | None = None) -> Decision:
     from backend.app.db import ApprovedSoftware, SoftwareRequest, utcnow
 
     code = sha256[:12]
@@ -82,6 +83,12 @@ def check(db: Session, rel_path: str, sha256: str, username: str, user_role: str
         return Decision("release", approval={
             "sha256": sha256, "proposed_by": row.proposed_by, "approved_by": row.approved_by,
             "approved_at": row.approved_at.isoformat() if row.approved_at else "", "kind": "approved_list"})
+    if path is not None and (by := trusted_publisher(db, path, rel_path, user_role)) is not None:
+        by.used_count, by.last_used_at = (by.used_count or 0) + 1, utcnow()
+        db.commit()
+        return Decision("release", approval={
+            "sha256": sha256, "kind": "publisher", "publisher": by.publisher, "proposed_by": by.proposed_by,
+            "approved_by": by.approved_by, "approved_at": by.approved_at.isoformat() if by.approved_at else ""})
     waiting = (db.query(SoftwareRequest)
                .filter(SoftwareRequest.sha256 == sha256, SoftwareRequest.username == username,
                        SoftwareRequest.auth_provider == (provider or "local"), SoftwareRequest.status == "waiting")
@@ -90,6 +97,21 @@ def check(db: Session, rel_path: str, sha256: str, username: str, user_role: str
         return Decision("hold", f"همین فایل از قبل منتظر تأیید مدیر است (کد پیگیری {waiting.code}).",
                         waiting_code=waiting.code)
     return Decision("hold")
+
+
+def trusted_publisher(db: Session, path: Path, rel_path: str, role: str) -> Any | None:
+    """The trusted publisher whose checked signature this program carries, if it counts for ``role``."""
+    from backend.app.db import TrustedPublisher
+    from backend.app.scanners import authenticode
+    from backend.app.scanners.software import WINDOWS_PE
+
+    if PurePosixPath(rel_path.replace("\\", "/")).suffix.lstrip(".").lower() not in WINDOWS_PE:
+        return None
+    rows = [r for r in db.query(TrustedPublisher).filter(TrustedPublisher.status == "approved").all() if approved_for(r, role)]
+    if not rows:
+        return None
+    sig = authenticode.verify(path)
+    return next((r for r in rows if authenticode.matches(sig, json.loads(r.pin_json))), None)
 
 
 @dataclass

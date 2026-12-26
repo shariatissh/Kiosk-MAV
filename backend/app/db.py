@@ -164,6 +164,29 @@ class ApprovedSoftware(Base):
     roles_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
 
 
+class TrustedPublisher(Base):
+    """2.17: programs with a correct signature of this publisher go to the roles in ``roles_json`` without waiting
+    (scanners/authenticode.py says what "this publisher" means). status: pending (a second administrator is needed)
+    -> approved -> revoked."""
+
+    __tablename__ = "trusted_publishers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    publisher: Mapped[str] = mapped_column(String(255), nullable=False)
+    pin_json: Mapped[str] = mapped_column(Text, nullable=False)
+    roles_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")  # [] = every role with software on
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    from_request: Mapped[str] = mapped_column(String(16), default="")
+    proposed_by: Mapped[str] = mapped_column(String(128), default="")
+    proposed_provider: Mapped[str] = mapped_column(String(32), default="local")
+    approved_by: Mapped[str] = mapped_column(String(128), default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str] = mapped_column(String(128), default="")
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class SoftwareRequest(Base):
     """2.15 "hold and release": a software file that every antivirus called clean but nobody approved yet.
 

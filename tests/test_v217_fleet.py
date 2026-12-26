@@ -211,7 +211,7 @@ def test_a_device_downloads_installs_and_reports(device):
 
 def test_a_device_waits_for_a_running_transfer(device):
     with get_session_factory()() as db:
-        db.add(TransferSession(id="s-busy", username="u", project_name="p", status="scanning"))
+        db.add(TransferSession(id="s-busy", username="u", project_name="p", status="running"))
         db.commit()
     ag.run_once()
     assert device.ran == ["waiting"] and not device.calls

@@ -489,7 +489,7 @@ def _run(job: FileTestJob) -> dict[str, Any]:
                                                                        "value": int(policy.min_clean_verdicts_per_file)})
                 continue
             if is_software(rel):
-                from backend.app.software_gate import approved_for
+                from backend.app.software_gate import approved_for, trusted_publisher
 
                 all_clean = bool(res) and len(res) >= max(1, len(scanners)) and all(
                     r.verdict == ScanVerdict.CLEAN for r in res)
@@ -499,7 +499,10 @@ def _run(job: FileTestJob) -> dict[str, Any]:
                     e.update(outcome="not_transferred", rule={"code": "software", "value": "not_clean"},
                              reason="همهٔ آنتی‌ویروس‌ها نتیجهٔ «سالم» ندادند")
                     continue
-                if not approved_for(row, role_pol.name):  # 2.15: held for an administrator, the rest goes on
+                by = None if approved_for(row, role_pol.name) else trusted_publisher(db, srcs[rel], rel, role_pol.name)
+                if by is not None:
+                    e["trusted_publisher"] = by.publisher
+                elif not approved_for(row, role_pol.name):  # 2.15: held for an administrator, the rest goes on
                     e.update(outcome="held", rule={"code": "software", "value": "held"},
                              reason="در کیوسک نگه داشته می‌شود تا مدیر تأیید کند؛ بعد خودش به مقصد می‌رود")
                     continue

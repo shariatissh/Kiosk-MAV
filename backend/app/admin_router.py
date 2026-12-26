@@ -815,7 +815,7 @@ def api_update_role(
 
 def _refuse_role_if_used(db: Session, row: RoleProfile) -> None:
     """2.17: everything that names a role, so that nobody is left with one that is gone."""
-    from backend.app.db import ApprovedSoftware, SoftwareRequest
+    from backend.app.db import ApprovedSoftware, SoftwareRequest, TrustedPublisher
     from backend.app.pipeline.engine import ACTIVE_STATUSES
 
     why = []
@@ -836,7 +836,8 @@ def _refuse_role_if_used(db: Session, row: RoleProfile) -> None:
         why.append(f"{n} نرم‌افزار منتظر تأیید دارد (در «تأیید نرم‌افزار» تعیین تکلیف کنید)")
     if why:
         raise HTTPException(status_code=409, detail="این نقش هنوز لازم است: " + "؛ ".join(why) + ".")
-    for sw in db.query(ApprovedSoftware).all():
+    named: list[Any] = [*db.query(ApprovedSoftware).all(), *db.query(TrustedPublisher).all()]
+    for sw in named:
         roles = json.loads(sw.roles_json or "[]")
         if row.name in roles:
             left = [r for r in roles if r != row.name]
@@ -923,7 +924,7 @@ def _list_needs(db: Session, roles: list[str]) -> int:
 
 @router.get("/software")
 def api_list_software(admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
-    from backend.app.db import ApprovedSoftware, SoftwareRequest
+    from backend.app.db import ApprovedSoftware, SoftwareRequest, TrustedPublisher
     from backend.app.software_release import admin_usernames, serialize
 
     order = {"pending": 0, "approved": 1, "rejected": 2, "revoked": 3, "requested": 4}
@@ -937,6 +938,8 @@ def api_list_software(admin: CurrentUser = Depends(require_admin), db: Session =
     return {
         "requests": [serialize(db, r) for r in open_reqs], "closed": [serialize(db, r) for r in closed],
         "items": [_serialize_software(r) for r in rows],
+        "publishers": [_publisher_view(r) for r in db.query(TrustedPublisher).filter(TrustedPublisher.status != "revoked")
+                       .order_by(TrustedPublisher.id.desc()).all()],
         "roles_with_software": [x.display_name or x.name for x in roles],
         "software_roles": [{"name": x.name, "label": x.display_name or x.name,
                             "approvals": 2 if (getattr(x, "software_approvals", 1) or 1) >= 2 else 1} for x in roles],
@@ -979,6 +982,84 @@ def api_retry_software_request(req_id: int, admin: CurrentUser = Depends(require
 
     row = _release_call(software_release.retry, db, req_id, admin.username)
     return software_release.serialize(db, row)
+
+
+class PublisherIn(BaseModel):
+    request_id: int
+    roles: list[str] = Field(default_factory=list, max_length=100)  # [] = every role with software on
+
+
+def _publisher_view(r: Any) -> dict[str, Any]:
+    from backend.app.software_gate import roles_of
+
+    return {"id": r.id, "publisher": r.publisher, "pin": json.loads(r.pin_json), "roles": roles_of(r), "status": r.status,
+            "from_request": r.from_request, "proposed_by": r.proposed_by, "approved_by": r.approved_by, "approved_at": r.approved_at,
+            "used_count": r.used_count, "last_used_at": r.last_used_at, "created_at": r.created_at}
+
+
+@router.post("/software/publishers")
+def api_trust_publisher(payload: PublisherIn, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.17: from a file that waits (or waited) for approval: from now on every program with a correct signature of the
+    same publisher goes through for these roles. Needs as many administrators as the strictest of the roles."""
+    from backend.app.db import SoftwareRequest, TrustedPublisher, utcnow
+    from backend.app.scanners.authenticode import Signature
+
+    req = db.get(SoftwareRequest, payload.request_id)
+    if req is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    check = ((json.loads(req.info_json or "{}").get("signature") or {}).get("check")) or {}
+    if check.get("state") != "valid":
+        raise HTTPException(status_code=400, detail={"code": "NO_SIGNATURE", "message": "این فایل امضای درستی ندارد؛ ناشرش را نمی‌شود مورد اعتماد کرد."})
+    known = {r.name for r in _software_roles(db)}
+    roles = list(dict.fromkeys(payload.roles))
+    if unknown := [r for r in roles if r not in known]:
+        raise HTTPException(status_code=400, detail="این نقش‌ها نرم‌افزار ندارند: " + "، ".join(unknown))
+    pin = json.dumps(Signature(**check).pin, ensure_ascii=False, sort_keys=True)
+    if any(r.pin_json == pin and json.loads(r.roles_json) == roles for r in
+           db.query(TrustedPublisher).filter(TrustedPublisher.status.in_(("pending", "approved"))).all()):
+        raise HTTPException(status_code=409, detail={"code": "EXISTS", "message": "این ناشر از قبل در فهرست هست."})
+    one = _list_needs(db, roles) < 2
+    row = TrustedPublisher(publisher=check["publisher"][:255], pin_json=pin, roles_json=json.dumps(roles, ensure_ascii=False),
+                           status="approved" if one else "pending", from_request=req.code, proposed_by=admin.username,
+                           proposed_provider=admin.provider, approved_by=admin.username if one else "", approved_at=utcnow() if one else None)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit(action="admin.publisher_trusted" if one else "admin.publisher_proposed", actor=admin.username, severity="WARNING",
+                 resource_type="trusted_publisher", resource_id=str(row.id), details=_publisher_view(row), db=db)
+    return _publisher_view(row)
+
+
+@router.post("/software/publishers/{pub_id}/approve")
+def api_approve_publisher(pub_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.db import TrustedPublisher, utcnow
+
+    row = db.get(TrustedPublisher, pub_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.status != "pending":
+        raise HTTPException(status_code=409, detail="این ناشر منتظر تأیید دوم نیست.")
+    if (row.proposed_provider, row.proposed_by) == (admin.provider, admin.username):
+        raise HTTPException(status_code=409, detail="شما این ناشر را اضافه کرده‌اید. تأیید دوم باید با حساب یک مدیر دیگر انجام شود.")
+    row.status, row.approved_by, row.approved_at = "approved", admin.username, utcnow()
+    db.commit()
+    record_audit(action="admin.publisher_trusted", actor=admin.username, severity="WARNING", resource_type="trusted_publisher",
+                 resource_id=str(row.id), details=_publisher_view(row), db=db)
+    return _publisher_view(row)
+
+
+@router.delete("/software/publishers/{pub_id}")
+def api_revoke_publisher(pub_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.db import TrustedPublisher
+
+    row = db.get(TrustedPublisher, pub_id)
+    if row is None or row.status == "revoked":
+        raise HTTPException(status_code=404, detail="Not found")
+    row.status, row.closed_by = "revoked", admin.username
+    db.commit()
+    record_audit(action="admin.publisher_revoked", actor=admin.username, severity="WARNING", resource_type="trusted_publisher",
+                 resource_id=str(row.id), details=_publisher_view(row), db=db)
+    return {"ok": True}
 
 
 @router.post("/software")

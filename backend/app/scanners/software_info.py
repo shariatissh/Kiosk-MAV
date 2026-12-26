@@ -1,10 +1,9 @@
 """2.15: what an administrator needs to decide about a held software file, read offline from the file itself.
 
 * ``kind``: the real kind in plain words (Windows program, Windows installer, script, disk image, ...);
-* Windows programs: product, company, version and description from the version resource, and the publisher
-  name written in the Authenticode signature. The kiosk only *reads* that name: it does not check the signature
-  chain (no internet, no Windows root store), so the screens say "the publisher named in the signature", never
-  "verified";
+* Windows programs: product, company, version and description from the version resource, and the Authenticode
+  signature, checked since 2.17 (authenticode.py): whether the file is unchanged, who signed it, which authority
+  certified them and when;
 * scripts: the first lines, so the administrator can read what it does.
 
 Everything here is best effort and bounded (it never reads more than READ_LIMIT bytes); a damaged file just gives
@@ -128,7 +127,10 @@ def signature_publisher(path: Path, data: bytes) -> dict[str, str] | None:
             return None
         from cryptography.hazmat.primitives.serialization import pkcs7
 
-        certs = pkcs7.load_der_pkcs7_certificates(blob[8:length])
+        from backend.app.scanners.authenticode import read
+
+        body = blob[8:length]
+        certs = pkcs7.load_der_pkcs7_certificates(body[:read(body, 0, len(body)).end])  # without the padding zeros
     except Exception:
         return {"publisher": "", "state": "unreadable"}
     if not certs:
@@ -177,6 +179,13 @@ def describe(path: Path, ext: str) -> dict[str, Any]:
             info["version"] = version_strings(data)
             sig = signature_publisher(path, data)
             info["signature"] = sig or {"publisher": "", "state": "none"}
+            if sig:
+                from backend.app.scanners import authenticode
+
+                checked = authenticode.verify(path)
+                info["signature"] = {**sig, "check": checked.as_dict()}
+                if checked.state == "valid":
+                    info["signature"]["publisher"] = checked.publisher
         elif kind == "script":
             info["preview"] = script_preview(path)
     except OSError:

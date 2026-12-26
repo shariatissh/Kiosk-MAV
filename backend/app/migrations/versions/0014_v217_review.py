@@ -7,6 +7,7 @@
   are two people. An existing row goes to the local account of that name when there is one, else to the provider the
   person last sent a transfer with, else to LDAP.
 * ``central_notifications``: messages about console alerts (e-mail, SMS, webhook).
+* ``trusted_publishers``: programs with a checked signature of these publishers need no approval of their own.
 * ``quarantine_records.release_json``: approvals and result of giving a file back after a false alarm.
 * ``central_groups.shared_json`` / ``shared_draft_json``: roles, destinations and antivirus choices of a group.
 * ``oidc_states.browser_hash``: ties a single sign-on request to the browser that started it.
@@ -62,6 +63,25 @@ def upgrade() -> None:
         sa.Column('sent_at', sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint('id'),
     )
+    op.create_table(
+        'trusted_publishers',
+        sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column('publisher', sa.String(length=255), nullable=False),
+        sa.Column('pin_json', sa.Text(), nullable=False),
+        sa.Column('roles_json', sa.Text(), nullable=False, server_default='[]'),
+        sa.Column('status', sa.String(length=16), nullable=False),
+        sa.Column('from_request', sa.String(length=16), nullable=False),
+        sa.Column('proposed_by', sa.String(length=128), nullable=False),
+        sa.Column('proposed_provider', sa.String(length=32), nullable=False),
+        sa.Column('approved_by', sa.String(length=128), nullable=False),
+        sa.Column('approved_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('closed_by', sa.String(length=128), nullable=False),
+        sa.Column('used_count', sa.Integer(), nullable=False),
+        sa.Column('last_used_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    op.create_index('ix_trusted_publishers_status', 'trusted_publishers', ['status'], unique=False)
     op.create_index('ix_central_notifications_status', 'central_notifications', ['status'], unique=False)
     with op.batch_alter_table('users') as batch_op:
         batch_op.add_column(sa.Column('totp_last_step', sa.Integer(), nullable=False, server_default='0'))
@@ -106,6 +126,8 @@ def downgrade() -> None:
     with op.batch_alter_table('users') as batch_op:
         batch_op.drop_column('recovery_codes_enc')
         batch_op.drop_column('totp_last_step')
+    op.drop_index('ix_trusted_publishers_status', table_name='trusted_publishers')
+    op.drop_table('trusted_publishers')
     op.drop_index('ix_central_notifications_status', table_name='central_notifications')
     op.drop_table('central_notifications')
     op.drop_table('external_accounts')

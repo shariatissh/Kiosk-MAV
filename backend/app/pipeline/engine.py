@@ -737,7 +737,7 @@ def run_transfer_pipeline(
                         software_approval: dict[str, Any] | None = None
                         if software_gate.is_software(rel_path):
                             sw = software_gate.check(db, rel_path, file_sha256, username, user_role, scan_results,
-                                                     len(active_scanners), auth_provider or "local")
+                                                     len(active_scanners), auth_provider or "local", path=scratch_file)
                             if sw.action == "release":
                                 software_approval = sw.approval
                             else:
