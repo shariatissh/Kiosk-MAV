@@ -110,7 +110,7 @@ def run_command(cmd: dict[str, Any]) -> dict[str, Any]:
                  resource_type="agent", resource_id=str(cmd.get("id", "")), details={"kind": kind})
     try:
         if kind == "checkin":
-            return {"ok": True, "result": ag.run_once()}
+            return {"ok": True, "result": ag.run_once(background=True)}
         if kind == "support.handle":
             return _handle(int(args.get("id") or 0), by)
         if kind == "remote.stop":

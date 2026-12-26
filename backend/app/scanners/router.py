@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 import secrets
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -626,9 +626,29 @@ def api_engine_containers(_admin: CurrentUser = Depends(require_admin)):
     return containers.status()
 
 
+async def _engine_bundle_upload(request: Request, _admin: CurrentUser = Depends(require_admin)) -> UploadFile:
+    """2.17: the rights and the free disk space are checked before the body is read (it may be 8 GB)."""
+    from starlette.datastructures import UploadFile as StarletteUpload
+
+    from backend.app.enginepack import containers
+
+    size = int(request.headers.get("content-length") or 0)
+    if size > containers.MAX_BUNDLE + 1024 * 1024:
+        raise HTTPException(status_code=413, detail="بسته آنتی‌ویروس بزرگ‌تر از حد مجاز است.")
+    try:
+        containers.check_space(size * 8 // containers.SPACE_FACTOR)  # the upload and its working copy too
+    except containers.BundleRejected as exc:
+        raise HTTPException(status_code=400, detail=f"بسته آنتی‌ویروس پذیرفته نشد: {exc}") from None
+    form = await request.form(max_files=1, max_fields=5)
+    file = form.get("file")
+    if not isinstance(file, StarletteUpload):
+        raise HTTPException(status_code=422, detail="file is missing")
+    return file  # type: ignore[return-value]
+
+
 @router.post("/containers/upload")
-def api_engine_container_upload(file: UploadFile = File(...), admin: CurrentUser = Depends(require_admin),
-                                db: Session = Depends(get_db)):
+def api_engine_container_upload(file: UploadFile = Depends(_engine_bundle_upload),
+                                admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     """2.10: installs a signed engine bundle (.kmavengine) by hand, for kiosks without a central console."""
     from backend.app.enginepack import containers
 

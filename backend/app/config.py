@@ -355,6 +355,31 @@ class CentralConfig(BaseModel):
     vuln_include_ubuntu_pro: bool = False
 
 
+class NotifyConfig(BaseModel):
+    """2.17: messages about the console's alerts (central/notify.py). Passwords and tokens: ``set_secret``."""
+
+    language: Literal["fa", "en"] = "fa"
+    min_severity: Literal["info", "warning", "critical"] = "critical"
+    send_resolved: bool = True
+    muted_kinds: list[str] = Field(default_factory=list, max_length=50)
+    # own certificate authority of the mail server / gateway (PEM); "" = the system's
+    ca_file: str = Field(default="", max_length=500)
+    email_enabled: bool = False
+    smtp_host: str = Field(default="", max_length=253)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_user: str = Field(default="", max_length=255)
+    email_from: str = Field(default="", max_length=255)
+    email_to: list[str] = Field(default_factory=list, max_length=20)
+    sms_enabled: bool = False
+    sms_url: str = Field(default="", max_length=1000)  # with {to}, {text} and {token}
+    sms_method: Literal["GET", "POST"] = "POST"
+    sms_body: str = Field(default="", max_length=2000)
+    sms_to: list[str] = Field(default_factory=list, max_length=20)
+    webhook_enabled: bool = False
+    webhook_url: str = Field(default="", max_length=1000)
+
+
 class MavConfig(BaseModel):
     """2.5: the web multi-antivirus scan service (role ``mav``)."""
 
@@ -389,6 +414,7 @@ class AppConfig(BaseModel):
     central: CentralConfig = Field(default_factory=CentralConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     mav: MavConfig = Field(default_factory=MavConfig)
+    notify: NotifyConfig = Field(default_factory=NotifyConfig)
 
 
 def deployment_role() -> str:

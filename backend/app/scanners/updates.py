@@ -90,7 +90,7 @@ def load_settings(raw: str | None) -> dict[str, Any]:
         data = {}
     if isinstance(data, dict):
         out.update({k: v for k, v in data.items() if k in ("source", "mirror_url", "interval_hours", "last_pack",
-                                                           "last_auto_run", "last_result", "last_cvd")})
+                                                           "last_auto_run", "last_result", "last_cvd", "before_central")})
     return out
 
 

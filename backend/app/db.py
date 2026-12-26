@@ -540,6 +540,27 @@ class CentralAlert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class CentralNotification(Base):
+    """2.17: a message about an alert (e-mail, SMS, webhook): waiting, sent or given up (central/notify.py)."""
+
+    __tablename__ = "central_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    channel: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(32), default="")
+    severity: Mapped[str] = mapped_column(String(16), default="warning")
+    event: Mapped[str] = mapped_column(String(16), default="opened")  # opened | resolved
+    device: Mapped[str] = mapped_column(String(128), default="")
+    subject: Mapped[str] = mapped_column(String(255), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)  # queued | sent | failed
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    next_try_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class CentralInventory(Base):
     """2.5.3: a device's software inventory (OS, kernel, packages, bundled libraries) and its vulnerability findings."""
 

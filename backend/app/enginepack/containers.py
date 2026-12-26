@@ -121,6 +121,23 @@ def parse_output(text: str) -> dict[str, Any]:
     return out
 
 
+# unpacked copy, root's own copy, the image in Incus' store, and the container's file system (about three times the
+# compressed image)
+SPACE_FACTOR = 6
+SPACE_RESERVE = 1024 ** 3
+
+
+def check_space(bundle_bytes: int) -> None:
+    """2.17: an engine is several gigabytes; found out half-way, a full disk stops transfers too."""
+    need = bundle_bytes * SPACE_FACTOR + SPACE_RESERVE
+    inc = incoming_root()
+    inc.mkdir(parents=True, exist_ok=True, mode=0o750)
+    free = shutil.disk_usage(inc).free
+    if free < need:
+        raise BundleRejected(f"NO_SPACE: {need / 1024 ** 3:.1f} GB free disk space is needed to install this engine, "
+                             f"{free / 1024 ** 3:.1f} GB is free")
+
+
 def offer_key(key: str, actor: str) -> bool:
     """2.17: root keeps its own list of signing keys. The first key of a device is taken over by itself; for a
     different one later the answer is no, until root runs ``kiosk-mav-ctl trusted-keys accept``."""
@@ -147,6 +164,7 @@ def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
 
     inc = incoming_root()
     inc.mkdir(parents=True, exist_ok=True, mode=0o750)
+    check_space(bundle.stat().st_size)
     work = inc / secrets.token_hex(6)
     work.mkdir(mode=0o750)
     try:
@@ -436,6 +454,8 @@ def sync_from_console(offers: list[dict[str, Any]], actor: str = "central") -> l
         tmp = incoming_root() / f".dl-{secrets.token_hex(6)}{BUNDLE_SUFFIX}"
         tmp.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
         try:
+            if isinstance(o.get("size"), int):
+                check_space(o["size"] * 7 // 6)  # the download itself too
             code = agent.download_engine(pack_id, tmp, MAX_BUNDLE)
             if code != 200:
                 done.append({"pack_id": pack_id, "ok": False, "message": f"console answered {code}"})

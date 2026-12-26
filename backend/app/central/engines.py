@@ -54,6 +54,7 @@ APP_ROOT = Path(__file__).resolve().parents[3]
 INPUT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 MAX_INPUT_BYTES = 4 * 1024 ** 3
 _lock = threading.Lock()
+_alert_lock = threading.Lock()
 _running: dict[str, threading.Thread] = {}
 
 
@@ -211,7 +212,8 @@ def tick(now: datetime | None = None) -> list[str]:
                     continue
             start_build(pid, kept_copy(pid) if src == "kept" else None, src, "schedule")
             started.append(pid)
-        except BuildRejected:
+        except BuildRejected as exc:
+            _build_alert(pid, str(exc))
             continue
     return started
 
@@ -533,8 +535,32 @@ def _build(r: dict[str, Any], input_dir: Path | None, source: str, actor: str, m
     if fallback:
         try:
             start_build(pack_id, kept_copy(pack_id), source, actor, mode="full")
+            return
         except BuildRejected:
             pass
+    if job.get("state") == "done" or (job.get("state") == "failed" and actor == "schedule"):
+        _build_alert(pack_id, "" if job["state"] == "done" else str(job.get("message", "")))
+
+
+def _build_alert(pack_id: str, problem: str) -> None:
+    """2.17: a nightly build that fails is not seen by anybody unless somebody opens the page. One alert for the
+    console, listing the engines whose last scheduled build failed; it closes when they build again."""
+    from backend.app.central import monitor
+    from backend.app.db import CentralAlert, get_session_factory
+
+    with _alert_lock, get_session_factory()() as db:
+        row = db.query(CentralAlert).filter(CentralAlert.kind == "engine_build_failed",
+                                            CentralAlert.status.in_(["open", "acknowledged"])).first()
+        known = {e["name"]: e for e in (json.loads(row.detail_json or "{}").get("engines") or [])} if row else {}
+        if problem:
+            known[pack_id] = {"name": pack_id, "message": problem[:300]}
+        elif known.pop(pack_id, None) is None:
+            return
+        if known:
+            monitor.open_alert(db, None, "engine_build_failed", {"engines": list(known.values())})
+        else:
+            monitor.resolve_console(db, {"engine_build_failed"})
+        monitor.commit(db)
 
 
 class _Cancelled(Exception):

@@ -28,10 +28,10 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.app.audit import record_audit
+from backend.app.audit import changed_values, record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
-from backend.app.central import engines, inherit, monitor, packs, profile, vulnscan
+from backend.app.central import engines, inherit, monitor, notify, packs, profile, vulnscan
 from backend.app.central import state as st
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -126,6 +126,7 @@ def agent_device(request: Request, db: Session = Depends(get_db)) -> CentralDevi
         raise HTTPException(status_code=403, detail={"code": "DEVICE_REMOVED", "message": "this device was removed from the console"})
     if not hmac.compare_digest(fp, dev.cert_fingerprint) and not (dev.prev_cert_fingerprint and hmac.compare_digest(fp, dev.prev_cert_fingerprint)):
         raise HTTPException(status_code=401, detail={"code": "OLD_CLIENT_CERT", "message": "certificate replaced"})
+    request.state.cert_fingerprint = fp
     return dev
 
 
@@ -211,7 +212,27 @@ def _clip_facts(f: dict[str, Any]) -> dict[str, Any]:
     raw = json.dumps(f, ensure_ascii=False, default=str)
     if len(raw) > 64 * 1024:
         raise HTTPException(status_code=413, detail="facts too large")
-    return json.loads(raw)
+    out = json.loads(raw)
+    # 2.17: what the console calculates with must have the right type, whatever a device (or a damaged file) sends
+    for k in ("transfers_24h", "threats_24h", "quarantine", "support_open", "applied_serial"):
+        if k in out:
+            out[k] = _int(out[k])
+    for k in ("engines", "hardening", "compliance"):
+        if k in out:
+            out[k] = [x for x in (out[k] if isinstance(out[k], list) else []) if isinstance(x, dict)]
+    for e in out.get("engines") or []:
+        for k in ("db_age_hours", "max_db_age_hours", "serial"):
+            if e.get(k) is not None and (isinstance(e[k], bool) or not isinstance(e[k], (int, float))):
+                e[k] = None
+    for k in ("problems",):
+        if k in out:
+            out[k] = [str(x)[:64] for x in out[k]] if isinstance(out[k], list) else []
+    for k in ("last_drift", "audit_chain", "remote_support"):
+        if k in out and not isinstance(out[k], dict):
+            out[k] = {}
+    if isinstance(out.get("scratch_used_percent"), str):
+        out["scratch_used_percent"] = None
+    return out
 
 
 @agent_router.post("/checkin")
@@ -429,13 +450,15 @@ class RenewIn(BaseModel):
 
 
 @agent_router.post("/renew")
-def agent_renew(payload: RenewIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+def agent_renew(payload: RenewIn, request: Request, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
     try:
         cert = caf.sign_device_csr(payload.csr, dev.device_id, get_config_manager().config.central.device_cert_days)
     except caf.CAError as exc:
         raise HTTPException(status_code=400, detail={"code": "BAD_CSR", "message": str(exc)}) from exc
     dev = db.merge(dev)
-    dev.prev_cert_fingerprint = dev.cert_fingerprint
+    # 2.17: the certificate the device is using right now stays valid until it uses the new one. (Before, the last one
+    # *issued* did: after two lost answers in a row that was a certificate the device never got.)
+    dev.prev_cert_fingerprint = request.state.cert_fingerprint
     dev.cert_fingerprint = caf.fingerprint(cert)
     dev.cert_not_after = cert.not_valid_after_utc
     monitor.resolve(db, dev, {"cert_expiring"})
@@ -1651,6 +1674,118 @@ def api_security_settings(payload: SecuritySettingsIn, admin: CurrentUser = Depe
     return vulnscan.fleet_view(db)["settings"]
 
 
+# ------------------------------------------------------------------------------------------ 2.17: alert messages
+class NotifyIn(BaseModel):
+    language: Literal["fa", "en"] | None = None
+    min_severity: Literal["info", "warning", "critical"] | None = None
+    send_resolved: bool | None = None
+    muted_kinds: list[str] | None = Field(default=None, max_length=50)
+    ca_file: str | None = Field(default=None, max_length=500)
+    email_enabled: bool | None = None
+    smtp_host: str | None = Field(default=None, max_length=253)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] | None = None
+    smtp_user: str | None = Field(default=None, max_length=255)
+    email_from: str | None = Field(default=None, max_length=255)
+    email_to: list[str] | None = Field(default=None, max_length=20)
+    sms_enabled: bool | None = None
+    sms_url: str | None = Field(default=None, max_length=1000)
+    sms_method: Literal["GET", "POST"] | None = None
+    sms_body: str | None = Field(default=None, max_length=2000)
+    sms_to: list[str] | None = Field(default=None, max_length=20)
+    webhook_enabled: bool | None = None
+    webhook_url: str | None = Field(default=None, max_length=1000)
+    # never sent back; None = keep, "" = delete
+    smtp_password: str | None = Field(default=None, max_length=500)
+    sms_token: str | None = Field(default=None, max_length=500)
+    webhook_secret: str | None = Field(default=None, max_length=500)
+
+
+def _bad(field: str, message: str) -> HTTPException:
+    return HTTPException(status_code=400, detail={"code": "BAD_FIELD", "field": field, "message": message})
+
+
+def _notify_values(payload: NotifyIn) -> dict[str, Any]:
+    vals = payload.model_dump(exclude_none=True, exclude=set(notify.SECRETS))
+    for k, v in list(vals.items()):
+        if isinstance(v, str) and k != "sms_body":
+            vals[k] = v.strip()
+    for k in ("email_to", "sms_to"):
+        if k in vals:
+            vals[k] = list(dict.fromkeys(x.strip() for x in vals[k] if x.strip()))
+    mail = re.compile(r"^[^\s@,;<>\"]+@[^\s@,;<>\"]+$")
+    for a in vals.get("email_to", []):
+        if not mail.match(a):
+            raise _bad("email_to", f"Not an e-mail address: {a}")
+    if vals.get("email_from") and not mail.match(vals["email_from"]):
+        raise _bad("email_from", "Not an e-mail address")
+    for n in vals.get("sms_to", []):
+        if not re.match(r"^\+?\d{5,15}$", n):
+            raise _bad("sms_to", f"Not a mobile number: {n}")
+    if vals.get("smtp_host") and not re.match(r"^[A-Za-z0-9.:_-]+$", vals["smtp_host"]):
+        raise _bad("smtp_host", "Not a host name or IP address")
+    for k in ("sms_url", "webhook_url"):
+        if vals.get(k) and not notify.url_ok(vals[k]):
+            raise _bad(k, "The address must start with https:// or http://")
+    if vals.get("ca_file") and not Path(vals["ca_file"]).is_file():
+        raise _bad("ca_file", "This file does not exist on the console")
+    if "muted_kinds" in vals:
+        vals["muted_kinds"] = [k for k in vals["muted_kinds"] if k in monitor.SEVERITY]
+    return vals
+
+
+@router.get("/notify")
+def api_notify(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """How alerts are sent out, and the last messages. Passwords and tokens are only reported as set / not set."""
+    return {**notify.view(), "recent": notify.recent(db)}
+
+
+@router.put("/notify")
+def api_put_notify(payload: NotifyIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    vals = _notify_values(payload)
+    cm = get_config_manager()
+    after = cm.config.notify.model_copy(update=vals)
+    if "{text}" not in after.sms_url + after.sms_body and after.sms_enabled:
+        raise _bad("sms_url", "The address or the body must contain {text}")
+    if "{to}" not in after.sms_url + after.sms_body and after.sms_enabled:
+        raise _bad("sms_url", "The address or the body must contain {to}")
+    before = cm.config.notify.model_dump()
+    # a stored password is only ever used with the server it was entered for
+    moved = {"smtp_password": ("smtp_host",), "sms_token": ("sms_url",), "webhook_secret": ("webhook_url",)}
+    for name, key in notify.SECRETS.items():
+        given = getattr(payload, name)
+        if given:
+            cm.set_secret(key, given)
+        elif given == "" or (cm.get_secret(key) and any(
+                notify.host_of(before[f]) != notify.host_of(getattr(after, f)) for f in moved[name])):
+            cm.delete_secret(key)
+    cm.update_section("notify", vals)
+    record_audit(action="central.notify_updated", actor=admin.username, resource_type="central",
+                 details={"changes": changed_values(before, cm.config.notify.model_dump()),
+                          "secrets": [k for k in notify.SECRETS if getattr(payload, k) is not None]})
+    return api_notify(admin, db)
+
+
+class NotifyTestIn(BaseModel):
+    channel: Literal["email", "sms", "webhook"]
+
+
+@router.post("/notify/test")
+def api_notify_test(payload: NotifyTestIn, admin: CurrentUser = Depends(central_admin)):
+    """Sends one test message with the saved settings and says what happened."""
+    cfg = get_config_manager().config.notify
+    text = "این یک پیام آزمایشی از کنسول Kiosk-MAV است." if cfg.language == "fa" else "This is a test message from the Kiosk-MAV console."
+    res: dict[str, Any] = {"ok": True, "kind": "", "error": ""}
+    try:
+        notify.deliver(payload.channel, {"id": 0, "kind": "test", "severity": "info", "event": "test", "device": "",
+                                         "subject": "Kiosk-MAV | " + text, "body": text, "at": _iso(_now())}, cfg)
+    except notify.NotifyError as exc:
+        res = {"ok": False, "kind": exc.kind, "error": exc.message}
+    record_audit(action="central.notify_tested", actor=admin.username, severity="INFO" if res["ok"] else "WARNING",
+                 resource_type="central", details={"channel": payload.channel, **res})
+    return res
+
+
 # ------------------------------------------------------------------------------------------ console settings
 class CentralSettingsIn(BaseModel):
     public_address: str | None = Field(default=None, max_length=253)
@@ -1847,8 +1982,8 @@ def agent_command_result(cid: int, payload: CommandResultIn, dev: CentralDevice 
     if c.status in ("sent", "queued"):
         c.status = "done" if payload.ok else "failed"
         c.done_at = _now()
-        res = json.loads(json.dumps(payload.result, default=str)[:20000] or "{}") if payload.result else {}
-        c.result_json = json.dumps(res, ensure_ascii=False)
+        text = json.dumps(payload.result, ensure_ascii=False, default=str)
+        c.result_json = text if len(text) <= 20000 else json.dumps({"truncated": True, "text": text[:4000]}, ensure_ascii=False)
         c.error = payload.error[:500]
         db.commit()
         record_audit(action="central.command_done", actor="device", severity="INFO" if payload.ok else "WARNING",

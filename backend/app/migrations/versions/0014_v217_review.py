@@ -6,6 +6,7 @@
 * ``secure_storage_assignments.provider``: a storage belongs to (provider, name), so a local "ali" and the LDAP "ali"
   are two people. An existing row goes to the local account of that name when there is one, else to the provider the
   person last sent a transfer with, else to LDAP.
+* ``central_notifications``: messages about console alerts (e-mail, SMS, webhook).
 * ``oidc_states.browser_hash``: ties a single sign-on request to the browser that started it.
 
 Revision ID: 0014_v217
@@ -41,6 +42,25 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id'),
         sa.UniqueConstraint('provider', 'username', name='uq_external_accounts_identity'),
     )
+    op.create_table(
+        'central_notifications',
+        sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column('channel', sa.String(length=16), nullable=False),
+        sa.Column('kind', sa.String(length=32), nullable=False),
+        sa.Column('severity', sa.String(length=16), nullable=False),
+        sa.Column('event', sa.String(length=16), nullable=False),
+        sa.Column('device', sa.String(length=128), nullable=False),
+        sa.Column('subject', sa.String(length=255), nullable=False),
+        sa.Column('body', sa.Text(), nullable=False),
+        sa.Column('status', sa.String(length=16), nullable=False),
+        sa.Column('tries', sa.Integer(), nullable=False),
+        sa.Column('error', sa.String(length=500), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('next_try_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('sent_at', sa.DateTime(timezone=True), nullable=True),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    op.create_index('ix_central_notifications_status', 'central_notifications', ['status'], unique=False)
     with op.batch_alter_table('users') as batch_op:
         batch_op.add_column(sa.Column('totp_last_step', sa.Integer(), nullable=False, server_default='0'))
         batch_op.add_column(sa.Column('recovery_codes_enc', sa.Text(), nullable=False, server_default=''))
@@ -74,4 +94,6 @@ def downgrade() -> None:
     with op.batch_alter_table('users') as batch_op:
         batch_op.drop_column('recovery_codes_enc')
         batch_op.drop_column('totp_last_step')
+    op.drop_index('ix_central_notifications_status', table_name='central_notifications')
+    op.drop_table('central_notifications')
     op.drop_table('external_accounts')

@@ -23,5 +23,8 @@ python-magic>=0.4.27
 defusedxml>=0.7.1
 pillow>=10.4.0
 
+# Central console: CVSS v4.0 scores of vulnerabilities
+cvss>=3.6
+
 # Interactive CLI wizard & TUI
 rich>=13.8.0

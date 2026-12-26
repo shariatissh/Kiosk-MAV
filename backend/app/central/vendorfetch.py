@@ -331,6 +331,8 @@ def _run(pack_id: str, by: str, force: bool, then_build: bool) -> None:
         if changed or not engines.can_refresh(pack_id):
             if engines.missing_slots(pack_id):
                 _set(pack_id, build="missing:" + ",".join(engines.missing_slots(pack_id)))
+                if by == "schedule":
+                    engines._build_alert(pack_id, "missing files: " + ", ".join(engines.missing_slots(pack_id)))
                 return
             engines.start_build(pack_id, engines.kept_copy(pack_id), "kept", by)
             _set(pack_id, build="full")
@@ -339,3 +341,5 @@ def _run(pack_id: str, by: str, force: bool, then_build: bool) -> None:
             _set(pack_id, build="refresh")
     except engines.BuildRejected as exc:
         _set(pack_id, build="rejected:" + str(exc)[:200])
+        if by == "schedule":
+            engines._build_alert(pack_id, str(exc))

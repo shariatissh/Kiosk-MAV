@@ -18,7 +18,8 @@ the code (so nobody in the middle can swap it), makes its own key pair, sends a 
 code, and gets back a client certificate (mutual TLS from then on), the console's state-signing key (pinned)
 and a per-device emergency secret. Nothing else is typed or edited by hand.
 
-Files in ``<data_dir>/agent/``: ``device.key`` (0600), ``device.crt``, ``ca.crt`` (pinned console CA) and
+Files in ``<data_dir>/agent/``: ``device.pem`` (0600: key + certificate;
+``device.key`` and ``device.crt`` are copies), ``ca.crt`` (pinned console CA) and
 ``state.json`` (pinned keys, applied profile, lockdown, compliance, emergency state; the secret encrypted).
 """
 
@@ -125,6 +126,15 @@ def _write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
     tmp.replace(path)
+
+
+def _save_identity(key_pem: bytes, cert_pem: str) -> None:
+    """The device's key and certificate. 2.17: together in one file that is replaced in one step; with two files a
+    power cut in between left a key and a certificate that do not belong together, and the device was locked out.
+    The separate files are written as well, for a rollback to an older version."""
+    _write_private(agent_dir() / "device.pem", key_pem + b"\n" + cert_pem.encode("ascii"))
+    _write_private(agent_dir() / "device.key", key_pem)
+    _write_private(agent_dir() / "device.crt", cert_pem.encode("ascii"), 0o644)
 
 
 def is_enrolled() -> bool:
@@ -235,7 +245,11 @@ class Transport:
         ctx = ssl.create_default_context(cadata=ca_pem)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         if with_cert:
-            ctx.load_cert_chain(str(agent_dir() / "device.crt"), str(agent_dir() / "device.key"))
+            pem = agent_dir() / "device.pem"
+            if pem.exists():
+                ctx.load_cert_chain(str(pem))
+            else:  # connected before 2.17
+                ctx.load_cert_chain(str(agent_dir() / "device.crt"), str(agent_dir() / "device.key"))
         return ctx
 
     def call(self, base: str, ca_pem: str, method: str, path: str, body: dict[str, Any] | None = None,
@@ -499,8 +513,7 @@ def connect(code_text: str, actor: str) -> dict[str, Any]:
         d = agent_dir()
         if d.exists():
             shutil.rmtree(d)
-        _write_private(d / "device.key", key_pem)
-        _write_private(d / "device.crt", str(body["cert"]).encode("ascii"), 0o644)
+        _save_identity(key_pem, str(body["cert"]))
         _write_private(d / "ca.crt", ca_pem.encode("ascii"), 0o644)
         save_state({
             "console": f"{host}:{c['port']}", "ca_fingerprint": fp, "device_id": device_id,
@@ -515,7 +528,7 @@ def connect(code_text: str, actor: str) -> dict[str, Any]:
         record_audit(action="agent.connected", actor=actor, severity="WARNING", resource_type="agent",
                      resource_id=device_id, details={"console": f"{host}:{c['port']}", "ca": fp[:16]})
     try:
-        res = run_once()
+        res = run_once(background=True)
     except Exception as exc:  # connected all the same; the next check-in retries
         res = {"status": "error", "reason": exc.__class__.__name__}
     from backend.app.enginepack.containers import offer_key
@@ -534,7 +547,8 @@ def _release(reason: str, actor: str) -> None:
     _cache["mtime"] = None
     cm.update_section("agent", {"enrolled": False, "central_url": "", "device_id": "", "checkin_minutes": 5})
     record_audit(action="agent.disconnected", actor=actor, severity="WARNING", resource_type="agent",
-                 resource_id=str(s.get("device_id", "")), details={"reason": reason, "console": s.get("console", "")})
+                 resource_id=str(s.get("device_id", "")), details={"reason": reason, "console": s.get("console", ""),
+                                                                   "update_sources": _engines_to_local()})
 
 
 def leave(actor: str, *, emergency: bool = False) -> dict[str, Any]:
@@ -593,6 +607,8 @@ def _engines_to_central() -> list[str]:
             cur = updates.load_settings(e.update_json)
             if cur.get("source") == "central":
                 continue
+            # 2.17: remembered, so that a device that leaves the console does not go on asking it for updates
+            cur["before_central"] = {"source": cur.get("source") or "vendor", "mirror_url": cur.get("mirror_url") or ""}
             cur.update(source="central", mirror_url="")
             e.update_json = json.dumps(cur)
             changed.append(e.name)
@@ -602,6 +618,28 @@ def _engines_to_central() -> list[str]:
     if changed:
         record_audit(action="agent.av_source_central", actor="central", resource_type="scanner_engine",
                      details={"engines": changed})
+    return changed
+
+
+def _engines_to_local() -> list[str]:
+    """2.17: after leaving the console every engine goes back to the source it had before (the vendor's servers when
+    nothing is known), otherwise the databases would silently grow old until transfers stop."""
+    from backend.app.db import ScannerEngine, get_session_factory
+    from backend.app.scanners import updates
+
+    changed = []
+    with get_session_factory()() as db:
+        for e in db.query(ScannerEngine).all():
+            cur = updates.load_settings(e.update_json)
+            if cur.get("source") != "central":
+                continue
+            old = cur.pop("before_central", None) or {}
+            allowed = updates.ENGINE_SOURCES.get(e.engine_type, ("vendor",))
+            source = old.get("source") if old.get("source") in allowed and old.get("source") != "central" else "vendor"
+            cur.update(source=source, mirror_url=old.get("mirror_url", "") if source == "mirror" else "")
+            e.update_json = json.dumps(cur)
+            changed.append(f"{e.name}: {source}")
+        db.commit()
     return changed
 
 
@@ -636,8 +674,7 @@ def _renew_if_due(force: bool = False) -> bool:
     if code != 200 or not isinstance(body, dict):
         return False
     not_after = _check_issued(str(body.get("cert") or ""), _ca(), str(s.get("device_id")), key_pem)
-    _write_private(agent_dir() / "device.key", key_pem)
-    _write_private(agent_dir() / "device.crt", str(body["cert"]).encode("ascii"), 0o644)
+    _save_identity(key_pem, str(body["cert"]))
     s = load_state()
     s["cert_not_after"] = _iso(not_after)
     save_state(s)
@@ -646,8 +683,40 @@ def _renew_if_due(force: bool = False) -> bool:
     return True
 
 
-def run_once() -> dict[str, Any]:
-    """One check-in: correct drift, report, fetch a newer profile, renew the certificate when due."""
+_engine_sync = threading.Lock()
+
+
+def _sync_engines(offers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Installs what the console publishes. A bundle is up to several gigabytes: 2.17 takes no agent lock for it, so
+    an emergency code, connecting and leaving work while it runs. One at a time; the next check-in asks again."""
+    from backend.app.enginepack import containers
+
+    if not _engine_sync.acquire(blocking=False):
+        return []
+    try:
+        return containers.sync_from_console(offers)
+    except Exception as exc:
+        log.warning("engine containers not synced: %s", exc.__class__.__name__)
+        return []
+    finally:
+        _engine_sync.release()
+
+
+def run_once(background: bool = False) -> dict[str, Any]:
+    """One check-in. ``background``: engine downloads go on in a thread of their own, so the next check-ins, the
+    minute heartbeat and the page that asked for this one do not wait for them."""
+    result = _checkin()
+    offers = result.pop("_offers", None)
+    if offers:
+        if background:
+            threading.Thread(target=_sync_engines, args=(offers,), name="engine-sync", daemon=True).start()
+        elif synced := _sync_engines(offers):
+            result["engines"] = synced
+    return result
+
+
+def _checkin() -> dict[str, Any]:
+    """Correct drift, report, fetch a newer profile, renew the certificate when due."""
     with _lock:
         if not is_enrolled():
             return {"status": "not_connected"}
@@ -746,14 +815,7 @@ def run_once() -> dict[str, Any]:
         # 2.10: antivirus engine containers the console publishes (a console older than 2.10 sends none)
         offers = body.get("engines")
         if isinstance(offers, list) and offers:
-            try:
-                from backend.app.enginepack import containers
-
-                synced = containers.sync_from_console(offers)
-                if synced:
-                    result["engines"] = synced
-            except Exception as exc:
-                log.warning("engine containers not synced: %s", exc.__class__.__name__)
+            result["_offers"] = offers
         s = load_state()
         s["last_checkin"] = _iso(_now())
         if result["status"] != "rejected":
@@ -898,7 +960,7 @@ class AgentLoop:
             # a little jitter so a fleet that rebooted together does not check in at the same second
             due = time.monotonic() + cfg.checkin_minutes * 60.0 + secrets.randbelow(20)
             try:
-                self.last = run_once()
+                self.last = run_once(background=True)
                 self.last["at"] = time.time()
             except Exception:
                 log.exception("agent check-in failed")
@@ -961,7 +1023,7 @@ def api_connect(payload: ConnectIn, request: Request, admin=Depends(require_admi
 @router.post("/checkin")
 def api_checkin_now(admin=Depends(require_admin)):
     try:
-        res = run_once()
+        res = run_once(background=True)
     except AgentError as exc:
         raise _err(exc) from exc
     agent_loop.last = res
