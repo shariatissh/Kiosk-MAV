@@ -13,6 +13,9 @@ to the organisation's internal mirror) or clear it, and the console:
 * after a new installer, builds the engine from scratch (``then_build``); when nothing changed, a scheduled run
   refreshes the last published image instead.
 
+2.17: the address must be https (an internal http mirror is accepted only together with the file's SHA-256), a
+redirect may not leave https, and when a SHA-256 is given the downloaded file must match it.
+
 Network: the console's own proxy settings apply (``HTTPS_PROXY`` in the service's environment).
 """
 
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import shutil
 import threading
@@ -86,17 +90,46 @@ def auto_url(pack_id: str) -> str:
     return url(pack_id) if state(pack_id).get("auto", True) else ""
 
 
-def set_source(pack_id: str, new_url: str, auto: bool) -> dict[str, Any]:
+def _host_only(u: str) -> str:
+    from urllib.parse import urlsplit
+
+    return urlsplit(u).hostname or ""
+
+
+def _safe_url(u: str) -> bool:
+    """https, or this very machine (nobody can stand in between)."""
+    return u.startswith("https://") or (u.startswith("http://") and _host_only(u) in ("127.0.0.1", "::1", "localhost"))
+
+
+def _check_safe(pack_id: str, response: Any) -> None:
+    """Every hop of a download without a known fingerprint has to be https."""
+    if str(state(pack_id).get("want_sha256") or ""):
+        return
+    if not all(_safe_url(str(r.url)) for r in [*response.history, response]):
+        raise FetchError(f"این نشانی به {_host_only(str(response.url))} بدون https می‌رسد. نشانی https بدهید یا اثر انگشت "
+                         "(SHA-256) فایل را هم وارد کنید. / This address leads to a server without https. Give an https "
+                         "address, or also enter the file's SHA-256.")
+
+
+def set_source(pack_id: str, new_url: str, auto: bool, sha256: str = "") -> dict[str, Any]:
     if not _spec(pack_id):
         raise FetchError("this engine has no installer to download")
     new_url = (new_url or "").strip()
     if new_url and (not new_url.startswith(("https://", "http://")) or len(new_url) > 500 or any(c.isspace() for c in new_url)):
-        raise FetchError("نشانی باید با https:// یا http:// شروع شود. / The address must start with https:// or http://.")
+        raise FetchError("نشانی باید با https:// شروع شود. / The address must start with https://.")
+    sha256 = "".join((sha256 or "").split()).lower()
+    if sha256 and not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise FetchError("اثر انگشت باید SHA-256 باشد: ۶۴ نویسه از 0 تا 9 و a تا f. / The fingerprint must be a SHA-256: "
+                         "64 characters, 0-9 and a-f.")
+    if new_url and not _safe_url(new_url) and not sha256:
+        raise FetchError("نشانی http امن نیست: کسی در راه می‌تواند فایل را عوض کند. نشانی https بدهید یا اثر انگشت (SHA-256) "
+                         "فایل را هم وارد کنید. / An http address is not safe: somebody on the way could replace the file. "
+                         "Give an https address, or also enter the file's SHA-256.")
     doc = state(pack_id)
-    if new_url != url(pack_id):  # another address: what was learnt about the old one no longer applies
+    if new_url != url(pack_id) or sha256 != (doc.get("want_sha256") or ""):  # another address: what was learnt about the old one no longer applies
         for k in ("etag", "last_modified", "size", "remote", "available", "checked_at", "check_error"):
             doc.pop(k, None)
-    doc.update(url=new_url, auto=bool(auto))
+    doc.update(url=new_url, auto=bool(auto), want_sha256=sha256)
     from backend.app.central import engines
 
     engines._write(_state_file(pack_id), doc)
@@ -119,7 +152,7 @@ def view(pack_id: str) -> dict[str, Any]:
     spec = _spec(pack_id)
     return {"url": url(pack_id), "default_url": spec.get("url") or "", "auto": bool(st.get("auto", True)),
             **{k: st.get(k) for k in ("downloaded_at", "size", "sha256", "checked_at", "check_error", "last_error",
-                                      "last_error_at", "available", "remote", "name")},
+                                      "last_error_at", "available", "remote", "name", "want_sha256")},
             "job": job_view(pack_id)}
 
 
@@ -168,6 +201,7 @@ def check(pack_id: str) -> dict[str, Any]:
     try:
         r = httpx.head(u, timeout=httpx.Timeout(20.0), follow_redirects=True)
         r.raise_for_status()
+        _check_safe(pack_id, r)
         remote = vulnscan._remote_meta(r.headers)
         newer = not _has_installer(pack_id) or not vulnscan._same_file(remote, state(pack_id))
         _save(pack_id, checked_at=_now(), check_error="", remote=remote, available=newer)
@@ -208,6 +242,7 @@ def _download(pack_id: str, force: bool) -> bool:
         _set(pack_id, stage="connecting")
         with httpx.stream("GET", u, timeout=httpx.Timeout(30.0, read=180.0), follow_redirects=True) as r:
             r.raise_for_status()
+            _check_safe(pack_id, r)
             remote = vulnscan._remote_meta(r.headers)
             if not force and _has_installer(pack_id) and vulnscan._same_file(remote, state(pack_id)):
                 _save(pack_id, checked_at=_now(), remote=remote, available=False, check_error="")
@@ -253,6 +288,10 @@ def _download(pack_id: str, force: bool) -> bool:
             head = fh.read(max(len(magic), 1))
         if magic and not head.startswith(magic):
             raise FetchError("فایل دریافتی فایل نصب این آنتی‌ویروس نیست. / The downloaded file is not this engine's installer.")
+        want = str(state(pack_id).get("want_sha256") or "")
+        if want and h.hexdigest() != want:
+            raise FetchError("فایل دریافتی با اثر انگشتی که وارد کرده‌اید یکی نیست. / The downloaded file does not match the "
+                             "SHA-256 you entered.")
         _set(pack_id, stage="saving")
         engines.keep_inputs(pack_id, [(name, tmp)])
         _save(pack_id, downloaded_at=_now(), etag=remote["etag"], last_modified=remote["last_modified"], size=got,

@@ -68,7 +68,7 @@ class Decision:
 
 
 def check(db: Session, rel_path: str, sha256: str, username: str, user_role: str,
-          results: list[ScanResult], engines_expected: int) -> Decision:
+          results: list[ScanResult], engines_expected: int, provider: str = "local") -> Decision:
     from backend.app.db import ApprovedSoftware, SoftwareRequest, utcnow
 
     code = sha256[:12]
@@ -84,7 +84,7 @@ def check(db: Session, rel_path: str, sha256: str, username: str, user_role: str
             "approved_at": row.approved_at.isoformat() if row.approved_at else "", "kind": "approved_list"})
     waiting = (db.query(SoftwareRequest)
                .filter(SoftwareRequest.sha256 == sha256, SoftwareRequest.username == username,
-                       SoftwareRequest.status == "waiting")
+                       SoftwareRequest.auth_provider == (provider or "local"), SoftwareRequest.status == "waiting")
                .first())
     if waiting is not None:
         return Decision("hold", f"همین فایل از قبل منتظر تأیید مدیر است (کد پیگیری {waiting.code}).",

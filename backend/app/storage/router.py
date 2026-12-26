@@ -107,7 +107,7 @@ def api_list_destinations(
             rows = [r for r in rows if r.id in allowed_set]
     out = [_serialize_destination(r, include_config=is_admin) for r in rows]
     # 2.2: the signed-in user's own secure org storage, only when the admin assigned one to them
-    if secure_rows and (view := user_view(db, user.username)) is not None:
+    if secure_rows and (view := user_view(db, user.username, user.provider)) is not None:
         out.append({**_serialize_destination(secure_rows[0]), "is_default": False, "secure": view})
     return out
 
@@ -190,6 +190,35 @@ def api_update_destination(
     return _serialize_destination(row, include_config=True)
 
 
+def _refuse_if_used(db: Session, row: StorageDestination) -> None:
+    """2.17: nothing may be left pointing at a deleted destination (its number can be given to a new one)."""
+    from backend.app.db import RoleProfile, SecureStorageAssignment, SoftwareRequest, TransferSession
+    from backend.app.pipeline.engine import ACTIVE_STATUSES
+
+    why = []
+    if db.query(TransferSession.id).filter(TransferSession.destination_id == row.id,
+                                           TransferSession.status.in_(list(ACTIVE_STATUSES))).first():
+        why.append("یک انتقال به آن در جریان است")
+    if n := db.query(SoftwareRequest).filter(SoftwareRequest.destination_id == row.id,
+                                             SoftwareRequest.status.in_(("waiting", "approved"))).count():
+        why.append(f"{n} نرم‌افزار منتظر تأیید به آن می‌رود (در «تأیید نرم‌افزار» تعیین تکلیف کنید)")
+    people = [a.username for a in db.query(SecureStorageAssignment).filter(
+        SecureStorageAssignment.destination_id == row.id).all()]
+    if people:
+        why.append("پوشه شخصی این افراد روی آن است: " + "، ".join(people[:5]))
+    roles = []
+    for r in db.query(RoleProfile).all():
+        ids = json.loads(r.allowed_destination_ids_json or "[]")
+        if row.id in ids:
+            if ids == [row.id]:  # taking it out would leave an empty list, which means "every destination"
+                why.append(f"تنها مقصد مجاز نقش «{r.display_name or r.name}» است")
+            roles.append((r, [i for i in ids if i != row.id]))
+    if why:
+        raise HTTPException(status_code=409, detail="این مقصد هنوز لازم است: " + "؛ ".join(why) + ".")
+    for r, left in roles:
+        r.allowed_destination_ids_json = json.dumps(left)
+
+
 @router.delete("/{dest_id}")
 def api_delete_destination(
     dest_id: int,
@@ -197,6 +226,7 @@ def api_delete_destination(
     db: Session = Depends(get_db),
 ):
     row = _get_regular(db, dest_id)
+    _refuse_if_used(db, row)
     cfg = json.loads(row.config_json or "{}")
     if cfg.get("password_secret_ref"):
         get_config_manager().delete_secret(cfg["password_secret_ref"])

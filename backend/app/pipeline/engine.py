@@ -406,7 +406,7 @@ def run_transfer_pipeline(
         ).first()
         if not dest_row:
             raise ValueError("Selected storage destination is unavailable or disabled")
-        storage_driver = build_driver_from_row(dest_row, username=username)
+        storage_driver = build_driver_from_row(dest_row, username=username, provider=auth_provider or "local")
 
         usb_dev = find_usb_device(device_id)
         if not usb_dev:
@@ -737,7 +737,7 @@ def run_transfer_pipeline(
                         software_approval: dict[str, Any] | None = None
                         if software_gate.is_software(rel_path):
                             sw = software_gate.check(db, rel_path, file_sha256, username, user_role, scan_results,
-                                                     len(active_scanners))
+                                                     len(active_scanners), auth_provider or "local")
                             if sw.action == "release":
                                 software_approval = sw.approval
                             else:

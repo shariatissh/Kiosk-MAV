@@ -37,12 +37,14 @@ SEVERITY = {
     "unexpected_shutdown": "warning", "service_crash": "warning", "powered_off": "info",
     # 2.14: an engine licence ends within 30 days (critical from 7 days or once it has ended; central/licences.py)
     "engine_licence": "warning",
+    # 2.17: a device's event log ends earlier than it did before, or its signed end was changed
+    "audit_cut": "critical",
 }
 # 2.8.4: the console's data disk (database, vulnerability files, antivirus packages). Below these it alerts.
 DISK_WARN_FREE = (0.10, 2 * 1024 ** 3)   # 10 % or 2 GB free, whichever is larger
 DISK_CRIT_FREE = (0.03, 512 * 1024 ** 2)  # 3 % or 512 MB free: SQLite is about to fail ("disk I/O error")
 # kinds that describe something that happened (not a state): they stay open until acknowledged
-EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left", "unexpected_shutdown", "service_crash"}
+EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left", "unexpected_shutdown", "service_crash", "audit_cut"}
 # 2.8.8: what a device may report (power.py) and what the console adds itself
 DEVICE_EVENT_KINDS = {"startup", "service_start", "shutdown", "console_unreachable"}
 CONSOLE_EVENT_KINDS = {"offline", "online", "powered_off"}
@@ -184,6 +186,14 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
                    "kernel_usb", "support_waiting", "offline", "powered_off", "hardening"}
     resolve(db, dev, state_kinds - set(active))
     # events
+    now_a, was_a = facts.get("audit_chain") or {}, prev.get("audit_chain") or {}
+    if now_a.get("state") == "invalid" and was_a.get("state") != "invalid":
+        open_alert(db, dev, "audit_cut", {"reason": "checkpoint"})
+    elif isinstance(was_a.get("last_id"), int) and ("audit_chain" in facts or facts.get("version") == prev.get("version")):
+        last = now_a.get("last_id")
+        if not isinstance(last, int) or last < was_a["last_id"] or (
+                last == was_a["last_id"] and now_a.get("head") != was_a.get("head")):
+            open_alert(db, dev, "audit_cut", {"reason": "shorter", "before": was_a["last_id"], "now": last})
     threats = int(facts.get("threats_24h") or 0)
     if threats > int(prev.get("threats_24h") or 0):
         open_alert(db, dev, "threats_blocked", {"count": threats})

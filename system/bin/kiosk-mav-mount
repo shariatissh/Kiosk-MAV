@@ -344,7 +344,19 @@ close_unlocked() {
   rm -f "$sf"
 }
 
+# 2.17: only what this helper mounted for this very device is taken off, and only an external drive is switched off.
+# (The drive may already be pulled out, so its block device does not have to exist any more.)
+assert_ours() {
+  local src
+  src="$(findmnt -no SOURCE "$TARGET_DIR" 2>/dev/null | head -n1 || true)"
+  case "$src" in
+    ""|"$DEV_PATH"|"$(backing_device)"|"/dev/mapper/$MAPPER_NAME") ;;
+    /dev/*) die "$TARGET_DIR holds $src, not $DEV_PATH" 12 ;;
+  esac
+}
+
 do_umount() {
+  assert_ours
   if mountpoint -q "$TARGET_DIR"; then
     sync -f "$TARGET_DIR" 2>/dev/null || sync
     umount "$TARGET_DIR" || umount -l "$TARGET_DIR"
@@ -360,6 +372,7 @@ case "$ACTION" in
   unlock) do_unlock ;;
   umount) do_umount ;;
   eject)
+    [[ ! -b "$DEV_PATH" ]] || assert_external_device
     do_umount
     PARENT="$(parent_disk)"
     if [[ -b "$PARENT" ]]; then

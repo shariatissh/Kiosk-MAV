@@ -41,6 +41,7 @@ from backend.app.central.agent import router as agent_admin_router
 from backend.app.central.console import agent_router as central_agent_router
 from backend.app.central.console import router as central_router
 from backend.app.mav import router as mav_router
+from backend.app.request_guard import RequestGuard
 from backend.app.setup import router as setup_router
 from backend.app.support import router as support_router
 from backend.app.system_router import router as system_router
@@ -106,6 +107,9 @@ async def lifespan(_app: FastAPI):
     log = logging.getLogger("kiosk_mav")
     get_config_manager().load()
     init_db()
+    from backend.app.sandbox import decide_default
+
+    decide_default()
     recovered = recover_interrupted_sessions()
     from backend.app.filetest import cleanup_leftovers
 
@@ -169,7 +173,7 @@ def collect_health() -> dict[str, Any]:
     from backend.app.audit import siem
     from backend.app.pipeline.worker import _WorkerPool, janitor
     from backend.app.privileged import HELPER_SOCKET
-    from backend.app.sandbox import sandbox_status
+    from backend.app.sandbox import sandbox_problem, sandbox_status
     from backend.app.scanners.validator import deep_validation_available
 
     cm = get_config_manager()
@@ -205,8 +209,8 @@ def collect_health() -> dict[str, Any]:
     if not scratch_ok:
         problems.append("scratch_disk")
 
-    deep = deep_validation_available()
-    checks["deep_validation"] = {"ok": deep or not cfg.policy.require_deep_validation or role == "central",
+    deep = deep_validation_available()[0]  # (available, why not)
+    checks["deep_validation"] = {"ok": deep or not (cfg.policy.require_deep_validation and cfg.policy.verify_ffprobe_media) or role == "central",
                                  "available": deep}
     if not checks["deep_validation"]["ok"]:
         problems.append("deep_validation")
@@ -245,7 +249,8 @@ def collect_health() -> dict[str, Any]:
 
     return {
         "status": "ok" if not problems else "degraded",
-        "ready": not any(p in problems for p in ("database", "engines", "scratch_disk", "deep_validation")),
+        "ready": not any(p in problems for p in ("database", "engines", "scratch_disk", "deep_validation"))
+        and not (role != "central" and sandbox_problem()),
         "problems": problems,
         "version": __version__,
         "role": role,
@@ -294,6 +299,8 @@ def create_app() -> FastAPI:
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
+
+    app.add_middleware(RequestGuard)  # 2.17: outermost: before any body is read
 
     app.include_router(auth_router)
     app.include_router(setup_router)

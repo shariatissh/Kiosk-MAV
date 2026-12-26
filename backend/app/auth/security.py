@@ -46,6 +46,7 @@ except Exception:  # pragma: no cover
 SESSION_COOKIE = "kiosk_mav_session"
 CSRF_COOKIE = "kiosk_mav_csrf"
 CSRF_HEADER = "X-CSRF-Token"
+PASSWORD_CHANGE_PATHS = frozenset({"/api/auth/me", "/api/auth/password", "/api/auth/logout"})
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _LAST_SEEN_WRITE_INTERVAL = timedelta(seconds=30)
 
@@ -138,6 +139,11 @@ class CurrentUser:
     csrf_token: str = ""
     mfa_verified: bool = False
     via_cookie: bool = False
+
+    @property
+    def identity(self) -> str:
+        """2.17: who this really is; the name alone is not enough, two sign-in methods may have the same one."""
+        return self.username if self.provider == "local" else f"{self.provider}:{self.username}"
 
 
 def _hash_token(token: str) -> str:
@@ -262,6 +268,14 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> Current
         sent = request.headers.get(CSRF_HEADER, "")
         if not sent or not hmac.compare_digest(sent, row.csrf_token):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF token missing or invalid")
+    if row.provider == "local" and request.url.path not in PASSWORD_CHANGE_PATHS:
+        # 2.17: a temporary password opens nothing but the page that replaces it (it was only a window in the browser)
+        from backend.app.db import User
+
+        must = db.query(User.must_change_password).filter(User.username == row.username).first()
+        if must is not None and must[0]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+                "code": "PASSWORD_CHANGE_REQUIRED", "message": "اول رمز موقت خود را عوض کنید."})
     # Admin rights are evaluated live from the role profile, so demoting a role takes effect immediately.
     from backend.app.db import RoleProfile
 

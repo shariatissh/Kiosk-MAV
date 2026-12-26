@@ -113,6 +113,9 @@ class SecurityPolicyConfig(BaseModel):
     verify_ffprobe_media: bool = True
     # C2: when the deep validator cannot run (ffprobe missing / timed out) the file is rejected.
     require_deep_validation: bool = True
+    # 2.17: videos and 7z/rar archives are only opened inside the sandbox (bubblewrap); without it nothing is
+    # transferred. None = not decided yet: set when the service starts (sandbox.decide_default).
+    require_sandbox: bool | None = None
     ffprobe_timeout_seconds: int = Field(default=120, ge=10, le=3600)
     # Reject files with bytes appended after the format's logical end (polyglot / appended payloads).
     reject_trailing_data: bool = True
@@ -163,6 +166,10 @@ class OidcConfig(BaseModel):
     group_role_map: dict[str, str] = Field(default_factory=dict)
     default_role: str = "user"
     verify_tls: bool = True
+    # 2.17: with "two-step sign-in required for administrators", is a sign-in through this server enough? True = the
+    # server is trusted to ask for the second step itself (as before 2.17); False = its token must say it did
+    # (``amr`` / ``acr``), otherwise the administrator pages stay closed for that session.
+    trust_provider_mfa: bool = True
 
 
 class AuthConfig(BaseModel):
@@ -679,6 +686,7 @@ PRODUCTION_LOCKED_SETTINGS: dict[str, dict[str, Any]] = {
         "verify_ffprobe_media": True,
         "require_deep_validation": True,
         "reject_trailing_data": True,
+        "require_sandbox": True,
     },
     "ui": {"allow_mock_usb": False},
     "ldap": {"verify_tls": True},

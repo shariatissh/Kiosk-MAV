@@ -98,7 +98,7 @@ def _helper(op: str, args: list[str] | None = None, timeout: float = 60):
     try:
         return privileged.run_privileged(op, args or [], timeout=timeout)
     except privileged.HelperUnavailable as exc:
-        raise HTTPException(status_code=503, detail="برنامه کمکی سیستم (kiosk-mav-helperd) روی این دستگاه در دسترس نیست.") from exc
+        raise HTTPException(status_code=424, detail="برنامه کمکی سیستم (kiosk-mav-helperd) روی این دستگاه در دسترس نیست.") from exc
 
 
 def _helper_error(res, default: str) -> str:
@@ -274,13 +274,13 @@ def api_power(payload: PowerRequest, request: Request, admin: CurrentUser = Depe
 def api_export_info(admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     from backend.app.storage import secure
 
-    return {"secure": secure.user_view(db, admin.username), "username": admin.username}
+    return {"secure": secure.user_view(db, admin.username, admin.provider), "username": admin.username}
 
 
-def _export_secure(username: str, name: str, data: bytes, summary: dict[str, Any]) -> str:
+def _export_secure(username: str, provider: str, name: str, data: bytes, summary: dict[str, Any]) -> str:
     from backend.app.storage import secure
 
-    driver = secure.build_secure_driver(username)  # SecureStorageError when not assigned / not plugged in
+    driver = secure.build_secure_driver(username, provider)  # SecureStorageError when not assigned / not plugged in
     cfg = get_config_manager().config
     sha = hashlib.sha256(data).hexdigest()
     fd, tmp = tempfile.mkstemp(prefix="diag_", suffix=".tar.gz", dir=cfg.paths.scratch_dir)
@@ -314,7 +314,7 @@ def api_export(payload: ExportRequest, request: Request, admin: CurrentUser = De
         return Response(data, media_type="application/gzip",
                         headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Content-SHA256": sha})
     try:
-        where = _export_secure(admin.username, name, data, summary)
+        where = _export_secure(admin.username, admin.provider, name, data, summary)
     except SecureStorageError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except OSError as exc:
@@ -329,7 +329,7 @@ def api_export(payload: ExportRequest, request: Request, admin: CurrentUser = De
 # ------------------------------------------------------------------------------------------ admin terminal
 def _reauth(db: Session, user: CurrentUser, payload: Reauth, ip: str) -> None:
     from backend.app.auth import throttle, totp
-    from backend.app.auth.ldap_auth import authenticate_ldap
+    from backend.app.auth.ldap_auth import LdapUnavailable, authenticate_ldap
     from backend.app.auth.local_auth import authenticate_local
 
     if throttle.locked_until(db, user.username, ip) is not None:
@@ -340,8 +340,16 @@ def _reauth(db: Session, user: CurrentUser, payload: Reauth, ip: str) -> None:
         ok = u is not None
         if ok and row is not None and row.totp_enabled:
             ok = bool(payload.otp) and totp.verify(row, payload.otp or "")
+            db.commit()
     elif user.provider == "ldap":
-        ok = authenticate_ldap(user.username, payload.password) is not None
+        try:
+            ok = authenticate_ldap(user.username, payload.password) is not None
+        except LdapUnavailable as exc:
+            raise HTTPException(status_code=424, detail="سرور حساب‌های سازمان جواب نمی‌دهد؛ رمز بررسی نشد.") from exc
+        acc = totp.account_for(db, "ldap", user.username)
+        if ok and acc is not None and acc.totp_enabled:
+            ok = bool(payload.otp) and totp.verify(acc, payload.otp or "")
+            db.commit()
     else:
         raise HTTPException(status_code=400, detail="ترمینال به حساب محلی یا Active Directory نیاز دارد (با حساب SSO نمی‌شود رمز را دوباره تأیید کرد).")
     if not ok:

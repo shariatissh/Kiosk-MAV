@@ -189,6 +189,14 @@ PYEOF
   audit-verify) need_root; manage audit-verify ;;
   signing-key) need_root; manage signing-key ;;
   admin-networks) need_root; manage admin-networks "$@" ;;
+  trusted-keys)
+    # 2.17: the public keys whose antivirus packages root installs (/etc/kiosk-mav/trusted-pack-keys)
+    need_root
+    case "${1:-list}" in
+      list|accept) exec /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust "${1:-list}" ;;
+      *) echo "usage: kiosk-mav-ctl trusted-keys [list|accept]" >&2; exit 64 ;;
+    esac ;;
+  reset-2fa) need_root; manage reset-2fa "$@" ;;
   create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
   usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
   usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
@@ -297,6 +305,7 @@ PYEOF
     # 2.5: connect this kiosk / web MAV server to a central console with the code from "Devices › Add device"
     need_root
     manage central-connect "${1:?connect code from the central console}" && systemctl restart kiosk-mav.service
+    /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust accept   # 2.17: root connected it, so root trusts its key
     ;;
   central-status) need_root; manage central-status ;;
   vuln-import) need_root; manage vuln-import "$@" ;;  # 2.8.4: OSV files copied onto the console (scp/USB)
@@ -306,6 +315,7 @@ PYEOF
     read -r -p "Disconnect this device from its central console? [y/N] " ans
     [ "${ans,,}" = "y" ] || exit 1
     manage central-leave && systemctl restart kiosk-mav.service
+    /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust accept
     ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
@@ -352,6 +362,8 @@ Usage: kiosk-mav-ctl <command>
   signing-key            print the manifest-signing public key (pin it in kiosk-mav-verify on the archive)
   admin-networks [NETS]  show / set the networks admins may sign in from (e.g. 192.168.101.0/24,10.0.0.5)
   create-admin USER      create/reset a local break-glass admin
+  reset-2fa USER [local|ldap|oidc]  turn two-step sign-in off for someone who lost their phone (audited)
+  trusted-keys [list|accept]  signing keys of the antivirus packages this device installs; accept = the configured ones
   setup-code             first-run setup: print a new one-time code for the browser setup console
   setup-status           first-run setup: "open" or "completed"
   role                   this installation's role: kiosk | central | mav (set by the installer)

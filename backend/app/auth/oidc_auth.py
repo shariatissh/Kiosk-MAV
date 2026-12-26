@@ -32,6 +32,23 @@ STATE_TTL = timedelta(minutes=10)
 ALLOWED_ALGS = {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 
 
+# ``amr`` values that mean a second factor was really used (RFC 8176) and what common servers put in ``acr``
+_MFA_AMR = {"mfa", "otp", "hwk", "swk", "sms", "fpt", "face", "iris", "pop", "sc", "fido", "webauthn", "ngcmfa"}
+
+
+def second_step_done(claims: dict[str, Any], cfg: OidcConfig) -> bool:
+    if cfg.trust_provider_mfa:
+        return True
+    amr = claims.get("amr") or []
+    methods = {str(x).lower() for x in ([amr] if isinstance(amr, str) else amr)}
+    acr = str(claims.get("acr") or "").lower()
+    return bool(methods & _MFA_AMR) or "mfa" in acr or "multifactor" in acr or acr.endswith("loa:3")
+
+
+def browser_hash(browser: str) -> str:
+    return hashlib.sha256(browser.encode("utf-8")).hexdigest() if browser else ""
+
+
 def _discovery_url(cfg: OidcConfig) -> str:
     url = cfg.issuer_url.rstrip("/")
     if not url.endswith("/.well-known/openid-configuration"):
@@ -76,7 +93,7 @@ def _purge_expired(db) -> None:
     db.query(OidcState).filter(OidcState.created_at < cutoff).delete(synchronize_session=False)
 
 
-def build_authorization_url(redirect_uri_override: str = "") -> str:
+def build_authorization_url(redirect_uri_override: str = "", browser: str = "") -> str:
     cfg = get_config_manager().config.auth.oidc
     if not cfg.enabled:
         raise ValueError("OIDC authentication is disabled")
@@ -91,7 +108,8 @@ def build_authorization_url(redirect_uri_override: str = "") -> str:
     db = get_session_factory()()
     try:
         _purge_expired(db)
-        db.add(OidcState(state=state, nonce=nonce, code_verifier=code_verifier, redirect_uri=redirect_uri))
+        db.add(OidcState(state=state, nonce=nonce, code_verifier=code_verifier, redirect_uri=redirect_uri,
+                         browser_hash=browser_hash(browser)))
         db.commit()
     finally:
         db.close()
@@ -163,8 +181,11 @@ def map_claims_to_role(claims: dict[str, Any], cfg: OidcConfig) -> str:
     return cfg.default_role or "user"
 
 
-def complete_oidc_callback(code: str, state: str) -> CurrentUser:
+def complete_oidc_callback(code: str, state: str, browser: str = "") -> CurrentUser:
     entry = _consume_state(state)
+    if entry.browser_hash and not secrets.compare_digest(entry.browser_hash, browser_hash(browser)):
+        # 2.17: somebody else's sign-in link opened here would sign this person in as that somebody
+        raise ValueError("this sign-in was started in another browser")
     cm = get_config_manager()
     cfg = cm.config.auth.oidc
     doc = fetch_discovery(cfg)
@@ -207,4 +228,5 @@ def complete_oidc_callback(code: str, state: str) -> CurrentUser:
         role=map_claims_to_role(claims, cfg),
         provider="oidc",
         is_admin=False,
+        mfa_verified=second_step_done(claims, cfg),
     )

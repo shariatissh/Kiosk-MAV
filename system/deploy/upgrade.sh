@@ -86,6 +86,7 @@ restore_from_backup() {
   local dbp; dbp="$(db_path)"
   if [ "$restore_db" = copy ] && [ -f "$B/kiosk_mav.db" ] && [ -n "$dbp" ]; then
     cp -f "$B/kiosk_mav.db" "$dbp"; rm -f "$dbp-wal" "$dbp-shm"
+    rm -f /var/lib/kiosk-mav/audit-checkpoint.json   # 2.17: it speaks of the newer database's last event
     info "database restored from the pre-upgrade copy"
   elif [ "$restore_db" = downgrade ] && [ -n "$dbp" ] && [ -x "$BASE/current/.venv/bin/python" ]; then
     local pre="$B/kiosk_mav.before-rollback-$TS.db"
@@ -107,8 +108,11 @@ restore_from_backup() {
              /etc/opt/chrome_for_testing/policies/managed; do rm -f "$d/kiosk-mav.json"; done
     rm -f /etc/pam.d/kiosk-mav-display /etc/X11/xorg.conf.d/90-kiosk-mav.conf
   else
-    ln -sfn "releases/$PREV_VERSION" "$BASE/current.rb" && mv -T "$BASE/current.rb" "$BASE/current"
-    info "current -> releases/$PREV_VERSION"
+    # 2.17: the folder is not always named after the version (upgrade --force over the same version)
+    local prev_rel="${PREV_DIR##*/}"
+    [ -d "$BASE/releases/$prev_rel" ] || prev_rel="$PREV_VERSION"
+    ln -sfn "releases/$prev_rel" "$BASE/current.rb" && mv -T "$BASE/current.rb" "$BASE/current"
+    info "current -> releases/$prev_rel"
   fi
 
   # 2.6: a version before 2.6 reads the ClamAV databases from /var/lib/clamav itself, not from the A/B slots;

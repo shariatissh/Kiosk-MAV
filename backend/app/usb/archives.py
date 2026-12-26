@@ -327,10 +327,18 @@ def sevenzip_binary() -> str | None:
     return None
 
 
-def _sevenzip_members(binary: str, path: Path, password: str | None) -> list[_Member]:
-    from backend.app.sandbox import wrap
+def _sandboxed(cmd: list[str], read_only: list[Path], writable: list[Path] | None = None) -> list[str]:
+    from backend.app.sandbox import SandboxRequired, wrap
 
-    cmd = wrap([binary, "l", "-slt", "-ba", "-bd", f"-p{password or ''}", "--", str(path)], [path])
+    try:
+        return wrap(cmd, read_only, writable_dirs=writable)
+    except SandboxRequired as exc:
+        raise ArchiveError("محیط جداشده برای باز کردن این فایل فشرده روی این دستگاه در دسترس نیست "
+                           "(bubblewrap). به مدیر خبر بدهید.") from exc
+
+
+def _sevenzip_members(binary: str, path: Path, password: str | None) -> list[_Member]:
+    cmd = _sandboxed([binary, "l", "-slt", "-ba", "-bd", f"-p{password or ''}", "--", str(path)], [path])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
@@ -363,8 +371,6 @@ def _sevenzip_members(binary: str, path: Path, password: str | None) -> list[_Me
 
 
 def _extract_sevenzip(path: Path, out: Path, password: str | None, budget: int) -> tuple[int, int, bool]:
-    from backend.app.sandbox import wrap
-
     binary = sevenzip_binary()
     if not binary:
         raise ArchiveError("ابزار باز کردن این نوع فایل فشرده (7-Zip) روی کیوسک نصب نیست.")
@@ -373,8 +379,8 @@ def _extract_sevenzip(path: Path, out: Path, password: str | None, budget: int) 
     encrypted = any(m.encrypted for m in members)
     if encrypted and not password:
         raise ArchivePasswordRequired("این فایل فشرده رمز دارد.")
-    cmd = wrap([binary, "x", "-y", "-bd", "-bb0", "-aou", f"-p{password or ''}", f"-o{out}", "--", str(path)],
-               [path], writable_dirs=[out])
+    cmd = _sandboxed([binary, "x", "-y", "-bd", "-bb0", "-aou", f"-p{password or ''}", f"-o{out}", "--", str(path)],
+                     [path], [out])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SEVENZIP_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:

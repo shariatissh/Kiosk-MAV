@@ -139,7 +139,7 @@ def _abort_remote_inflight(db, row: TransferSession) -> str:
 
     driver = None
     try:
-        driver = build_driver_from_row(dest, username=row.username)
+        driver = build_driver_from_row(dest, username=row.username, provider=row.auth_provider or "local")
         driver.transfer_id = row.id
         driver.inflight_rel_path = f".inflight_{row.id}"
         driver.abort_session()
@@ -329,6 +329,9 @@ class Janitor:
                 report["audit_pruned"] = db.query(AuditLog).filter(AuditLog.id <= last_old[0]).delete(
                     synchronize_session=False)
                 db.commit()
+                from backend.app.audit import note_pruned
+
+                note_pruned(db)
                 anchor = db.query(AuditLog).order_by(AuditLog.id.asc()).first()
                 record_audit(action="audit.retention_pruned", severity="INFO", resource_type="audit",
                              details={"pruned": report["audit_pruned"],

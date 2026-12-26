@@ -87,7 +87,9 @@ class SecureStorageAssignment(Base):
     __tablename__ = "secure_storage_assignments"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    username: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)  # lower case
+    __table_args__ = (UniqueConstraint("provider", "username", name="uq_secure_storage_identity"),)
+    provider: Mapped[str] = mapped_column(String(32), default="local", server_default="local")  # 2.17: local | ldap | oidc
+    username: Mapped[str] = mapped_column(String(128), index=True, nullable=False)  # lower case
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # drive | folder
     org_drive_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     destination_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -225,6 +227,29 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     totp_secret_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_last_step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 2.17: a code works once
+    recovery_codes_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
+class ExternalAccount(Base):
+    """2.17: a person who signed in through LDAP or single sign-on. No password here; the second factor (LDAP) and
+    who the other administrators are."""
+
+    __tablename__ = "external_accounts"
+    __table_args__ = (UniqueConstraint("provider", "username", name="uq_external_accounts_identity"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)  # ldap | oidc
+    username: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    role: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    totp_secret_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_last_step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    recovery_codes_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class AuthSession(Base):
@@ -272,6 +297,7 @@ class OidcState(Base):
     nonce: Mapped[str] = mapped_column(String(128), nullable=False)
     code_verifier: Mapped[str] = mapped_column(String(256), nullable=False)
     redirect_uri: Mapped[str] = mapped_column(Text, default="")
+    browser_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")  # 2.17: cookie of the asker
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

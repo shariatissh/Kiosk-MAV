@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -11,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
-from backend.app.auth.ldap_auth import authenticate_ldap, test_ldap_connection
+from backend.app.auth.ldap_auth import LdapUnavailable, authenticate_ldap, test_ldap_connection
 from backend.app.auth import throttle, totp
 from backend.app.auth.local_screen import release_left
 from backend.app.auth.local_auth import authenticate_local, ensure_local_user
@@ -36,7 +37,7 @@ from backend.app.auth.security import (
     verify_password,
 )
 from backend.app.config import AuthConfig, LdapConfig, OidcConfig, get_config_manager
-from backend.app.db import AuthSession, RoleProfile, User, get_db
+from backend.app.db import AuthSession, ExternalAccount, RoleProfile, User, get_db
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -71,7 +72,7 @@ class PasswordChange(BaseModel):
 
 
 class TotpVerify(BaseModel):
-    code: str = Field(..., min_length=6, max_length=8)
+    code: str = Field(..., min_length=6, max_length=12)  # 6 digits, or a recovery code (2.17)
 
 
 class AuthConfigUpdate(BaseModel):
@@ -94,6 +95,14 @@ class LdapTestRequest(BaseModel):
 class OidcTestRequest(BaseModel):
     oidc: OidcConfig
 
+
+
+LDAP_DOWN = {
+    "down": "سرور حساب‌های سازمان جواب نمی‌دهد. رمز شما مشکلی ندارد؛ چند دقیقه دیگر دوباره امتحان کنید یا به مدیر سیستم خبر دهید.",
+    "service_account": "کیوسک نتوانست به سرور حساب‌های سازمان وصل شود (حساب سرویس پذیرفته نشد). به مدیر سیستم خبر دهید.",
+    "tls": "ورود با حساب سازمان با تنظیمات فعلی امن نیست و بسته است. به مدیر سیستم خبر دهید.",
+    "config": "ورود با حساب سازمان هنوز کامل تنظیم نشده است. به مدیر سیستم خبر دهید.",
+}
 
 
 def users_may_sign_in_remotely(auth_cfg: AuthConfig) -> bool:
@@ -167,7 +176,18 @@ def login(
     if payload.provider in ("auto", "local") and (cfg.local_enabled or breakglass):
         user, local_row = authenticate_local(db, username, payload.password)
     if user is None and payload.provider in ("auto", "ldap") and cfg.ldap.enabled:
-        user = authenticate_ldap(username, payload.password)
+        try:
+            user = authenticate_ldap(username, payload.password)
+        except LdapUnavailable as exc:
+            # 2.17: an outage is said, and never counts as a wrong password; except for a name that also exists
+            # here, whose local password was just wrong (otherwise an outage would switch the lockout off)
+            if local_row is not None:
+                throttle.register_failure(db, username, ip)
+            record_audit(action="auth.ldap_unavailable", actor=username, severity="ERROR", resource_type="auth",
+                         source_ip=ip, details={"why": exc.code, "error": str(exc)[:300]}, db=db)
+            raise HTTPException(status_code=424, detail={"code": "LDAP_UNAVAILABLE", "message": LDAP_DOWN[exc.code]})
+        if user is not None:
+            local_row = None  # 2.17: a local account of the same name is another person; its rules do not apply
 
     if user is None:
         locked = throttle.register_failure(db, username, ip)
@@ -204,10 +224,19 @@ def login(
             raise HTTPException(status_code=403, detail="Admin sign-in is not permitted from this network")
 
     mfa_ok = False
-    if local_row is not None and local_row.totp_enabled:
+    recovery_left: int | None = None
+    account = local_row if user.provider == "local" else totp.remember_external(db, user)
+    if account is not None and account.totp_enabled:
         if not payload.otp:
             raise HTTPException(status_code=401, detail={"code": "TOTP_REQUIRED", "message": "Two-factor code required"})
-        if not totp.verify(local_row, payload.otp):
+        if totp.use_recovery_code(account, payload.otp):
+            db.commit()
+            recovery_left = totp.recovery_left(account)
+            record_audit(action="auth.recovery_code_used", actor=username, severity="WARNING", resource_type="auth",
+                         source_ip=ip, details={"provider": user.provider, "left": recovery_left}, db=db)
+        elif totp.verify(account, payload.otp):
+            db.commit()
+        else:
             throttle.register_failure(db, username, ip)
             record_audit(action="auth.totp_failed", actor=username, severity="WARNING", resource_type="auth", source_ip=ip, db=db)
             raise HTTPException(status_code=401, detail={"code": "TOTP_INVALID", "message": "Invalid two-factor code"})
@@ -220,6 +249,8 @@ def login(
     record_audit(action="auth.login_success", actor=user.username, severity="INFO", resource_type="auth",
                  source_ip=ip, details={"provider": user.provider, "role": user.role, "mfa": mfa_ok}, db=db)
     body = _user_payload(user, token, sess.csrf_token)
+    if recovery_left is not None:
+        body["recovery_codes_left"] = recovery_left
     body["must_change_password"] = bool(local_row.must_change_password) if local_row is not None else False
     return body
 
@@ -244,6 +275,7 @@ def me(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_
 
     role_policy = get_effective_role_policy(user.role, db=db)
     local = db.query(User).filter(User.username == user.username).first() if user.provider == "local" else None
+    account = totp.account_for(db, user.provider, user.username)
     return {
         "username": user.username,
         "display_name": user.display_name,
@@ -252,7 +284,8 @@ def me(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_
         "is_admin": user.is_admin,
         "provider": user.provider,
         "csrf_token": user.csrf_token,
-        "totp_enabled": bool(local.totp_enabled) if local else False,
+        "totp_enabled": bool(account and account.totp_enabled),
+        "recovery_codes_left": totp.recovery_left(account) if account is not None and account.totp_enabled else None,
         "must_change_password": bool(local.must_change_password) if local else False,
         "idle_timeout_minutes": get_config_manager().config.auth.idle_timeout_minutes,
         "role_policy": role_policy.to_dict(),
@@ -264,6 +297,8 @@ def change_own_password(payload: PasswordChange, request: Request, user: Current
                         db: Session = Depends(get_db)):
     if user.provider != "local":
         raise HTTPException(status_code=400, detail="Password is managed by your directory/identity provider")
+    if throttle.locked_until(db, user.username, client_ip(request)) is not None:
+        raise HTTPException(status_code=429, detail="چند بار رمز فعلی اشتباه وارد شد؛ چند دقیقه صبر کنید.")
     row = db.query(User).filter(User.username == user.username).first()
     if row is None or not verify_password(payload.current_password, row.password_hash):
         throttle.register_failure(db, user.username, client_ip(request))
@@ -280,13 +315,28 @@ def change_own_password(payload: PasswordChange, request: Request, user: Current
     return {"ok": True}
 
 
-@router.post("/totp/setup")
-def totp_setup(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.provider != "local":
-        raise HTTPException(status_code=400, detail="TOTP is only available for local accounts")
-    row = db.query(User).filter(User.username == user.username).first()
+def _own_account(user: CurrentUser, db: Session):
+    if user.provider not in ("local", "ldap"):
+        raise HTTPException(status_code=400, detail="ورود دومرحله‌ای حساب شما را همان سرور ورود یکپارچه (SSO) تنظیم می‌کند.")
+    row = totp.account_for(db, user.provider, user.username)
     if row is None:
         raise HTTPException(status_code=404, detail="User not found")
+    return row
+
+
+def _check_factor(db: Session, user: CurrentUser, row, code: str, ip: str) -> None:
+    """A code from the phone or a recovery code, with the same limit on wrong tries as signing in."""
+    if throttle.locked_until(db, user.username, ip) is not None:
+        raise HTTPException(status_code=429, detail="چند بار کد اشتباه وارد شد؛ چند دقیقه صبر کنید.")
+    if totp.verify(row, code) or totp.use_recovery_code(row, code):
+        return
+    throttle.register_failure(db, user.username, ip)
+    raise HTTPException(status_code=400, detail="کد درست نیست. اگر همین حالا از آن استفاده کرده‌اید، منتظر کد بعدی بمانید.")
+
+
+@router.post("/totp/setup")
+def totp_setup(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = _own_account(user, db)
     if row.totp_enabled:
         raise HTTPException(status_code=409, detail="TOTP already enabled")
     secret = totp.new_secret()
@@ -300,13 +350,16 @@ def totp_setup(user: CurrentUser = Depends(get_current_user), db: Session = Depe
 
 
 @router.post("/totp/enable")
-def totp_enable(payload: TotpVerify, user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    row = db.query(User).filter(User.username == user.username).first()
-    if row is None or not row.totp_secret_enc:
+def totp_enable(payload: TotpVerify, request: Request, user: CurrentUser = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    row = _own_account(user, db)
+    if not row.totp_secret_enc:
         raise HTTPException(status_code=400, detail="Run TOTP setup first")
-    if not totp.verify(row, payload.code):
-        raise HTTPException(status_code=400, detail="Invalid code")
+    if row.totp_enabled:
+        raise HTTPException(status_code=409, detail="TOTP already enabled")
+    _check_factor(db, user, row, payload.code, client_ip(request))
     row.totp_enabled = True
+    codes = totp.new_recovery_codes(row)
     # 2.4: this session has just proved the second factor, so it counts as two-step verified (otherwise an
     # administrator would have to sign out and in again before require_totp_for_admins lets them continue)
     if user.session_id is not None:
@@ -314,9 +367,78 @@ def totp_enable(payload: TotpVerify, user: CurrentUser = Depends(get_current_use
         if sess is not None:
             sess.mfa_verified = True
     db.commit()
-    revoke_sessions(db, user.username, "local", reason="mfa_enrolled", except_id=user.session_id)
+    revoke_sessions(db, user.username, user.provider, reason="mfa_enrolled", except_id=user.session_id)
     record_audit(action="auth.totp_enabled", actor=user.username, resource_type="user", resource_id=user.username, db=db)
+    return {"ok": True, "recovery_codes": codes}
+
+
+@router.post("/totp/recovery-codes")
+def totp_recovery_codes(payload: TotpVerify, request: Request, user: CurrentUser = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    """2.17: ten new recovery codes; the old ones stop working."""
+    row = _own_account(user, db)
+    if not row.totp_enabled:
+        raise HTTPException(status_code=400, detail="ورود دومرحله‌ای روشن نیست.")
+    _check_factor(db, user, row, payload.code, client_ip(request))
+    codes = totp.new_recovery_codes(row)
+    db.commit()
+    record_audit(action="auth.recovery_codes_renewed", actor=user.username, resource_type="user",
+                 resource_id=user.username, db=db)
+    return {"recovery_codes": codes}
+
+
+@router.post("/totp/disable")
+def totp_disable(payload: TotpVerify, request: Request, user: CurrentUser = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """2.17: for a new phone: turn it off with a code (or a recovery code), then on again."""
+    row = _own_account(user, db)
+    if not row.totp_enabled:
+        return {"ok": True}
+    _check_factor(db, user, row, payload.code, client_ip(request))
+    totp.clear(row)
+    if user.session_id is not None and (sess := db.get(AuthSession, user.session_id)) is not None:
+        sess.mfa_verified = False
+    db.commit()
+    record_audit(action="auth.totp_disabled", actor=user.username, severity="WARNING", resource_type="user",
+                 resource_id=user.username, db=db)
     return {"ok": True}
+
+
+def _reset_factor(db: Session, admin: CurrentUser, provider: str, row) -> dict:
+    if provider == admin.provider and row.username == admin.username:
+        raise HTTPException(status_code=400, detail="ورود دومرحله‌ای خودتان را از منوی بالای صفحه، با کد، خاموش کنید.")
+    totp.clear(row)
+    db.commit()
+    revoke_sessions(db, row.username, provider, reason="mfa_reset")
+    record_audit(action="admin.totp_reset", actor=admin.username, severity="WARNING", resource_type="user",
+                 resource_id=row.username, details={"provider": provider}, db=db)
+    return {"ok": True}
+
+
+@router.post("/users/{user_id}/reset-2fa")
+def reset_user_2fa(user_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.17: for somebody who lost their phone and has no recovery code left."""
+    row = db.get(User, user_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return _reset_factor(db, admin, "local", row)
+
+
+@router.get("/external-accounts")
+def list_external_accounts(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.17: people who signed in through LDAP or SSO (their name and password are managed there, not here)."""
+    return [{"id": a.id, "provider": a.provider, "username": a.username, "display_name": a.display_name,
+             "email": a.email, "role": a.role, "last_login_at": a.last_login_at, "totp_enabled": a.totp_enabled,
+             "recovery_codes_left": totp.recovery_left(a)}
+            for a in db.query(ExternalAccount).order_by(ExternalAccount.username.asc()).all()]
+
+
+@router.post("/external-accounts/{account_id}/reset-2fa")
+def reset_external_2fa(account_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    row = db.get(ExternalAccount, account_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return _reset_factor(db, admin, row.provider, row)
 
 
 @router.get("/sessions")
@@ -353,45 +475,72 @@ def revoke_session(session_id: int, admin: CurrentUser = Depends(require_admin),
     return {"ok": True}
 
 
+SSO_COOKIE = "kiosk_mav_sso"
+
+
+def _sso_error(code: str) -> RedirectResponse:
+    """2.17: back to the sign-in page, which says in the person's language what went wrong (it was raw JSON)."""
+    resp = RedirectResponse(url=f"/?sso_error={code}", status_code=303)
+    resp.delete_cookie(SSO_COOKIE, path="/api/auth/oidc")
+    return resp
+
+
 @router.get("/oidc/start")
 def oidc_start(request: Request):
     cfg = get_config_manager().config.auth.oidc
     if not cfg.enabled:
-        raise HTTPException(status_code=400, detail="OIDC is not enabled")
+        return _sso_error("off")
     redirect_uri = cfg.redirect_uri or str(request.url_for("oidc_callback"))
+    browser = secrets.token_urlsafe(24)
     try:
-        url = build_authorization_url(redirect_uri_override=redirect_uri)
+        url = build_authorization_url(redirect_uri_override=redirect_uri, browser=browser)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"OIDC initialization failed: {exc}")
-    return RedirectResponse(url=url)
+        record_audit(action="auth.oidc_failed", actor="anonymous", severity="ERROR", resource_type="auth",
+                     source_ip=client_ip(request), details={"step": "start", "error": str(exc)[:500]})
+        return _sso_error("unreachable")
+    resp = RedirectResponse(url=url)
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    # Lax, not Strict: the browser comes back from the SSO server's address
+    resp.set_cookie(SSO_COOKIE, browser, max_age=600, httponly=True, secure=secure, samesite="lax",
+                    path="/api/auth/oidc")
+    return resp
 
 
 @router.get("/oidc/callback", name="oidc_callback")
-def oidc_callback(code: str, state: str, request: Request, db: Session = Depends(get_db)):
+def oidc_callback(request: Request, code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)):
     ip = client_ip(request)
+    if error or not code or not state:
+        record_audit(action="auth.oidc_failed", actor="anonymous", severity="WARNING", resource_type="auth",
+                     source_ip=ip, details={"step": "provider", "error": error[:200]}, db=db)
+        return _sso_error("cancelled" if error in ("access_denied", "login_required") else "failed")
     try:
-        user = complete_oidc_callback(code=code, state=state)
+        user = complete_oidc_callback(code=code, state=state, browser=request.cookies.get(SSO_COOKIE, ""))
     except Exception as exc:
         record_audit(action="auth.oidc_failed", actor="anonymous", severity="WARNING", resource_type="auth",
-                     source_ip=ip, details={"error": str(exc)[:500]}, db=db)
-        raise HTTPException(status_code=401, detail="OIDC login failed")
+                     source_ip=ip, details={"step": "token", "error": str(exc)[:500]}, db=db)
+        return _sso_error("failed")
     rp = db.query(RoleProfile).filter(RoleProfile.name == user.role).first()
     if rp is None:
-        raise HTTPException(status_code=403, detail="Your account is not mapped to a valid role")
+        record_audit(action="auth.login_denied_unknown_role", actor=user.username, severity="WARNING",
+                     resource_type="auth", source_ip=ip, details={"role": user.role, "provider": "oidc"}, db=db)
+        return _sso_error("role")
     user.is_admin = bool(rp.is_admin)
     if not user.is_admin and not get_config_manager().config.setup.completed:
-        raise HTTPException(status_code=403, detail="This kiosk is still being set up")
+        return _sso_error("setup")
     cfg = get_config_manager().config.auth
     if not is_local_kiosk_client(request):
         if not user.is_admin and not users_may_sign_in_remotely(cfg):
-            raise HTTPException(status_code=403, detail="Operator sign-in is only allowed at the kiosk terminal")
+            return _sso_error("kiosk_only")
         if user.is_admin and not ip_in_networks(ip, cfg.admin_allowed_networks):
-            raise HTTPException(status_code=403, detail="Admin sign-in is not permitted from this network")
-    token, sess = create_session(db, user, request, mfa_verified=True)
+            return _sso_error("network")
+    totp.remember_external(db, user)
+    release_left(db)
+    token, sess = create_session(db, user, request, mfa_verified=user.mfa_verified)
     record_audit(action="auth.login_success", actor=user.username, resource_type="auth", source_ip=ip,
-                 details={"provider": "oidc", "role": user.role}, db=db)
+                 details={"provider": "oidc", "role": user.role, "mfa": user.mfa_verified}, db=db)
     resp = RedirectResponse(url="/", status_code=303)
     set_session_cookies(resp, token, sess.csrf_token, request)
+    resp.delete_cookie(SSO_COOKIE, path="/api/auth/oidc")
     return resp
 
 
@@ -409,6 +558,9 @@ def list_users(_admin: CurrentUser = Depends(require_admin), db: Session = Depen
             "is_active": u.is_active,
             "created_at": u.created_at,
             "last_login_at": u.last_login_at,
+            "totp_enabled": u.totp_enabled,
+            "recovery_codes_left": totp.recovery_left(u),
+            "must_change_password": u.must_change_password,
         }
         for u in users
     ]
@@ -502,6 +654,15 @@ def update_user(
     return {"ok": True}
 
 
+def _last_local_admin(db: Session, u: User) -> bool:
+    """Is this the only local account that can still open the administrator pages?"""
+    from backend.app.db import RoleProfile
+
+    roles = [r.name for r in db.query(RoleProfile).filter(RoleProfile.is_admin.is_(True)).all()]
+    others = db.query(User).filter(User.role.in_(roles), User.is_active.is_(True), User.id != u.id).count()
+    return u.role in roles and others == 0
+
+
 @router.delete("/users/{user_id}")
 def delete_user(
     user_id: int,
@@ -513,8 +674,7 @@ def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if u.username == admin.username:
         raise HTTPException(status_code=400, detail="Cannot delete yourself")
-    admin_count = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
-    if u.role == "admin" and admin_count <= 1:
+    if u.is_active and _last_local_admin(db, u):
         raise HTTPException(status_code=400, detail="Cannot delete the last active admin user")
     uname = u.username
     db.delete(u)

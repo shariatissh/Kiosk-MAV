@@ -330,7 +330,7 @@ def api_start_remote(payload: StartRemote, request: Request, admin: CurrentUser 
                                               *(["web"] if payload.viewer == "web" else [])],
                              timeout=60, stdin=password)
     except HelperUnavailable as exc:
-        raise HTTPException(status_code=503, detail="ابزار پشتیبانی از راه دور روی این کیوسک نصب نیست.") from exc
+        raise HTTPException(status_code=424, detail="ابزار پشتیبانی از راه دور روی این کیوسک نصب نیست.") from exc
     if not res.ok:
         msg = (res.stderr or res.stdout or "").replace("kiosk-mav-remote: ", "").strip()[:300]
         record_audit(action="remote.session_failed", actor=admin.username, severity="WARNING", source_ip=ip,

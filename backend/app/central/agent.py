@@ -349,7 +349,19 @@ def collect_facts() -> dict[str, Any]:
         "lockdown": s.get("lockdown", "off"), "override_until": s.get("override_until", ""),
         "cert_not_after": s.get("cert_not_after", ""), "last_error": s.get("last_error", ""),
         "last_drift": s.get("last_drift") or {}, "time": _iso(_now()), "remote_support": _remote_facts(),
+        "audit_chain": _audit_facts(),
     }
+
+
+def _audit_facts() -> dict[str, Any]:
+    """2.17: where this device's event log ends (signed checkpoint), so the console notices when it is cut."""
+    from backend.app.audit import chain_facts
+
+    try:
+        return chain_facts()
+    except Exception:
+        log.exception("audit checkpoint could not be read")
+        return {}
 
 
 def _remote_facts() -> dict[str, Any]:
@@ -506,6 +518,9 @@ def connect(code_text: str, actor: str) -> dict[str, Any]:
         res = run_once()
     except Exception as exc:  # connected all the same; the next check-in retries
         res = {"status": "error", "reason": exc.__class__.__name__}
+    from backend.app.enginepack.containers import offer_key
+
+    offer_key(str(load_state().get("state_key") or ""), actor)
     agent_loop.start()
     return {"device_id": device_id, "console": f"{host}:{c['port']}", "first_checkin": res}
 

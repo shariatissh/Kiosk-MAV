@@ -121,6 +121,24 @@ def parse_output(text: str) -> dict[str, Any]:
     return out
 
 
+def offer_key(key: str, actor: str) -> bool:
+    """2.17: root keeps its own list of signing keys. The first key of a device is taken over by itself; for a
+    different one later the answer is no, until root runs ``kiosk-mav-ctl trusted-keys accept``."""
+    from backend.app.audit import record_audit
+    from backend.app.privileged import HelperUnavailable, run_privileged
+
+    if not key:
+        return False
+    try:
+        res = run_privileged("engine.trust", [key], timeout=60)
+    except (HelperUnavailable, OSError, ValueError):
+        return False
+    if not res.ok:
+        record_audit(action="engine.key_not_accepted", actor=actor, severity="WARNING", resource_type="engine_pack",
+                     details={"key": key, "fix": "sudo kiosk-mav-ctl trusted-keys accept"})
+    return res.ok
+
+
 def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
     """Checks and installs one bundle. Returns {"ok", "pack_id", "serial", "message", ...}; raises BundleRejected
     for a bundle that is not acceptable (nothing was changed then)."""
@@ -136,6 +154,7 @@ def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
         man, kid = verify_dir(work)
         for p in work.iterdir():
             p.chmod(0o640)
+        offer_key(str(json.loads((work / "manifest.sig").read_text(encoding="utf-8")).get("public_key") or ""), actor)
         res = run_privileged("engine.install", [str(work)], timeout=3600)
     finally:
         shutil.rmtree(work, ignore_errors=True)

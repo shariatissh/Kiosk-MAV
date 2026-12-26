@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from backend.app.usb.monitor import media_capabilities
-from backend.app.audit import record_audit, verify_audit_chain
+from backend.app.audit import changed_values, record_audit, siem_test, verify_audit_chain
 from backend.app.auth.security import CurrentUser, client_ip, require_admin, revoke_sessions
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
 from backend.app.db import (
@@ -134,6 +134,7 @@ def api_update_policy(
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
+    before = cm.config.policy.model_dump()
     try:
         cm.update_section("policy", payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -144,10 +145,8 @@ def api_update_policy(
         severity="WARNING",
         resource_type="security_policy",
         details={
-            "malware_action": payload.malware_action,
-            "spoof_action": payload.spoof_action,
-            "min_required_engines": payload.min_required_engines,
-            "changed": sorted(payload.model_fields_set),
+            # 2.17: each changed setting with its value before and after
+            "changes": changed_values(before, cm.config.policy.model_dump()),
         },
         db=db,
     )
@@ -161,6 +160,7 @@ def api_update_siem(
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
+    before = cm.config.siem.model_dump()
     try:  # partial: fields the client does not send keep their value
         cm.update_section("siem", payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -169,10 +169,22 @@ def api_update_siem(
         action="admin.siem_updated",
         actor=admin.username,
         resource_type="siem",
-        details=payload.model_dump(),
+        details={"changes": changed_values(before, cm.config.siem.model_dump())},
         db=db,
     )
     return {"ok": True, "siem": cm.config.siem.model_dump()}
+
+
+@router.post("/siem/test")
+def api_test_siem(payload: SiemConfig, admin: CurrentUser = Depends(require_admin)):
+    """2.17: one test event with the settings on the page (saved or not), and what the collector answered."""
+    cfg = get_config_manager().config.siem.model_copy(update=payload.model_dump(exclude_unset=True))
+    if not cfg.host.strip():
+        raise HTTPException(status_code=400, detail="نشانی سرور SIEM خالی است.")
+    res = siem_test(cfg, admin.username)
+    record_audit(action="admin.siem_tested", actor=admin.username, severity="INFO" if res["ok"] else "WARNING",
+                 resource_type="siem", details={"host": cfg.host, "port": cfg.port, **res})
+    return res
 
 
 @router.put("/ui")
@@ -748,6 +760,39 @@ def api_update_role(
     return _serialize_role(row)
 
 
+def _refuse_role_if_used(db: Session, row: RoleProfile) -> None:
+    """2.17: everything that names a role, so that nobody is left with one that is gone."""
+    from backend.app.db import ApprovedSoftware, SoftwareRequest
+    from backend.app.pipeline.engine import ACTIVE_STATUSES
+
+    why = []
+    if used := db.query(User).filter(User.role == row.name).count():
+        why.append(f"به {used} کاربر داده شده (اول نقش آن‌ها را عوض کنید)")
+    auth = get_config_manager().config.auth
+    for title, cfg in (("LDAP", auth.ldap), ("ورود یکپارچه (SSO)", auth.oidc)):
+        groups = [g for g, role in cfg.group_role_map.items() if role == row.name]
+        if groups:
+            why.append(f"در {title} به گروه «{groups[0][:80]}» وصل است")
+        if cfg.enabled and cfg.default_role == row.name:
+            why.append(f"نقش پیش‌فرض {title} است")
+    if db.query(TransferSession.id).filter(TransferSession.user_role == row.name,
+                                           TransferSession.status.in_(list(ACTIVE_STATUSES))).first():
+        why.append("یک انتقال با آن در جریان است")
+    if n := db.query(SoftwareRequest).filter(SoftwareRequest.user_role == row.name,
+                                             SoftwareRequest.status.in_(("waiting", "approved"))).count():
+        why.append(f"{n} نرم‌افزار منتظر تأیید دارد (در «تأیید نرم‌افزار» تعیین تکلیف کنید)")
+    if why:
+        raise HTTPException(status_code=409, detail="این نقش هنوز لازم است: " + "؛ ".join(why) + ".")
+    for sw in db.query(ApprovedSoftware).all():
+        roles = json.loads(sw.roles_json or "[]")
+        if row.name in roles:
+            left = [r for r in roles if r != row.name]
+            if left:
+                sw.roles_json = json.dumps(left, ensure_ascii=False)
+            else:  # an empty list would mean "every role"
+                db.delete(sw)
+
+
 @router.delete("/roles/{role_id}")
 def api_delete_role(
     role_id: int,
@@ -759,9 +804,7 @@ def api_delete_role(
         raise HTTPException(status_code=404, detail="Role not found")
     if row.is_system:
         raise HTTPException(status_code=400, detail="نقش‌های اصلی سیستم (admin و user) را نمی‌شود حذف کرد")
-    used = db.query(User).filter(User.role == row.name).count()
-    if used > 0:
-        raise HTTPException(status_code=400, detail=f"این نقش به {used} کاربر داده شده؛ اول نقش آن‌ها را عوض کنید.")
+    _refuse_role_if_used(db, row)
     rname = row.name
     db.delete(row)
     db.commit()
@@ -859,7 +902,8 @@ def api_approve_software_request(req_id: int, payload: SoftwareRequestDecision,
                                  admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     from backend.app import software_release
 
-    row = _release_call(software_release.approve, db, req_id, admin.username, payload.scope, payload.note)
+    row = _release_call(software_release.approve, db, req_id, admin.username, payload.scope, payload.note,
+                        admin.provider)
     return software_release.serialize(db, row)
 
 

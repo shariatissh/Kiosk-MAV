@@ -501,7 +501,7 @@ def test_api_pack_engine_needs_a_signed_pack_and_enough_ram(env_ctx, pack_env, m
     assert res["total_mb"] == 7900 and any(e["memory_mb"] == 512 for e in res["engines"]) and res["parallel"] >= 1
     # a standard user sees no runtime details
     uhdr = _login(client, "operator", "OperPass123!")
-    assert all(e["runtime"] is None for e in client.get("/api/scanners", headers=uhdr).json())
+    assert all(e.get("runtime") is None for e in client.get("/api/scanners", headers=uhdr).json())
     assert client.get("/api/scanners/resources", headers=uhdr).status_code == 403
 
 

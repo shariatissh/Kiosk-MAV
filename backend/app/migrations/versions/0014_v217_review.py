@@ -1,0 +1,77 @@
+"""Kiosk-MAV 2.17.0: the full review of 2.16 (Saeed, 2026-12-24).
+
+* ``external_accounts``: people who sign in through LDAP or single sign-on, one row per (provider, name): their
+  two-step secret and recovery codes, and who the administrators are when a software approval needs "another one".
+* ``users``: the last used two-step time step (a code works once) and the encrypted recovery codes.
+* ``secure_storage_assignments.provider``: a storage belongs to (provider, name), so a local "ali" and the LDAP "ali"
+  are two people. An existing row goes to the local account of that name when there is one, else to the provider the
+  person last sent a transfer with, else to LDAP.
+* ``oidc_states.browser_hash``: ties a single sign-on request to the browser that started it.
+
+Revision ID: 0014_v217
+Revises: 0013_v215
+Create Date: 2026-12-26 22:30:00
+"""
+from __future__ import annotations
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = '0014_v217'
+down_revision = '0013_v215'
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        'external_accounts',
+        sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column('provider', sa.String(length=32), nullable=False),
+        sa.Column('username', sa.String(length=128), nullable=False),
+        sa.Column('display_name', sa.String(length=255), nullable=False, server_default=''),
+        sa.Column('email', sa.String(length=255), nullable=False, server_default=''),
+        sa.Column('role', sa.String(length=64), nullable=False, server_default=''),
+        sa.Column('first_seen_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('last_login_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('totp_secret_enc', sa.Text(), nullable=False, server_default=''),
+        sa.Column('totp_enabled', sa.Boolean(), nullable=False, server_default='0'),
+        sa.Column('totp_last_step', sa.Integer(), nullable=False, server_default='0'),
+        sa.Column('recovery_codes_enc', sa.Text(), nullable=False, server_default=''),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('provider', 'username', name='uq_external_accounts_identity'),
+    )
+    with op.batch_alter_table('users') as batch_op:
+        batch_op.add_column(sa.Column('totp_last_step', sa.Integer(), nullable=False, server_default='0'))
+        batch_op.add_column(sa.Column('recovery_codes_enc', sa.Text(), nullable=False, server_default=''))
+    with op.batch_alter_table('oidc_states') as batch_op:
+        batch_op.add_column(sa.Column('browser_hash', sa.String(length=64), nullable=False, server_default=''))
+    with op.batch_alter_table('secure_storage_assignments') as batch_op:
+        batch_op.add_column(sa.Column('provider', sa.String(length=32), nullable=False, server_default='local'))
+        batch_op.drop_index('ix_secure_storage_assignments_username')
+        batch_op.create_index('ix_secure_storage_assignments_username', ['username'], unique=False)
+        batch_op.create_unique_constraint('uq_secure_storage_identity', ['provider', 'username'])
+    op.execute("""
+        UPDATE secure_storage_assignments SET provider = COALESCE(
+            (SELECT t.auth_provider FROM transfer_sessions t WHERE lower(t.username) = secure_storage_assignments.username
+             AND t.auth_provider <> '' ORDER BY t.started_at DESC LIMIT 1), 'ldap')
+        WHERE NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = secure_storage_assignments.username)""")
+
+
+def downgrade() -> None:
+    # one storage per name again: the local account keeps its own, otherwise the oldest row stays
+    op.execute("""
+        DELETE FROM secure_storage_assignments WHERE id NOT IN (
+            SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY username ORDER BY provider <> 'local', id) AS n
+                            FROM secure_storage_assignments) WHERE n = 1)""")
+    with op.batch_alter_table('secure_storage_assignments') as batch_op:
+        batch_op.drop_constraint('uq_secure_storage_identity', type_='unique')
+        batch_op.drop_index('ix_secure_storage_assignments_username')
+        batch_op.create_index('ix_secure_storage_assignments_username', ['username'], unique=True)
+        batch_op.drop_column('provider')
+    with op.batch_alter_table('oidc_states') as batch_op:
+        batch_op.drop_column('browser_hash')
+    with op.batch_alter_table('users') as batch_op:
+        batch_op.drop_column('recovery_codes_enc')
+        batch_op.drop_column('totp_last_step')
+    op.drop_table('external_accounts')

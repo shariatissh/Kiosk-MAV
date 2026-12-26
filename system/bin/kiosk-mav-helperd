@@ -63,6 +63,8 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     # 2.10: antivirus engine containers (Incus). kiosk-mav-engine re-validates every argument and path itself and
     # checks a pack's signature again before importing its image.
     "engine.install": ([ENGINE_TOOL, "install"], 1, 1, 3600),
+    # 2.17: the first signing key of this kiosk (TOFU); any later one needs root: kiosk-mav-ctl trusted-keys accept
+    "engine.trust": ([ENGINE_TOOL, "trust", "first"], 1, 1, 60),
     "engine.rollback": ([ENGINE_TOOL, "rollback"], 1, 1, 900),
     "engine.ctl": ([ENGINE_TOOL], 2, 2, 900),
     "engine.status": ([ENGINE_TOOL, "status"], 0, 0, 60),
@@ -78,6 +80,7 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
 ARG_RULES = {"av.update": {"clamav", "kesl", "eset"}, "sys.power": {"reboot", "poweroff"}, "eset.exclusions": {"apply", "remove"},
              "engine.ctl": {"start", "stop", "restart", "selftest", "remove"}}
 # 2.10: engine containers
+_KEY_RE = re.compile(r"^[A-Za-z0-9+/]{43}=$")  # an Ed25519 public key in base64
 _PACK_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 _ENGINE_DIR_RE = re.compile(r"^/var/lib/kiosk-mav/(engine-packs/\.incoming|central/engines)/[A-Za-z0-9._/-]{1,200}$")
 # 2.3: strict shapes for the system console (checked here AND again by kiosk-mav-netctl)
@@ -147,6 +150,8 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
     if op == "net.ping" and not (args[1].isdigit() and 1 <= int(args[1]) <= 10):
         return "argument not allowed"
     if op in ("engine.rollback", "engine.build", "engine.refresh", "engine.cancel-build", "engine.diag") and not _PACK_RE.match(args[0]):
+        return "argument not allowed"
+    if op == "engine.trust" and not _KEY_RE.match(args[0]):
         return "argument not allowed"
     if op == "engine.ctl" and not _PACK_RE.match(args[1]):
         return "argument not allowed"

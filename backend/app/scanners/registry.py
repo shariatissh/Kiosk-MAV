@@ -297,6 +297,11 @@ def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[d
             if not dv_ok:
                 return False, f"Fail-Closed: {dv_msg}", []
 
+        from backend.app.sandbox import sandbox_problem
+
+        if problem := sandbox_problem():
+            return False, f"Fail-Closed: {problem}", []
+
         min_engines = max(1, int(policy.min_required_engines))
         if len(rows) < min_engines:
             return (

@@ -156,14 +156,14 @@ def api_start_review(
         job.valid_paths = {i.rel: i.size for i in pf.valid}
         return _preflight_payload(pf, effective_policy, role_pol, user.username, device_id)
 
-    job = start_review(user.username, device_id, selected, effective_policy, work, _error_for_screen)
+    job = start_review(user.identity, device_id, selected, effective_policy, work, _error_for_screen)
     return {"id": job.id}
 
 
 @router.get("/reviews/{review_id}")
 def api_review_progress(review_id: str, since: int = Query(default=0, ge=0),
                         user: CurrentUser = Depends(get_current_user)):
-    job = get_review(review_id, user.username)
+    job = get_review(review_id, user.identity)
     if job is None:
         raise HTTPException(status_code=404, detail="این بررسی پیدا نشد یا خیلی وقت پیش تمام شده است؛ دوباره بررسی کنید.")
     return job.snapshot(since)
@@ -171,7 +171,7 @@ def api_review_progress(review_id: str, since: int = Query(default=0, ge=0),
 
 @router.post("/reviews/{review_id}/cancel")
 def api_review_cancel(review_id: str, user: CurrentUser = Depends(get_current_user)):
-    job = get_review(review_id, user.username)
+    job = get_review(review_id, user.identity)
     if job is None:
         raise HTTPException(status_code=404, detail="این بررسی پیدا نشد.")
     job.cancel.set()
@@ -194,7 +194,7 @@ def api_list_usb(user: CurrentUser = Depends(get_current_user), db: Session = De
     from backend.app.storage.secure import assignment_for, registered_serials
 
     org = registered_serials(db)
-    mine = assignment_for(db, user.username)
+    mine = assignment_for(db, user.username, user.provider)
     out = []
     for d in list_usb_devices():
         row = d.to_dict()

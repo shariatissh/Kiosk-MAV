@@ -212,6 +212,9 @@ install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/kiosk-mav-engine" /usr/local/libexec/kiosk-mav/kiosk-mav-engine
+# 2.17: the signing keys root accepts, in a file only root can write. Filled once from what is configured now.
+[ ! -e "$ETC/config.yaml" ] || KMAV_APP_ROOT="$REL" /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust seed \
+  || say "WARNING: the trusted package keys could not be written; run: sudo kiosk-mav-ctl trusted-keys accept"
 # 2.12.2: engine socket folders live in /run (emptied at boot); without them Incus cannot start the engine
 # containers after a reboot. "prepare" lists them in /etc/tmpfiles.d/kiosk-mav-engines.conf and starts any
 # current container that is down. The hand-made workaround file of 2026-12-19 is replaced by it.

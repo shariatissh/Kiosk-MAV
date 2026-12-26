@@ -126,7 +126,7 @@ def api_start_transfer(
     if src is not None and src.serial and src.serial in org_drives:
         raise HTTPException(status_code=400, detail="این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است، نه مبدأ.")
     if is_secure:
-        view = user_view(db, user.username)
+        view = user_view(db, user.username, user.provider)
         if view is None:
             raise HTTPException(status_code=403, detail="برای شما حافظه امن سازمانی تعیین نشده است.")
         if not view["available"]:
@@ -139,11 +139,11 @@ def api_start_transfer(
         raise HTTPException(status_code=403, detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.")
 
     if payload.review_id:
-        found = get_review(payload.review_id, user.username)
+        found = get_review(payload.review_id, user.identity)
         if found is not None and found.phase == "done" and found.device_id == payload.device_id:
             skip = set(payload.excluded)
             payload.selected_paths = [p for p in found.valid_paths if p not in skip]
-        review = reusable_review(payload.review_id, user.username, payload.device_id, payload.selected_paths)
+        review = reusable_review(payload.review_id, user.identity, payload.device_id, payload.selected_paths)
         if review is None:
             # never fall back to "the whole drive": the screen runs the review again
             raise HTTPException(status_code=409, detail={

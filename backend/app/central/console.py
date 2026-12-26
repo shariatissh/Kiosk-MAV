@@ -1118,13 +1118,18 @@ def api_transfers(device: int | None = None, status: str = "", q: str = "", days
         devs = {d.id: d for d in db.query(CentralDevice).all()}
         buf = io.StringIO()
         w = csv.writer(buf)
+
+        def cell(v: Any) -> Any:
+            """2.17: a name that starts like a formula stays text in Excel / LibreOffice."""
+            return "'" + v if isinstance(v, str) and v.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
         w.writerow(["finished_at", "started_at", "device", "status", "user", "project", "destination", "usb", "files",
                     "clean", "infected", "blocked", "skipped", "bytes", "threats"])
         for t in rows:
             threats = sorted({x for f in json.loads(t.stopped_json or "[]") for x in f.get("threats", [])})
-            w.writerow([_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
+            w.writerow([cell(v) for v in (_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
                         t.status, t.username, t.project, t.destination, t.usb, t.total_files, t.clean_files,
-                        t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes, "; ".join(threats)])
+                        t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes, "; ".join(threats))])
         return PlainTextResponse("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition": 'attachment; filename="kiosk-mav-transfers.csv"'})
     total = qq.count()
@@ -1383,6 +1388,7 @@ def api_engine_licence_next_clear(pack_id: str, admin: CurrentUser = Depends(cen
 class InstallerSourceIn(BaseModel):
     url: str = ""
     auto: bool = True
+    sha256: str = Field(default="", max_length=100)  # 2.17: needed for an http address, checked whenever given
 
 
 @router.put("/engines/{pack_id}/installer")
@@ -1391,11 +1397,11 @@ def api_engine_installer_source(pack_id: str, payload: InstallerSourceIn, admin:
     from backend.app.central import vendorfetch
 
     try:
-        v = vendorfetch.set_source(pack_id, payload.url, payload.auto)
+        v = vendorfetch.set_source(pack_id, payload.url, payload.auto, payload.sha256)
     except (vendorfetch.FetchError, engines.BuildRejected) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     record_audit(action="central.engine_installer_source", actor=admin.username, severity="WARNING",
-                 resource_type="engine_pack", resource_id=pack_id, details={"url": v["url"], "auto": v["auto"]})
+                 resource_type="engine_pack", resource_id=pack_id, details={"url": v["url"], "auto": v["auto"], "sha256": v["want_sha256"]})
     return v
 
 
