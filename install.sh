@@ -13,7 +13,8 @@
 #   sudo ./install.sh --allow-unsupported-os   install on an older Ubuntu anyway (testing only)
 #
 # Layout: /opt/kiosk-mav/releases/<version> (root-owned code + venv) and /opt/kiosk-mav/current -> release.
-# Offline: put wheels in ./wheels (scripts/build-release.sh --with-wheels) and no internet is needed for Python.
+# Offline (2.17): the file kiosk-mav-<version>-offline-ubuntu<version>.tar.gz brings every Ubuntu package, the Python
+# packages and the browser of the kiosk screen; nothing is downloaded. The same commands are used.
 set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "[ERROR] run as root: sudo ./install.sh" >&2; exit 1; }
@@ -52,15 +53,37 @@ if [ -f /etc/os-release ]; then
   fi
 fi
 
+# 2.17: every file is compared with the list inside the release (RELEASE.sums) before anything is installed: a copy
+# damaged on the way must not end up half installed.
+if [ -f "$SRC_DIR/RELEASE.sums" ]; then
+  (cd "$SRC_DIR" && sha256sum --quiet --strict -c RELEASE.sums) \
+    || { echo "[ERROR] this copy of the release is damaged or was changed. Copy or download it again." >&2; exit 1; }
+  echo "[INFO] release files checked ($(wc -l < "$SRC_DIR/RELEASE.sums"))"
+fi
+
 echo "[1/4] Bootstrap packages..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq </dev/null || echo "[WARN] apt-get update failed (offline mirror?)"
+# shellcheck source=system/deploy/offline-repo.sh
+. "$SRC_DIR/system/deploy/offline-repo.sh"
+if [ -d "$SRC_DIR/offline/debs" ]; then
+  kmav_offline "$SRC_DIR" || exit 1
+else
+  apt-get update -qq </dev/null || echo "[WARN] apt-get update failed (no internet? use the offline release)"
+fi
 APT_OPTS=(-y -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 apt-get install "${APT_OPTS[@]}" ca-certificates curl tar </dev/null >/dev/null
-PYBIN=""
-for c in python3.13 python3.12 python3.11 python3; do
-  if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then PYBIN="$(command -v "$c")"; break; fi
-done
+find_python() {
+  local c
+  PYBIN=""
+  for c in python3.13 python3.12 python3.11 python3; do
+    if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then PYBIN="$(command -v "$c")"; return 0; fi
+  done
+}
+find_python
+if [ -z "$PYBIN" ]; then
+  apt-get install "${APT_OPTS[@]}" python3 python3-venv </dev/null >/dev/null || true
+  find_python
+fi
 if [ -z "$PYBIN" ]; then
   apt-get install "${APT_OPTS[@]}" python3.11 python3.11-venv </dev/null >/dev/null
   PYBIN="$(command -v python3.11)"
@@ -72,14 +95,14 @@ echo "      python: $PYBIN"
 echo "[2/4] Deploying release $VERSION -> $REL ..."
 install -d -m 0755 "$BASE/releases" "$REL"
 (cd "$SRC_DIR" && tar --exclude='./.git' --exclude='./.venv' --exclude='__pycache__' --exclude='./.pytest_cache' \
-  --exclude='./tests' --exclude='./data' -cf - .) | (cd "$REL" && tar -xf -)
+  --exclude='./tests' --exclude='./data' --exclude='./offline' -cf - .) | (cd "$REL" && tar -xf -)
 
 echo "[3/4] Python environment (hash-verified dependencies)..."
 "$PYBIN" -m venv "$REL/.venv"
-"$REL/.venv/bin/pip" install -q --upgrade pip 2>/dev/null || true
 if [ -d "$REL/wheels" ] && [ -n "$(ls -A "$REL/wheels" 2>/dev/null)" ]; then
   "$REL/.venv/bin/pip" install -q --no-index --find-links "$REL/wheels" --require-hashes -r "$REL/requirements.lock"
 else
+  "$REL/.venv/bin/pip" install -q --upgrade pip 2>/dev/null || true
   "$REL/.venv/bin/pip" install -q --require-hashes -r "$REL/requirements.lock"
 fi
 chown -R root:root "$REL"

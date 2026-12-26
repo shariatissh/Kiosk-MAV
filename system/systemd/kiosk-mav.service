@@ -1,6 +1,6 @@
 [Unit]
 Description=Kiosk-MAV multi-AV media sanitization kiosk (API + UI)
-Documentation=file:///opt/kiosk-mav/current/docs/OPERATIONS.md
+Documentation=file:///opt/kiosk-mav/current/docs/ADMIN-GUIDE.md
 After=network-online.target kiosk-mav-helperd.service clamav-daemon.service
 Wants=network-online.target kiosk-mav-helperd.service
 

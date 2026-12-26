@@ -141,7 +141,7 @@ PYEOF
       echo "udev media isolation rule installed"
     fi
     for f in /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-av-update /usr/local/bin/kiosk-mav-ctl \
-             /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack \
+             /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-release /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack \
              /usr/local/bin/kiosk-mav-remote /usr/local/bin/kiosk-mav-usb-diagnose /usr/local/sbin/kiosk-mav-usbguard-policy \
              /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/libexec/kiosk-mav/kesl-wrapper \
              /usr/local/libexec/kiosk-mav/eset-wrapper /usr/local/libexec/kiosk-mav/kiosk-mav-engine; do
@@ -169,12 +169,24 @@ PYEOF
     ;;
   upgrade)
     need_root
-    SRC="${1:?usage: kiosk-mav-ctl upgrade <extracted release dir | release .tar.gz>}"; shift
-    if [ -f "$SRC" ]; then
-      [ -f "$SRC.sha256" ] && (cd "$(dirname "$SRC")" && sha256sum -c "$(basename "$SRC").sha256")
-      tmp="$(mktemp -d)"; tar -xzf "$SRC" -C "$tmp"; SRC="$(find "$tmp" -maxdepth 2 -name upgrade.sh -printf '%h\n' | head -1)"
+    SRC="${1:?usage: kiosk-mav-ctl upgrade <extracted release dir | release .tar.gz> [--yes] [--allow-unsigned]}"; shift
+    [ -e "$SRC" ] || { echo "$SRC not found" >&2; exit 1; }
+    # without a terminal there is nobody to answer "Proceed?"; say it before a gigabyte is unpacked
+    if [ ! -t 0 ]; then
+      case " $* " in *" --yes "*|*" -y "*|*" --check "*) ;; *) echo "kiosk-mav-ctl upgrade: no terminal to ask on; add --yes" >&2; exit 1 ;; esac
     fi
-    exec bash "$SRC/system/deploy/upgrade.sh" "$@"
+    if [ -f "$SRC" ] && [ -f "$SRC.sha256" ]; then
+      (cd "$(dirname "$SRC")" && sha256sum -c "$(basename "$SRC").sha256") || { echo "The file is damaged. Copy or download it again." >&2; exit 1; }
+    fi
+    # 2.17: nothing of the new release runs before it was checked (complete, unchanged, signed)
+    vargs=(); case " $* " in *" --allow-unsigned "*) vargs=(--allow-unsigned) ;; esac
+    install -d -m 0700 /var/cache/kiosk-mav
+    tmp="$(mktemp -d /var/cache/kiosk-mav/upgrade.XXXXXX)"
+    trap 'rm -rf "$tmp"' EXIT
+    DIR="$("$PY" /usr/local/bin/kiosk-mav-release verify "$SRC" --extract "$tmp" "${vargs[@]}")" || {
+      echo "The release was not accepted; nothing was changed." >&2; exit 1; }
+    rc=0; bash "$DIR/system/deploy/upgrade.sh" --verified "$@" || rc=$?
+    exit "$rc"
     ;;
   rollback)
     need_root
@@ -183,7 +195,8 @@ PYEOF
   cleanup)
     need_root
     for d in "$BASE".v1-*; do [ -d "$d" ] && echo "removing $d" && rm -rf "$d"; done
-    ls -1dt /var/backups/kiosk-mav/2* 2>/dev/null | tail -n +6 | while read -r d; do echo "removing old backup $d"; rm -rf "$d"; done
+    ls -1d /var/backups/kiosk-mav/2* 2>/dev/null | sort -r | tail -n +6 | while read -r d; do echo "removing old backup $d"; rm -rf "$d"; done
+    if [ -d /var/cache/kiosk-mav ]; then find /var/cache/kiosk-mav -maxdepth 1 -name 'upgrade.*' -mmin +120 -exec rm -rf {} +; fi
     ;;
   migrate) need_root; manage migrate ;;
   audit-verify) need_root; manage audit-verify ;;
@@ -197,7 +210,13 @@ PYEOF
       *) echo "usage: kiosk-mav-ctl trusted-keys [list|accept]" >&2; exit 64 ;;
     esac ;;
   reset-2fa) need_root; manage reset-2fa "$@" ;;
-  create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
+  create-admin)
+    need_root; u="${1:?username}"
+    if [ -t 0 ]; then
+      read -r -s -p "New password: " pw; echo; read -r -s -p "Repeat the password: " pw2; echo
+      [ "$pw" = "$pw2" ] || { echo "The two passwords differ; nothing changed." >&2; exit 1; }
+    else read -r pw; fi
+    printf '%s\n' "$pw" | manage create-admin "$u" ;;
   usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
   usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
   external-nvme)
@@ -257,7 +276,10 @@ PYEOF
     ;;
   setup-status) need_root; manage setup-status ;;
   role) need_root; manage role ;;
-  central-init) need_root; manage central-init "$@" && systemctl reload nginx 2>/dev/null || true ;;
+  central-init)
+    need_root
+    manage central-init "$@" || { echo "central-init failed (see above); the console's device port is not ready." >&2; exit 1; }
+    systemctl reload nginx || { echo "The certificates were made, but nginx could not load them: sudo nginx -t" >&2; exit 1; } ;;
   central-port)
     # 2.8.3: show / change the TCP port devices use to reach this central console (default 8443, mutual TLS)
     need_root
@@ -324,7 +346,10 @@ PYEOF
     KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
       KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key \
       "$PY" "$APP_DIR/wizard/selftest.py" || rc=$?
-    [ -e /etc/systemd/system/kiosk-mav-display.service ] && bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" selftest || true
+    if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
+      bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" selftest || { drc=$?; echo "[FAIL] kiosk display self-test"; rc="${rc:-$drc}"; }
+    fi
+    if [ "${rc:-0}" = 0 ]; then echo "[OK] every self-test passed"; else echo "[FAIL] at least one self-test failed (see above)" >&2; fi
     exit "${rc:-0}"
     ;;
   enable-monitor) need_root; exec bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" enable "$@" ;;
@@ -354,7 +379,8 @@ Usage: kiosk-mav-ctl <command>
   host-check [--json]    hardening baseline + kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell)
   grub-password [status|set|remove]  password for changing boot settings (normal boot stays automatic)
   harden                 put back the hardening the installer applies (sysctls, udev rule, tool owners, private files)
-  upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
+  upgrade <dir|tar.gz> [--yes]  check the release (complete, unchanged, signed), then upgrade with backup and
+                         automatic rollback; --allow-unsigned accepts a release nobody signed
   rollback [backup-dir]  return to the previous version (schema downgraded, data kept)
   cleanup                remove the kept v1 tree and all but the 5 newest backups
   migrate                apply database schema migrations

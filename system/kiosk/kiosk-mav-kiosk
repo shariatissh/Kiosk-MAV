@@ -97,6 +97,10 @@ cmd_enable() {
   if [ "$install" = 1 ]; then
     echo "[1/7] Installing display packages..."
     export DEBIAN_FRONTEND=noninteractive
+    # 2.17: an offline release left its packages and the browser here (system/deploy/offline-repo.sh)
+    local offline=/var/cache/kiosk-mav/offline
+    [ -z "${APT_CONFIG:-}" ] && [ -r "$offline/apt.conf" ] && export APT_CONFIG="$offline/apt.conf"
+    [ -z "$snap_dir" ] && [ -r "$offline/snaps/order" ] && snap_dir="$offline/snaps"
     echo "      apt-get update (15s timeout per repository)..."
     timeout 180 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=1 update -qq \
       || echo "[WARN] apt-get update failed or timed out — continuing with the package lists already present"
@@ -318,6 +322,18 @@ is_snap_browser() {  # $1 = path printed by find_browser
 install_browser() {
   local snap_dir="$1"
   find_browser >/dev/null && return 0
+  if [ -n "$snap_dir" ] && [ -r "$snap_dir/order" ]; then
+    # the browser and the snaps it needs, in the order they depend on each other
+    local n
+    while read -r n; do
+      [ -n "$n" ] || continue
+      snap list "$n" >/dev/null 2>&1 && continue
+      echo "      snap $n (from the offline release)..."
+      if ! { snap ack "$snap_dir/$n.assert" && snap install "$snap_dir/$n.snap"; }; then echo "[WARN] snap $n was not installed"; fi
+    done < "$snap_dir/order"
+    find_browser >/dev/null && return 0
+    die "the browser of the offline release could not be installed (snap changes; journalctl -u snapd)"
+  fi
   if [ -n "$snap_dir" ]; then
     local s a
     s="$(ls "$snap_dir"/chromium_*.snap 2>/dev/null | head -1)"; a="$(ls "$snap_dir"/chromium_*.assert 2>/dev/null | head -1)"

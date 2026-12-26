@@ -145,7 +145,14 @@ def install_os_packages(role: str = "kiosk") -> None:
     opts = ["-y", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef",
             "-o", "Dpkg::Options::=--force-confold"]
     subprocess.run(["apt-get", "update", "-qq"], env=env, check=False, stdin=subprocess.DEVNULL)
-    subprocess.run(["apt-get", "install", *opts, *pkgs], env=env, check=False, stdin=subprocess.DEVNULL)
+    if subprocess.run(["apt-get", "install", *opts, *pkgs], env=env, check=False, stdin=subprocess.DEVNULL).returncode == 0:
+        return
+    # 2.17: one package apt cannot find must not leave out all the others
+    failed = [p for p in pkgs if subprocess.run(["apt-get", "install", *opts, p], env=env, check=False, stdin=subprocess.DEVNULL,
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0]
+    if failed:
+        console.print(f"[bold red]These Ubuntu packages could not be installed: {', '.join(failed)}[/bold red]\n"
+                      "  Without internet, use the offline release (kiosk-mav-...-offline-ubuntu....tar.gz).")
 
 
 def deploy_system_integration(role: str = "kiosk") -> None:

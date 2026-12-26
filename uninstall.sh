@@ -69,6 +69,7 @@ if [ -x /usr/local/libexec/kiosk-mav/kiosk-mav-engine ] && command -v incus >/de
   done
 fi
 say "services stopped"
+if [ -d /var/cache/kiosk-mav ]; then rm -rf /var/cache/kiosk-mav; say "packages of the offline release removed"; fi
 # --------------------------------------------------------------------------------------------- final backup
 if [ "$BACKUP" = 1 ]; then
   step "Final backup -> $FINAL_BACKUP"
@@ -145,7 +146,7 @@ rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helper
 # the network settings themselves (e.g. /etc/netplan/90-kiosk-mav.yaml) are the machine's network now: kept on purpose
 rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf /etc/sysctl.d/90-kiosk-mav.conf \
       /etc/udev/rules.d/99-kiosk-mav-usb.rules /etc/sudoers.d/kiosk-mav /var/log/kiosk-mav-install-apt.log
-for b in kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote kiosk-mav-usb-diagnose; do
+for b in kiosk-mav-release kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote kiosk-mav-usb-diagnose; do
   rm -f "/usr/local/bin/$b"
 done
 rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl

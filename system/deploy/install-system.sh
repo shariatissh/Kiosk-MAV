@@ -95,6 +95,11 @@ install_nginx() {
 
 if [ "$ONLY_NGINX" = 1 ]; then install_nginx; exit 0; fi
 
+# 2.17: packages of an offline release (install.sh and upgrade.sh have put them there and exported this already)
+if [ -z "${APT_CONFIG:-}" ] && [ -r /var/cache/kiosk-mav/offline/apt.conf ]; then
+  export APT_CONFIG=/var/cache/kiosk-mav/offline/apt.conf
+fi
+
 # 1. service account ------------------------------------------------------------------------------------
 if ! id -u kiosk-mav >/dev/null 2>&1; then
   useradd --system --shell /usr/sbin/nologin --home-dir /var/lib/kiosk-mav --user-group kiosk-mav
@@ -199,6 +204,9 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-mount" /usr/local/bin
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-av-update" /usr/local/bin/kiosk-mav-av-update
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bin/kiosk-mav-verify
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-release" /usr/local/bin/kiosk-mav-release
+# 2.17: from now on only releases signed by the keys this one brings are installed (none: as before, with a warning)
+"$PY" /usr/local/bin/kiosk-mav-release trust "$REL" | sed 's/^/  - /' || true
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-avpack" /usr/local/bin/kiosk-mav-avpack
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-remote" /usr/local/bin/kiosk-mav-remote
