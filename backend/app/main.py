@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import sys
 import time
@@ -294,6 +295,8 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json" if is_dev_mode() else None,
     )
 
+    run_id = secrets.token_hex(4)
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
@@ -301,6 +304,7 @@ def create_app() -> FastAPI:
             response.headers.setdefault(k, v)
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+            response.headers["X-Kiosk-MAV-Run"] = run_id  # 2.17: another one after a restart: the page loads again
         return response
 
     app.add_middleware(RequestGuard)  # 2.17: outermost: before any body is read

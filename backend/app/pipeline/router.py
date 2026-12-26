@@ -16,13 +16,15 @@ import threading
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from backend.app import listing
 from backend.app.audit import record_audit
-from backend.app.auth.security import SESSION_COOKIE, CurrentUser, get_current_user, require_admin, resolve_session
+from backend.app.auth.security import SESSION_COOKIE, CurrentUser, client_ip, get_current_user, require_admin, resolve_session
 from backend.app.db import RoleProfile, StorageDestination, TransferFile, TransferSession, get_db, get_session_factory
 from backend.app.storage.secure import SECURE_DRIVER, registered_serials, user_view
 from backend.app.pipeline.engine import (
@@ -294,15 +296,44 @@ def api_cancel_transfer(
 
 @router.get("")
 def api_list_transfers(
-    limit: int = 50,
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
+    mine: bool = False,
+    status: str = "",
+    search: str = "",
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = db.query(TransferSession)
-    if not user.is_admin:
+    """Everyone sees their own transfers; an administrator sees all of them, or with ``mine`` only their own."""
+    q = page.period(db.query(TransferSession), TransferSession.started_at)
+    if mine or not user.is_admin:
         q = q.filter(TransferSession.username == user.username, TransferSession.auth_provider == user.provider)
-    rows = q.order_by(TransferSession.started_at.desc()).limit(max(1, min(limit, 200))).all()
-    return [_serialize_session(r) for r in rows]
+    if status == "threat":
+        q = q.filter(or_(TransferSession.status.in_(["aborted_malware", "aborted_spoof"]), TransferSession.infected_files > 0))
+    elif status == "check":
+        q = q.filter(TransferSession.kind == "check")
+    elif status:
+        q = q.filter(TransferSession.status == status)
+    if search.strip():
+        pat = listing.like(search)
+        q = q.filter(or_(*[c.ilike(pat, escape="\\") for c in (
+            TransferSession.id, TransferSession.project_name, TransferSession.username, TransferSession.destination_name,
+            TransferSession.usb_serial)]))
+    q = q.order_by(TransferSession.started_at.desc(), TransferSession.id.desc())
+    if page.csv:
+        record_audit(action="admin.report_exported" if user.is_admin else "transfer.list_downloaded", actor=user.username,
+                     resource_type="report", resource_id="transfers", source_ip=client_ip(request),
+                     details={"query": str(request.url.query)[:500]})
+        return listing.csv_file(
+            "kiosk-mav-transfers.csv",
+            ["id", "kind", "started_at", "finished_at", "status", "user", "project", "destination", "folder", "usb", "files",
+             "clean", "infected", "blocked", "skipped", "bytes"],
+            q.limit(listing.CSV_MAX),
+            lambda t: [t.id, t.kind or "transfer", t.started_at, t.finished_at, t.status, t.username, t.project_name,
+                       t.destination_name, t.destination_path, t.usb_serial, t.total_files, t.clean_files, t.infected_files,
+                       t.blocked_policy_files, t.skipped_junk_files, t.transferred_bytes])
+    return [_serialize_session(r) for r in page.page(q, response)]
 
 
 class SoftwareReasonIn(BaseModel):

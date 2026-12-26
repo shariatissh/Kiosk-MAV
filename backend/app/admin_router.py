@@ -11,13 +11,14 @@ from typing import Any, Literal
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from backend.app.usb.monitor import media_capabilities
-from backend.app import quarantine_release
+from backend.app import listing, quarantine_release
 from backend.app.audit import changed_values, record_audit, siem_test, verify_audit_chain
 from backend.app.auth.security import CurrentUser, client_ip, require_admin, revoke_sessions
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
@@ -37,6 +38,11 @@ from backend.app.db import (
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+def _exported(admin: CurrentUser, request: Request, what: str) -> None:
+    record_audit(action="admin.report_exported", actor=admin.username, resource_type="report", resource_id=what,
+                 source_ip=client_ip(request), details={"query": str(request.url.query)[:500]})
 
 
 def _usbguard_status() -> dict[str, Any]:
@@ -233,16 +239,32 @@ def api_update_ui(
 
 @router.get("/quarantine")
 def api_list_quarantine(
-    limit: int = 100,
-    _admin: CurrentUser = Depends(require_admin),
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
+    status: str = "",
+    search: str = "",
+    admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    rows = (
-        db.query(QuarantineRecord)
-        .order_by(QuarantineRecord.created_at.desc())
-        .limit(min(limit, 500))
-        .all()
-    )
+    q = page.period(db.query(QuarantineRecord), QuarantineRecord.created_at)
+    if status:
+        q = q.filter(QuarantineRecord.status == status)
+    if search.strip():
+        pat = listing.like(search)
+        q = q.filter(or_(*[c.ilike(pat, escape="\\") for c in (
+            QuarantineRecord.original_path, QuarantineRecord.username, QuarantineRecord.threat_name, QuarantineRecord.sha256,
+            QuarantineRecord.detected_by, QuarantineRecord.session_id)]))
+    q = q.order_by(QuarantineRecord.created_at.desc(), QuarantineRecord.id.desc())
+    if page.csv:
+        _exported(admin, request, "quarantine")
+        return listing.csv_file(
+            "kiosk-mav-quarantine.csv",
+            ["time", "file", "size", "sha256", "kind", "threat", "detected_by", "user", "transfer", "usb", "status", "delete_after"],
+            q.limit(listing.CSV_MAX),
+            lambda r: [r.created_at, r.original_path, r.size_bytes, r.sha256, r.threat_type, r.threat_name, r.detected_by,
+                       r.username, r.session_id, r.usb_serial, r.status, r.purge_after])
+    rows = page.page(q, response)
     return [
         {
             "id": r.id,
@@ -391,24 +413,33 @@ def api_purge_quarantine(
 
 @router.get("/audit-logs")
 def api_list_audit_logs(
-    limit: int = 150,
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
     severity: str | None = None,
     search: str | None = None,
-    _admin: CurrentUser = Depends(require_admin),
+    actions: str = "",
+    admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    q = db.query(AuditLog)
+    """``actions``: comma-separated action codes the page found for the typed words (their names are on the page)."""
+    q = page.period(db.query(AuditLog), AuditLog.timestamp)
     if severity:
         q = q.filter(AuditLog.severity == severity.upper())
-    if search:
-        pat = f"%{search.strip()}%"
-        q = q.filter(
-            (AuditLog.actor.ilike(pat))
-            | (AuditLog.action.ilike(pat))
-            | (AuditLog.resource_id.ilike(pat))
-            | (AuditLog.details_json.ilike(pat))
-        )
-    rows = q.order_by(AuditLog.timestamp.desc()).limit(min(limit, 500)).all()
+    if search and search.strip():
+        pat = listing.like(search)
+        found = [c.ilike(pat, escape="\\") for c in (AuditLog.actor, AuditLog.action, AuditLog.resource_id,
+                                                     AuditLog.source_ip, AuditLog.details_json)]
+        named = [a for a in actions.split(",") if a][:300]
+        q = q.filter(or_(*found, AuditLog.action.in_(named)))
+    q = q.order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
+    if page.csv:
+        _exported(admin, request, "events")
+        return listing.csv_file("kiosk-mav-events.csv", ["id", "time", "severity", "actor", "action", "resource_type", "resource_id",
+                                                         "source_ip", "details"], q.limit(listing.CSV_MAX),
+                                lambda r: [r.id, r.timestamp, r.severity, r.actor, r.action, r.resource_type, r.resource_id,
+                                           r.source_ip, r.details_json])
+    rows = page.page(q, response)
     return [
         {
             "id": r.id,
@@ -427,31 +458,41 @@ def api_list_audit_logs(
 
 @router.get("/scan-logs")
 def api_list_file_scan_logs(
-    limit: int = 200,
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
     status: str | None = None,
     search: str | None = None,
     session_id: str | None = None,
-    _admin: CurrentUser = Depends(require_admin),
+    admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Detailed per-file scan log across all sessions with every AV engine's verdict & timing."""
-    q = db.query(TransferFile, TransferSession).join(
+    q: Any = db.query(TransferFile, TransferSession).join(
         TransferSession, TransferFile.session_id == TransferSession.id
     )
+    q = page.period(q, TransferFile.processed_at)
     if status:
         q = q.filter(TransferFile.status == status)
     if session_id:
         q = q.filter(TransferFile.session_id == session_id)
-    if search:
-        pat = f"%{search.strip()}%"
-        q = q.filter(
-            (TransferFile.relative_path.ilike(pat))
-            | (TransferSession.username.ilike(pat))
-            | (TransferSession.project_name.ilike(pat))
-            | (TransferFile.reason.ilike(pat))
-            | (TransferFile.sha256.ilike(pat))
-        )
-    rows = q.order_by(TransferFile.processed_at.desc(), TransferFile.id.desc()).limit(min(limit, 500)).all()
+    if search and search.strip():
+        pat = listing.like(search)
+        q = q.filter(or_(*[c.ilike(pat, escape="\\") for c in (
+            TransferFile.relative_path, TransferSession.username, TransferSession.project_name, TransferFile.reason,
+            TransferFile.sha256, TransferFile.scan_results_json)]))
+    q = q.order_by(TransferFile.processed_at.desc(), TransferFile.id.desc())
+    if page.csv:
+        _exported(admin, request, "file_checks")
+        return listing.csv_file(
+            "kiosk-mav-file-checks.csv",
+            ["time", "file", "size", "sha256", "result", "reason", "engines", "user", "project", "destination", "transfer", "usb"],
+            q.limit(listing.CSV_MAX),
+            lambda r: [r[0].processed_at, r[0].relative_path, r[0].size_bytes, r[0].sha256, r[0].status, r[0].reason,
+                       "; ".join(f"{x.get('engine_name')}: {x.get('verdict')} {x.get('threat_name') or ''}".strip()
+                                 for x in json.loads(r[0].scan_results_json or "[]")),
+                       r[1].username, r[1].project_name, r[1].destination_name, r[1].id, r[1].usb_serial])
+    rows = page.page(q, response)
     out = []
     for tf, ts in rows:
         out.append(

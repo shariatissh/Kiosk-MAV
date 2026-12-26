@@ -720,10 +720,12 @@ def update_auth_config(
         # turning it on from a session without the second factor would lock this administrator out at once
         raise HTTPException(status_code=400, detail={"code": "TOTP_FIRST", "message":
                             "Turn on your own two-step sign-in (menu under your name) and sign in again first"})
-    if payload.ldap_bind_password:
-        cm.set_secret(payload.ldap.bind_password_secret, payload.ldap_bind_password)
-    if payload.oidc_client_secret:
-        cm.set_secret(payload.oidc.client_secret_ref, payload.oidc_client_secret)
+    for ref, value in ((payload.ldap.bind_password_secret, payload.ldap_bind_password),
+                       (payload.oidc.client_secret_ref, payload.oidc_client_secret)):
+        if value:
+            cm.set_secret(ref, value)
+        elif value == "":  # 2.17: an empty one deletes the stored password, none keeps it
+            cm.delete_secret(ref)
     try:
         cm.update_section(
             "auth",

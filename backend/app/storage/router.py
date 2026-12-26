@@ -42,9 +42,12 @@ class DestinationUpdate(BaseModel):
 def _extract_and_store_secrets(config: dict[str, Any], existing_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """Moves raw password out of DB config_json into mode-0600 secrets.json."""
     cm = get_config_manager()
-    clean = dict(config)
+    clean = {k: v for k, v in config.items() if k != "has_password"}
     raw_pw = clean.pop("password", None)
-    if raw_pw:
+    if raw_pw == "" and (existing_cfg or {}).get("password_secret_ref"):  # 2.17: an empty one deletes it, none keeps it
+        cm.delete_secret(str((existing_cfg or {})["password_secret_ref"]))
+        clean.pop("password_secret_ref", None)
+    elif raw_pw:
         ref = (existing_cfg or {}).get("password_secret_ref") or f"dest_pw_{secrets.token_hex(8)}"
         cm.set_secret(ref, str(raw_pw))
         clean["password_secret_ref"] = ref

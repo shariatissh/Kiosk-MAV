@@ -61,6 +61,24 @@ def _bool_cfg(v: Any, default: bool) -> bool:
     return bool(v)
 
 
+def _secret_keys(engine_type: str) -> set[str]:
+    """The password fields of an engine type (presets.py)."""
+    from backend.app.scanners.presets import ENGINE_PRESETS
+
+    return {str(f["key"]) for p in [ENGINE_PRESETS.get(engine_type, {})]
+            for f in p.get("fields") or [] if f.get("type") == "password"}
+
+
+def _with_secrets(engine_type: str, new: dict[str, Any], old_json: str) -> dict[str, Any]:
+    """2.17: a password that is not in the request stays as it is; an empty one deletes it."""
+    old = json.loads(old_json or "{}")
+    out = dict(new)
+    for k in _secret_keys(engine_type):
+        if out.get(k) is None and old.get(k):
+            out[k] = old[k]
+    return out
+
+
 def _serialize_engine(row: ScannerEngine) -> dict[str, Any]:
     try:
         cfg = json.loads(row.config_json or "{}")
@@ -77,7 +95,9 @@ def _serialize_engine(row: ScannerEngine) -> dict[str, Any]:
         "oversize_policy": row.oversize_policy,
         "timeout_seconds": row.timeout_seconds,
         "max_db_age_hours": row.max_db_age_hours,
-        "config": cfg,
+        # 2.17: a stored key or password never goes back to the browser, only that there is one
+        "config": {k: v for k, v in cfg.items() if k not in _secret_keys(row.engine_type)},
+        "has_secret": [k for k in _secret_keys(row.engine_type) if cfg.get(k)],
         "last_health_status": row.last_health_status,
         "last_health_message": row.last_health_message,
         "last_db_version": row.last_db_version,
@@ -320,7 +340,7 @@ def api_update_scanner(
     if payload.max_db_age_hours is not None:
         row.max_db_age_hours = payload.max_db_age_hours
     if payload.config is not None:
-        row.config_json = json.dumps(payload.config, ensure_ascii=False)
+        row.config_json = json.dumps(_with_secrets(row.engine_type, payload.config, row.config_json), ensure_ascii=False)
 
     db.commit()
     db.refresh(row)
@@ -667,12 +687,12 @@ def api_engine_container_upload(file: UploadFile = Depends(_engine_bundle_upload
             while chunk := file.file.read(1024 * 1024):
                 total += len(chunk)
                 if total > containers.MAX_BUNDLE:
-                    raise HTTPException(status_code=413, detail="بسته موتور بزرگ‌تر از حد مجاز است.")
+                    raise HTTPException(status_code=413, detail="بسته آنتی‌ویروس بزرگ‌تر از حد مجاز است.")
                 out.write(chunk)
         try:
             res = containers.install_bundle(tmp, admin.username)
         except containers.BundleRejected as exc:
-            raise HTTPException(status_code=400, detail=f"بسته موتور پذیرفته نشد: {exc}") from None
+            raise HTTPException(status_code=400, detail=f"بسته آنتی‌ویروس پذیرفته نشد: {exc}") from None
     finally:
         tmp.unlink(missing_ok=True)
     if res.get("engine_id"):

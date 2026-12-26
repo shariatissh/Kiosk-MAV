@@ -277,7 +277,7 @@ def fetch_central_pack(engine_type: str, dest: Path) -> None:
         return
     url = central_pack_url(engine_type)
     if not url:
-        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی سرور تنظیمات امضاشده (روش قدیمی) هم تنظیم نشده است.")
+        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی بسته‌ها (fleet.avpack_url) هم تنظیم نشده است.")
     if url.startswith("file://"):
         src = Path(url[len("file://"):])
         if src.stat().st_size > MAX_PACK_BYTES:

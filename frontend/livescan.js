@@ -56,7 +56,7 @@
       if (!st.colors || now - st.colorsAt > 1000) {
         st.colors = {
           tint: css("--tint", "#1d5bd6"), ok: css(o.okVar, "#1d5bd6"), warn: css("--warn", "#b45309"),
-          err: css("--err", "#e11d48"), line: css("--line", "rgba(60,60,67,.16)"), fill: css("--fill", "rgba(118,118,128,.12)"),
+          err: css("--err", "#be123c"), line: css("--line", "rgba(60,60,67,.16)"), fill: css("--fill", "rgba(118,118,128,.12)"),
           label3: css("--label-3", "rgba(60,60,67,.45)"), surface: css("--surface", "#fff"),
         };
         st.colorsAt = now;

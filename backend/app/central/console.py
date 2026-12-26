@@ -23,11 +23,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from backend.app import listing
 from backend.app.audit import changed_values, record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
@@ -1117,15 +1119,15 @@ def api_drop_setup_draft(group_id: int, _admin: CurrentUser = Depends(central_ad
 
 # ------------------------------------------------------------------------------------------ alerts
 @router.get("/alerts")
-def api_alerts(status: str = "active", limit: int = 200, _admin: CurrentUser = Depends(central_admin),
-               db: Session = Depends(get_db)):
-    q = db.query(CentralAlert)
+def api_alerts(response: Response, page: listing.Listing = Depends(), status: str = "active",
+               _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    q = page.period(db.query(CentralAlert), CentralAlert.opened_at)
     if status == "active":
         q = q.filter(CentralAlert.status.in_(["open", "acknowledged"]))
     elif status in ("open", "acknowledged", "resolved"):
         q = q.filter(CentralAlert.status == status)
     devs = {d.id: d for d in db.query(CentralDevice).all()}
-    rows = q.order_by(CentralAlert.id.desc()).limit(max(1, min(limit, 1000))).all()
+    rows = page.page(q.order_by(CentralAlert.id.desc()), response)
     return [_alert_view(a, devs) for a in rows]
 
 
@@ -1184,30 +1186,33 @@ def api_monitoring(range_: str = Query("24h", alias="range"), group: int = 0, tz
 
 
 @router.get("/events")
-def api_events(device: int | None = None, kind: str = "", days: int = 7, limit: int = 300,
+def api_events(response: Response, page: listing.Listing = Depends(), device: int | None = None, kind: str = "",
                _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
     from backend.app.db import CentralEvent
 
-    q = db.query(CentralEvent).filter(CentralEvent.at >= _now() - timedelta(days=max(1, min(days, 3650))))
+    q = page.period(db.query(CentralEvent), CentralEvent.at)
     if device:
         q = q.filter(CentralEvent.device_pk == device)
     if kind == "unexpected":
-        q = q.filter(CentralEvent.kind.in_(["startup", "service_start"]))
+        q = q.filter(CentralEvent.kind.in_(["startup", "service_start"]),
+                     or_(*[CentralEvent.detail_json.like(f'%"previous": "{x}"%') for x in ("unexpected", "service_crash")]))
     elif kind:
         q = q.filter(CentralEvent.kind == kind[:32])
-    rows = q.order_by(CentralEvent.at.desc(), CentralEvent.id.desc()).limit(max(1, min(limit, 2000))).all()
-    if kind == "unexpected":
-        rows = [e for e in rows if json.loads(e.detail_json or "{}").get("previous") in ("unexpected", "service_crash")]
+    q = q.order_by(CentralEvent.at.desc(), CentralEvent.id.desc())
+    if page.csv:
+        names = {d.id: d.name for d in db.query(CentralDevice).all()}
+        return listing.csv_file("kiosk-mav-device-events.csv", ["time", "device", "event", "source", "details"],
+                                q.limit(listing.CSV_MAX),
+                                lambda e: [e.at, names.get(e.device_pk, ""), e.kind, e.source, e.detail_json])
+    rows = page.page(q, response)
     devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({e.device_pk for e in rows} or {-1})).all()}
     return [_event_view(e, devs) for e in rows]
 
 
-def _transfer_query(db: Session, device: int | None, status: str, q: str, days: int):
-    from sqlalchemy import or_
-
+def _transfer_query(db: Session, page: listing.Listing, device: int | None, status: str, q: str):
     from backend.app.db import CentralTransfer
 
-    qq = db.query(CentralTransfer).filter(CentralTransfer.finished_at >= _now() - timedelta(days=max(1, min(days, 3650))))
+    qq = page.period(db.query(CentralTransfer), CentralTransfer.finished_at)
     if device:
         qq = qq.filter(CentralTransfer.device_pk == device)
     if status == "threats":
@@ -1217,42 +1222,32 @@ def _transfer_query(db: Session, device: int | None, status: str, q: str, days: 
     elif status == "failed":
         qq = qq.filter(CentralTransfer.status.in_(["failed", "aborted_user", "aborted_policy"]))
     if q.strip():
-        like = f"%{q.strip()[:64]}%"
-        qq = qq.filter(or_(CentralTransfer.username.ilike(like), CentralTransfer.project.ilike(like),
-                           CentralTransfer.destination.ilike(like), CentralTransfer.usb.ilike(like),
-                           CentralTransfer.stopped_json.ilike(like)))
+        like = listing.like(q[:64])
+        qq = qq.filter(or_(*[c.ilike(like, escape="\\") for c in (
+            CentralTransfer.username, CentralTransfer.project, CentralTransfer.destination, CentralTransfer.usb,
+            CentralTransfer.stopped_json)]))
     return qq.order_by(CentralTransfer.finished_at.desc(), CentralTransfer.id.desc())
 
 
 @router.get("/transfers")
-def api_transfers(device: int | None = None, status: str = "", q: str = "", days: int = 30, limit: int = 100,
-                  offset: int = 0, format: str = "json", _admin: CurrentUser = Depends(central_admin),
-                  db: Session = Depends(get_db)):
-    qq = _transfer_query(db, device, status, q, days)
-    if format == "csv":
-        import csv
-        import io
-
-        rows = qq.limit(50000).all()
+def api_transfers(request: Request, response: Response, page: listing.Listing = Depends(), device: int | None = None,
+                  status: str = "", q: str = "", admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    qq = _transfer_query(db, page, device, status, q)
+    if page.csv:
+        record_audit(action="admin.report_exported", actor=admin.username, resource_type="report", resource_id="transfers",
+                     source_ip=client_ip(request), details={"query": str(request.url.query)[:500]})
         devs = {d.id: d for d in db.query(CentralDevice).all()}
-        buf = io.StringIO()
-        w = csv.writer(buf)
-
-        def cell(v: Any) -> Any:
-            """2.17: a name that starts like a formula stays text in Excel / LibreOffice."""
-            return "'" + v if isinstance(v, str) and v.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r") else v
-
-        w.writerow(["finished_at", "started_at", "device", "status", "user", "project", "destination", "usb", "files",
-                    "clean", "infected", "blocked", "skipped", "bytes", "threats"])
-        for t in rows:
-            threats = sorted({x for f in json.loads(t.stopped_json or "[]") for x in f.get("threats", [])})
-            w.writerow([cell(v) for v in (_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
-                        t.status, t.username, t.project, t.destination, t.usb, t.total_files, t.clean_files,
-                        t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes, "; ".join(threats))])
-        return PlainTextResponse("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
-                                 headers={"Content-Disposition": 'attachment; filename="kiosk-mav-transfers.csv"'})
-    total = qq.count()
-    rows = qq.offset(max(0, offset)).limit(max(1, min(limit, 500))).all()
+        return listing.csv_file(
+            "kiosk-mav-transfers.csv",
+            ["finished_at", "started_at", "device", "status", "user", "project", "destination", "usb", "files",
+             "clean", "infected", "blocked", "skipped", "bytes", "threats"],
+            qq.limit(listing.CSV_MAX),
+            lambda t: [_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
+                       t.status, t.username, t.project, t.destination, t.usb, t.total_files, t.clean_files,
+                       t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes,
+                       "; ".join(sorted({x for f in json.loads(t.stopped_json or "[]") for x in f.get("threats", [])}))])
+    rows = page.page(qq, response)
+    total = int(response.headers["X-Total-Count"])
     devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({t.device_pk for t in rows} or {-1})).all()}
     return {"total": total, "rows": [_transfer_view(t, devs) for t in rows],
             "transfer_reports": get_config_manager().config.central.transfer_reports}

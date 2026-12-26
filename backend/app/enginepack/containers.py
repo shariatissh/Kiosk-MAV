@@ -225,9 +225,12 @@ def ensure_engine_row(man: contract.Manifest) -> int | None:
 
 def status() -> dict[str, Any]:
     """Every engine container (from the root helper) next to every installed, verified pack."""
-    from backend.app.privileged import run_privileged
+    from backend.app.privileged import HelperResult, HelperUnavailable, run_privileged
 
-    res = run_privileged("engine.status", [], timeout=60)
+    try:
+        res = run_privileged("engine.status", [], timeout=60)
+    except HelperUnavailable as exc:  # 2.17: the page still lists the engines and says why their state is missing
+        res = HelperResult(returncode=1, stdout="", stderr=str(exc))
     try:
         doc = json.loads(res.stdout or "{}") if res.ok else {}
     except ValueError:

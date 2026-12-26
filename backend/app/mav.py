@@ -25,10 +25,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from backend.app import listing
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, client_ip, get_current_user, require_admin
 from backend.app.config import get_config_manager
@@ -157,17 +159,31 @@ def api_scan(request: Request, file: UploadFile = File(...), user: CurrentUser =
 
 
 @router.get("/scans")
-def api_scans(all_users: bool = False, q: str = "", limit: int = 100, user: CurrentUser = Depends(get_current_user),
-              db: Session = Depends(get_db)):
+def api_scans(request: Request, response: Response, page: listing.Listing = Depends(), all_users: bool = False, q: str = "",
+              verdict: str = "", user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
     require_mav()
-    query = db.query(MavScan)
-    if not (all_users and user.is_admin):
+    everyone = all_users and user.is_admin
+    query = page.period(db.query(MavScan), MavScan.created_at)
+    if not everyone:
         query = query.filter(MavScan.username == user.username)
-    if q:
-        like = f"%{q.strip()[:100]}%"
-        query = query.filter((MavScan.filename.ilike(like)) | (MavScan.sha256 == q.strip().lower()))
-    rows = query.order_by(MavScan.created_at.desc()).limit(max(1, min(limit, 500))).all()
-    return [view(r, user.is_admin) for r in rows]
+    if q.strip():
+        like = listing.like(q[:100])
+        query = query.filter(or_(MavScan.filename.ilike(like, escape="\\"), MavScan.username.ilike(like, escape="\\"),
+                                 MavScan.sha256 == q.strip().lower()))
+    if verdict == "scanning":
+        query = query.filter(MavScan.status == "scanning")
+    elif verdict:
+        query = query.filter(MavScan.status != "scanning", MavScan.verdict == verdict)
+    query = query.order_by(MavScan.created_at.desc(), MavScan.id.desc())
+    if page.csv:
+        record_audit(action="admin.report_exported" if user.is_admin else "mav.list_downloaded", actor=user.username,
+                     resource_type="report", resource_id="checks", source_ip=client_ip(request),
+                     details={"query": str(request.url.query)[:500]})
+        return listing.csv_file("kiosk-mav-checks.csv", ["time", "file", "size", "sha256", "result", "reason", "user"],
+                                query.limit(listing.CSV_MAX),
+                                lambda r: [r.created_at, r.filename, r.size_bytes, r.sha256,
+                                           r.verdict if r.status != "scanning" else r.status, r.reason, r.username])
+    return [view(r, user.is_admin) for r in page.page(query, response)]
 
 
 @router.get("/scans/{scan_id}")
