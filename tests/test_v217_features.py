@@ -527,3 +527,98 @@ def test_a_role_that_cleans_documents(ctx):  # noqa: F811
 
     assert entry["sha256"] == hashlib.sha256(out["evil (2).docx"].read_bytes()).hexdigest()
     assert len(_audits("transfer.active_content_removed")) == 3 and not _audits("transfer.active_content_allowed")
+
+
+# =========================================================================================== 96: phones and cameras
+def _usb(root: Path, name: str, vendor: str, product: str, *faces: str) -> None:
+    d = root / name
+    d.mkdir(parents=True)
+    for f, v in (("busnum", "1"), ("devnum", "7"), ("manufacturer", vendor), ("product", product), ("serial", f"S-{name}")):
+        (d / f).write_text(v + "\n")
+    for i, f in enumerate(faces):
+        x = root / f"{name}:1.{i}"
+        x.mkdir()
+        for part, v in zip(("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"), f.split(":"), strict=True):
+            (x / part).write_text(v + "\n")
+
+
+def test_phones_and_cameras_are_listed_only_when_turned_on_and_harmless(env_ctx, tmp_path, monkeypatch):
+    from backend.app.usb import monitor
+
+    root = tmp_path / "sys"
+    _usb(root, "1-4", "Samsung", "Galaxy S24", "06:01:01")
+    _usb(root, "1-4.2", "Canon", "EOS R5", "06:01:01")
+    _usb(root, "2-1", "Google", "Pixel 9", "06:01:01", "ff:42:01")     # USB debugging on
+    _usb(root, "2-2", "SanDisk", "Ultra", "08:06:50")
+    assert monitor.list_phones(root) == []                              # off until root says so
+    monkeypatch.setattr(monitor, "phones_allowed", lambda: True)
+    by = {d.id: d for d in monitor.list_phones(root)}
+    assert set(by) == {"ph-1-4", "ph-1-4_2", "ph-2-1"}
+    assert by["ph-1-4"].kind == "phone" and by["ph-1-4"].status == "ready" and by["ph-1-4"].device_path == "/dev/bus/usb/001/007"
+    assert by["ph-1-4_2"].kind == "camera" and by["ph-1-4_2"].filesystem_label == "MTP / PTP"
+    assert by["ph-2-1"].status == "unsupported" and by["ph-2-1"].reason
+    for d in by.values():
+        monitor._validate_dev_name(d.id)
+    # a locked phone says what to do; a phone pulled out is taken off
+    calls = []
+
+    class Res:
+        ok, returncode, stdout, stderr = False, 17, "", "no files"
+
+    monkeypatch.setattr(monitor, "list_usb_devices", lambda: [by["ph-1-4"]])
+    monkeypatch.setattr(monitor, "run_privileged", lambda op, args, **kw: calls.append((op, args)) or Res)
+    with pytest.raises(ValueError, match="انتقال فایل"):
+        monitor.mount_usb_readonly("ph-1-4")
+    monkeypatch.setattr(monitor, "list_usb_devices", list)
+    monkeypatch.setattr(monitor, "_mounted", lambda t: True)
+    monitor.unmount_usb("ph-1-4")
+    assert calls[0][0] == "usb.mount" and calls[1] == ("usb.unmount", ["/dev/bus/usb/000/000", calls[0][1][1]])
+
+
+def test_usbguard_rules_stay_in_their_mode_on_an_upgrade(tmp_path):
+    """2.17: an upgrade ran the generator without arguments, which put a kiosk with registered sticks back into "any
+    stick" mode. And phones get a rule only when they are turned on."""
+    import os
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name, body in (("usbguard", 'echo \'allow id 046d:c31c serial "" name "Keyboard" with-interface 03:01:01\'; echo \'allow id 04e8:6860 with-interface 06:01:01\''),
+                       ("systemctl", "true"), ("update-grub", "true")):
+        (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    etc = tmp_path / "etc"
+    (etc / "usbguard").mkdir(parents=True)
+    (etc / "kiosk-mav").mkdir()
+    body = (root / "system/bin/kiosk-mav-usbguard-policy").read_text().replace("/etc/", f"{etc}/").replace("-o root -g root ", "")
+    script = tmp_path / "policy"
+    script.write_text(body)
+    rules = etc / "usbguard/rules.conf"
+
+    def run(*args: str) -> str:
+        r = subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+        assert r.returncode == 0, r.stderr
+        return rules.read_text()
+
+    assert "allow with-interface equals { 08:*:* }" in run("--refresh") and "Keyboard" in rules.read_text()
+    sticks = tmp_path / "list"
+    sticks.write_text("0951:1666 ABC12345 office\n")
+    registered = run("--approved-media", str(sticks))
+    again = run("--refresh")
+    assert [x for x in again.splitlines() if "ABC12345" in x] == [x for x in registered.splitlines() if "ABC12345" in x] != []
+    assert "allow with-interface equals { 08:*:* }" not in again and "06:01:01" not in again
+    (etc / "kiosk-mav/allow-phones").touch()
+    on = run("--refresh").splitlines()
+    assert on.index("allow with-interface equals { 06:01:01 }") < next(i for i, x in enumerate(on) if x.startswith("block "))
+    assert any("ABC12345" in x for x in on)
+    assert "allow with-interface equals { 08:*:* }" in run()  # turned back by hand: any stick again
+
+
+def test_a_mount_helper_does_not_give_its_lock_to_a_fuse_program():
+    """ntfs-3g, apfs-fuse and the like keep running; with the lock in hand they blocked the eject for a minute."""
+    src = (Path(__file__).resolve().parents[1] / "system/bin/kiosk-mav-mount").read_text()
+    for line in src.splitlines():
+        s = line.strip()
+        if s.startswith(("mount -t ", "as_user() {")) or "apfs-fuse -o" in s or "dislocker-fuse -r" in s:
+            assert "9>&-" in s, s

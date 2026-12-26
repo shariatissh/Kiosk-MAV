@@ -148,7 +148,7 @@ apt_try() {  # $1 = package; 0 = installed
 # 2.5: a central console scans and mounts nothing, so it needs none of these
 if [ "$ROLE" != central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
-  for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
+  for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g jmtpfs gphotofs libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
     grep -q "install ok installed" <<<"$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" || missing+=("$pkg")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
@@ -321,7 +321,7 @@ say "systemd units installed (kiosk-mav-helperd, kiosk-mav, kiosk-mav-net-guard)
 # 9. USBGuard (mass storage only; HID that is not already attached stays blocked) ------------------------
 if [ "$SKIP_USBGUARD" = 0 ] && [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
   if [ -e /etc/usbguard/rules.conf ]; then cp -a /etc/usbguard/rules.conf "/etc/usbguard/rules.conf.pre-kiosk-mav-v2" 2>/dev/null || true; fi
-  /usr/local/sbin/kiosk-mav-usbguard-policy >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
+  /usr/local/sbin/kiosk-mav-usbguard-policy --refresh >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
     || echo "  ! USBGuard policy not applied (run: sudo kiosk-mav-usbguard-policy)" >&2
 fi
 

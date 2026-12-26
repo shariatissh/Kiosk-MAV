@@ -10,3 +10,5 @@ SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ENV{ID_DRIVE_FLASH_SD}=="1", ENV{UDI
 SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ATTRS{type}=="SD", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"
 # Read-only mappings Kiosk-MAV opens for unlocked BitLocker/LUKS volumes (2.2)
 SUBSYSTEM=="block", ENV{DM_NAME}=="kmav-*", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"
+# Phones and cameras (2.17): no desktop component may open them on its own
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_MTP_DEVICE}="", ENV{ID_GPHOTO2}="", ENV{ID_MEDIA_PLAYER}=""

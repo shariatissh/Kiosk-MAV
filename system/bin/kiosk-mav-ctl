@@ -162,7 +162,7 @@ PYEOF
     systemctl enable --now kiosk-mav-helperd.service >/dev/null 2>&1 || true
     systemctl enable kiosk-mav-net-guard.service >/dev/null 2>&1 || true
     if [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
-      grep -q "kiosk-mav" /etc/usbguard/rules.conf 2>/dev/null || /usr/local/sbin/kiosk-mav-usbguard-policy >/dev/null 2>&1 || true
+      grep -q "kiosk-mav" /etc/usbguard/rules.conf 2>/dev/null || /usr/local/sbin/kiosk-mav-usbguard-policy --refresh >/dev/null 2>&1 || true
       systemctl enable --now usbguard.service >/dev/null 2>&1 || true
       echo "USBGuard on (an approved-media list, if any, is kept)"
     fi
@@ -226,6 +226,20 @@ PYEOF
       on)  install -m 0644 /dev/null /etc/kiosk-mav/allow-external-nvme; echo "External NVMe drives (Thunderbolt/USB4) are allowed. Make sure IOMMU/Thunderbolt security is on in the firmware." ;;
       off) rm -f /etc/kiosk-mav/allow-external-nvme; echo "External NVMe drives (Thunderbolt/USB4) are refused." ;;
       *)   if [ -e /etc/kiosk-mav/allow-external-nvme ]; then echo "on"; else echo "off"; fi ;;
+    esac ;;
+  phones)
+    need_root
+    case "${1:-status}" in
+      on)
+        for t in jmtpfs gphotofs; do command -v "$t" >/dev/null 2>&1 || { echo "$t is not installed: sudo apt install jmtpfs gphotofs" >&2; exit 1; }; done
+        install -m 0644 /dev/null /etc/kiosk-mav/allow-phones
+        if command -v usbguard >/dev/null 2>&1; then /usr/local/sbin/kiosk-mav-usbguard-policy --refresh; fi
+        echo "Phones (Android, file-transfer mode) and cameras connected by cable are offered, read-only. Phones with USB debugging or tethering on, and iPhones, stay blocked." ;;
+      off)
+        rm -f /etc/kiosk-mav/allow-phones
+        if command -v usbguard >/dev/null 2>&1; then /usr/local/sbin/kiosk-mav-usbguard-policy --refresh; fi
+        echo "Phones and cameras connected by cable are refused." ;;
+      *)   if [ -e /etc/kiosk-mav/allow-phones ]; then echo "on"; else echo "off"; fi ;;
     esac ;;
   remote-support)
     need_root
@@ -383,6 +397,7 @@ Usage: kiosk-mav-ctl <command>
 
   status                 services, version and health
   selftest               post-install acceptance tests (+ kiosk display lock-down checks)
+  phones on|off          read files from phones and cameras by cable (Android file transfer / PTP; read-only)
   external-nvme on|off   allow NVMe drives in Thunderbolt/USB4 enclosures (USB enclosures always work)
   remote-support on|off  allow time-limited remote support (VNC with TLS) started from the admin panel
   admin-shell on|off     allow the admin terminal (Linux login prompt) at the kiosk's own screen

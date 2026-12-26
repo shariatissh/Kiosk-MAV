@@ -35,6 +35,8 @@ dislocker
 apfs-fuse
 exfat-fuse
 ntfs-3g
+jmtpfs
+gphotofs
 libarchive-tools
 7zip
 7zip-rar
