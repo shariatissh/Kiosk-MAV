@@ -132,11 +132,11 @@ def request_cancel_transfer(session_id: str) -> bool:
         row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
         if row and row.status in ACTIVE_STATUSES:
             row.status = "aborted_user"
-            row.status_message = "انتقال را کاربر لغو کرد"
+            row.status_message = "بررسی را کاربر لغو کرد" if row.kind == "check" else "انتقال را کاربر لغو کرد"
             row.finished_at = datetime.now(timezone.utc)
             db.commit()
             progress_hub.publish(session_id, {
-                "session_id": session_id, "status": "aborted_user", "message": row.status_message,
+                "session_id": session_id, "kind": row.kind, "status": "aborted_user", "message": row.status_message,
                 "total_files": row.total_files, "processed_files": row.processed_files, "clean_files": 0,
                 "skipped_junk_files": row.skipped_junk_files, "blocked_policy_files": row.blocked_policy_files,
                 "infected_files": row.infected_files, "total_bytes": row.total_bytes, "transferred_bytes": 0,

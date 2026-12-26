@@ -90,10 +90,11 @@ def api_admin_overview(
 
     engines = db.query(ScannerEngine).all()
     destinations = db.query(StorageDestination).all()
-    total_transfers = db.query(TransferSession).count()
-    completed_transfers = db.query(TransferSession).filter(TransferSession.status == "completed").count()
+    transfers = db.query(TransferSession).filter(TransferSession.kind == "transfer")
+    total_transfers = transfers.count()
+    completed_transfers = transfers.filter(TransferSession.status == "completed").count()
     aborted_threats = (
-        db.query(TransferSession)
+        transfers
         .filter(TransferSession.status.in_(["aborted_malware", "aborted_spoof"]))
         .count()
     )
@@ -121,6 +122,7 @@ def api_admin_overview(
         "transfers_total": total_transfers,
         "transfers_completed": completed_transfers,
         "transfers_blocked_threats": aborted_threats,
+        "checks_total": db.query(TransferSession).filter(TransferSession.kind == "check").count(),
         "quarantine_count": active_quarantine,
         "support_open": db.query(SupportRequest).filter(SupportRequest.status == "open").count(),
         "software_waiting": _software_waiting(db),
@@ -480,6 +482,7 @@ def api_list_file_scan_logs(
                 "id": tf.id,
                 "processed_at": tf.processed_at,
                 "session_id": tf.session_id,
+                "session_kind": ts.kind or "transfer",
                 "session_status": ts.status,
                 "username": ts.username,
                 "project_name": ts.project_name,

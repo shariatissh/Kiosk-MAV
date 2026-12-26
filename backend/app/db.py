@@ -373,6 +373,8 @@ class TransferSession(Base):
     __tablename__ = "transfer_sessions"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # 2.17: "check" = "only check, no transfer" (pipeline/check.py); every number about transfers leaves those out
+    kind: Mapped[str] = mapped_column(String(16), default="transfer", server_default="transfer", index=True)
     username: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     auth_provider: Mapped[str] = mapped_column(String(32), default="local")
     project_name: Mapped[str] = mapped_column(String(255), nullable=False)

@@ -26,7 +26,7 @@ MAX_BATCHES = 5
 MAX_STOPPED_FILES = 20
 BACKFILL_DAYS = 7
 LEVELS = ("full", "anonymous", "off")
-FINISHED = ("completed", "aborted_malware", "aborted_spoof", "aborted_user", "failed")
+FINISHED = ("completed", "aborted_malware", "aborted_spoof", "aborted_policy", "aborted_user", "failed")
 
 
 def _now() -> datetime:
@@ -93,7 +93,7 @@ def pending(cursor: str, level: str, limit: int = BATCH) -> list[dict[str, Any]]
     since = _parse(cursor) or (_now() - timedelta(days=BACKFILL_DAYS))
     db = get_session_factory()()
     try:
-        rows = (db.query(TransferSession).filter(TransferSession.status.in_(FINISHED),
+        rows = (db.query(TransferSession).filter(TransferSession.status.in_(FINISHED), TransferSession.kind == "transfer",
                                                  TransferSession.finished_at.isnot(None),
                                                  TransferSession.finished_at > since)
                 .order_by(TransferSession.finished_at, TransferSession.id).limit(limit).all())

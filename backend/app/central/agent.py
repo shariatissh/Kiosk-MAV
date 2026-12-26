@@ -348,10 +348,12 @@ def collect_facts() -> dict[str, Any]:
                 "pack_id": rt.get("source_detail", "") if e.engine_type == "pack" else "",
                 "serial": rt.get("serial") if e.engine_type == "pack" else None,
             })
-        tx = db.query(TransferSession).filter(TransferSession.started_at >= since)
+        tx = db.query(TransferSession).filter(TransferSession.started_at >= since, TransferSession.kind == "transfer")
         transfers = tx.count()
         threats = tx.filter(TransferSession.status.in_(["aborted_malware", "aborted_spoof"])).count()
         threats += db.query(QuarantineRecord).filter(QuarantineRecord.created_at >= since).count()
+        threats += db.query(TransferSession).filter(  # 2.17: an infected drive found by "only check"
+            TransferSession.started_at >= since, TransferSession.kind == "check", TransferSession.infected_files > 0).count()
         if cfg.deployment.role == "mav":  # a web MAV server: uploaded files instead of transfers
             from backend.app.db import MavScan
 

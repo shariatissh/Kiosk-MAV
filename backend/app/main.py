@@ -32,6 +32,7 @@ from backend.app.auth.router import router as auth_router
 from backend.app.auth.security import CurrentUser, client_ip, ip_in_networks, is_local_kiosk_client, require_admin
 from backend.app.config import get_config_manager, is_dev_mode
 from backend.app.db import ScannerEngine, TransferSession, get_session_factory, init_db
+from backend.app.period_report import router as reports_router
 from backend.app.pipeline.router import router as transfers_router
 from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
@@ -321,6 +322,7 @@ def create_app() -> FastAPI:
     app.include_router(usb_router)
     app.include_router(transfers_router)
     app.include_router(admin_router)
+    app.include_router(reports_router)  # 2.17: the report of a month
     app.include_router(filetest_router)  # 2.13: File protection › File test
     app.include_router(central_router)
     app.include_router(central_agent_router)

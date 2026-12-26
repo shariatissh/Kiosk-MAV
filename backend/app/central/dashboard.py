@@ -215,7 +215,7 @@ def _sum_transfers(rows: list[CentralTransfer]) -> dict[str, int]:
         s["threats"] += 1 if (t.status in THREAT_STATUSES or t.infected_files > 0) else 0
         s["infected"] += t.infected_files
         s["blocked"] += t.blocked_files
-        s["failed"] += 1 if t.status == "failed" else 0
+        s["failed"] += 1 if t.status not in ("completed", *THREAT_STATUSES) else 0
     return s
 
 
@@ -294,7 +294,7 @@ def build(db: Session, range_key: str = "24h", group: int = 0, tz_minutes: int =
         threat = t.status in THREAT_STATUSES or t.infected_files > 0
         i = int((_epoch(t.finished_at) - bstart) // bar)
         if 0 <= i < bars:
-            k = "threats" if threat else "failed" if t.status == "failed" else "clean"
+            k = "threats" if threat else "failed" if t.status != "completed" else "clean"
             chart[i][k] += 1
             chart[i]["files"] += t.clean_files
         pd = per_dev_tr.setdefault(t.device_pk, {"transfers": 0, "threats": 0})

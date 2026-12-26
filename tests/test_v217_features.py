@@ -257,3 +257,165 @@ def test_two_administrators_trust_a_publisher_when_the_role_asks_for_two(env_ctx
     assert r.status_code == 200, r.text
     with get_session_factory()() as db:
         assert not db.query(TrustedPublisher).all()
+
+
+# ====================================================================================== 92: only check, no transfer
+def _check(c, hdr, paths=()):
+    r = c["client"].post("/api/transfers/check", headers=hdr, json={"device_id": "mock_usb0", "selected_paths": list(paths)})
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "check"
+    for _ in range(400):
+        t = c["client"].get(f"/api/transfers/{r.json()['id']}", headers=hdr).json()
+        if t["status"] not in ("queued", "running"):
+            return t
+        time.sleep(0.05)
+    raise AssertionError("the check did not finish")
+
+
+def test_only_check_says_what_every_file_is_and_moves_nothing(ctx):  # noqa: F811
+    usb: Path = ctx["mock_usb"]
+    (usb / "photo.jpg").write_bytes(JPG)
+    (usb / "bad.jpg").write_bytes(JPG[:2] + b"\xff\xfe" + (len(EICAR) + 2).to_bytes(2, "big") + EICAR + JPG[2:])
+    (usb / "autorun.inf").write_bytes(b"[autorun]\nopen=" + EICAR)   # junk for a transfer, looked at here
+    (usb / "tool.exe").write_bytes(b"MZ" + b"\0" * 300)              # not allowed for the role, still scanned
+    (usb / "movie.jpg").write_bytes(b"MZ" + b"\0" * 300)             # a program named .jpg
+    before = {p: p.read_bytes() for p in usb.rglob("*") if p.is_file()}
+    op = _login(ctx["client"], "operator", "OperPass123!")
+    t = _check(ctx, op)
+    assert t["status"] == "completed", t["status_message"]
+    by = {f["relative_path"]: f for f in t["files"]}
+    assert {k: by[k]["status"] for k in ("photo.jpg", "bad.jpg", "autorun.inf", "tool.exe", "movie.jpg")} == {
+        "photo.jpg": "clean", "bad.jpg": "infected", "autorun.inf": "infected", "tool.exe": "blocked_policy", "movie.jpg": "spoofed"}
+    assert all(f["scan_results"] and f["sha256"] for f in t["files"]) and by["tool.exe"]["reason"]
+    assert t["infected_files"] == 3 and t["processed_files"] == t["total_files"] == len(before)
+    # nothing left the drive, nothing was kept
+    assert {p: p.read_bytes() for p in usb.rglob("*") if p.is_file()} == before and not _tree(ctx)
+    with get_session_factory()() as db:
+        assert not db.query(QuarantineRecord).count()
+    assert not (Path(ctx["scratch"]) / t["id"]).exists() if "scratch" in ctx else True
+    assert len(_audits("security.malware_on_drive")) == 2 and _audits("check.completed")[0].severity == "CRITICAL"
+    # it is not a transfer in any number, and the console hears only of the danger
+    o = ctx["client"].get("/api/admin/overview", headers=ctx["admin"]).json()
+    assert (o["transfers_total"], o["transfers_completed"], o["checks_total"]) == (0, 0, 1)
+    from backend.app.central.reports import pending
+
+    assert pending("", "full") == []
+    assert ctx["client"].get("/api/admin/scan-logs", headers=ctx["admin"]).json()[0]["session_kind"] == "check"
+
+
+def test_only_check_one_folder_unreadable_files_and_the_switch(ctx, monkeypatch):  # noqa: F811
+    from backend.app.config import get_config_manager
+    from backend.app.pipeline import engine
+
+    usb: Path = ctx["mock_usb"]
+    (usb / "a").mkdir(exist_ok=True)
+    for n in ("a/one.jpg", "a/two.jpg", "other.jpg"):
+        (usb / n).write_bytes(JPG)
+    real = engine._copy_to_scratch_with_sha256
+
+    def copy(src, dst, cancel_event=None):
+        if src.name == "two.jpg":
+            raise OSError(5, "Input/output error")
+        return real(src, dst, cancel_event=cancel_event)
+
+    monkeypatch.setattr(engine, "_copy_to_scratch_with_sha256", copy)
+    t = _check(ctx, ctx["admin"], ["a"])
+    got = {f["relative_path"]: f["status"] for f in t["files"]}
+    assert got == {"a/one.jpg": "clean", "a/two.jpg": "scan_error"} and t["status"] == "completed"
+    assert t["total_files"] - t["clean_files"] == 1  # said to be not checked, never counted as clean
+    # an antivirus that does not answer: nothing is called clean
+    cm = get_config_manager()
+    cm.config.policy.allow_check_only = False
+    try:
+        r = ctx["client"].post("/api/transfers/check", headers=ctx["admin"], json={"device_id": "mock_usb0"})
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "CHECK_OFF"
+    finally:
+        cm.config.policy.allow_check_only = True
+
+
+def test_only_check_can_be_cancelled(ctx, monkeypatch):  # noqa: F811
+    from backend.app.pipeline import check
+
+    (ctx["mock_usb"] / "photo.jpg").write_bytes(JPG)
+
+    def slow(files, scanners):
+        time.sleep(0.6)
+        return real(files, scanners)
+
+    real = check.scan_files_multi_engine
+    monkeypatch.setattr(check, "scan_files_multi_engine", slow)
+    c, hdr = ctx["client"], ctx["admin"]
+    sid = c.post("/api/transfers/check", headers=hdr, json={"device_id": "mock_usb0"}).json()["id"]
+    busy = c.post("/api/transfers/check", headers=hdr, json={"device_id": "mock_usb0"})
+    assert busy.status_code == 409 and busy.json()["detail"]["code"] == "DEVICE_BUSY"
+    time.sleep(0.2)
+    assert c.post(f"/api/transfers/{sid}/cancel", headers=hdr).status_code == 200
+    for _ in range(100):
+        t = c.get(f"/api/transfers/{sid}", headers=hdr).json()
+        if t["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+    assert t["status"] == "aborted_user" and "بررسی" in t["status_message"]
+
+
+# ========================================================================================== 91: report of a period
+def _period(c, hdr, a="-1", b="1"):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    return c.get("/api/admin/reports/period", headers=hdr, params={
+        "since": (now + timedelta(days=float(a))).isoformat(), "until": (now + timedelta(days=float(b))).isoformat()})
+
+
+def test_period_report_of_a_kiosk(caught):
+    c = caught
+    (c["mock_usb"] / "photo.jpg").write_bytes(JPG)
+    _tx(c, "TX-OK")
+    _check(c, c["admin"])
+    r = _period(c["client"], c["admin"]).json()
+    assert r["role"] == "kiosk" and r["partial"] and not r["before_retention"]
+    t = r["transfers"]
+    assert (t["count"], t["completed"], t["threat"]) == (2, 1, 1) and t["files"] == 1 and t["dangerous"] == 1
+    assert r["checks"] == {"count": 1, "infected": 0}
+    assert r["before"]["count"] == 0 and sum(u["count"] for u in r["by_user"]) == 2
+    assert r["threats"] and r["threats"][0]["files"] == 1 and [i["id"] for i in r["incidents"]] == ["TX-FA"]
+    assert r["quarantine"] == {"added": 1, "now": 1} and r["events"]["sign_in"]["auth.login_success"] >= 1
+    old = _period(c["client"], c["admin"], "-400", "-370").json()
+    assert old["before_retention"] and old["transfers"]["count"] == 0
+    for bad in (("1", "-1"), ("-800", "0")):
+        assert _period(c["client"], c["admin"], *bad).json()["detail"]["code"] == "BAD_PERIOD"
+    op = _login(c["client"], "operator", "OperPass123!")
+    assert _period(c["client"], op).status_code == 403
+    assert c["client"].get("/api/transfers/TX-OK", headers=op).json()["files_total"] == 1
+
+
+def test_period_report_of_a_console_and_a_scan_server(ctx):  # noqa: F811
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app import period_report
+    from backend.app.db import CentralAlert, CentralDevice, CentralEvent, CentralTransfer, MavScan
+
+    now = datetime.now(timezone.utc)
+    a, b = now - timedelta(days=1), now + timedelta(days=1)
+    with get_session_factory()() as db:
+        d = CentralDevice(name="kiosk-1", device_id="d-1", status="active", facts_json='{"version": "2.17.0"}')
+        db.add(d)
+        db.flush()
+        db.add(CentralTransfer(device_pk=d.id, uid="1", status="completed", finished_at=now, username="ali", clean_files=4, transferred_bytes=9))
+        db.add(CentralTransfer(device_pk=d.id, uid="2", status="aborted_malware", finished_at=now, username="ali", infected_files=1,
+                               stopped_json='[{"status":"infected","threats":["Eicar"]}]'))
+        db.add(CentralTransfer(device_pk=d.id, uid="3", status="aborted_policy", finished_at=now, blocked_files=2))
+        db.add(CentralEvent(device_pk=d.id, kind="offline", at=now))
+        db.add(CentralAlert(device_pk=d.id, kind="offline", severity="critical", opened_at=now))
+        db.add(MavScan(id="m1", username="sara", filename="a.pdf", verdict="infected", size_bytes=5, status="done",
+                       engines_json='[{"verdict":"infected","threat_name":"Eicar"}]', created_at=now))
+        db.add(MavScan(id="m2", username="sara", filename="b.pdf", verdict="clean", size_bytes=5, status="done", created_at=now))
+        db.commit()
+        r = period_report.console(db, a, b)
+        assert (r["transfers"]["count"], r["transfers"]["threat"], r["transfers"]["refused"]) == (3, 1, 1)
+        [dev] = r["devices"]
+        assert dev["outages"] == 1 and dev["version"] == "2.17.0" and dev["transfers"]["files"] == 4
+        assert r["threats"] == [{"name": "Eicar", "files": 1}] and r["alerts"][0]["count"] == 1 and r["incidents"][0]["device"] == "kiosk-1"
+        m = period_report.mav(db, a, b)
+        assert m["scans"] == {"count": 2, "clean": 1, "threat": 1, "failed": 0, "bytes": 10} and m["incidents"][0]["project"] == "a.pdf"
+        assert period_report.console(db, a - timedelta(days=9), a)["transfers"]["count"] == 0

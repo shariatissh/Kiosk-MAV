@@ -10,6 +10,7 @@
 * ``trusted_publishers``: programs with a checked signature of these publishers need no approval of their own.
 * ``quarantine_records.release_json``: approvals and result of giving a file back after a false alarm.
 * ``central_groups.shared_json`` / ``shared_draft_json``: roles, destinations and antivirus choices of a group.
+* ``transfer_sessions.kind``: a transfer, or a check of a drive without a transfer.
 * ``oidc_states.browser_hash``: ties a single sign-on request to the browser that started it.
 
 Revision ID: 0014_v217
@@ -83,6 +84,9 @@ def upgrade() -> None:
     )
     op.create_index('ix_trusted_publishers_status', 'trusted_publishers', ['status'], unique=False)
     op.create_index('ix_central_notifications_status', 'central_notifications', ['status'], unique=False)
+    with op.batch_alter_table('transfer_sessions') as batch_op:
+        batch_op.add_column(sa.Column('kind', sa.String(length=16), nullable=False, server_default='transfer'))
+        batch_op.create_index('ix_transfer_sessions_kind', ['kind'], unique=False)
     with op.batch_alter_table('users') as batch_op:
         batch_op.add_column(sa.Column('totp_last_step', sa.Integer(), nullable=False, server_default='0'))
         batch_op.add_column(sa.Column('recovery_codes_enc', sa.Text(), nullable=False, server_default=''))
@@ -106,6 +110,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # a check of a drive would look like a transfer to 2.16
+    op.execute("DELETE FROM transfer_files WHERE session_id IN (SELECT id FROM transfer_sessions WHERE kind <> 'transfer')")
+    op.execute("DELETE FROM transfer_sessions WHERE kind <> 'transfer'")
+    with op.batch_alter_table('transfer_sessions') as batch_op:
+        batch_op.drop_index('ix_transfer_sessions_kind')
+        batch_op.drop_column('kind')
     # one storage per name again: the local account keeps its own, otherwise the oldest row stays
     op.execute("""
         DELETE FROM secure_storage_assignments WHERE id NOT IN (

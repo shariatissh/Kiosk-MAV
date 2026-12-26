@@ -121,6 +121,8 @@ class SecurityPolicyConfig(BaseModel):
     reject_trailing_data: bool = True
     # Phase 4: opt-in Content Disarm & Reconstruction for still images (re-encode, strip metadata).
     cdr_images: bool = False
+    # 2.17: people may have a drive checked without sending anything ("only check")
+    allow_check_only: bool = True
     # I8: worker pool / housekeeping
     stale_session_minutes: int = Field(default=240, ge=10, le=10080)
     transfer_retention_days: int = Field(default=365, ge=7, le=36500)

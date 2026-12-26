@@ -1215,7 +1215,7 @@ def _transfer_query(db: Session, device: int | None, status: str, q: str, days: 
     elif status == "completed":
         qq = qq.filter(CentralTransfer.status == "completed", CentralTransfer.infected_files == 0)
     elif status == "failed":
-        qq = qq.filter(CentralTransfer.status.in_(["failed", "aborted_user"]))
+        qq = qq.filter(CentralTransfer.status.in_(["failed", "aborted_user", "aborted_policy"]))
     if q.strip():
         like = f"%{q.strip()[:64]}%"
         qq = qq.filter(or_(CentralTransfer.username.ilike(like), CentralTransfer.project.ilike(like),
