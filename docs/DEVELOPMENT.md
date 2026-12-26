@@ -14,7 +14,8 @@ sudo apt-get install -y ffmpeg             # ffprobe, for the deep media validat
 .venv/bin/pytest -q                        # about 310 tests, a few minutes; simulated drives and engines
 .venv/bin/ruff check .
 .venv/bin/mypy backend
-shellcheck -S warning install.sh upgrade.sh system/deploy/*.sh system/kiosk/*.sh system/bin/kiosk-mav-ctl scripts/*.sh
+scripts/lint-scripts.sh          # shellcheck, ruff and a compile test for every script, also those without an extension
+scripts/audit-deps.sh            # known vulnerabilities in requirements.lock; a reviewed exception goes into this script
 ```
 
 The same steps run in GitHub Actions (`.github/workflows/ci.yml`). The `env_ctx` fixture in

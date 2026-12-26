@@ -34,8 +34,8 @@ A pack is installed in `<data_dir>/engine-packs/<pack_id>/` as `manifest.json` p
 ```
 
 * **Signature**: `manifest.sig` is the usual Kiosk-MAV signature document (Ed25519) with the purpose
-  `kiosk-mav-enginepack-v1`. Domain separation: an antivirus update package (`kiosk-mav-avpack-v1`) or a fleet
-  policy signature can never be replayed as a pack signature. Trusted keys are the same as for update packages:
+  `kiosk-mav-enginepack-v1`. Domain separation: an antivirus update package (`kiosk-mav-avpack-v1`) or a
+  manifest signature can never be replayed as a pack signature. Trusted keys are the same as for update packages:
   `fleet.trusted_public_keys` and the key of the central console the device is connected to.
 * **Anti-rollback**: `serial` must be higher than the installed pack's serial (`contract.check_newer`).
 * **Engine and database are one unit**: a new database is a new pack (new serial, new image digest).

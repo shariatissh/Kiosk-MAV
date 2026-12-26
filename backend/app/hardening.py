@@ -30,7 +30,7 @@ RELEASE_DIR = Path(__file__).resolve().parents[2]
 HARDEN_CMD = "sudo kiosk-mav-ctl harden"
 
 HELPERS = ("/usr/local/bin/kiosk-mav-mount", "/usr/local/bin/kiosk-mav-av-update", "/usr/local/bin/kiosk-mav-ctl",
-           "/usr/local/bin/kiosk-mav-verify", "/usr/local/bin/kiosk-mav-release", "/usr/local/bin/kiosk-mav-policy", "/usr/local/bin/kiosk-mav-avpack",
+           "/usr/local/bin/kiosk-mav-verify", "/usr/local/bin/kiosk-mav-release", "/usr/local/bin/kiosk-mav-avpack",
            "/usr/local/bin/kiosk-mav-remote", "/usr/local/bin/kiosk-mav-usb-diagnose",
            "/usr/local/sbin/kiosk-mav-usbguard-policy", "/usr/local/sbin/kiosk-mav-helperd",
            "/usr/local/sbin/kiosk-mav-netctl", "/usr/local/sbin/kiosk-mav-backup", "/usr/local/sbin/kiosk-mav-host",

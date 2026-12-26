@@ -348,6 +348,17 @@ step "System integration (helper daemon, units, credentials, secrets, database, 
 args=("$REL")
 [ "$SKIP_USBGUARD" = 1 ] && args+=(--skip-usbguard)
 bash "$REL/system/deploy/install-system.sh" "${args[@]}"
+# 2.17: the signed policy bundles and heartbeats of 2.0 are gone; say so where they were in use
+if "$REL/.venv/bin/python" - "$B/system-files.tgz" <<'PY'
+import sys, tarfile
+import yaml
+with tarfile.open(sys.argv[1]) as t:
+    old = (yaml.safe_load(t.extractfile("etc/kiosk-mav/config.yaml")) or {}).get("fleet") or {}
+sys.exit(0 if old.get("enabled") else 1)
+PY
+then
+  echo "[WARN] This device took signed policy bundles from a web server (fleet.enabled in config.yaml). Version 2.17 no longer does: its settings stay as they are now. Connect it to the central console instead (docs/CENTRAL.md)."
+fi
 
 step "Starting Kiosk-MAV $NEW_VERSION"
 systemctl restart kiosk-mav-helperd.service

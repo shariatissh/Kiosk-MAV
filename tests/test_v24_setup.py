@@ -270,6 +270,3 @@ def test_installer_and_cli_wiring():
     assert "only the role question" in sh and "Interactive setup wizard" not in sh
     ctl = (ROOT / "system/bin/kiosk-mav-ctl").read_text()
     assert "setup-code)" in ctl and "manage setup-code" in ctl and "setup-status) need_root" in ctl
-    from backend.app.fleet import ALLOWED_SECTIONS
-
-    assert "setup" not in ALLOWED_SECTIONS  # a central bundle can never reopen setup

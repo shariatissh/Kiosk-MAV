@@ -1,32 +1,94 @@
 name: release
-# Publishes kiosk-mav-<version>.tar.gz + .sha256 as GitHub release v<version>.
+# Publishes GitHub release v<version>: kiosk-mav-<version>.tar.gz, and one offline package for each supported Ubuntu
+# (Ubuntu packages, Python wheels and Chromium inside, for a device without internet), each with its .sha256.
 # Runs on a pushed v* tag, or on a push to main whose backend/app/__init__.py version has no release yet.
+# Signed when the repository secret RELEASE_SIGNING_KEY exists (system/release-keys/README.md).
 on:
   push:
     branches: [main]
     tags: ["v*"]
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
-  build:
+  decide:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-      - name: Decide
-        id: v
+      - id: v
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/app/__init__.py)"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "publish=false" >> "$GITHUB_OUTPUT"; else echo "publish=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Build tarball
-        if: steps.v.outputs.publish == 'true'
+  build:
+    needs: decide
+    if: needs.decide.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Known vulnerabilities in the libraries the release ships
+        run: |
+          pip install pip-audit cryptography
+          scripts/audit-deps.sh
+      - name: Build
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: bash scripts/build-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/*
+          compression-level: 0
+  offline:
+    needs: decide
+    if: needs.decide.outputs.publish == 'true'
+    strategy:
+      matrix:
+        ubuntu: ["24.04", "26.04"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq snapd squashfs-tools
+          pip install cryptography pyyaml
+      - name: Build
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: bash scripts/build-release.sh --offline ${{ matrix.ubuntu }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-${{ matrix.ubuntu }}
+          path: dist/*
+          compression-level: 0
+  publish:
+    # an offline package that could not be built (a mirror was down) does not hold back the release; re-run it later
+    needs: [decide, build, offline]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish
-        if: steps.v.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ steps.v.outputs.tag }}" dist/* --target "$GITHUB_SHA" \
-            --title "Kiosk-MAV ${{ steps.v.outputs.tag }}" --notes-file CHANGELOG.md --latest
+          python3 scripts/release-notes.py "${{ needs.decide.outputs.tag }}" > notes.md
+          gh release create "${{ needs.decide.outputs.tag }}" dist/* --target "$GITHUB_SHA" \
+            --title "Kiosk-MAV ${{ needs.decide.outputs.tag }}" --notes-file notes.md --latest

@@ -389,12 +389,8 @@ def reachability_targets() -> list[dict[str, Any]]:
                 add("destinations", d.name, f"{str(c['nfs_export']).split(':', 1)[0]}:2049", 2049)
     finally:
         db.close()
-    f = cfg.fleet
-    if f.enabled or f.policy_url:
-        add("central", "policy", f.policy_url)
-        add("central", "heartbeat", f.heartbeat_url)
-        if f.avpack_url:
-            add("central", "avpacks", f.avpack_url.replace("{engine}", "clamav"))
+    if cfg.fleet.avpack_url:
+        add("central", "avpacks", cfg.fleet.avpack_url.replace("{engine}", "clamav"))
     if cfg.siem.enabled and cfg.siem.host:
         add("siem", f"SIEM ({cfg.siem.protocol.upper()})", f"{cfg.siem.host}:{cfg.siem.port}", 6514,
             note="udp" if cfg.siem.protocol == "udp" else "")

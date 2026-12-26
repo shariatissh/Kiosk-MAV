@@ -269,16 +269,21 @@ class BackupConfig(BaseModel):
 
 
 class FleetConfig(BaseModel):
-    """Phase 4: centrally managed, Ed25519-signed policy bundles."""
+    """Keys this device trusts for signed antivirus packages, and the address of an own package server.
 
-    enabled: bool = False
-    policy_url: str = ""
+    2.17: the signed policy bundles and heartbeats of 2.0 are gone; the central console (2.5) does both. An old
+    config.yaml keeps its package address: it used to be derived from the address of the policy."""
+
     trusted_public_keys: list[str] = Field(default_factory=list)
-    poll_interval_minutes: int = Field(default=15, ge=1, le=1440)
-    heartbeat_url: str = ""
-    kiosk_id: str = ""
-    # 2.2: signed AV update packages ("{engine}" = clamav | kesl); empty = <policy_url folder>/avpacks/{engine}.kmavpack
+    # 2.2: signed AV update packages; "{engine}" = clamav | kesl | eset
     avpack_url: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_policy_url(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("policy_url") and not data.get("avpack_url"):
+            return {**data, "avpack_url": str(data["policy_url"]).rsplit("/", 1)[0] + "/avpacks/{engine}.kmavpack"}
+        return data
 
 
 class SetupConfig(BaseModel):

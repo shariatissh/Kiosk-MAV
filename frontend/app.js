@@ -2933,7 +2933,7 @@ function updateSourceSheet(e) {
           ${u.last_cvd ? `<p class="muted small" style="margin-top:8px">${L("آخرین نصب", "Last install")}: ${esc((u.last_cvd.files || []).map((f) => `${f.file} v${f.version}`).join("، "))} (${esc(when(u.last_cvd.applied_at))})</p>` : ""}
         </div>` : ""}</div>
       <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز وارد نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
-      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید امضای سازمان هنوز تعریف نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط وقتی پذیرفته می‌شوند که با کلیدی امضا شده باشند که کیوسک به آن اعتماد دارد. برای امنیت، این کلید فقط روی خود کیوسک و در فایل config.yaml (fleet.trusted_public_keys) وارد می‌شود؛ همان کلیدی که تنظیمات ارسالی مدیریت متمرکز را هم امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
+      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید امضای سازمان هنوز تعریف نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط وقتی پذیرفته می‌شوند که با کلیدی امضا شده باشند که کیوسک به آن اعتماد دارد. برای امنیت، این کلید فقط روی خود کیوسک و در فایل config.yaml (fleet.trusted_public_keys) وارد می‌شود. کلید را با kiosk-mav-avpack keygen بسازید.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys). Make the key with kiosk-mav-avpack keygen.")}</div></div></div>` : ""}
       ${lastPack ? `<p class="muted small" style="margin-top:12px">${esc(lastPack)}</p>` : ""}
       ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.code === "cdn_blocked" ? cdnBlockedText(u.last_result.until) : u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
       <div class="missing-line hidden" id="us-err" role="alert"></div>`,
@@ -7383,11 +7383,8 @@ async function setupConsole(box) {
 /* ---------------------------------------------------------------- device side: connection to a central console */
 async function agentStatus() { try { return await api("/api/admin/agent"); } catch { return null; } }
 async function drawAgent(box, tabsHtml) {
-  const [a, fl] = await Promise.all([api("/api/admin/agent"), api("/api/admin/fleet").catch(() => null)]);
+  const a = await api("/api/admin/agent");
   const head = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}`;
-  const legacy = fl && fl.enabled ? `<details class="card"><summary class="muted">${L("تنظیمات امضاشده روش قدیمی (config.yaml، نسخه ۲٫۰)", "Older signed policy (config.yaml, version 2.0)")}</summary>
-    <dl class="kv" style="margin-top:8px"><dt>${L("نشانی تنظیمات امضاشده", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd><dt>${L("تنظیمات امضاشده فعلی", "Applied policy")}</dt><dd class="mono">${esc(fl.state?.serial != null ? "#" + fl.state.serial : "—")}</dd>
-    <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></details>` : "";
   if (!a.enrolled) {
     box.innerHTML = `${head}<div class="stack">
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه به کنسول مرکزی وصل نیست", "This device is not connected to a central console")}</div><div class="b-text">${L("همه تنظیمات روی خود دستگاه است. وصل کردن به کنسول اختیاری است، و بعد از آن هم پنل مدیریت خود دستگاه کار می‌کند، مگر گروهی که دستگاه در آن است قفل داشته باشد.", "Every setting is local. Connecting is optional and, like adding a host to vCenter, keeps the local panel unless its group has lockdown.")}</div></div></div>
@@ -7395,7 +7392,7 @@ async function drawAgent(box, tabsHtml) {
         ${field(L("کد اتصال", "Connect code"), `<textarea class="textarea ltr mono" id="ag-code" rows="2" placeholder="kmav://console.example.local:8443/XXXX-XXXX-XXXX-XXXX#…" spellcheck="false"></textarea>`, L("کد را در کنسول مرکزی از «دستگاه‌ها › افزودن دستگاه» بگیرید. کد یک‌بارمصرف است و اثر انگشت گواهی کنسول را دارد، پس دستگاه فقط به همان کنسول وصل می‌شود.", "In the central console: “Devices › Add device”. The code works once and carries the console's certificate fingerprint, so the device connects only to that console."))}
         <div class="missing-line hidden" id="ag-err" role="alert"></div>
         <div><button type="button" class="btn btn-primary" id="ag-connect">${ic("link")}<span>${L("وصل شدن", "Connect")}</span></button></div>
-      </div>${legacy}</div>`;
+      </div></div>`;
     bindTabs(box, "settings");
     $("#ag-connect", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال اتصال…", "Connecting…"), async () => {
       const err = $("#ag-err");
@@ -7432,7 +7429,7 @@ async function drawAgent(box, tabsHtml) {
       <button type="button" class="btn btn-secondary" id="ag-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>
       <button type="button" class="btn btn-quiet" id="ag-leave">${ic("logout")}<span>${L("جدا شدن از کنسول", "Leave the console")}</span></button>
     </div>
-    ${legacy}</div>`;
+    </div>`;
   bindTabs(box, "settings");
   $("#ag-checkin", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ارتباط با کنسول…", "Checking in…"), async () => {
     try { const r = await api("/api/admin/agent/checkin", { method: "POST" }); toast(r.status.last_error ? r.status.last_error : L("ارتباط با کنسول برقرار شد.", "Checked in with the console."), r.status.last_error ? "warn" : "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }

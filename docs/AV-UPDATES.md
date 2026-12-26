@@ -13,7 +13,7 @@ Transfers stop when an engine's signatures are older than **72 hours** and *fail
 | Company mirror | ✓ | ✓ | ✓ | an internal HTTP(S) mirror (ClamAV private mirror, KESL custom source, ESET Mirror Tool / ESET Bridge). Automatic every N hours (4 suggested, at least 1; 0 = by hand). |
 | Management console | | ✓ | ✓ | the vendor's management server the kiosk is registered with: Kaspersky Security Center (TCP 13000/14000) or ESET PROTECT. |
 | Offline package | ✓ | ✓ | ✓ | upload a signed `.kmavpack`, or (ClamAV only, 2.3.3) the official `.cvd` files without an organisation key. |
-| From central management | ✓ | ✓ | ✓ | the signed package from the central console this device is connected to (2.5, mutual TLS), or from the older fleet server (`fleet.avpack_url`). |
+| From central management | ✓ | ✓ | ✓ | the signed package from the central console this device is connected to (2.5, mutual TLS), or from an own web server (`fleet.avpack_url`). |
 
 With a mirror, package or central source, ClamAV's own vendor updates are turned off so they do not overwrite the
 organisation's database. Every source change and every accepted or refused package is audited
@@ -51,11 +51,10 @@ that itself answers 403/429 is reported as "The company mirror refused the reque
 
 ### C. Signed packages (`.kmavpack`), for ClamAV and KESL
 
-Built and signed on a machine that has the signatures, with the organisation's offline Ed25519 key (the same key
-type as fleet policy bundles):
+Built and signed on a machine that has the signatures, with the organisation's offline Ed25519 key:
 
 ```bash
-kiosk-mav-policy keygen org.pem                 # once: Ed25519 key (0600), prints the base64 public key
+kiosk-mav-avpack keygen org.pem                 # once: Ed25519 key (0600), prints the base64 public key
 kiosk-mav-avpack build --engine clamav --from /var/lib/clamav --key org.pem -o clamav.kmavpack
 kiosk-mav-avpack build --engine kesl --from /srv/kesl-updates --key org.pem --label "KESL 2026-12-01"
 kiosk-mav-avpack build --engine eset --from /srv/mirror/eset_upd/LinuxServer --key org.pem

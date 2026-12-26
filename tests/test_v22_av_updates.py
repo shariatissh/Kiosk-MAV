@@ -202,7 +202,7 @@ def test_central_source_pulls_the_signed_pack_and_schedules_itself(env_ctx, help
     pub_dir.mkdir(parents=True)
     _build(tmp_path, key, out="fleet/avpacks/clamav.kmavpack")
     env_ctx["cm"].update_section("fleet", {"trusted_public_keys": [pub],
-                                           "policy_url": f"file://{tmp_path / 'fleet' / 'policy.json'}"})
+                                           "avpack_url": f"file://{tmp_path}/fleet/avpacks/{{engine}}.kmavpack"})
     eng = next(e for e in client.get("/api/scanners", headers=hdr).json() if e["id"] == clam)
     assert eng["update"]["central_url"].endswith("/fleet/avpacks/clamav.kmavpack")
     assert client.put(f"/api/scanners/{clam}/update-settings", headers=hdr,

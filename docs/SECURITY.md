@@ -180,9 +180,9 @@ cannot become a way around the rules or a place where files pile up:
 ## Engine Packs and engine isolation (2.6)
 
 - A pack is used only if its manifest is signed (Ed25519, purpose `kiosk-mav-enginepack-v1`, domain-separated from
-  update packages and fleet policies) by a key in `fleet.trusted_public_keys` or the pinned central-console key, its
+  update packages and manifests) by a key in `fleet.trusted_public_keys` or the pinned central-console key, its
   serial is newer than the installed one (anti-rollback), and it allows the chosen runtime.
-- A container pack is pinned to the signed image digest (`Image=<ref>@<digest>` in the Quadlet unit) and the shim
+- A container pack is pinned to the signed image digest and the shim
   must report the same digest, otherwise the engine is an error.
 - The file is streamed to the shim over a `0660` Unix socket under `/run/kiosk-mav-engines` (group `kiosk-mav`); it
   is never mounted into the container. The container gets `Network=none`, a read-only root, `DropCapability=all`,
@@ -344,9 +344,8 @@ Details in docs/CENTRAL.md. Summary of the security choices:
 
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
-- Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key
-  (`fleet.trusted_public_keys`). Bundles must carry a strictly increasing `serial`, cannot touch identity
-  wiring (`auth.ldap/oidc/local_enabled/local_admin_breakglass`), never the system console settings, and cannot weaken production-locked settings.
+- Antivirus package key: generated offline with `kiosk-mav-avpack keygen`; kiosks only hold the public key
+  (`fleet.trusted_public_keys`).
 
 ## Reporting
 Report vulnerabilities privately to the repository owner, not in public issues.

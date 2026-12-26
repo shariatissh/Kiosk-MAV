@@ -1,4 +1,4 @@
-"""Ed25519 signing of transfer manifests (I14) and fleet policy bundles (Phase 4).
+"""Ed25519 signing of transfer manifests (I14).
 
 The v1 manifest's SHA-256 values were computed by the kiosk itself and nothing bound them to the
 kiosk, so anyone with write access to the staging share could edit files and manifest together.

@@ -2,10 +2,11 @@
 """Kiosk-MAV signed antivirus update packages (2.2).
 
 Build on a machine that can reach the vendor (or your mirror), sign with the organisation's offline key (the
-same Ed25519 key as fleet policy bundles, ``kiosk-mav-policy keygen``), then either upload the package in the
-admin panel (Antivirus › engine › Update source › Upload package) or publish it on the central server as
-``<policy folder>/avpacks/<engine>.kmavpack`` for kiosks whose source is "central management".
+Ed25519 key that ``keygen`` makes; its public half goes into ``fleet.trusted_public_keys`` of the kiosks), then either
+upload the package in the admin panel (Antivirus › engine › Update source › Upload package) or publish it on a web
+server and give its address in ``fleet.avpack_url`` to kiosks whose source is "central management".
 
+  kiosk-mav-avpack keygen org.pem                          # once: a key file (0600) and its public half
   kiosk-mav-avpack build --engine clamav --from /var/lib/clamav --key org.pem -o clamav.kmavpack
   kiosk-mav-avpack build --engine kesl --from /srv/kesl-updates --key org.pem --label "KESL 2026-12-01"
   kiosk-mav-avpack build --engine eset --from /srv/mirror/eset_upd/LinuxServer --key org.pem
@@ -106,6 +107,22 @@ def collect(engine: str, src: Path) -> list[tuple[Path, str]]:
     return out
 
 
+def cmd_keygen(a) -> int:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    s = _ser()
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())
+    fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(pem)
+    raw = _raw_pub(key.public_key())
+    print(f"private key: {a.out} (keep offline)")
+    print(f"key_id:      {hashlib.sha256(raw).hexdigest()[:16]}")
+    print(f"public key (fleet.trusted_public_keys): {base64.b64encode(raw).decode()}")
+    return 0
+
+
 def cmd_build(a) -> int:
     key = load_private(Path(a.key))
     files = collect(a.engine, Path(a.src))
@@ -166,6 +183,9 @@ def cmd_verify(a) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Kiosk-MAV signed antivirus update packages.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("keygen")
+    p.add_argument("out")
+    p.set_defaults(fn=cmd_keygen)
     p = sub.add_parser("build")
     p.add_argument("--engine", choices=["clamav", "kesl", "eset"], required=True)
     p.add_argument("--from", dest="src", required=True, help="ClamAV database folder, KESL update folder or ESET LinuxServer folder")

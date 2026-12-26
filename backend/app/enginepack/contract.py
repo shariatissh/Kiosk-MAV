@@ -2,7 +2,7 @@
 
 A pack lives in ``<data_dir>/engine-packs/<pack_id>/`` as ``manifest.json`` plus ``manifest.sig``. The
 signature is Ed25519 with the purpose ``kiosk-mav-enginepack-v1`` (domain separation: an antivirus update
-package or a fleet policy signature can never be replayed as a pack signature) by a key the kiosk trusts:
+package or a manifest signature can never be replayed as a pack signature) by a key the kiosk trusts:
 ``fleet.trusted_public_keys`` or the key of the central console the kiosk is connected to, the same keys as
 for signature update packages. A pack whose manifest is unsigned, signed by an unknown key, malformed, or
 older than the one installed before (``serial``, anti-rollback) is never used.

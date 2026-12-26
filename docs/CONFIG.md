@@ -71,10 +71,15 @@ Bind password and client secret are stored encrypted in the vault (`*_secret`/`*
 `network_rollback_seconds` (90, 30–600), `allow_remote_network_changes` (false), `allow_power_actions` (true),
 `extra_targets` (reachability check, `host:port` or URL), `shell_idle_minutes` (10), `shell_max_minutes` (60).
 
-## `fleet` — signed policy bundles (before 2.5, still supported)
+## `fleet` — keys for signed antivirus packages
 
-`enabled`, `policy_url`, `trusted_public_keys` (also the keys that may sign `.kmavpack` antivirus packages; **set
-only here**, never from the web), `poll_interval_minutes` (15), `heartbeat_url`, `kiosk_id`, `avpack_url`.
+| Key | Default | Meaning |
+| :--- | :--- | :--- |
+| `trusted_public_keys` | [] | keys that may sign `.kmavpack` and `.kmavengine` files (`kiosk-mav-avpack keygen`); on a kiosk **set only here**, never from the web |
+| `avpack_url` | "" | an own web server with packages, for the source *From central management* on a kiosk without the console: `https://…/{engine}.kmavpack` |
+
+2.17 removed the signed policy bundles of 2.0 (`enabled`, `policy_url`, `heartbeat_url`, `poll_interval_minutes`,
+`kiosk_id`); the central console does this. An upgrade turns an old `policy_url` into the `avpack_url` it implied.
 
 ## `setup` (2.4)
 

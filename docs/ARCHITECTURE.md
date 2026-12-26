@@ -58,14 +58,13 @@ A complete picture with diagrams (kiosk, console, the link between them, network
 | `backend/app/usb/` | drive detection, browsing, archives as virtual folders |
 | `backend/app/pipeline/` | pre-flight, the transfer engine, worker pool |
 | `backend/app/scanners/` | engine drivers (ClamAV, YARA, KESL, ICAP, REST, CLI presets, `pack_scanner.py` for Engine Packs), deep validator, verdict rules, update sources (with the ClamAV slot view and rollback) |
-| `backend/app/enginepack/` | 2.6 Engine Packs: `contract.py` (signed manifest), `protocol.py` + `shim.py` + `client.py` (`kmav-shim/1`), `runtime.py` (host/container/network, describe, Quadlet), `resources.py` (RAM budget, parallel engines) |
+| `backend/app/enginepack/` | 2.6 Engine Packs: `contract.py` (signed manifest), `protocol.py` + `shim.py` + `client.py` (`kmav-shim/1`), `runtime.py` (host/container/network, describe), `resources.py` (RAM budget, parallel engines) |
 | `backend/app/storage/` | destination drivers (SMB, SFTP, NFS, local) and secure org storage |
 | `backend/app/central/` | 2.5 console (`console.py`, `ca.py`, `profile.py`, `state.py`, `monitor.py`, `packs.py`) and device agent (`agent.py`) |
 | `backend/app/mav.py` | web MAV upload and scan (role mav) |
 | `backend/app/filetest.py` | 2.13 administrator's File test: dry run of the transfer checks on one or more uploaded files (2.16: as one transfer), live job API |
 | `backend/app/setup.py` | first-run setup API |
 | `backend/app/system_router.py`, `sysdiag.py` | system & network console, diagnostics |
-| `backend/app/fleet.py` | pre-2.5 signed policy bundles from a fleet server (still supported) |
 | `backend/app/audit.py` | hash-chained audit log, SIEM forwarding |
 | `backend/app/admin_guide.js` | administrators' guide, served only by `GET /api/guide/admin.js` |
 | `frontend/` | the whole UI: `app.js` (no build step, no framework), `guide.js` (public guide), `styles.css`, vendored fonts, icons, xterm.js, noVNC |

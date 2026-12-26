@@ -203,7 +203,7 @@ A/B slots; the installer and upgrade do it), `--rollback` (previous database, sa
 
 Other tools: `kiosk-mav-verify` (check a delivered folder against its signed manifest; add `--receipt receipt.zip`
 when the destination does not keep the receipt in the folder), `kiosk-mav-avpack`
-(build/verify signed antivirus packages), `kiosk-mav-policy` (offline keys and signed fleet policy bundles).
+(make the signing key, build and verify signed antivirus packages).
 
 ## Where things are on disk
 

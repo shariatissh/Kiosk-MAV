@@ -262,12 +262,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
 
 
 def central_pack_url(engine_type: str) -> str:
-    fleet = get_config_manager().config.fleet
-    if fleet.avpack_url:
-        return fleet.avpack_url.replace("{engine}", engine_type)
-    if not fleet.policy_url:
-        return ""
-    return fleet.policy_url.rsplit("/", 1)[0] + f"/avpacks/{engine_type}{PACK_SUFFIX}"
+    return get_config_manager().config.fleet.avpack_url.replace("{engine}", engine_type)
 
 
 def fetch_central_pack(engine_type: str, dest: Path) -> None:

@@ -207,7 +207,7 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bi
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-release" /usr/local/bin/kiosk-mav-release
 # 2.17: from now on only releases signed by the keys this one brings are installed (none: as before, with a warning)
 "$PY" /usr/local/bin/kiosk-mav-release trust "$REL" | sed 's/^/  - /' || true
-install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
+rm -f /usr/local/bin/kiosk-mav-policy  # until 2.16: signed policy bundles; "kiosk-mav-avpack keygen" makes the key now
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-avpack" /usr/local/bin/kiosk-mav-avpack
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-remote" /usr/local/bin/kiosk-mav-remote
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usb-diagnose" /usr/local/bin/kiosk-mav-usb-diagnose

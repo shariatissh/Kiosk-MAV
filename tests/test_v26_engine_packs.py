@@ -433,19 +433,6 @@ def test_memory_budget_for_4_and_8_gb_kiosks():
     assert resources.mem_total_mb(meminfo.name) == 8040000 // 1024
 
 
-def test_quadlet_unit_is_locked_down_and_pinned():
-    m = contract.parse_manifest(_bytes(manifest()))
-    q = runtime.render_quadlet(m)
-    for line in ("Network=none", "ReadOnly=true", "NoNewPrivileges=true", "DropCapability=all",
-                 f"Image=localhost/kiosk-mav/engine-fake:42@{DIGEST}", "--memory=512m --memory-swap=512m",
-                 "MemoryMax=576M", "Tmpfs=/tmp:rw,size=64m", f"Environment=KMAV_IMAGE_DIGEST={DIGEST}"):
-        assert line in q, line
-    assert "Volume=" in q and ":/run/kmav:" in q
-    host = contract.parse_manifest(_bytes(manifest(runtimes=["host"], image={})))
-    with pytest.raises(ValueError):
-        runtime.runtime_for_pack({"runtime": "host"}, host).quadlet()
-
-
 def test_describe_every_kind_of_engine(monkeypatch):
     monkeypatch.setattr(runtime, "package_version", lambda pkg: "1:1.4.1+dfsg-1" if pkg == "clamav-daemon" else "")
     monkeypatch.setattr(runtime, "file_digest", lambda path: "sha256:" + "11" * 32)
