@@ -172,6 +172,8 @@ def _check(db: Session, rec: QuarantineRecord, tx: TransferSession, plain: Path)
     val = validate_media_file(plain, rec.original_path, policy)
     if val.status != ValidationStatus.VALID:
         raise _Kept("CONTENT", str(val.reason))
+    if val.rebuild:  # given back as it was, never changed: a file with active content the role does not allow stays
+        raise _Kept("CONTENT", "active content: " + ", ".join(val.active_content or []))
     scanners = discount_unhealthy(get_active_scanners(db=db), snap)
     results = scan_file_multi_engine(plain, scanners)
     hits = [r for r in results if r.verdict == ScanVerdict.INFECTED]

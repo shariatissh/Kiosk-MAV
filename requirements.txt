@@ -22,6 +22,7 @@ smbprotocol>=1.14.0
 python-magic>=0.4.27
 defusedxml>=0.7.1
 pillow>=10.4.0
+pypdf>=6.0
 
 # Central console: CVSS v4.0 scores of vulnerabilities
 cvss>=3.6

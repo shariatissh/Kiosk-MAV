@@ -1,4 +1,7 @@
-"""Content Disarm & Reconstruction for still images (Phase 4, opt-in per policy).
+"""Content Disarm & Reconstruction: still images (Phase 4, opt-in per policy) and, since 2.17, documents with active
+content for roles that ask for it (``docclean.py``; ``plan`` and ``prepare`` below serve both).
+
+Images:
 
 When ``policy.cdr_images`` is on, supported raster images are decoded and re-encoded from pixels into
 a brand-new file: anything that is not pixel data (appended payloads, malformed segments, exploit
@@ -33,7 +36,9 @@ def supports(ext: str) -> bool:
     return ext.lower() in CDR_EXTS
 
 
-def left_out_reason(exc: Exception) -> str:
+def left_out_reason(exc: Exception, kind: str = "image") -> str:
+    if kind == "document":
+        return f"این سند محتوای فعال (مثل ماکرو) دارد و ساختن نسخه بدون آن ممکن نشد، پس منتقل نشد: {exc}"
     return f"بازسازی این عکس ممکن نشد (فایل خراب است یا اندازه‌اش بیش از حد است)، پس منتقل نشد: {exc}"
 
 
@@ -126,3 +131,37 @@ def _reconstruct(src: Path, dst: Path) -> dict[str, Any]:
     if extra > 0:
         out["extra_pictures_removed"] = extra
     return out
+
+
+def plan(rel_path: str, val: Any, policy: Any) -> str:
+    """How a checked file is rebuilt before it is sent: "document", "image" or "" (it goes as it is)."""
+    if getattr(val, "rebuild", False):
+        return "document"
+    return "image" if policy.cdr_images and supports(Path(rel_path).suffix.lstrip(".")) else ""
+
+
+def prepare(kind: str, src: Path, folder: Path, name: str, rel_path: str, val: Any, taken: set[str]) -> tuple[Path, str, dict[str, Any], str]:
+    """Makes the copy that is sent, as ``folder/name.<ext>``: (path, sha256, info for the receipt, name at the
+    destination). A macro document gets the name of the format without macros; ``taken`` = lower-case names in use."""
+    if kind == "document":
+        from backend.app import docclean
+
+        new_rel = docclean.clean_name(rel_path, taken)
+        dst = folder / f"{name}{Path(new_rel).suffix.lower()}"
+        ext = val.validate_as if docclean.supports(val.validate_as) else Path(rel_path).suffix.lstrip(".").lower()
+        try:
+            removed = docclean.rebuild_checked(src, dst, ext)
+        except docclean.CleanError as exc:
+            raise CdrError(str(exc)) from exc
+        info: dict[str, Any] = {"kind": "document", "removed": removed, "found": list(val.active_content or [])}
+        if new_rel != rel_path:
+            info["original_path"] = rel_path
+        h = hashlib.sha256()
+        with dst.open("rb") as f:
+            while chunk := f.read(1024 * 1024):
+                h.update(chunk)
+        return dst, h.hexdigest(), info, new_rel
+    dst = folder / f"{name}{Path(rel_path).suffix.lower()}"
+    sha, info = reconstruct(src, dst)
+    dst.chmod(0o640)
+    return dst, sha, info, rel_path

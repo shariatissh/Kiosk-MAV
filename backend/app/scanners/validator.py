@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from backend.app import docclean
 from backend.app.config import SecurityPolicyConfig
 from backend.app.scanners import documents, filetype
 from backend.app.scanners.software import SOFTWARE_EXTS
@@ -88,6 +89,7 @@ class ValidationResult:
     real_type: str = ""       # what the content really is (English), when it differs from the extension
     real_type_fa: str = ""
     validate_as: str = ""     # the extension whose checks were applied
+    rebuild: bool = False     # 2.17: the role's "clean" setting: it goes on only as a copy without ``active_content``
 
     def note_dict(self) -> dict[str, str] | None:
         if not self.note:
@@ -156,7 +158,11 @@ def _active_content_result(ext: str, path: Path, policy: SecurityPolicyConfig, m
         findings = documents.find_active_content(ext, path)
     if claimed in filetype.TEXT_WITH_OWN_CHECK and claimed != ext:
         findings = list(findings) + documents.find_active_content(claimed, path)
-    if findings and getattr(policy, "active_content_action", "block") != "allow":
+    action = getattr(policy, "active_content_action", "block")
+    if findings and action == "clean" and docclean.supports(ext) and not any(f.startswith("Encrypted") for f in findings):
+        return ValidationResult(status=ValidationStatus.VALID, detected_mime=mime, active_content=findings, rebuild=True,
+                                reason="Goes on as a copy without: " + ", ".join(findings))
+    if findings and action != "allow":
         return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime=mime, active_content=findings,
                                 reason="محتوای فعال در سند (برای نقش شما مجاز نیست): " + "، ".join(findings))
     if findings:
@@ -371,12 +377,13 @@ def validate_media_file(
     v_ext = pre.validate_as or ext
 
     active: list[str] | None = pre.active_content
+    rebuild = pre.rebuild
     if v_ext in documents.ALL_EXTS or v_ext in ("html", "xml-office"):
         # always re-run on the scratch copy (the bytes that are actually released), whatever the preflight saw
         doc = _active_content_result(v_ext, file_path, policy, pre.detected_mime, pre, claimed=ext)
         if doc is not None and doc.status != ValidationStatus.VALID:
             return _with(doc, pre)
-        active = doc.active_content if doc is not None else None
+        active, rebuild = (doc.active_content, doc.rebuild) if doc is not None else (None, False)
 
     problem = None if (v_ext in documents.ALL_EXTS or v_ext in ("html", "xml-office")) else check_structure(
         v_ext, file_path, reject_trailing_data=policy.reject_trailing_data)
@@ -402,9 +409,10 @@ def validate_media_file(
     return _with(ValidationResult(
         status=ValidationStatus.VALID,
         detected_mime=pre.detected_mime,
-        reason="Valid bit-exact file" + (" (allowed active content: " + ", ".join(active) + ")" if active else ""),
+        reason="Valid bit-exact file" + (" (allowed active content: " + ", ".join(active) + ")" if active and not rebuild else ""),
         media_info=media_info,
         active_content=active,
+        rebuild=rebuild,
     ), pre)
 
 

@@ -419,3 +419,111 @@ def test_period_report_of_a_console_and_a_scan_server(ctx):  # noqa: F811
         m = period_report.mav(db, a, b)
         assert m["scans"] == {"count": 2, "clean": 1, "threat": 1, "failed": 0, "bytes": 10} and m["incidents"][0]["project"] == "a.pdf"
         assert period_report.console(db, a - timedelta(days=9), a)["transfers"]["count"] == 0
+
+
+# ======================================================================= 93: Office and PDF without their active parts
+ACTIVE = Path(__file__).parent / "fixtures" / "active"
+EXTS = ["docm", "docx", "xlsm", "xlsx", "pptx", "pdf", "rtf", "csv", "odt", "doc", "jpg"]
+
+
+def _clean_role(c, action="clean"):
+    r = c["client"].post("/api/admin/roles", headers=c["admin"], json={
+        "name": "office", "display_name": "Office", "allowed_extensions": EXTS, "active_content_action": action})
+    assert r.status_code == 200 and r.json()["active_content_action"] == action, r.text
+
+
+@pytest.mark.parametrize("name,new,gone,kept", [
+    ("evil.docm", "evil.docx", {"VBA macros", "Remote template", "DDE field", "Embedded object (oleObject1.bin)"}, b"HELLO"),
+    ("evil.xlsm", "evil.xlsx", {"VBA macros", "Embedded object (oleObject1.bin)"}, b"SHEETTEXT"),
+    ("evil.pptx", "evil.pptx", {"Embedded object (oleObject1.bin)"}, b"SLIDETEXT"),
+    ("evil.odt", "evil.odt", {"Macros", "Script event handlers"}, b"HELLO"),
+    ("evil.pdf", "evil.pdf", {"JavaScript", "Embedded file", "Launch action", "Form that sends data out"}, None),
+    ("evil.rtf", "evil.rtf", {"Embedded object", "Remote template", "DDE field"}, b"BEFORE"),
+    ("evil.csv", "evil.csv", {"Formulas that call out (2)"}, b"-5,+3"),
+])
+def test_active_content_is_taken_out_and_the_document_stays(tmp_path, name, new, gone, kept):
+    import zipfile
+
+    from backend.app import docclean
+    from backend.app.scanners.documents import find_active_content
+
+    src = ACTIVE / name
+    ext = src.suffix[1:]
+    assert find_active_content(ext, src)
+    dst = tmp_path / docclean.clean_name(name, set())
+    assert dst.name == new
+    assert set(docclean.rebuild_checked(src, dst, ext)) == gone
+    assert find_active_content(dst.suffix[1:], dst) == []
+    if ext == "pdf":
+        from pypdf import PdfReader
+
+        a, b = PdfReader(str(src)), PdfReader(str(dst))
+        assert [p.extract_text() for p in a.pages] == [p.extract_text() for p in b.pages] and len(b.outline) == len(a.outline)
+        assert sum(len(p.get("/Annots", [])) for p in b.pages) == 4  # web links stay; the form button does nothing now
+    elif zipfile.is_zipfile(dst):
+        with zipfile.ZipFile(dst) as z:
+            assert z.testzip() is None and not [n for n in z.namelist() if n.endswith(".bin") and "vba" in n]
+            assert any(kept in z.read(n) for n in z.namelist())
+            if ext == "docm":
+                doc = z.read("word/document.xml")
+                assert b"FIELDRESULT" in doc and b"imagedata" in doc and b"OLEObject" not in doc  # result and picture stay
+    else:
+        assert kept in dst.read_bytes()
+    assert list(tmp_path.iterdir()) == [dst]
+
+
+def test_what_cannot_be_rebuilt_is_refused(tmp_path):
+    import zipfile
+
+    from backend.app import docclean
+
+    def refuse(data: bytes, ext: str, why: str) -> None:
+        src = tmp_path / f"x.{ext}"
+        src.write_bytes(data)
+        out = tmp_path / f"out.{docclean.WITHOUT_MACROS.get(ext, ext)}"
+        with pytest.raises(docclean.CleanError, match=why):
+            docclean.rebuild_checked(src, out, ext)
+        assert not out.exists()
+
+    refuse((ACTIVE / "plain.pdf").read_bytes(), "pdf", "nothing could be taken out")
+    refuse(b"%PDF-1.4 broken", "pdf", "")
+    refuse(b"\xd0\xcf\x11\xe0" + b"\0" * 600, "doc", "not rebuilt")
+    refuse(b"{\\rtf1 {\\object {\\objdata 01", "rtf", "not closed")
+    p = tmp_path / "m.zip"
+    with zipfile.ZipFile(ACTIVE / "evil.xlsm") as z, zipfile.ZipFile(p, "w") as o:
+        for i in z.infolist():
+            o.writestr(i.filename, z.read(i))
+        o.writestr("xl/macrosheets/sheet1.xml", "<x/>")
+    refuse(p.read_bytes(), "xlsm", "Excel 4.0")
+    p.unlink()
+    with zipfile.ZipFile(ACTIVE / "evil.docm") as z, zipfile.ZipFile(p, "w") as o:
+        for i in z.infolist():
+            d = z.read(i)
+            o.writestr(i.filename, b'<!DOCTYPE x [<!ENTITY a "b">]>' + d if i.filename == "word/document.xml" else d)
+    refuse(p.read_bytes(), "docm", "entity")
+
+
+def test_a_role_that_cleans_documents(ctx):  # noqa: F811
+    usb: Path = ctx["mock_usb"]
+    for f in ("evil.docm", "evil.pdf", "plain.pdf"):
+        (usb / f).write_bytes((ACTIVE / f).read_bytes())
+    (usb / "evil.docx").write_bytes((ACTIVE / "evil.docm").read_bytes())  # a macro document that says .docx
+    _clean_role(ctx)
+    t, _files = _tx(ctx, "TX-CLEAN", user_role="office")
+    assert t.status == "completed", t.status_message
+    tree = _tree(ctx)
+    names = {Path(p).name for p in tree}
+    assert {"evil.pdf", "plain.pdf", "evil.docx", "evil (2).docx"} <= names and "evil.docm" not in names
+    out = {Path(p).name: next(ctx["staging_dir"].rglob(Path(p).name)) for p in tree}
+    assert out["plain.pdf"].read_bytes() == (ACTIVE / "plain.pdf").read_bytes()  # nothing active: bit for bit
+    from backend.app.scanners.documents import find_active_content
+
+    for n in ("evil.pdf", "evil.docx", "evil (2).docx"):
+        assert find_active_content(n.rsplit(".", 1)[1], out[n]) == []
+    m = json.loads(t.manifest_json)
+    entry = next(f for f in m["files"] if f.get("cdr", {}).get("original_path") == "evil.docm")
+    assert entry["path"] == "evil (2).docx" and "VBA macros" in entry["cdr"]["removed"]
+    import hashlib
+
+    assert entry["sha256"] == hashlib.sha256(out["evil (2).docx"].read_bytes()).hexdigest()
+    assert len(_audits("transfer.active_content_removed")) == 3 and not _audits("transfer.active_content_allowed")

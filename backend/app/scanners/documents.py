@@ -315,7 +315,8 @@ def _ooxml_active_zip(zf: zipfile.ZipFile, depth: int = 0) -> list[str]:
                     continue
                 text = _xml_text(data)
                 if n == "[content_types].xml":
-                    if re.search(r"macroEnabled|vbaProject", text, re.I):
+                    # 2.17: a binary workbook (.xlsb) always calls itself "macroEnabled", with or without macros
+                    if re.search(r"macroEnabled|vbaProject", text.replace("application/vnd.ms-excel.sheet.binary.macroEnabled.main", ""), re.I):
                         found.append("Macro-enabled content type")
                 elif n.endswith(".rels"):
                     if _external_loads(text):

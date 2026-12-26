@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.app import __version__, software_gate
+from backend.app import __version__, cdr, software_gate
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -553,6 +553,7 @@ def run_transfer_pipeline(
         # instead of once per file (ESET's and Kaspersky's scanners load their whole engine at every start),
         # and every engine still gives every file its own verdict. Then each file is decided and saved in order.
         live["valid_bytes"] = live["left_bytes"] = pre.valid_bytes
+        names_used = {it.rel.lower() for it in pre.valid}  # a rebuilt document may need another name
         done_before = [0]
         for it in pre.valid:
             done_before.append(done_before[-1] + it.size)
@@ -774,56 +775,54 @@ def run_transfer_pipeline(
                                 _outcome(rel_path, fstatus, size_bytes, why)
                                 continue
 
-                        # Optional CDR for still images (Phase 4)
-                        upload_path, upload_sha = scratch_file, file_sha256
+                        # CDR: still images (policy) and documents with active content (role "clean", 2.17)
+                        upload_path, upload_sha, send_as = scratch_file, file_sha256, rel_path
                         cdr_info: dict[str, Any] | None = None
-                        if policy.cdr_images:
-                            from backend.app import cdr
-
-                            ext = Path(rel_path).suffix.lstrip(".").lower()
-                            if cdr.supports(ext):
-                                cdr_file = scratch_session_dir / f"c_{idx:06d}.{ext}"
-                                try:
-                                    cdr_sha, info = cdr.reconstruct(scratch_file, cdr_file)
-                                except cdr.CdrError as exc:
-                                    # 2.17: this one picture is left out like any damaged file; the rest goes on
-                                    why = cdr.left_out_reason(exc)
-                                    c.blocked += 1
-                                    c.processed += 1
-                                    db.add(TransferFile(
-                                        session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
-                                        sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
-                                        reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
-                                    record_audit(action="transfer.file_not_transferred", actor=username,
-                                                 severity="WARNING", resource_type="transfer_session",
-                                                 resource_id=session_id,
-                                                 details={"file": rel_path, "sha256": file_sha256,
-                                                          "verdict": "damaged", "reason": why})
-                                    manifest_files.append({"path": rel_path, "size_bytes": size_bytes,
-                                                           "sha256": file_sha256, "status": "blocked_policy",
-                                                           "reason": why})
-                                    _outcome(rel_path, "blocked_policy", size_bytes, why)
-                                    continue
-                                os.chmod(cdr_file, 0o640)
-                                cdr_decision = evaluate_scan_results(scan_file_multi_engine(cdr_file, active_scanners), policy)
-                                if not cdr_decision.releasable:
-                                    raise RuntimeError(f"Reconstructed image for '{rel_path}' failed scanning: {cdr_decision.reason}")
-                                upload_path, upload_sha = cdr_file, cdr_sha
-                                cdr_info = {"original_sha256": file_sha256, **info}
+                        if kind := cdr.plan(rel_path, val, policy):
+                            try:
+                                cdr_file, cdr_sha, info, send_as = cdr.prepare(
+                                    kind, scratch_file, scratch_session_dir, f"c_{idx:06d}", rel_path, val, names_used)
+                            except cdr.CdrError as exc:
+                                # 2.17: this one file is left out like any damaged file; the rest goes on
+                                why = cdr.left_out_reason(exc, kind)
+                                c.blocked += 1
+                                c.processed += 1
+                                db.add(TransferFile(
+                                    session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                    sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
+                                    reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                                record_audit(action="transfer.file_not_transferred", actor=username,
+                                             severity="WARNING", resource_type="transfer_session",
+                                             resource_id=session_id,
+                                             details={"file": rel_path, "sha256": file_sha256,
+                                                      "verdict": "damaged" if kind == "image" else "active_content", "reason": why})
+                                manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
+                                                       "status": "blocked_policy", "reason": why})
+                                _outcome(rel_path, "blocked_policy", size_bytes, why)
+                                continue
+                            cdr_decision = evaluate_scan_results(scan_file_multi_engine(cdr_file, active_scanners), policy)
+                            if not cdr_decision.releasable:
+                                raise RuntimeError(f"The rebuilt copy of '{rel_path}' failed scanning: {cdr_decision.reason}")
+                            upload_path, upload_sha = cdr_file, cdr_sha
+                            cdr_info = {"original_sha256": file_sha256, **info}
+                            names_used.add(send_as.lower())
 
                         _emit("running", f"Saving {rel_path}", stage="save")
-                        storage_driver.upload_file(local_path=upload_path, rel_file_path=rel_path,
+                        storage_driver.upload_file(local_path=upload_path, rel_file_path=send_as,
                                                    expected_sha256=upload_sha, cancel_event=cancel_ev)
                         c.clean += 1
                         c.processed += 1
                         c.transferred += size_bytes
                         db.add(TransferFile(session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
                                             sha256=upload_sha, detected_mime=val.detected_mime, status="clean",
-                                            reason="Verified clean" + (" (CDR reconstructed)" if cdr_info else "")
+                                            reason="Verified clean" + (
+                                                "" if not cdr_info else " (CDR reconstructed)" if cdr_info.get("kind") != "document" else
+                                                f" (rebuilt without: {', '.join(cdr_info['removed'])[:300]}"
+                                                + (f"; saved as {send_as})" if send_as != rel_path else ")"))
                                             + (f" | {val.note}" if val.note else ""),
                                             scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
                         entry: dict[str, Any] = {
-                            "path": rel_path, "size_bytes": size_bytes, "sha256": upload_sha, "mime": val.detected_mime,
+                            "path": send_as, "size_bytes": upload_path.stat().st_size, "sha256": upload_sha, "mime": val.detected_mime,
                             "status": "clean", "verified_read_back": True,
                             "scanners": [{"engine": r.engine_name, "verdict": r.verdict.value, "ms": r.duration_ms} for r in scan_results],
                         }
@@ -836,7 +835,11 @@ def run_transfer_pipeline(
                             record_audit(action="transfer.software_released", actor=username, severity="WARNING",
                                          resource_type="transfer_session", resource_id=session_id,
                                          details={"file": rel_path, **software_approval})
-                        if val.active_content:
+                        if cdr_info and cdr_info.get("kind") == "document":
+                            record_audit(action="transfer.active_content_removed", actor=username, severity="WARNING",
+                                         resource_type="transfer_session", resource_id=session_id,
+                                         details={"file": rel_path, "saved_as": send_as, "sha256": upload_sha, **cdr_info})
+                        elif val.active_content:
                             entry["active_content_allowed"] = val.active_content
                             record_audit(action="transfer.active_content_allowed", actor=username, severity="WARNING",
                                          resource_type="transfer_session", resource_id=session_id,
@@ -847,6 +850,8 @@ def run_transfer_pipeline(
                         ev_clean: dict[str, Any] = {"path": rel_path, "status": "clean", "size_bytes": size_bytes}
                         if val.note:
                             ev_clean["note"] = val.note_dict()
+                        if cdr_info and cdr_info.get("kind") == "document":
+                            ev_clean["rebuilt"] = {"removed": cdr_info["removed"], "saved_as": send_as}
                         _emit("running", f"Transferred {c.clean}/{c.total_files}: {rel_path}", current_file=rel_path,
                               recent_event=ev_clean)
                     finally:

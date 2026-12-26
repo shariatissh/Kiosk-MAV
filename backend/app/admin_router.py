@@ -511,7 +511,7 @@ class RoleProfileCreate(BaseModel):
     max_files_per_session: int = Field(default=0, ge=0, le=1000000)
     allowed_extensions: list[str] | None = None  # None = the default media formats
     allowed_destination_ids: list[int] = Field(default_factory=list)
-    active_content_action: Literal["block", "allow"] = "block"
+    active_content_action: Literal["block", "allow", "clean"] = "block"
     archive_action: Literal["extract", "block"] = "extract"
     software_action: Literal["block", "approved"] = "block"
     software_approvals: int = Field(default=1, ge=1, le=2)  # 2.15: administrators who must approve a held file
@@ -526,7 +526,7 @@ class RoleProfileUpdate(BaseModel):
     max_files_per_session: int | None = Field(default=None, ge=0, le=1000000)
     allowed_extensions: list[str] | None = None
     allowed_destination_ids: list[int] | None = None
-    active_content_action: Literal["block", "allow"] | None = None
+    active_content_action: Literal["block", "allow", "clean"] | None = None
     archive_action: Literal["extract", "block"] | None = None
     software_action: Literal["block", "approved"] | None = None
     software_approvals: int | None = Field(default=None, ge=1, le=2)

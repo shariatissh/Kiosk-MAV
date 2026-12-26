@@ -36,6 +36,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from backend.app import cdr
 from backend.app.auth.security import CurrentUser, require_admin
 from backend.app.config import get_config_manager
 from backend.app.db import get_db
@@ -508,22 +509,23 @@ def _run(job: FileTestJob) -> dict[str, Any]:
                     continue
                 e["software_approved"] = True
             e.update(outcome="pass", reason=decision.reason, rule={"code": "role_format"})
-            if policy.cdr_images:
-                from backend.app import cdr
-
-                if cdr.supports(e["ext"]):
-                    # 2.17: rebuilt for real, as the transfer will do, and the copy is scanned as well
+            if kind := cdr.plan(rel, vals[rel], policy):
+                # 2.17: rebuilt for real, as the transfer will do, and the copy is scanned as well
+                rebuilt: Path | None = None
+                try:
+                    rebuilt, _sha, info, saved_as = cdr.prepare(kind, srcs[rel], drive.parent, f"cdr_{secrets.token_hex(6)}", rel,
+                                                                vals[rel], {r.lower() for r in srcs})
                     e["cdr"] = True
-                    rebuilt = drive.parent / f"cdr_{secrets.token_hex(6)}.{e['ext']}"
-                    try:
-                        cdr.reconstruct(srcs[rel], rebuilt)
-                        rebuilt.chmod(0o640)
-                        again = evaluate_scan_results(scan_file_multi_engine(rebuilt, scanners), policy)
-                        if not again.releasable:
-                            e.update(outcome="stops", reason=again.reason, rule={"code": "scan_error"})
-                    except cdr.CdrError as exc:
-                        e.update(outcome="not_transferred", reason=cdr.left_out_reason(exc), rule={"code": "cdr"})
-                    finally:
+                    if kind == "document":
+                        e["rebuilt"] = {"removed": info["removed"], "saved_as": saved_as}
+                    again = evaluate_scan_results(scan_file_multi_engine(rebuilt, scanners), policy)
+                    if not again.releasable:
+                        e.update(outcome="stops", reason=again.reason, rule={"code": "scan_error"})
+                except cdr.CdrError as exc:
+                    e.update(outcome="not_transferred", reason=cdr.left_out_reason(exc, kind),
+                             rule={"code": "cdr" if kind == "image" else "active_content"})
+                finally:
+                    if rebuilt is not None:
                         rebuilt.unlink(missing_ok=True)
 
         files = sorted(entries.values(), key=lambda x: (ORDER.index(x["outcome"] or "pass"), x["path"]))

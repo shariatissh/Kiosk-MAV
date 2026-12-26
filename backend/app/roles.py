@@ -32,7 +32,7 @@ class EffectiveRolePolicy:
     max_files_per_session: int  # 0 = unlimited
     allowed_extensions: list[str]
     allowed_destination_ids: list[int]  # empty = all enabled destinations
-    active_content_action: str = "block"  # 2.2: block | allow (documents with macros, JavaScript, ...)
+    active_content_action: str = "block"  # 2.2: block | allow | clean (2.17) (documents with macros, JavaScript, ...)
     archive_action: str = "extract"  # 2.2: extract (zip/7z/rar/tar open as folders) | block (archive is a file)
     software_action: str = "block"  # 2.7: block | approved (programs, scripts, disk images: approved SHA-256 only)
 
@@ -139,7 +139,7 @@ def get_effective_role_policy(
             # nothing, and only formats the validator can verify count.
             allowed_extensions=exts,
             allowed_destination_ids=dest_ids,
-            active_content_action="allow" if (row.active_content_action or "block") == "allow" else "block",
+            active_content_action=row.active_content_action if row.active_content_action in ("allow", "clean") else "block",
             archive_action="block" if (row.archive_action or "extract") == "block" else "extract",
             software_action="approved" if software_on else "block",
         )
