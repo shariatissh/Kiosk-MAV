@@ -706,6 +706,7 @@ html.kiosk-display .gs-hint { display: none; }
   .brand-sub, .user-chip .u-text, .hide-sm { display: none; }
   .menu .show-sm { display: flex; }
   .top-actions { gap: 6px; }
+  .topbar:has(.top-switch .seg) .brand > .truncate { display: none; }
   .top-actions .btn-plain span { display: none; }
   .g-title { font-size: 24px; }
   .guide-back { top: auto; bottom: 16px; inset-inline-end: 50%; transform: translateX(50%); }

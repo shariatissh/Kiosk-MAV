@@ -96,6 +96,11 @@ function fieldErrors(list) {
     return L(`«${name}» ${what}`, `“${name}” ${what}`);
   }).join(" · ");
 }
+/* A result kept as "CODE: technical text", or a code beside the text */
+function codeText(message, code = "") {
+  const m = String(message || "").match(/^([A-Z][A-Z_]{2,30})(?:: ([\s\S]*))?$/);
+  return window.KMMessages?.code(code || (m ? m[1] : ""), S.lang) || said(m ? m[2] || m[1] : message) || code;
+}
 /* One error object for every refused request, in the page's language. An unknown technical text stays visible after a plain sentence. */
 function apiError(status, body) {
   let data = body;
@@ -107,7 +112,7 @@ function apiError(status, body) {
   else {
     const raw = typeof d === "string" ? d : d?.message || "";
     if (/CENTRALLY_MANAGED/.test(raw) || d?.code === "CENTRALLY_MANAGED") msg = L("این تنظیم از کنسول مرکزی کنترل می‌شود و قفل مدیریت مرکزی این دستگاه روشن است؛ برای تغییرش، تنظیمات گروه این دستگاه را در کنسول مرکزی عوض کنید.", "The central console manages this setting and the device is in lockdown; change it in this device's group profile on the central console.");
-    else if (raw) { const t = window.KMMessages ? window.KMMessages.translate(raw, S.lang) : { text: raw, known: true }; msg = t.known ? t.text : `${STATUS_TEXT(status)} (${raw.slice(0, 300)})`; }
+    else if (raw) { const t = window.KMMessages ? window.KMMessages.translate(raw, S.lang) : { text: raw, known: true }; msg = t.known ? t.text : window.KMMessages?.code(d?.code, S.lang) || `${STATUS_TEXT(status)} (${raw.slice(0, 300)})`; }
   }
   const err = new Error(msg || STATUS_TEXT(status));
   err.payload = d; err.status = status; err.code = d?.code || "";
@@ -4954,7 +4959,7 @@ function softwareSheet(roles) {
  * The local administrator's console for a kiosk that is cut off: health, network (with automatic undo),
  * ping / traceroute, reachability of everything the kiosk depends on, diagnostic export, restart / shut down
  * and the admin terminal. Everything works without the network; every action is audited on the server. */
-const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["tools", L("عیب‌یابی", "Troubleshoot")],
+const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS")], ["backup", L("پشتیبان", "Backups")], ["tools", L("عیب‌یابی", "Troubleshoot")],
   ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("قواعد ایمنی", "Safety rules")]];
 const SERVICE_NAMES = () => ({
   "kiosk-mav": L("برنامه اصلی Kiosk-MAV", "Kiosk-MAV service"), "kiosk-mav-helperd": L("برنامه کمکی سیستم", "System helper"),
@@ -4999,7 +5004,7 @@ PAGES.system = async (box) => {
   const t = tabs("system", SYS_TABS());
   const head = pageHead(L("سیستم و شبکه", "System & network"), appRole() === "kiosk" ? LM("وضعیت، شبکه و عیب‌یابی همین کیوسک. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود کیوسک به این بخش دسترسی دارد.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin.")
     : L("وضعیت، شبکه و عیب‌یابی همین سرور. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود سرور به این بخش دسترسی دارد.", "Health, network and troubleshooting for this server; works even when the network is down, at the server's own screen with a local admin."));
-  const draw = { status: sysStatus, network: sysNetwork, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
+  const draw = { status: sysStatus, network: sysNetwork, host: sysHost, backup: sysBackups, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
   await draw(box, head + t.html);
   bindTabs(box, "system");
   bindPending(box);
@@ -5062,13 +5067,13 @@ function ifaceRow(i, n) {
     <span class="item-icon ${kind}">${ic(i.kind === "wifi" ? "globe" : "server", "ic-sm")}</span>
     <div class="grow" style="min-width:0">
       <div class="row wrap"><span class="item-title mono">${esc(i.name)}</span>
-        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل است، ولی نشانی IP ندارد", "Cable in, no address")) : stateChip("off", L("کابل وصل نیست", "No cable"))}
+        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل است، ولی نشانی IP ندارد", "Cable in, no address")) : stateChip("off", i.kind === "wifi" ? L("به Wi-Fi وصل نیست", "Not on a network") : L("کابل وصل نیست", "No cable"))}${i.configured?.ssid ? stateChip("", i.configured.ssid) : ""}
         ${mode ? stateChip("", mode) : ""}${i.speed_mbps ? `<span class="faint small">${num(i.speed_mbps)} Mb/s</span>` : ""}</div>
       <div class="item-sub">IP <bdi class="mono">${esc(i.ipv4.join(", ") || "—")}</bdi> · ${L("دروازه", "Gateway")} <bdi class="mono">${esc(i.gateway || c.gateway || "—")}</bdi> · DNS <bdi class="mono">${esc(((n.dns.per_link || {})[i.name] || c.dns || n.dns.servers || []).join(", ") || "—")}</bdi></div>
       <div class="item-sub faint">MAC <bdi class="mono">${esc(i.mac || "—")}</bdi>${i.ipv6.length ? ` · IPv6 <bdi class="mono">${esc(i.ipv6.join(", "))}</bdi>` : ""}${c.backend ? ` · ${esc(c.backend)}` : ""}</div>
       ${c.error ? `<div class="item-sub" style="color:var(--warn)">${esc(said(c.error))}</div>` : ""}
     </div>
-    <span class="item-end">${n.can_change && !n.pending ? `<button type="button" class="btn btn-secondary btn-sm" data-iface="${esc(i.name)}">${ic("sliders", "ic-sm")}<span>${L("تغییر", "Change")}</span></button>` : ""}</span></div>`;
+    <span class="item-end">${n.can_change && !n.pending ? `${i.kind === "wifi" ? `<button type="button" class="btn btn-secondary btn-sm" data-wifi="${esc(i.name)}">${ic("globe", "ic-sm")}<span>${L("Wi-Fi…", "Wi-Fi…")}</span></button> ` : ""}<button type="button" class="btn btn-secondary btn-sm" data-iface="${esc(i.name)}">${ic("sliders", "ic-sm")}<span>${L("تغییر", "Change")}</span></button>` : ""}</span></div>`;
 }
 async function sysNetwork(box, top) {
   const n = await api("/api/admin/system/network");
@@ -5089,6 +5094,7 @@ async function sysNetwork(box, top) {
     </dl></div>
   </div>`;
   $$("[data-iface]", box).forEach((b) => b.addEventListener("click", () => networkSheet(n.interfaces.find((i) => i.name === b.dataset.iface), n)));
+  $$("[data-wifi]", box).forEach((b) => b.addEventListener("click", () => wifiSheet(n.interfaces.find((i) => i.name === b.dataset.wifi))));
 }
 function networkSheet(i, n) {
   const c = i.configured || {};
@@ -5106,15 +5112,17 @@ function networkSheet(i, n) {
       </div>
       <div id="nw-dhcp" class="banner info" ${mode === "dhcp" ? "" : "hidden"}>${ic("info")}<div class="b-body"><div class="b-text">${L("نشانی IP، ماسک و دروازه را شبکه خودکار (با DHCP) می‌دهد و اینجا نمی‌شود عوضشان کرد. برای نوشتن دستی نشانی، «دستی (IP ثابت)» را انتخاب کنید.", "The IP address, mask and gateway come from the network's DHCP server and cannot be typed here. To type an address, choose “Manual (static IP)”.")}${i.ipv4[0] ? ` ${L("نشانی فعلی:", "Current address:")} <bdi class="mono">${esc(i.ipv4[0])}</bdi>` : ""}</div></div></div>
       ${field(L("سرورهای DNS (اختیاری)", "DNS servers (optional)"), `<input class="input ltr" id="nw-dns" value="${esc(dns0)}" placeholder="192.168.10.1, 10.0.0.53" />`, L("حداکثر سه نشانی، که با کاما جدا شده باشند. در حالت خودکار اگر خالی بماند، همان DNS که شبکه می‌دهد به کار می‌رود.", "Up to three addresses, comma separated. Empty with automatic means the DNS the network hands out."))}
+      ${v6Fields(i)}
       <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${LM(`بعد از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شده)، تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک در این فاصله دوباره راه‌اندازی شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
       <div class="missing-line hidden" id="nw-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="nw-apply">${L("اعمال", "Apply")}</button>`,
   });
   $$("[data-m]", s.el).forEach((b) => b.addEventListener("click", () => { mode = b.dataset.m; $$("[data-m]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); $("#nw-static", s.el).hidden = mode !== "static"; $("#nw-dhcp", s.el).hidden = mode !== "dhcp"; }));
+  bindV6(s.el);
   $("#nw-apply", s.el).addEventListener("click", async (e) => {
     const err = $("#nw-err", s.el);
     const st = mode === "static";
-    const body = { iface: i.name, mode, address: st ? val("nw-addr").trim() : "", prefix: st ? val("nw-prefix").trim() : "", gateway: st ? val("nw-gw").trim() : "", dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean) };
+    const body = { iface: i.name, mode, address: st ? val("nw-addr").trim() : "", prefix: st ? val("nw-prefix").trim() : "", gateway: st ? val("nw-gw").trim() : "", dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean), ...readV6() };
     if (mode === "static" && (!body.address || !body.prefix)) { err.textContent = L("برای IP ثابت، نشانی IP و ماسک لازم است.", "A static IP needs the address and the mask."); err.classList.remove("hidden"); return; }
     if (!(await confirmSheet({ title: L("تنظیمات شبکه اعمال شود؟", "Apply the network settings?"), text: L("شبکه چند ثانیه قطع می‌شود. اگر از رایانه دیگری وصل هستید، شاید لازم باشد با نشانی تازه دوباره وصل شوید.", "The network drops for a few seconds. If you are connected from another computer, you may need to reconnect at the new address."), confirm: L("اعمال", "Apply") }))) return;
     await busy(e.currentTarget, L("در حال اعمال…", "Applying…"), async () => {

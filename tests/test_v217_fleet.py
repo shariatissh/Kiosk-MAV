@@ -266,7 +266,7 @@ def test_only_a_signed_release_is_taken(env_ctx, release, monkeypatch):  # noqa:
 def test_the_release_is_only_for_devices(central):  # noqa: F811
     assert central.api("GET", "/api/agent/v1/release").status_code in (401, 403, 404)
     r = central.api("POST", "/api/central/rollout/release", content=b"x" * 100)
-    assert r.status_code == 400 and r.json()["detail"]["code"] in ("NO_KEY", "BAD_RELEASE")
+    assert r.status_code == 400 and r.json()["detail"]["code"] in ("NO_KEY_RELEASE", "BAD_RELEASE")
 
 
 # ================================================================================================ 99: shared objects

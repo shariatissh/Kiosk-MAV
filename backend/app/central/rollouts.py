@@ -110,7 +110,7 @@ def verify_release(path: Path, work: Path) -> str:
         if not keys.read_text(encoding="utf-8").strip():
             raise OSError
     except OSError:
-        raise ReleaseRejected("NO_KEY", "this console has no release key yet; install one signed release on it by hand") from None
+        raise ReleaseRejected("NO_KEY_RELEASE", "this console has no release key yet; install one signed release on it by hand") from None
     p = subprocess.run([sys.executable, "-I", str(TOOL), "verify", str(path), "--extract", str(work)], capture_output=True, text=True,
                        timeout=600, check=False)
     if p.returncode != 0:

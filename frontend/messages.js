@@ -1252,6 +1252,52 @@
     ["usb.unlocked_ro", "حافظه رمزگذاری‌شده باز شد", "Encrypted drive unlocked"]
   ];
 
+  /* Codes the root tools and background jobs answer with, for a message that is not in the list above. */
+  const CODES = [
+  ["NO_HELPER", "برنامه کمکی سیستم (kiosk-mav-helperd) جواب نمی‌دهد؛ دستگاه را راه‌اندازی مجدد کنید یا با پشتیبانی تماس بگیرید.", "The system helper (kiosk-mav-helperd) does not answer; restart the computer or contact support."],
+  ["BUSY", "کار دیگری از همین نوع در حال انجام است؛ کمی بعد دوباره امتحان کنید.", "The same kind of work is already going on; try again shortly."],
+  ["NO_PASSPHRASE", "برای کپی روی مقصد، عبارت رمز لازم است.", "A copy on a destination needs a passphrase."],
+  ["WEAK_PASSPHRASE", "عبارت رمز باید دست‌کم ۸ نویسه باشد.", "The passphrase needs at least 8 characters."],
+  ["DEST_GONE", "مقصدی که برای کپی انتخاب شده بود دیگر وجود ندارد؛ یکی دیگر انتخاب کنید.", "The destination chosen for copies no longer exists; choose another."],
+  ["COPY_FAILED", "کپی روی مقصد نوشته نشد؛ «آزمایش اتصال» آن مقصد را اجرا کنید.", "The copy could not be written; run “Test connection” for that destination."],
+  ["NO_SPACE", "فضای خالی دیسک کافی نیست.", "There is not enough free disk space."],
+  ["TOO_LARGE", "فایل خالی یا بزرگ‌تر از حد مجاز است.", "The file is empty or larger than allowed."],
+  ["BAD_FILE", "این فایل درست نیست یا خراب و ناقص است.", "This is not the right kind of file, or it is damaged or cut off."],
+  ["BAD_PASSPHRASE", "عبارت رمز درست نیست، یا فایل خراب است.", "Wrong passphrase, or the file is damaged."],
+  ["NEWER_VERSION", "این پشتیبان از نسخه تازه‌تری از Kiosk-MAV است؛ اول همین دستگاه را ارتقا دهید.", "This backup is from a newer Kiosk-MAV; upgrade this computer first."],
+  ["OTHER_ROLE", "این پشتیبان برای نوع دیگری از دستگاه است (کیوسک، کنسول یا سرور بررسی فایل) و اینجا بازیابی نمی‌شود.", "This backup is of another kind of installation (kiosk, console or file check server) and cannot be restored here."],
+  ["TRANSFERS_RUNNING", "انتقالی در حال انجام است؛ صبر کنید تا تمام شود.", "A transfer is running; wait for it to end."],
+  ["BAD_NAME", "نام درست نیست: فقط حرف انگلیسی، عدد و خط تیره (و برای گواهی، نقطه)، نه با خط تیره در اول یا آخر.", "The name is not valid: letters, digits and hyphens (dots too for a certificate), no hyphen at the ends."],
+  ["BAD_ZONE", "این منطقه زمانی شناخته نشد.", "This time zone is not known."],
+  ["BAD_SERVER", "نشانی سرور زمان درست نیست؛ یک تا چهار نام یا IP بنویسید.", "The time server address is not valid; give one to four names or IP addresses."],
+  ["BAD_TIME", "تاریخ یا ساعت درست نیست.", "The date or time is not valid."],
+  ["NTP_ON", "ساعت خودکار تنظیم می‌شود؛ برای تنظیم دستی، اول «دستی» را انتخاب کنید.", "The clock is set automatically; choose “By hand” first."],
+  ["NGINX", "وب‌سرور این گواهی را قبول نکرد؛ گواهی قبلی سر جایش است.", "The web server refused this certificate; the one before stays."],
+  ["NO_CERT", "در این فایل گواهی به شکل PEM پیدا نشد.", "There is no certificate in PEM form in this file."],
+  ["KEY_LOCKED", "کلید خصوصی با رمز قفل شده است؛ آن را بدون رمز ذخیره کنید و دوباره بدهید.", "The private key is locked with a password; save it without one."],
+  ["KEY_MISMATCH", "کلید خصوصی مال این گواهی نیست.", "The private key does not belong to this certificate."],
+  ["NO_KEY", "کلید خصوصی این گواهی روی این دستگاه نیست؛ فایل کلید را هم انتخاب کنید یا از همین‌جا درخواست بسازید.", "The private key of this certificate is not on this computer; choose the key file too, or make the request here."],
+  ["EXPIRED", "تاریخ این گواهی گذشته است.", "This certificate has ended."],
+  ["NOT_YET", "تاریخ این گواهی هنوز شروع نشده است؛ ساعت دستگاه را بررسی کنید.", "This certificate is not valid yet; check the clock of this computer."],
+  ["NO_NAMES", "در این گواهی نام یا نشانی (Subject Alternative Name) نیست و مرورگرها آن را قبول نمی‌کنند.", "The certificate has no names (subject alternative names); browsers refuse it."],
+  ["NO_SCAN", "فهرست شبکه‌ها خوانده نشد؛ نام شبکه را خودتان بنویسید.", "The list of networks could not be read; type the name."],
+  ["WIFI_FIRST", "این کارت Wi-Fi هنوز به شبکه‌ای وصل نشده است؛ اول «Wi-Fi…» را بزنید و شبکه را انتخاب کنید.", "This Wi-Fi card has not joined a network yet; use “Wi-Fi…” and choose one first."],
+  ["WIFI_JOIN", "اتصال به این شبکه برقرار نشد؛ رمز و فاصله تا مودم را بررسی کنید.", "Could not join this network; check the password and the distance."],
+  ["WIFI_PASSWORD", "رمز Wi-Fi باید ۸ تا ۶۳ نویسه انگلیسی باشد.", "The Wi-Fi password has 8 to 63 letters, digits and signs."],
+  ["BAD_SSID", "نام شبکه بیش از حد طولانی است.", "The network name is too long."],
+  ["NO_KEY_RELEASE", "کنسول هنوز کلید امضای انتشار را ندارد؛ یک بار یک نسخه امضاشده را دستی روی کنسول نصب کنید.", "The console has no release key yet; install one signed release on it by hand."],
+  ["NOT_SIGNED", "امضای این بسته درست نیست یا با کلید دیگری امضا شده است؛ فقط بسته رسمی را بارگذاری کنید.", "The signature of this package is wrong or made with another key; use only the official package."],
+  ["BAD_RELEASE", "این فایل بسته انتشار Kiosk-MAV نیست یا ناقص است.", "This is not a Kiosk-MAV release package, or it is incomplete."],
+  ["TIMEOUT", "دستگاه در زمان مقرر با نسخه تازه برنگشت.", "The device did not come back with the new version in time."],
+  ["NOT_READY", "دستگاه ارتقا یافت ولی آماده کار نیست (معمولاً آنتی‌ویروس).", "The device was upgraded but is not ready for work (usually an antivirus)."],
+  ["REFUSED", "دستگاه بسته را قبول نکرد.", "The device refused the package."],
+  ["CANCELLED", "لغو شد.", "Cancelled."],
+  ["REMOVED", "دستگاه از کنسول برداشته شده است.", "The device was removed from the console."],
+  ["FAILED", "انجام نشد؛ جزئیات در رویدادهای سیستم همان دستگاه است.", "It failed; the details are in that device's system events."],
+  ["MISSING_DESTINATION", "یکی از نقش‌ها به مقصدی وصل است که در این تنظیم نیست؛ «مقصدها» را هم انتخاب کنید.", "One of the roles uses a destination that is not in this setup; choose “Destinations” too."],
+  ["BAD_SETUP", "این تنظیم مشترک درست نیست.", "This shared setup is not valid."],
+  ["ENGINE_STOPPED", "آنتی‌ویروس وسط کار متوقف شد.", "The antivirus stopped in the middle of the work."]
+  ];
   const FA = /[\u0600-\u06ff]/;
   const exact = new Map();
   const patterns = [];
@@ -1324,5 +1370,7 @@
   const actions = new Map(ACTIONS.map((r) => [r[0], r]));
   /* The name of an event; an action this version does not know keeps its code. */
   const action = (code, lang) => { const r = actions.get(code); return r ? r[lang === "fa" ? 1 : 2] : String(code || ""); };
-  window.KMMessages = { lookup, translate, action, MESSAGES, TYPES, ACTIONS };
+  const codes = new Map(CODES.map((r) => [r[0], r]));
+  const code = (c, lang) => { const r = codes.get(c); return r ? r[lang === "fa" ? 1 : 2] : ""; };
+  window.KMMessages = { lookup, translate, action, code, MESSAGES, TYPES, ACTIONS, CODES };
 })();

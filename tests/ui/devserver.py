@@ -1,0 +1,143 @@
+"""One Kiosk-MAV with example data for the screen tests and for trying the pages by hand; no root, no antivirus.
+
+    python -m tests.ui.devserver kiosk 8441 /tmp/kmav-kiosk        (roles: kiosk, central, mav)
+
+Administrator reza / Dev-Throwaway-71!, user sara / Dev-Throwaway-72!. The folder is made on the first start and used
+again afterwards; delete it for a fresh start. Everything listens on 127.0.0.1 only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ADMIN = ("reza", "Dev-Throwaway-71!")
+USER = ("sara", "Dev-Throwaway-72!")
+
+MOCK_AV = """#!/usr/bin/env python3
+import sys, time
+if "--version" in sys.argv:
+    print("MockAV 2026.12 DB-9981"); sys.exit(0)
+time.sleep(0.15)
+if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in open(sys.argv[-1], "rb").read():
+    print("FOUND: EICAR.Test.Signature"); sys.exit(1)
+print("CLEAN")
+"""
+
+
+def prepare(role: str, base: Path) -> bool:
+    """Writes the settings and points the environment at them; True for a new folder."""
+    fresh = not (base / "config.yaml").exists()
+    data = base / "data"
+    for d in (data, base / "usb", base / "bin", base / "yara"):
+        d.mkdir(parents=True, exist_ok=True)
+    if fresh:
+        (base / "config.yaml").write_text(json.dumps({
+            "paths": {"data_dir": str(data), "scratch_dir": str(data / "scratch"), "quarantine_dir": str(data / "quarantine"),
+                      "staging_local_dir": str(data / "staging"), "mount_root": str(data / "mounts"), "yara_rules_dir": str(base / "yara"),
+                      "database_url": f"sqlite:///{data}/k.db"},
+            "deployment": {"role": role}, "setup": {"completed": True},
+            "ui": {"allow_mock_usb": True, "mock_usb_root": str(base / "usb")}}), encoding="utf-8")
+        av = base / "bin" / "mock_av.py"
+        av.write_text(MOCK_AV, encoding="utf-8")
+        av.chmod(0o755)
+    os.environ.update({"KIOSK_MAV_DEV_MODE": "1", "KIOSK_MAV_CONFIG": str(base / "config.yaml"), "KIOSK_MAV_SECRETS": str(base / "secrets.json"),
+                       "KIOSK_MAV_EXTRA_BIN_DIR": str(base / "bin"), "KIOSK_MAV_HELPER_SOCKET": str(base / "helper.sock")})
+    return fresh
+
+
+def fill_drive(usb: Path) -> None:
+    from tests.test_kiosk_mav import _generate_valid_jpeg_bytes
+
+    (usb / "DCIM/100").mkdir(parents=True, exist_ok=True)
+    (usb / "خبر").mkdir(exist_ok=True)
+    for i in range(12):
+        (usb / f"DCIM/100/IMG_{i:04d}.jpg").write_bytes(_generate_valid_jpeg_bytes())
+    (usb / "خبر/گزارش نهایی جلسه هماهنگی واحد خبر و تصویر در ساختمان مرکزی سازمان - نسخه بازبینی‌شده.jpg").write_bytes(_generate_valid_jpeg_bytes())
+
+
+def seed(role: str, base: Path) -> None:
+    from backend.app import db as M
+    from backend.app.auth.local_auth import ensure_local_user
+    from backend.app.config import get_config_manager
+
+    cfg = get_config_manager(base / "config.yaml").config
+    M.init_db(cfg.paths.database_url)
+    db = M.get_session_factory()()
+    ensure_local_user(db, *ADMIN, role="admin", display_name="رضا کریمی")
+    if role == "central":
+        _seed_console(db, M)
+    else:
+        ensure_local_user(db, *USER, role="user", display_name="سارا احمدی")
+        engine = {"binary_path": str(base / "bin/mock_av.py"), "args": ["{file_path}"], "clean_exit_codes": [0], "infected_exit_codes": [1],
+                  "threat_regex": r"FOUND:\s*(.+)", "health_args": ["--version"]}
+        for name, required in (("ClamAV", True), ("Kaspersky", True), ("ESET", False)):
+            db.add(M.ScannerEngine(name=name, engine_type="custom_cli", enabled=True, required=required, config_json=json.dumps(engine),
+                                   last_health_status="healthy"))
+        db.add(M.StorageDestination(name="آرشیو خبر", driver="local", enabled=True, is_default=True,
+                                    config_json=json.dumps({"base_path": str(base / "data/staging")})))
+        db.commit()
+        if role == "kiosk":
+            _seed_transfers(db, M, base / "usb")
+    db.commit()
+    db.close()
+
+
+def _seed_transfers(db, M, usb: Path) -> None:  # type: ignore[no-untyped-def]
+    from backend.app.pipeline.engine import run_transfer_pipeline
+    from backend.app.scanners.base import EICAR_TEST_STRING
+    from tests.test_kiosk_mav import _generate_valid_jpeg_bytes
+
+    def transfer(sid: str, project: str, user: str = "sara") -> None:
+        db.add(M.TransferSession(id=sid, username=user, auth_provider="local", project_name=project, destination_id=1, status="pending"))
+        db.commit()
+        run_transfer_pipeline(session_id=sid, username=user, auth_provider="local", device_id="mock_usb0", destination_id=1, project_name=project)
+
+    fill_drive(usb)
+    transfer("TX-A1", "آرشیو خبر")
+    (usb / "خبر/virus.jpg").write_bytes(_generate_valid_jpeg_bytes(EICAR_TEST_STRING.encode()))
+    transfer("TX-A2", "تصاویر مراسم", "reza")
+    (usb / "خبر/virus.jpg").unlink()
+    (usb / "خبر/fake.jpg").write_bytes(b"MZ\x90\0" + b"\0" * 300)
+    transfer("TX-A3", "گزارش میدانی")
+    (usb / "خبر/fake.jpg").unlink()
+
+
+def _seed_console(db, M) -> None:  # type: ignore[no-untyped-def]
+    now = datetime.now(timezone.utc)
+    db.add(M.CentralGroup(name="شعبه‌ها"))
+    db.commit()
+    facts = {"version": "2.17.0", "role": "kiosk", "hostname": "kiosk-01", "transfers_24h": 12, "threats_24h": 1, "health": {"ready": True, "problems": []},
+             "engines": [{"name": "ClamAV", "type": "clamav", "enabled": True, "required": True, "health": "healthy", "db_version": "27501",
+                          "db_age_hours": 5, "update_source": "central"}],
+             "compliance": [{"key": "auth.idle_timeout_minutes", "profile": 10, "device": 30}]}
+    for i, (name, minutes) in enumerate((("کیوسک ورودی شمالی", 0), ("کیوسک خبر", 300), ("کیوسک انبار مرکزی", 0))):
+        db.add(M.CentralDevice(device_id=f"dev{i}", name=name, group_id=1 if i < 2 else None, cert_fingerprint=f"a{i}", last_ip=f"10.0.0.{i + 5}",
+                               last_seen_at=now - timedelta(minutes=minutes), enrolled_at=now - timedelta(days=20), applied_serial=1,
+                               facts_json=json.dumps({**facts, "version": "2.16.0" if i == 1 else "2.17.0"}), cert_not_after=now + timedelta(days=200)))
+    db.commit()
+    for kind, severity in (("offline", "critical"), ("transfer_threat", "critical"), ("engine_licence", "warning"), ("non_compliant", "warning")):
+        db.add(M.CentralAlert(device_pk=2, kind=kind, severity=severity, detail_json="{}"))
+    for i in range(30):
+        db.add(M.CentralTransfer(device_pk=1 + i % 3, uid=f"T{i}", status=("completed", "aborted_policy", "aborted_malware")[i % 3],
+                                 username="sara", project="آرشیو", destination="آرشیو خبر", total_files=8, clean_files=7, total_bytes=9_000_000, started_at=now - timedelta(hours=i), finished_at=now - timedelta(hours=i)))
+
+
+def main(role: str, port: int, base: Path) -> None:
+    import uvicorn
+
+    from tests.ui.fake_helper import FakeHelper
+
+    if prepare(role, base):
+        seed(role, base)
+    FakeHelper(base / "helper.sock", base)
+    from backend.app.main import create_app
+
+    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], int(sys.argv[2]), Path(sys.argv[3]).resolve())
