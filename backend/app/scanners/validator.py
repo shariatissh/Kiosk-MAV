@@ -225,7 +225,7 @@ def fast_preflight_validate_file(
 
     detected_mime, _unused, head = detect_mime_and_magic(file_path, fast_header_only=True)
     if len(head) == 0:
-        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime="inode/x-empty",
+        return ValidationResult(status=ValidationStatus.BLOCKED_POLICY, detected_mime="inode/x-empty", verdict="empty",
                                 reason="فایل خالی (۰ بایت) منتقل نمی‌شود")
 
     claimed_ok, expected_hint = check_header(ext, head)

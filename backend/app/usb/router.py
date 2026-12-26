@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
+from backend.app.auth.local_screen import note_use
 from backend.app.auth.security import CurrentUser, get_current_user
 from backend.app.db import TransferSession, get_db, get_session_factory
 from backend.app.pipeline.preflight import PREFLIGHT_WORKERS, evaluate_preflight
@@ -109,6 +110,7 @@ def api_preflight_usb(
     _refuse_org_drive(device_id)
     effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
     try:
+        note_use(device_id, user.session_id)
         mp = mount_usb_readonly(device_id)
         files = collect_selected_files(mp, payload.selected_paths or None,
                                        expand_archives=role_pol.archive_action == "extract",
@@ -137,6 +139,7 @@ def api_start_review(
     _refuse_org_drive(device_id)
     effective_policy, role_pol = apply_role_to_policy(user.role, db=db)
     try:
+        note_use(device_id, user.session_id)
         mp = mount_usb_readonly(device_id)
     except Exception as exc:
         raise _mount_error(exc)
@@ -221,6 +224,7 @@ def _refuse_org_drive(device_id: str) -> None:
 def api_mount_usb(device_id: str, user: CurrentUser = Depends(get_current_user)):
     _refuse_org_drive(device_id)
     try:
+        note_use(device_id, user.session_id)
         mp = mount_usb_readonly(device_id)
     except Exception as exc:
         raise _mount_error(exc)
@@ -242,6 +246,7 @@ def api_browse_usb(
 ):
     _refuse_org_drive(device_id)
     try:
+        note_use(device_id, user.session_id)
         mp = mount_usb_readonly(device_id)
         return browse_readonly_directory(mp, subpath=path, role_name=user.role, actor=user.username)
     except Exception as exc:
@@ -261,6 +266,7 @@ def api_unlock_archive(device_id: str, payload: ArchiveUnlockRequest, user: Curr
     if role_pol.archive_action != "extract":
         raise HTTPException(status_code=403, detail="نقش شما اجازه باز کردن فایل‌های فشرده را ندارد.")
     try:
+        note_use(device_id, user.session_id)
         mp = mount_usb_readonly(device_id)
         return unlock_archive(mp, payload.path, payload.password, actor=user.username)
     except ArchiveWrongPassword as exc:
@@ -283,6 +289,7 @@ def api_unlock_usb(device_id: str, payload: UnlockRequest, user: CurrentUser = D
             wait = int(UNLOCK_WINDOW_SECONDS - (now - fails[0])) // 60 + 1
             raise HTTPException(status_code=429, detail=f"رمز این حافظه چند بار اشتباه وارد شد. {wait} دقیقه دیگر دوباره امتحان کنید.")
     try:
+        note_use(device_id, user.session_id)
         unlock_usb(device_id, payload.secret)
     except WrongPassphraseError:
         with _unlock_lock:

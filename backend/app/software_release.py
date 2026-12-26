@@ -12,7 +12,9 @@
   storage driver like every file) and deletes the held copy. A file an antivirus now calls infected goes to the
   quarantine instead. A destination that cannot be reached leaves the request ``approved`` with the error, and an
   administrator can try again.
-* ``expire``: requests nobody decided on are deleted after HOLD_DAYS (janitor).
+* ``expire``: requests nobody decided on are deleted after HOLD_DAYS (janitor). 2.17: so are approved ones that
+  could not be delivered for HOLD_DAYS after the approval (destination gone, engine broken), and the log says so.
+* ``resume``: approved files a restart caught before their delivery are sent on their own at the next start (2.17).
 """
 
 from __future__ import annotations
@@ -21,14 +23,14 @@ import hashlib
 import json
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
-from backend.app.software_gate import all_clean, roles_of
+from backend.app.software_gate import HOLD_DAYS, all_clean, roles_of
 
 _delivering: set[int] = set()
 _lock = threading.Lock()
@@ -198,7 +200,12 @@ def deliver(request_id: int) -> None:
     from backend.app.config import get_config_manager
     from backend.app.db import QuarantineRecord, SoftwareRequest, StorageDestination, get_session_factory, utcnow
     from backend.app.quarantine import decrypt_stream, encrypt_to_vault, purge_after_date
-    from backend.app.scanners.registry import check_fail_closed_gate, get_active_scanners, scan_file_multi_engine
+    from backend.app.scanners.registry import (
+        check_fail_closed_gate,
+        discount_unhealthy,
+        get_active_scanners,
+        scan_file_multi_engine,
+    )
     from backend.app.scanners.base import ScanVerdict
     from backend.app.signing import SIG_SUFFIX, sign_manifest
     from backend.app.storage.factory import build_driver_from_row
@@ -227,10 +234,10 @@ def deliver(request_id: int) -> None:
         if h.hexdigest() != row.sha256:
             raise RuntimeError("کد فایل نگه‌داشته با کد اصلی یکی نیست.")
 
-        gate_ok, gate_msg, _snap = check_fail_closed_gate(db=db)
+        gate_ok, gate_msg, snap = check_fail_closed_gate(db=db)
         if not gate_ok:
             raise RuntimeError(f"آنتی‌ویروس‌ها آماده نیستند: {gate_msg}")
-        scanners = get_active_scanners(db=db)
+        scanners = discount_unhealthy(get_active_scanners(db=db), snap)
         results = scan_file_multi_engine(plain, scanners)
         scan = [{"engine": r.engine_name, "verdict": r.verdict.value if hasattr(r.verdict, "value") else str(r.verdict)}
                 for r in results]
@@ -326,6 +333,20 @@ def retry(db: Session, request_id: int, admin: str) -> Any:
     return row
 
 
+def resume(db: Session) -> list[str]:
+    """At start-up: approved, not delivered, and no error recorded means the service stopped in between. A delivery
+    that failed keeps its error and waits for an administrator's "send again"."""
+    from backend.app.db import SoftwareRequest
+
+    codes = []
+    for row in db.query(SoftwareRequest).filter(SoftwareRequest.status == "approved", SoftwareRequest.error == "").all():
+        if start_delivery(row.id):
+            codes.append(row.code)
+            record_audit(action="software.delivery_resumed", severity="INFO", resource_type="software_request",
+                         resource_id=row.code, details={"file": row.rel_path})
+    return codes
+
+
 def expire(db: Session, now: datetime, vault_root: Path) -> int:
     """Janitor: waiting requests past ``expires_at`` are closed and their copy deleted; vault files no request
     points to (a crash mid-transfer) are removed after a day."""
@@ -340,6 +361,18 @@ def expire(db: Session, now: datetime, vault_root: Path) -> int:
         n += 1
         record_audit(action="software.expired", severity="INFO", resource_type="software_request",
                      resource_id=row.code, details={"file": row.rel_path, "requested_by": row.username})
+    for row in db.query(SoftwareRequest).filter(SoftwareRequest.status == "approved",
+                                                SoftwareRequest.decided_at.is_not(None),
+                                                SoftwareRequest.decided_at < now - timedelta(days=HOLD_DAYS)).all():
+        if row.id in _delivering:
+            continue
+        row.status = "expired"
+        row.error = row.error or "در مهلت تعیین‌شده به مقصد نرسید."
+        _drop_copy(row)
+        n += 1
+        record_audit(action="software.expired_undelivered", severity="WARNING", resource_type="software_request",
+                     resource_id=row.code, details={"file": row.rel_path, "requested_by": row.username,
+                                                    "error": row.error[:500]})
     db.commit()
     if vault_root.is_dir():
         used = {p for (p,) in db.query(SoftwareRequest.vault_path).filter(SoftwareRequest.vault_path != "").all()}

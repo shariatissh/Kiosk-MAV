@@ -104,6 +104,12 @@ class SecurityPolicyConfig(BaseModel):
     max_concurrent_workers: int = Field(default=2, ge=1, le=16)
     scratch_max_usage_percent: int = Field(default=85, ge=50, le=98)
     quarantine_retention_days: int = Field(default=30, ge=1, le=3650)
+    # 2.17: room the encrypted quarantine may take, in GB; 0 = by itself (a quarter of the disk it is on). Over it the
+    # oldest evidence goes first, before its retention date, and the event log says which.
+    quarantine_max_gb: int = Field(default=0, ge=0, le=100000)
+    # room for software waiting for an administrator (0 = by itself, a quarter of the disk). When it is full a new
+    # program is not held but left out, with the reason; nothing that waits is ever deleted for space.
+    software_hold_max_gb: int = Field(default=0, ge=0, le=100000)
     verify_ffprobe_media: bool = True
     # C2: when the deep validator cannot run (ffprobe missing / timed out) the file is rejected.
     require_deep_validation: bool = True

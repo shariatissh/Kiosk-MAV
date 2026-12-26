@@ -17,6 +17,11 @@ import json
 import re
 import struct
 import zipfile
+from collections.abc import Iterator
+from email.header import decode_header, make_header
+from email.parser import BytesParser
+from email.policy import compat32
+from email.utils import collapse_rfc2231_value
 from pathlib import Path
 
 # ---------------------------------------------------------------------------------------------
@@ -55,7 +60,7 @@ DANGEROUS_PREFIXES = (b"MZ", b"\x7fELF", b"#!", b"\xca\xfe\xba\xbe", b"\xcf\xfa\
                       b"PK\x03\x04", b"Rar!", b"7z\xbc\xaf")
 DANGEROUS_ATTACHMENT = re.compile(
     r"\.(exe|dll|scr|com|pif|cpl|msi|msp|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|jar|lnk|reg|iso|img|vhdx?|"
-    r"docm|xlsm|pptm|dotm|xlam|one|chm|application|appx|msix)\b", re.IGNORECASE)
+    r"docm|xlsm|pptm|dotm|xlam|one|chm|application|appx|msix)[\s.]*$", re.IGNORECASE)
 
 MAX_TEXT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_XML_BYTES = 256 * 1024 * 1024
@@ -573,6 +578,89 @@ def _read_text(path: Path, limit: int = 64 * 1024 * 1024) -> str:
         return raw.decode("latin-1")
 
 
+MAX_MESSAGE_BYTES = 256 * 1024 * 1024
+_BAD_HEADS = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa")
+
+
+def _iter_low_text(path: Path, overlap: int = 4096, chunk: int = 16 * 1024 * 1024) -> Iterator[str]:
+    """The whole file in lower case, in pieces that overlap a little (2.17: before, only the first 64 MB counted)."""
+    keep = b""
+    with path.open("rb") as f:
+        while raw := f.read(chunk):
+            yield (keep + raw).decode("latin-1").lower()
+            keep = raw[-overlap:]
+
+
+def _messages(path: Path, mbox: bool) -> Iterator[bytes | None]:
+    """The messages of an .eml (one) or .mbox (many); None for one too large to inspect."""
+    buf: list[bytes] = []
+    size = 0
+    with path.open("rb") as f:
+        blank = True
+        for line in iter(lambda: f.readline(1 << 20), b""):
+            if mbox and blank and line.startswith(b"From "):
+                if buf or size > MAX_MESSAGE_BYTES:
+                    yield b"".join(buf) if size <= MAX_MESSAGE_BYTES else None
+                buf, size = [], 0
+                blank = False
+                continue
+            blank = not line.strip()
+            size += len(line)
+            if size > MAX_MESSAGE_BYTES:
+                buf = []
+            else:
+                buf.append(line)
+    if buf or size > MAX_MESSAGE_BYTES:
+        yield b"".join(buf) if size <= MAX_MESSAGE_BYTES else None
+
+
+def _mail_name(raw: str) -> str:
+    """An attachment name as a mail program shows it: ``=?UTF-8?B?cnVuLmV4ZQ==?=`` is ``run.exe``."""
+    try:
+        return str(make_header(decode_header(raw))).strip()
+    except (ValueError, LookupError, UnicodeError):
+        return raw.strip()
+
+
+def _mail_active(path: Path, mbox: bool) -> list[str]:
+    """2.17: every message is parsed like a mail program does (encoded and split attachment names, encoded bodies,
+    messages inside messages), and an attachment is also judged by its first bytes, not only by its name."""
+    found: list[str] = []
+    for raw in _messages(path, mbox):
+        if raw is None:
+            found.append("E-mail too large to inspect")
+            continue
+        names: list[str] = [m.group(1) for m in re.finditer(
+            r'(?:file)?name\*?=\s*"?([^";\r\n]+)', raw.decode("latin-1"), re.IGNORECASE)] if len(raw) < 8 << 20 else []
+        for part in BytesParser(policy=compat32).parsebytes(raw).walk():
+            for getter in (part.get_filename, lambda p=part: p.get_param("name")):
+                try:
+                    val = getter()
+                except (ValueError, LookupError, UnicodeError):
+                    val = None
+                if val:
+                    names.append(collapse_rfc2231_value(val) if isinstance(val, tuple) else str(val))
+            if part.is_multipart():
+                continue
+            try:
+                body = part.get_payload(decode=True)
+            except (ValueError, LookupError):
+                body = None
+            if not isinstance(body, bytes):
+                continue
+            if body.startswith(_BAD_HEADS):
+                found.append("Program attached to the e-mail")
+            if part.get_content_maintype() == "text":
+                low = body.replace(b"\0", b"").lower()
+                if b"<script" in low or b"javascript:" in low:
+                    found.append("Script inside the e-mail body")
+        for n in names:
+            shown = _mail_name(n)
+            if DANGEROUS_ATTACHMENT.search(shown):
+                found.append(f"Dangerous attachment ({shown[:80]})")
+    return found
+
+
 def find_active_content(ext: str, path: Path) -> list[str]:
     found: list[str] = []
     try:
@@ -589,13 +677,7 @@ def find_active_content(ext: str, path: Path) -> list[str]:
             if isinstance(hdr, dict) and ("O" in hdr["descr"] or hdr["descr"] == "["):
                 found.append("Python objects (pickle) that run code when loaded")
         elif ext in ("eml", "mbox"):
-            text = _read_text(path)
-            for m in re.finditer(r'(?:file)?name\*?=\s*"?([^";\r\n]+)', text, re.IGNORECASE):
-                if DANGEROUS_ATTACHMENT.search(m.group(1).strip()):
-                    found.append(f"Dangerous attachment ({m.group(1).strip()[:80]})")
-            low = text.lower()
-            if "<script" in low or "javascript:" in low:
-                found.append("Script inside the e-mail body")
+            found.extend(_mail_active(path, ext == "mbox"))
         elif ext == "epub":
             with zipfile.ZipFile(path) as zf:
                 for info in zf.infolist():
@@ -605,18 +687,17 @@ def find_active_content(ext: str, path: Path) -> list[str]:
                             found.append(f"Script inside the e-book ({info.filename})")
                             break
         elif ext == "gltf":
-            text = _read_text(path)
-            if re.search(r'"uri"\s*:\s*"(?:https?|ftp)://', text, re.IGNORECASE):
+            if any(re.search(r'"uri"\s*:\s*"(?:https?|ftp)://', text) for text in _iter_low_text(path)):
                 found.append("Loads files from the internet (external URI)")
         elif ext == "sql":
-            text = _read_text(path).lower()
-            for needle, label in (("xp_cmdshell", "Runs operating-system commands (xp_cmdshell)"),
-                                  ("copy ", None), ("load_file(", "Reads server files (LOAD_FILE)"),
-                                  ("into outfile", "Writes server files (INTO OUTFILE)")):
-                if label and needle in text:
-                    found.append(label)
-            if re.search(r"\bcopy\b[^;]*\bfrom\s+program\b", text):
-                found.append("Runs a program (COPY … FROM PROGRAM)")
+            for text in _iter_low_text(path):
+                for needle, label in (("xp_cmdshell", "Runs operating-system commands (xp_cmdshell)"),
+                                      ("load_file(", "Reads server files (LOAD_FILE)"),
+                                      ("into outfile", "Writes server files (INTO OUTFILE)")):
+                    if needle in text:
+                        found.append(label)
+                if re.search(r"\bcopy\b[^;]{0,4000}\bfrom\s+program\b", text):
+                    found.append("Runs a program (COPY … FROM PROGRAM)")
         elif ext == "ai":
             from backend.app.scanners import documents
 

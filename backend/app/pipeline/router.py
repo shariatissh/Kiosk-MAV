@@ -157,7 +157,7 @@ def api_start_transfer(
             raise HTTPException(status_code=400, detail={
                 "code": "PREFLIGHT_QUOTA", "message": " | ".join(violations), "blocked_files": [], "spoofed_files": [],
             })
-        return _queue_transfer(payload, user, dest_id, len(sizes), sum(sizes))
+        return _queue_transfer(payload, user, dest_id, len(sizes), sum(sizes), review.selected_paths)
 
     try:
         mp = mount_usb_readonly(payload.device_id)
@@ -183,13 +183,14 @@ def api_start_transfer(
             "message": "پیش از اسکن، فایل جعلی پیدا و مسدود شد (پسوندش با محتوایش جور نیست)؛ این انتقال ادامه پیدا نمی‌کند.",
             "spoofed_files": spoofed[:50], "blocked_files": blocked[:50],
         })
-    if blocked and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
+    stoppers = [i.to_dict() for i in pf.stoppers]
+    if stoppers and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
         record_audit(action="transfer.preflight_blocked_policy", actor=user.username, severity="WARNING",
-                     resource_type="usb_device", resource_id=payload.device_id, details={"blocked_files": blocked[:30]})
+                     resource_type="usb_device", resource_id=payload.device_id, details={"blocked_files": stoppers[:30]})
         raise HTTPException(status_code=400, detail={
             "code": "PREFLIGHT_BLOCKED",
             "message": "بین فایل‌های انتخاب‌شده فایل‌هایی هست که نقش شما اجازه نمی‌دهد یا از محدودیت‌های نقش بیشتر است.",
-            "blocked_files": blocked[:50], "spoofed_files": [],
+            "blocked_files": stoppers[:50], "spoofed_files": [],
         })
     if pf.quota_violations:
         raise HTTPException(status_code=400, detail={
@@ -201,7 +202,8 @@ def api_start_transfer(
     return _queue_transfer(payload, user, dest_id, len(pf.valid), pf.valid_bytes)
 
 
-def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: int, n_valid: int, valid_bytes: int):
+def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: int, n_valid: int, valid_bytes: int,
+                    scope: list[str] | None = None):
     with _start_lock:  # check + insert must be atomic, otherwise two clicks start two transfers (I9)
         sf = get_session_factory()()
         try:
@@ -223,6 +225,7 @@ def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: i
             project_name=payload.project_name,
             selected_paths=payload.selected_paths or None,
             user_role=user.role,
+            scope_paths=scope,
         )
     record_audit(action="transfer.queued", actor=user.username, resource_type="transfer_session", resource_id=row.id,
                  details={"device_id": payload.device_id, "destination_id": dest_id, "valid_files": n_valid,

@@ -120,6 +120,18 @@ def vault_dir(quarantine_root: Path) -> Path:
     return quarantine_root / VAULT_SUBDIR
 
 
+def has_room(quarantine_root: Path, size_bytes: int, max_gb: int) -> bool:
+    """2.17: whether one more held file fits the limit of the scan policy."""
+    from backend.app.quarantine import limit_bytes
+
+    root = vault_dir(quarantine_root)
+    used = sum(f.stat().st_size for f in root.iterdir() if f.is_file()) if root.is_dir() else 0
+    return used + size_bytes <= limit_bytes(quarantine_root, max_gb)
+
+
+NO_ROOM = "جای نگه‌داری نرم‌افزارهای منتظر تأیید در کیوسک پر است؛ به مدیر سیستم خبر دهید تا درخواست‌های قبلی را تعیین تکلیف کند."
+
+
 def hold(db: Session, scratch_file: Path, quarantine_root: Path, rel_path: str, sha256: str, size_bytes: int,
          results: list[ScanResult], taken: set[str]) -> HeldFile:
     from backend.app.quarantine import encrypt_to_vault

@@ -13,6 +13,7 @@ protection on the host kept tripping over it. v2 stores evidence encrypted:
 from __future__ import annotations
 
 import os
+import shutil
 import struct
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -83,6 +84,48 @@ def decrypt_stream(path: Path, wrapped_key: str) -> Iterator[bytes]:
             if final:
                 return
             index += 1
+
+
+def limit_bytes(root: Path, max_gb: int) -> int:
+    """2.17: ``max_gb`` from the scan policy; 0 = a quarter of the disk the vault is on."""
+    if max_gb > 0:
+        return max_gb * 1024**3
+    probe = root
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    return shutil.disk_usage(probe).total // 4
+
+
+def purge_over_limit(db, root: Path, max_gb: int) -> int:
+    """Deletes the oldest evidence until the quarantine fits its limit again (janitor). Returns how many."""
+    from backend.app.audit import record_audit
+    from backend.app.db import QuarantineRecord
+
+    rows = db.query(QuarantineRecord).filter(QuarantineRecord.status == "quarantined").order_by(
+        QuarantineRecord.id.asc()).all()
+    sizes = {}
+    for q in rows:
+        try:
+            sizes[q.id] = Path(q.quarantine_path).stat().st_size
+        except OSError:
+            sizes[q.id] = 0
+    used, limit = sum(sizes.values()), limit_bytes(root, max_gb)
+    gone = []
+    for q in rows[:-1]:  # the newest one stays even when it alone is over the limit
+        if used <= limit:
+            break
+        if not sizes[q.id]:
+            continue
+        Path(q.quarantine_path).unlink(missing_ok=True)
+        q.status, q.wrapped_key = "purged", ""
+        used -= sizes[q.id]
+        gone.append(q)
+    if gone:
+        db.commit()
+        record_audit(action="quarantine.purged_for_space", severity="WARNING", resource_type="quarantine",
+                     details={"count": len(gone), "limit_bytes": limit, "ids": [q.id for q in gone][:100],
+                              "sha256": [q.sha256 for q in gone][:100]})
+    return len(gone)
 
 
 def purge_after_date() -> datetime:

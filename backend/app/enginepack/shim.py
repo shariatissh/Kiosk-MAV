@@ -48,6 +48,9 @@ class Driver(ABC):
     engine_version: str = ""
     one_start: bool = False  # scan_batch starts the engine once for the whole group
 
+    def extra_features(self) -> list[str]:
+        return ["one_start"] if self.one_start else []
+
     @abstractmethod
     def scan_stream(self, chunks: Iterator[bytes], size: int) -> dict[str, Any]:
         """Returns {"verdict", "threat", "details", "db_version"}; must consume ``chunks`` to the end."""
@@ -75,9 +78,19 @@ class Driver(ABC):
 
 
 class ClamdDriver(Driver):
-    def __init__(self, clamd_socket: str, timeout: float = 300.0) -> None:
+    def __init__(self, clamd_socket: str, timeout: float = 300.0, conf: str = "/etc/clamav/clamd.conf") -> None:
         self.clamd_socket = clamd_socket
         self.timeout = timeout
+        self.conf = conf
+
+    def extra_features(self) -> list[str]:
+        """2.17 ``limit_alerts``: clamd says so when it stopped at one of its limits (AlertExceedsMax), so a slow
+        "OK" from it is a real one."""
+        try:
+            text = Path(self.conf).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        return ["limit_alerts"] if re.search(r"(?im)^\s*AlertExceedsMax\s+(yes|true|1)\b", text) else []
 
     def _connect(self) -> socket.socket:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -301,7 +314,7 @@ class Shim:
                 reply = {"ok": True, "api": P.API, "pack_id": self.manifest.get("pack_id", ""),
                          "engine": (self.manifest.get("engine") or {}).get("name", ""),
                          "engine_version": v.get("engine_version", ""), "image_digest": self.image_digest,
-                         "db_version": v.get("db_version", ""), "features": list(P.FEATURES) + (["one_start"] if self.driver.one_start and P.FEATURES else [])}
+                         "db_version": v.get("db_version", ""), "features": list(P.FEATURES) + (self.driver.extra_features() if P.FEATURES else [])}
             elif op == "reload":
                 reply = {"ok": True, **self.driver.reload()}
             else:

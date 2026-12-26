@@ -74,7 +74,12 @@ def view(row: MavScan, admin: bool = False) -> dict[str, Any]:
 
 
 def _scan_job(scan_id: str, path: Path) -> None:
-    from backend.app.scanners.registry import check_fail_closed_gate, get_active_scanners, scan_file_multi_engine
+    from backend.app.scanners.registry import (
+        check_fail_closed_gate,
+        discount_unhealthy,
+        get_active_scanners,
+        scan_file_multi_engine,
+    )
     from backend.app.scanners.verdict import evaluate_scan_results
 
     started = time.monotonic()
@@ -84,11 +89,11 @@ def _scan_job(scan_id: str, path: Path) -> None:
         if row is None:
             return
         try:
-            ok, msg, _snap = check_fail_closed_gate(db)
+            ok, msg, snap = check_fail_closed_gate(db)
             if not ok:
                 row.status, row.verdict, row.reason = "failed", "error", msg
                 return
-            results = scan_file_multi_engine(path, get_active_scanners(db))
+            results = scan_file_multi_engine(path, discount_unhealthy(get_active_scanners(db), snap))
             decision = evaluate_scan_results(results, get_config_manager().config.policy)
             row.engines_json = json.dumps([{
                 "engine": r.engine_name, "type": r.engine_type, "verdict": r.verdict.value, "threat": r.threat_name,

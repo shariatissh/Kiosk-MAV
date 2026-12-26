@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.app.audit import record_audit
 from backend.app.auth.ldap_auth import authenticate_ldap, test_ldap_connection
 from backend.app.auth import throttle, totp
+from backend.app.auth.local_screen import release_left
 from backend.app.auth.local_auth import authenticate_local, ensure_local_user
 from backend.app.auth.oidc_auth import (
     build_authorization_url,
@@ -213,6 +214,7 @@ def login(
         mfa_ok = True
 
     throttle.register_success(db, username)
+    release_left(db, actor="system")  # 2.17: drives the person before opened and never closed
     token, sess = create_session(db, user, request, mfa_verified=mfa_ok)
     set_session_cookies(response, token, sess.csrf_token, request)
     record_audit(action="auth.login_success", actor=user.username, severity="INFO", resource_type="auth",
@@ -232,6 +234,7 @@ def logout(response: Response, user: CurrentUser = Depends(get_current_user), db
             db.commit()
     clear_session_cookies(response)
     record_audit(action="auth.logout", actor=user.username, resource_type="auth", db=db)
+    release_left(db, actor=user.username)
     return {"ok": True}
 
 

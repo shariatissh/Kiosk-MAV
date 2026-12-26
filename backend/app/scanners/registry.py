@@ -94,6 +94,21 @@ def get_active_scanners(db: Session | None = None) -> list[BaseScanner]:
             session.close()
 
 
+def discount_unhealthy(scanners: list[BaseScanner], snapshots: list[dict[str, Any]]) -> list[BaseScanner]:
+    """2.17: an engine the gate just found unhealthy (old database, broken) still scans, because its "infected" is
+    worth hearing, but its "clean" is not a vote. The admin page has always said so; the count did not follow."""
+    sick = {s["id"] for s in snapshots if not s.get("healthy")}
+    for sc in scanners:
+        sc.counted = sc.engine_id not in sick
+    return scanners
+
+
+def _mark(results: list[ScanResult], scanner: BaseScanner) -> list[ScanResult]:
+    for r in results:
+        r.counted = scanner.counted
+    return results
+
+
 def refresh_engine_health(engine_id: int, db: Session | None = None) -> EngineHealth:
     own = db is None
     session = db or get_session_factory()()
@@ -357,7 +372,7 @@ def scan_file_multi_engine(file_path: Path, scanners: list[BaseScanner]) -> list
     if not scanners:
         return []
     if len(scanners) == 1:
-        return [scanners[0].scan_with_limits(file_path)]
+        return _mark([scanners[0].scan_with_limits(file_path)], scanners[0])
 
     results: list[ScanResult] = []
     with ThreadPoolExecutor(max_workers=max_parallel(len(scanners))) as pool:
@@ -365,7 +380,7 @@ def scan_file_multi_engine(file_path: Path, scanners: list[BaseScanner]) -> list
         for fut in as_completed(future_map):
             scanner = future_map[fut]
             try:
-                results.append(fut.result())
+                results.extend(_mark([fut.result()], scanner))
             except Exception as exc:
                 results.append(
                     ScanResult(
@@ -396,7 +411,7 @@ def scan_files_multi_engine(paths: list[Path], scanners: list[BaseScanner]) -> l
         try:
             got = scanner.scan_many(paths)
             if len(got) == len(paths):
-                return got
+                return _mark(got, scanner)
             why = "the engine returned a wrong number of results"
         except Exception as exc:
             why = f"Unhandled scanner exception: {exc}"

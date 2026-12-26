@@ -35,6 +35,9 @@ class ScanResult:
     db_version: str = ""
     duration_ms: int = 0
     required: bool = True
+    # 2.17: False = the engine was not healthy when the transfer started (old database, broken). Its "clean" is not
+    # counted as a vote; its "infected" still stops the file.
+    counted: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +50,7 @@ class ScanResult:
             "db_version": self.db_version,
             "duration_ms": self.duration_ms,
             "required": self.required,
+            "counted": self.counted,
         }
 
 
@@ -75,6 +79,8 @@ class EngineHealth:
 class BaseScanner(ABC):
     """Abstract base for all built-in and user-defined scanner engines."""
 
+    counted: bool = True  # 2.17: see registry.discount_unhealthy
+
     def __init__(
         self,
         engine_id: int,
@@ -96,6 +102,16 @@ class BaseScanner(ABC):
         self.oversize_policy = oversize_policy
         self.timeout_seconds = timeout_seconds
         self.max_db_age_hours = max_db_age_hours
+
+    def not_fully_scanned(self, why: str, duration_ms: int = 0, db_version: str = "") -> ScanResult:
+        """2.17: the engine gave up on (part of) a file because of one of its own limits. That is never "clean":
+        "not scanned" (no vote), or an error when the engine's oversize policy is "block"."""
+        block = self.oversize_policy == "block"
+        return ScanResult(
+            engine_id=self.engine_id, engine_name=self.name, engine_type=self.engine_type,
+            verdict=ScanVerdict.ERROR if block else ScanVerdict.SKIPPED_OVERSIZE,
+            details=f"Not fully scanned by {self.name}: {why}", duration_ms=duration_ms, db_version=db_version,
+            required=self.required)
 
     def scan_with_limits(self, file_path: Path) -> ScanResult:
         """Enforces per-engine max_file_size_mb before delegating to engine implementation."""

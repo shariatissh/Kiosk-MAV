@@ -293,6 +293,8 @@ def _scan(job: FileTestJob, paths: list[Path], scanners: list[Any]) -> list[list
             got = scanner.scan_many(paths)
             if len(got) != len(paths):
                 raise RuntimeError("the engine returned a wrong number of results")
+            for r in got:
+                r.counted = scanner.counted
         except Exception as exc:  # an engine failure is an "error" verdict, never "clean"
             got = [ScanResult(engine_id=scanner.engine_id, engine_name=scanner.name, engine_type=scanner.engine_type,
                               verdict=ScanVerdict.ERROR, details=f"{exc}", required=scanner.required) for _ in paths]
@@ -328,10 +330,15 @@ def _file_entry(rel: str, size: int, real: dict[str, str]) -> dict[str, Any]:
 
 def _run(job: FileTestJob) -> dict[str, Any]:
     from backend.app.db import ApprovedSoftware, StorageDestination, get_session_factory
-    from backend.app.pipeline.preflight import evaluate_preflight
+    from backend.app.pipeline.preflight import LEFT_OUT_VERDICTS, evaluate_preflight
     from backend.app.roles import apply_role_to_policy
     from backend.app.scanners.base import ScanVerdict
-    from backend.app.scanners.registry import check_fail_closed_gate, get_active_scanners
+    from backend.app.scanners.registry import (
+        check_fail_closed_gate,
+        discount_unhealthy,
+        get_active_scanners,
+        scan_file_multi_engine,
+    )
     from backend.app.scanners.validator import ValidationStatus, validate_media_file
     from backend.app.scanners.verdict import FileVerdict, evaluate_scan_results
     from backend.app.software_gate import is_software
@@ -351,7 +358,7 @@ def _run(job: FileTestJob) -> dict[str, Any]:
         start_problems: list[dict[str, Any]] = []
 
         # the transfer's start conditions: healthy engines, destination switched on and allowed for the role
-        gate_ok, gate_msg, _ = check_fail_closed_gate(db)
+        gate_ok, gate_msg, snapshots = check_fail_closed_gate(db)
         if not gate_ok:
             start_problems.append({"code": "gate", "reason": gate_msg})
         if dest is None or not dest.enabled:
@@ -435,7 +442,7 @@ def _run(job: FileTestJob) -> dict[str, Any]:
                 e.update(outcome="ignored", reason=val.reason, rule={"code": "junk"})
             elif val.status == ValidationStatus.BLOCKED_POLICY:
                 code = _blocked_code(val.reason, val.verdict, e["ext"], policy, role_pol)
-                stops = val.verdict not in ("damaged", "other") and policy.unsupported_action in (
+                stops = val.verdict not in LEFT_OUT_VERDICTS and policy.unsupported_action in (
                     "strict_abort_rollback", "block_preflight")
                 e.update(outcome="stops" if stops else "not_transferred", reason=val.reason, rule={"code": code})
             elif val.status == ValidationStatus.SPOOFED:
@@ -449,7 +456,7 @@ def _run(job: FileTestJob) -> dict[str, Any]:
         # 4. every enabled antivirus and YARA. A transfer never opens a file it already refused; the test checks
         # those too (marked "for your information") so the administrator sees everything at once.
         job.set_phase("antivirus")
-        scanners = get_active_scanners(db)
+        scanners = discount_unhealthy(get_active_scanners(db), snapshots)
         scan_rels = [rel for rel, e in entries.items() if e["outcome"] != "ignored"]
         results = _scan(job, [srcs[r] for r in scan_rels], scanners)
         with job.lock:
@@ -497,7 +504,19 @@ def _run(job: FileTestJob) -> dict[str, Any]:
                 from backend.app import cdr
 
                 if cdr.supports(e["ext"]):
+                    # 2.17: rebuilt for real, as the transfer will do, and the copy is scanned as well
                     e["cdr"] = True
+                    rebuilt = drive.parent / f"cdr_{secrets.token_hex(6)}.{e['ext']}"
+                    try:
+                        cdr.reconstruct(srcs[rel], rebuilt)
+                        rebuilt.chmod(0o640)
+                        again = evaluate_scan_results(scan_file_multi_engine(rebuilt, scanners), policy)
+                        if not again.releasable:
+                            e.update(outcome="stops", reason=again.reason, rule={"code": "scan_error"})
+                    except cdr.CdrError as exc:
+                        e.update(outcome="not_transferred", reason=cdr.left_out_reason(exc), rule={"code": "cdr"})
+                    finally:
+                        rebuilt.unlink(missing_ok=True)
 
         files = sorted(entries.values(), key=lambda x: (ORDER.index(x["outcome"] or "pass"), x["path"]))
         worst = min((ORDER.index(f["outcome"] or "pass") for f in files), default=ORDER.index("not_transferred"))

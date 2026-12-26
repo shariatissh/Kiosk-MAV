@@ -37,10 +37,11 @@ from backend.app.db import (
     TransferSession,
     get_session_factory,
 )
-from backend.app.pipeline.preflight import PREFLIGHT_WORKERS, evaluate_preflight
+from backend.app.pipeline.preflight import LEFT_OUT_VERDICTS, PREFLIGHT_WORKERS, evaluate_preflight
 from backend.app.roles import apply_role_to_policy
 from backend.app.scanners.registry import (
     check_fail_closed_gate,
+    discount_unhealthy,
     get_active_scanners,
     scan_file_multi_engine,
     scan_files_multi_engine,
@@ -117,10 +118,15 @@ _cancel_flags: dict[str, threading.Event] = {}
 
 
 def request_cancel_transfer(session_id: str) -> bool:
-    ev = _cancel_flags.get(session_id)
-    if ev is not None:
-        ev.set()
-        return True
+    from backend.app.pipeline.worker import get_worker_pool
+
+    if get_worker_pool().cancel_queued(session_id):
+        _cancel_flags.pop(session_id, None)  # 2.17: it never started, so it is closed here and now
+    else:
+        ev = _cancel_flags.get(session_id)
+        if ev is not None:
+            ev.set()
+            return True
     db = get_session_factory()()
     try:
         row = db.query(TransferSession).filter(TransferSession.id == session_id).first()
@@ -215,6 +221,9 @@ def _group_limits(group_no: int, files_cap: int, bytes_cap: int) -> tuple[int, i
             min(SCAN_GROUP_SECONDS, SCAN_GROUP_FIRST_SECONDS * grow))
 
 
+DESTINATION_RESERVE = 64 * 1024 * 1024  # kept free at the destination for its own housekeeping and the receipt
+
+
 class _Counters:
     def __init__(self, total_files: int, total_bytes: int) -> None:
         self.total_files = total_files
@@ -236,8 +245,13 @@ def run_transfer_pipeline(
     project_name: str,
     selected_paths: list[str] | None = None,
     user_role: str = "user",
+    scope_paths: list[str] | None = None,
 ) -> None:
-    """Executes the full sanitisation pipeline synchronously (inside a worker thread)."""
+    """Executes the full sanitisation pipeline synchronously (inside a worker thread).
+
+    2.17: ``scope_paths`` is what the user picked on the drive when the review ran ([] = the whole drive); the same walk
+    gives every file the same name again, and ``selected_paths`` then says which of them to take. Without it,
+    ``selected_paths`` are walked directly."""
     cm = get_config_manager()
     cfg = cm.config
     cancel_ev = _cancel_flags.setdefault(session_id, threading.Event())
@@ -248,6 +262,7 @@ def run_transfer_pipeline(
     quarantine_root = Path(cfg.paths.quarantine_dir)
     storage_driver = None
     storage_started = False
+    committed_path = ""  # 2.17: set the moment the files are at the destination; no later error may deny that
     mounted_device = False
     started_monotonic = time.monotonic()
     usb_serial = ""
@@ -337,6 +352,18 @@ def run_transfer_pipeline(
             live["precheck_done"] += 1
             self._tick("precheck")
 
+    def _finish_committed(row: TransferSession, path: str, counts: _Counters, exc: Exception) -> None:
+        db.rollback()
+        row.status = "completed"
+        row.status_message = (f"Completed safely: {counts.clean} clean file(s) committed"
+                              f" (a later step failed: {exc})")[:4000]
+        row.destination_path = path
+        row.finished_at = datetime.now(timezone.utc)
+        _sync_row(row, heartbeat=False)
+        record_audit(action="transfer.completed_with_error", actor=username, severity="ERROR",
+                     resource_type="transfer_session", resource_id=session_id,
+                     details={"clean_files": counts.clean, "destination_path": path, "error": str(exc)[:2000]})
+
     def _sync_row(row: TransferSession, heartbeat: bool = True) -> None:
         row.processed_files = c.processed
         row.clean_files = c.clean
@@ -370,7 +397,7 @@ def run_transfer_pipeline(
                          resource_type="transfer_session", resource_id=session_id, details={"reason": gate_msg})
             _emit("failed", gate_msg)
             return
-        active_scanners = get_active_scanners(db=db)
+        active_scanners = discount_unhealthy(get_active_scanners(db=db), engine_snapshots)
         live["engines"] = [str(getattr(sc, "name", "") or type(sc).__name__) for sc in active_scanners]
 
         # 2. Destination & device
@@ -401,10 +428,16 @@ def run_transfer_pipeline(
 
         _emit("running", "Listing the files", stage="list")
         walk = _Walk()
+        missing: list[str] = []
         try:
-            file_list = collect_selected_files(mount_path, selected_paths,
+            file_list = collect_selected_files(mount_path, selected_paths if scope_paths is None else scope_paths,
                                                expand_archives=role_pol.archive_action == "extract",
-                                               allowed_exts=policy.allowed_extensions, actor=username, progress=walk)
+                                               allowed_exts=policy.allowed_extensions, actor=username, progress=walk,
+                                               missing=missing)
+            if scope_paths is not None and selected_paths:
+                wanted = set(selected_paths)
+                file_list = [f for f in file_list if f[1] in wanted]
+                missing = sorted(wanted - {rel for _src, rel, _size in file_list})
         except TransferCancelledError:
             file_list = []
             cancel_ev.set()
@@ -414,7 +447,7 @@ def run_transfer_pipeline(
             raise ValueError("No files found in the selected USB path")
         # 2.2: files that came out of an archive carry the archive's path and SHA-256 into the manifest
         archive_origins = {rel: o for src, rel, _ in file_list if (o := archive_origin(src))}
-        c.total_files = len(file_list)
+        c.total_files = len(file_list) + len(missing)
         c.total_bytes = sum(sz for _, _, sz in file_list)
         session_row.total_files = c.total_files
         session_row.total_bytes = c.total_bytes
@@ -445,14 +478,15 @@ def run_transfer_pipeline(
             _emit("aborted_spoof", msg)
             return
 
-        if pre.blocked and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
+        stoppers = pre.stoppers
+        if stoppers and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
             names = []
-            for it in pre.blocked:
+            for it in stoppers:
                 db.add(TransferFile(session_id=session_id, relative_path=it.rel, size_bytes=it.size,
                                     detected_mime=it.mime, status="blocked_policy", reason=it.reason))
                 names.append(it.rel)
-            msg = f"انتقال پیش از اسکن متوقف شد: {len(pre.blocked)} فایل غیرمجاز هست: " + ", ".join(names[:10])
-            c.processed = c.blocked = len(pre.blocked)
+            msg = f"انتقال پیش از اسکن متوقف شد: {len(stoppers)} فایل غیرمجاز هست: " + ", ".join(names[:10])
+            c.processed = c.blocked = len(stoppers)
             session_row.status = "aborted_policy"
             session_row.status_message = msg
             session_row.finished_at = datetime.now(timezone.utc)
@@ -482,6 +516,15 @@ def run_transfer_pipeline(
                 manifest_files.append({"path": it.rel, "size_bytes": it.size, "status": status, "reason": it.reason})
                 _outcome(it.rel, status, it.size, it.reason, emit=False)
 
+        for rel in missing:  # 2.17: picked by the user, no longer on the drive: said, not dropped silently
+            why = "هنگام انتقال روی حافظه پیدا نشد (پاک شده یا نامش عوض شده است)"
+            c.blocked += 1
+            c.processed += 1
+            db.add(TransferFile(session_id=session_id, relative_path=rel, size_bytes=0, status="blocked_policy",
+                                reason=why))
+            manifest_files.append({"path": rel, "size_bytes": 0, "status": "blocked_policy", "reason": why})
+            _outcome(rel, "blocked_policy", 0, why, emit=False)
+
         if not pre.valid:
             raise ValueError("در پوشه انتخاب‌شده هیچ فایل مجازی نیست")
 
@@ -493,6 +536,10 @@ def run_transfer_pipeline(
         storage_started = True
         session_row.destination_path = planned_final_path
         db.commit()
+        free = storage_driver.free_bytes()  # 2.17: a full destination is said now, not after an hour of copying
+        if free is not None and free < pre.valid_bytes + DESTINATION_RESERVE:
+            raise ValueError(f"فضای خالی مقصد کافی نیست: {pre.valid_bytes / 1e9:.1f} گیگابایت فایل هست و "
+                             f"{free / 1e9:.1f} گیگابایت جا. جا باز کنید یا فایل کمتری بفرستید.")
 
         scratch_session_dir.mkdir(parents=True, exist_ok=True, mode=0o750)
         _emit("running", f"Pre-flight passed! Scanning {len(pre.valid)} file(s) with {len(active_scanners)} AV engine(s)...",
@@ -577,7 +624,7 @@ def run_transfer_pipeline(
                         manifest_files.append({"path": rel_path, "size_bytes": size_bytes, "sha256": file_sha256,
                                                "status": "blocked_policy", "reason": val.reason})
                         _outcome(rel_path, "blocked_policy", size_bytes, val.reason)
-                        if val.verdict in ("damaged", "other"):
+                        if val.verdict in LEFT_OUT_VERDICTS:
                             # 2.12: a broken file, or a real file of another format, is left out; the transfer goes on
                             record_audit(action="transfer.file_not_transferred", actor=username, severity="WARNING",
                                          resource_type="transfer_session", resource_id=session_id,
@@ -695,6 +742,11 @@ def run_transfer_pipeline(
                                 software_approval = sw.approval
                             else:
                                 c.processed += 1
+                                if (sw.action == "hold" and not sw.waiting_code
+                                        and all(h.sha256 != file_sha256 for h in held_software)
+                                        and not software_gate.has_room(quarantine_root, size_bytes,
+                                                                       cfg.policy.software_hold_max_gb)):
+                                    sw = software_gate.Decision("block", software_gate.NO_ROOM)
                                 if sw.action == "hold" and not sw.waiting_code:
                                     held_code = next((h.code for h in held_software if h.sha256 == file_sha256), "")
                                     if not held_code:
@@ -731,7 +783,27 @@ def run_transfer_pipeline(
                             ext = Path(rel_path).suffix.lstrip(".").lower()
                             if cdr.supports(ext):
                                 cdr_file = scratch_session_dir / f"c_{idx:06d}.{ext}"
-                                cdr_sha, info = cdr.reconstruct(scratch_file, cdr_file)
+                                try:
+                                    cdr_sha, info = cdr.reconstruct(scratch_file, cdr_file)
+                                except cdr.CdrError as exc:
+                                    # 2.17: this one picture is left out like any damaged file; the rest goes on
+                                    why = cdr.left_out_reason(exc)
+                                    c.blocked += 1
+                                    c.processed += 1
+                                    db.add(TransferFile(
+                                        session_id=session_id, relative_path=rel_path, size_bytes=size_bytes,
+                                        sha256=file_sha256, detected_mime=val.detected_mime, status="blocked_policy",
+                                        reason=why, scan_results_json=json.dumps(scan_dicts, ensure_ascii=False)))
+                                    record_audit(action="transfer.file_not_transferred", actor=username,
+                                                 severity="WARNING", resource_type="transfer_session",
+                                                 resource_id=session_id,
+                                                 details={"file": rel_path, "sha256": file_sha256,
+                                                          "verdict": "damaged", "reason": why})
+                                    manifest_files.append({"path": rel_path, "size_bytes": size_bytes,
+                                                           "sha256": file_sha256, "status": "blocked_policy",
+                                                           "reason": why})
+                                    _outcome(rel_path, "blocked_policy", size_bytes, why)
+                                    continue
                                 os.chmod(cdr_file, 0o640)
                                 cdr_decision = evaluate_scan_results(scan_file_multi_engine(cdr_file, active_scanners), policy)
                                 if not cdr_decision.releasable:
@@ -849,6 +921,7 @@ def run_transfer_pipeline(
             manifest_bytes if in_folder else None,
             extra_files={"_SCAN_MANIFEST.json" + SIG_SUFFIX: sig_bytes} if in_folder else None,
         )
+        committed_path = final_committed_path
 
         if held_software:  # 2.15: the held files now wait for an administrator, next to this transfer's folder
             software_gate.record_requests(
@@ -879,6 +952,12 @@ def run_transfer_pipeline(
                               "receipt_in_folder": in_folder})
         _emit("completed", session_row.status_message, destination_path=final_committed_path, stage="done")
     except Exception as exc:
+        if committed_path:
+            # 2.17: the files are at the destination; whatever failed afterwards (a held software record, the
+            # database, the event log) must not turn the report into "failed, rolled back"
+            _finish_committed(session_row, committed_path, c, exc)
+            _emit("completed", session_row.status_message, destination_path=committed_path, stage="done")
+            return
         software_gate.discard(held_software)
         held_software = []
         if storage_started and storage_driver:
@@ -924,6 +1003,7 @@ def start_transfer_async(
     project_name: str,
     selected_paths: list[str] | None = None,
     user_role: str = "user",
+    scope_paths: list[str] | None = None,
 ) -> TransferSession:
     """Creates the TransferSession row and queues it on the bounded worker pool (I8)."""
     from backend.app.pipeline.worker import get_worker_pool
@@ -949,6 +1029,6 @@ def start_transfer_async(
         run_transfer_pipeline,
         session_id=session_id, username=username, auth_provider=auth_provider, device_id=device_id,
         destination_id=destination_id, project_name=project_name.strip(), selected_paths=selected_paths,
-        user_role=user_role,
+        user_role=user_role, scope_paths=scope_paths,
     )
     return row

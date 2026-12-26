@@ -69,7 +69,7 @@ def api_secure_overview(_admin: CurrentUser = Depends(require_admin), db: Sessio
         "device_id": d.id, "name": d.name, "vendor": d.vendor, "model": d.model, "serial": d.serial,
         "size_bytes": d.size_bytes, "filesystem": d.filesystem_label or d.filesystem,
         "writable": d.is_mock or (d.filesystem or "").lower() in secure.WRITABLE_FS,
-    } for s, d in connected.items() if s not in registered]
+    } for s, d in connected.items() if s not in registered and not s.startswith("NOSERIAL-")]
     return {
         "org_drive_receipt": secure.org_drive_receipt(db),
         "drives": [_drive_view(d, connected, owners) for d in drives],
@@ -120,7 +120,9 @@ def api_register_drive(payload: RegisterDrive, admin: CurrentUser = Depends(requ
     dev = find_usb_device(payload.device_id)
     if dev is None or dev.status != "ready":
         raise HTTPException(status_code=404, detail="این حافظه وصل یا آماده نیست؛ اگر قفل است، اول قفلش را باز کنید.")
-    if not dev.serial:
+    if not dev.serial or dev.serial.startswith("NOSERIAL-"):
+        # 2.17: "NOSERIAL-sdb" is the kiosk's own stand-in for a drive without a serial number; the next such drive
+        # would get the same name and count as this one
         raise HTTPException(status_code=400, detail="این حافظه شماره سریال ندارد و نمی‌تواند حافظه سازمانی باشد.")
     if not dev.is_mock and (dev.filesystem or "").lower() not in secure.WRITABLE_FS:
         raise HTTPException(status_code=400, detail=(

@@ -223,6 +223,9 @@ class PersonalFolderDriver(BaseStorageDriver):
     def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         return self.base.commit_session(manifest_bytes, extra_files)
 
+    def free_bytes(self) -> int | None:
+        return self.base.free_bytes()
+
     def abort_session(self) -> None:
         if not self.base.inflight_rel_path and self.inflight_rel_path:  # janitor clean-up of a stale transfer
             self.base.transfer_id, self.base.inflight_rel_path = self.transfer_id, self.inflight_rel_path

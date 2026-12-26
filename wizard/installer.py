@@ -242,11 +242,7 @@ def step_antivirus_setup(db) -> None:
         # Tune clamd.conf for large media files
         clamd_conf = Path("/etc/clamav/clamd.conf")
         if clamd_conf.exists():
-            lines = clamd_conf.read_text(encoding="utf-8").splitlines()
-            tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
-            filtered = [ln for ln in lines if not any(ln.strip().startswith(k) for k in tuned_keys)]
-            filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
-            clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+            run_cmd([str(APP_ROOT / "system" / "libexec" / "clamd-limits"), str(clamd_conf)], quiet=True)
 
         # Allow kiosk-mav user to access clamd socket
         run_cmd(["usermod", "-aG", "clamav", "kiosk-mav"], quiet=True)
@@ -706,12 +702,7 @@ def base_clamav_prep() -> None:
     if not Path("/etc/clamav/clamd.conf").exists():
         console.print("[yellow]![/yellow] ClamAV is not installed; the setup console will show which engines are available.")
         return
-    clamd_conf = Path("/etc/clamav/clamd.conf")
-    lines = clamd_conf.read_text(encoding="utf-8").splitlines()
-    tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
-    filtered = [ln for ln in lines if not any(ln.strip().startswith(k) for k in tuned_keys)]
-    filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
-    clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    run_cmd([str(APP_ROOT / "system" / "libexec" / "clamd-limits"), "/etc/clamav/clamd.conf"], quiet=True)
     run_cmd(["usermod", "-aG", "clamav", "kiosk-mav"], quiet=True)
     run_cmd(["usermod", "-aG", "kiosk-mav", "clamav"], quiet=True)
     run_cmd(["systemctl", "enable", "--now", "clamav-freshclam"], quiet=True)

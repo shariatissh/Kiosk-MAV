@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from backend.app.config import get_config_manager, is_dev_mode
@@ -425,9 +425,11 @@ def unlock_usb(device_id: str, secret: str) -> None:
 def unmount_usb(device_id: str) -> None:
     """Best-effort unmount after a transfer (keeps the device attached)."""
     dev = find_usb_device(device_id)
-    if dev:
-        forget_archives(dev)
-    if not dev or dev.is_mock or (not dev.mountpoint and dev.id not in _unlocked and not dev.encryption):
+    if dev is None:
+        _unmount_vanished(device_id)
+        return
+    forget_archives(dev)
+    if dev.is_mock or (not dev.mountpoint and dev.id not in _unlocked and not dev.encryption):
         return
     mount_root = Path(get_config_manager().config.paths.mount_root)
     target = mount_root / _validate_dev_name(dev.id)
@@ -436,6 +438,56 @@ def unmount_usb(device_id: str) -> None:
     except Exception:
         pass
     _unlocked.discard(dev.id)
+
+
+def _unmount_vanished(device_id: str) -> None:
+    """2.17: a drive pulled out without "Eject" leaves its mount (and the opened mapping of an encrypted one)
+    behind; the next drive with the same name would find the place taken."""
+    try:
+        name = _validate_dev_name(device_id)
+    except ValueError:
+        return
+    target = Path(get_config_manager().config.paths.mount_root) / name
+    try:
+        archives.forget(scope=str(target.resolve()))
+    except (OSError, ValueError):
+        pass
+    if not re.fullmatch(r"(sd|sr|mmcblk|nvme)[a-z0-9]+", name) or not (
+            name in _unlocked or _mounted(target) or _is_unlocked(name)):
+        return
+    try:
+        run_privileged("usb.unmount", [f"/dev/{name}", str(target)], timeout=60)
+    except Exception:
+        pass
+    _unlocked.discard(name)
+
+
+def _mounted(target: Path) -> bool:
+    try:
+        with open("/proc/self/mounts", encoding="utf-8", errors="replace") as fh:
+            return any(line.split()[1] == str(target) for line in fh if len(line.split()) > 1)
+    except OSError:
+        return False
+
+
+def open_drives() -> set[str]:
+    """2.17: ids of the drives the kiosk has mounted or unlocked, also of ones that were pulled out."""
+    root = Path(get_config_manager().config.paths.mount_root)
+    out = {d.id for d in list_usb_devices() if not d.is_mock and (d.mountpoint or _is_unlocked(d.id))} | set(_unlocked)
+    try:
+        out |= {c.name for c in root.iterdir()}
+    except OSError:
+        pass
+    return out
+
+
+def release_drives(ids: set[str]) -> list[str]:
+    """2.17: closes these drives (encrypted ones are locked again, opened archives deleted) without switching them
+    off; they stay in the list. Returns the ones that really were open."""
+    opened = open_drives()
+    for d in sorted(ids):
+        unmount_usb(d)
+    return sorted(ids & opened)
 
 
 def forget_archives(dev: UsbDeviceInfo) -> None:
@@ -478,6 +530,11 @@ def _resolve_virtual(mount_root: Path, parts: list[str], expand: bool, actor: st
     disp: list[str] = []
     base, cur, nesting = root, root, 0
     for part in parts:
+        if expand and not part.endswith(archives.VIRTUAL_MARK) and cur.is_dir() and not (cur / part).exists():
+            # 2.17: the review names files by the folder shown on the screen ("a-extracted/x.pdf"), so that name
+            # must lead into the archive as well as "a.zip::" does
+            shown = archives.virtual_folder_names([p.name for p in cur.iterdir()])
+            part = next((n + archives.VIRTUAL_MARK for n, v in shown.items() if v == part), part)
         if part.endswith(archives.VIRTUAL_MARK):
             name = part[: -len(archives.VIRTUAL_MARK)]
             arch = cur / name
@@ -524,6 +581,7 @@ def browse_readonly_directory(
     if not current.is_dir():
         raise FileNotFoundError("Directory not found on USB drive")
 
+    folder_names = archives.virtual_folder_names([p.name for p in current.iterdir()]) if expand else {}
     entries: list[dict[str, Any]] = []
     for entry in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
         # Never follow symlinks on untrusted USB drives!
@@ -566,7 +624,7 @@ def browse_readonly_directory(
         )
         if is_archive and nesting < archives.MAX_NESTING:
             entries.append({
-                "name": archives.virtual_folder_name(current, entry.name),
+                "name": folder_names[entry.name],
                 "relative_path": rel + archives.VIRTUAL_MARK,
                 "is_dir": True,
                 "is_archive": True,
@@ -612,6 +670,7 @@ def collect_selected_files(
     actor: str = "system",
     progress: Any = None,
     quiet: bool = False,
+    missing: list[str] | None = None,
 ) -> list[tuple[Path, str, int]]:
     """Collects (absolute_path, relative_path, size_bytes) from a USB mount without following symlinks.
     2.2: with ``expand_archives`` the content of archives counts as folders (taken from the kiosk's sandbox;
@@ -619,6 +678,7 @@ def collect_selected_files(
     unless the role allows its format; one that cannot be opened (password, damaged) stays a plain file.
     2.8: ``progress`` (optional) gets ``folder(path)``, ``archive(path)`` and ``found(rel, size)`` calls as the walk
     goes, for the live review screen; ``found`` may raise to stop the walk (cancel).
+    2.17: a selected path that is no longer there is added to ``missing`` so the transfer can say so.
     2.13: ``quiet`` opens archives without audit records (the admin's file test writes one line of its own)."""
     root_resolved = mount_root.resolve()
     allowed = {e.strip().lower().lstrip(".") for e in (allowed_exts or [])}
@@ -633,13 +693,18 @@ def collect_selected_files(
                 cand, _base, disp, nesting = _resolve_virtual(mount_root, parts, expand_archives, actor)
             else:
                 try:
-                    cand, _base, disp, nesting = _resolve_virtual(mount_root, parts, False, actor)
+                    cand, _base, disp, nesting = _resolve_virtual(mount_root, parts, expand_archives, actor)
                 except (ValueError, FileNotFoundError):
+                    if missing is not None:
+                        missing.append("/".join(parts))
                     continue
             if cand.exists() and not cand.is_symlink():
                 targets.append((cand, disp, nesting))
+            elif missing is not None:
+                missing.append("/".join(disp))
 
-    seen: set[str] = set()
+    seen: dict[str, Path] = {}
+    folder_names: dict[str, dict[str, str]] = {}
     files: list[tuple[Path, str, int]] = []
 
     def _add_file(fp: Path, rel: str) -> None:
@@ -647,9 +712,16 @@ def collect_selected_files(
             return
         if len(files) >= MAX_FILES_PER_SELECTION:
             raise ValueError(f"Selection contains more than {MAX_FILES_PER_SELECTION} files")
-        if rel in seen:
-            return
-        seen.add(rel)
+        if rel.lower() in seen:
+            if seen[rel.lower()] == fp:
+                return  # the same file picked twice (itself and its folder)
+            # 2.17: two different files never share a name in the transfer, also not in upper/lower case only (a
+            # Windows share would write one over the other); the second gets a number
+            p, i = PurePosixPath(rel), 2
+            while str(p.with_name(f"{p.stem} ({i}){p.suffix}")).lower() in seen:
+                i += 1
+            rel = str(p.with_name(f"{p.stem} ({i}){p.suffix}"))
+        seen[rel.lower()] = fp
         try:
             sz = fp.lstat().st_size
         except OSError:
@@ -669,7 +741,10 @@ def collect_selected_files(
                                               nesting=nesting + 1, quiet=quiet)
         except archives.ArchiveError:
             return False
-        _walk(inner.resolve(), [*disp, archives.virtual_folder_name(fp.parent, fp.name)], nesting + 1)
+        here = str(fp.parent)
+        if here not in folder_names:
+            folder_names[here] = archives.virtual_folder_names([p.name for p in fp.parent.iterdir()])
+        _walk(inner.resolve(), [*disp, folder_names[here][fp.name]], nesting + 1)
         return fp.suffix.lstrip(".").lower() not in allowed
 
     def _walk(top: Path, disp: list[str], nesting: int) -> None:

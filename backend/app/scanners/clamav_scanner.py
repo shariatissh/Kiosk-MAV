@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -12,6 +13,27 @@ from pathlib import Path
 
 from backend.app.privileged import run_privileged
 from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, ScanVerdict
+
+# 2.17: libclamav cannot scan a file of 2 GiB or more, whatever clamd.conf says: it answers "OK" without looking at
+# it. Measured with ClamAV 1.5.5: a test signature is found in a 1900 MB file and not in a 2100 MB one.
+CLAMAV_MAX_BYTES = 2 * 1024**3 - 2
+# With "AlertExceedsMax yes" clamd names the limit it hit instead of answering "OK".
+CLAMAV_LIMIT_PREFIX = "Heuristics.Limits.Exceeded"
+# clamd's default MaxScanTime is 120 s; a daemon without AlertExceedsMax answers "OK" when it gives up there.
+CLAMAV_SILENT_TIMEOUT_MS = 115_000
+
+
+def clamav_limit_hit(threat: str) -> bool:
+    return threat.startswith(CLAMAV_LIMIT_PREFIX)
+
+
+def clamd_reports_limits(conf: str | Path = "/etc/clamav/clamd.conf") -> bool:
+    """True when this clamd.conf makes clamd say so when it did not scan a file completely."""
+    try:
+        lines = Path(conf).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    return any(re.match(r"^\s*AlertExceedsMax\s+(yes|true|1)\b", ln, re.IGNORECASE) for ln in lines)
 
 
 class ClamAvScanner(BaseScanner):
@@ -232,10 +254,20 @@ class ClamAvScanner(BaseScanner):
         )
 
     def scan_file(self, file_path: Path) -> ScanResult:
+        try:
+            size = file_path.stat().st_size
+        except OSError:
+            size = 0  # the scan itself reports the unreadable file
+        if size >= CLAMAV_MAX_BYTES:
+            return self.not_fully_scanned("ClamAV cannot scan files of 2 GB or more")
         mode = self.config.get("mode", "socket")
-        if mode in ("socket", "tcp"):
-            return self._scan_via_socket(file_path)
-        return self._scan_via_cli(file_path)
+        r = self._scan_via_socket(file_path) if mode in ("socket", "tcp") else self._scan_via_cli(file_path)
+        if r.verdict == ScanVerdict.INFECTED and clamav_limit_hit(r.threat_name):
+            return self.not_fully_scanned(f"ClamAV stopped at one of its limits ({r.threat_name})", r.duration_ms)
+        if (r.verdict == ScanVerdict.CLEAN and r.duration_ms >= CLAMAV_SILENT_TIMEOUT_MS
+                and not clamd_reports_limits(self.config.get("clamd_conf", "/etc/clamav/clamd.conf"))):
+            return self.not_fully_scanned("ClamAV probably stopped at its time limit (MaxScanTime)", r.duration_ms)
+        return r
 
     def check_health(self) -> EngineHealth:
         mode = self.config.get("mode", "socket")

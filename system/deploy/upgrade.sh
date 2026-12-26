@@ -276,6 +276,11 @@ systemctl stop kiosk-mav.service
 STOPPED=1
 
 REL="$BASE/releases/$NEW_VERSION"
+if [ "$PREV_LAYOUT" = v2 ] && [ -e "$REL" ] && [ "$(readlink -f "$REL")" = "$(readlink -f "$CUR_DIR")" ]; then
+  # 2.17: --force over the running version. The running release is what a failed upgrade goes back to, so it is never
+  # touched: the new copy gets a folder of its own.
+  REL="$BASE/releases/$NEW_VERSION-r$TS"
+fi
 step "Deploying release $NEW_VERSION -> $REL"
 if [ "$PREV_LAYOUT" = v1 ]; then
   mv "$BASE" "$BASE.v1-$TS"
@@ -300,9 +305,9 @@ else
 fi
 chown -R root:root "$REL"
 chmod -R go-w "$REL"
-ln -sfn "releases/$NEW_VERSION" "$BASE/current.new"
+ln -sfn "releases/${REL##*/}" "$BASE/current.new"
 mv -T "$BASE/current.new" "$BASE/current"
-info "current -> releases/$NEW_VERSION"
+info "current -> releases/${REL##*/}"
 
 step "System integration (helper daemon, units, credentials, secrets, database, nginx, USBGuard, display)"
 args=("$REL")
@@ -331,7 +336,12 @@ if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
 fi
 # keep the three newest releases
 mapfile -t old < <(ls -1dt "$BASE"/releases/*/ 2>/dev/null | tail -n +4)
-for d in "${old[@]}"; do [ "$(readlink -f "$d")" != "$(readlink -f "$BASE/current")" ] && rm -rf "$d"; done
+for d in "${old[@]}"; do
+  case "$(readlink -f "$d")" in
+    "$(readlink -f "$BASE/current")" | "$(readlink -f "$CUR_DIR")") ;;  # running, or what "rollback" goes back to
+    *) rm -rf "$d" ;;
+  esac
+done
 
 cat <<EOF
 

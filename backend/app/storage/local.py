@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, receipt_files
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, part_name, receipt_files
 
 
 def _read_back_sha256(path: Path) -> str:
@@ -74,12 +74,18 @@ class LocalStorageDriver(BaseStorageDriver):
         inflight_dir.mkdir(parents=True, exist_ok=True)
         return str(base / self.final_rel_path)
 
+    def free_bytes(self) -> int | None:
+        try:
+            return shutil.disk_usage(self._base_dir()).free
+        except OSError:
+            return None
+
     def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
         base = self._base_dir()
         inflight_root = base / self.inflight_rel_path
         dest_file = self._safe_join(inflight_root, rel_file_path)
         dest_file.parent.mkdir(parents=True, exist_ok=True)
-        part_file = dest_file.with_name(dest_file.name + ".kpart")
+        part_file = inflight_root / part_name()
 
         h = hashlib.sha256()
         with local_path.open("rb") as src, part_file.open("wb") as dst:

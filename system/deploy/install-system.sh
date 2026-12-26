@@ -235,6 +235,12 @@ if [ "$ROLE" != central ] && [ -d /var/lib/clamav ] && [ -f /etc/clamav/clamd.co
   fi
   sed 's/^/      /' /tmp/kiosk-mav-slots.log
   rm -f /tmp/kiosk-mav-slots.log
+  # 2.17: by default clamd answers "OK" for a file it gave up on (too large, too slow). Make it say so, and give a
+  # large file the time it needs (the engine's own time limit in the panel still applies).
+  if "$REL/system/libexec/clamd-limits" /etc/clamav/clamd.conf; then
+    say "clamd now reports files it did not finish (AlertExceedsMax), restarting it"
+    systemctl try-restart clamav-daemon.service >/dev/null 2>&1 || true
+  fi
 fi
 
 # 4. v1 privilege grants are gone ------------------------------------------------------------------------

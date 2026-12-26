@@ -113,6 +113,12 @@ async def lifespan(_app: FastAPI):
         log.warning("removed the files of a file test interrupted by the restart")
     if recovered:
         log.warning("recovered %d interrupted transfer(s): %s", len(recovered), ", ".join(recovered))
+    if get_config_manager().config.deployment.role == "kiosk":  # 2.17: approved software the restart held up
+        from backend.app.db import get_session_factory
+        from backend.app.software_release import resume
+
+        with get_session_factory()() as db:
+            resume(db)
     if os.environ.get("KIOSK_MAV_DISABLE_JANITOR") != "1":
         janitor.start()
     from backend.app.fleet import fleet_agent

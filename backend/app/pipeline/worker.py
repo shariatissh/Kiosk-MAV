@@ -84,6 +84,12 @@ class _WorkerPool:
             return fut
 
     @staticmethod
+    def cancel_queued(session_id: str) -> bool:
+        """2.17: True when the transfer was still waiting for its turn and now never starts."""
+        fut = _futures.get(session_id)
+        return fut is not None and fut.cancel()
+
+    @staticmethod
     def active_count() -> int:
         return sum(1 for f in list(_futures.values()) if not f.done())
 
@@ -261,7 +267,8 @@ class Janitor:
             scratch_root = Path(cfg.paths.scratch_dir)
             if scratch_root.is_dir():
                 for child in scratch_root.iterdir():
-                    if child.name in ("_archives", "mav"):  # 2.2 opened archives (until eject); 2.5 MAV uploads
+                    if child.name in ("_archives", "mav", "filetest"):  # 2.2 opened archives (until eject); 2.5 MAV uploads;
+                        # 2.13 file tests delete their own folder (2.17: a long test lost its files here)
                         continue
                     if child.name.startswith("sw_"):  # 2.15: an approved software file being delivered
                         from backend.app.software_release import _delivering
@@ -287,11 +294,21 @@ class Janitor:
                 report["quarantine_purged"] += 1
             db.commit()
 
+            from backend.app.quarantine import purge_over_limit
+
+            report["quarantine_purged"] += purge_over_limit(db, Path(cfg.paths.quarantine_dir), pol.quarantine_max_gb)
+
             # 4b. 2.15: held software nobody decided on (and copies a crash left behind)
             from backend.app.software_gate import vault_dir
             from backend.app.software_release import expire as expire_software
 
             report["software_expired"] = expire_software(db, now, vault_dir(Path(cfg.paths.quarantine_dir)))
+
+            # 4c. 2.17: drives whose people have left (idle or expired session, pulled out without "Eject")
+            if cfg.deployment.role == "kiosk":
+                from backend.app.auth.local_screen import release_left
+
+                report["drives_closed"] = len(release_left(db))
 
             # 5. transfer history retention
             cutoff = now - timedelta(days=pol.transfer_retention_days)

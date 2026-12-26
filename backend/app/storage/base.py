@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+from backend.app.jalali import to_jalali
 
 
 def sanitize_segment(value: str, fallback: str = "item") -> str:
@@ -21,9 +25,18 @@ def render_destination_subpath(
     username: str,
     project_name: str,
     transfer_id: str,
+    now: datetime | None = None,
 ) -> str:
-    now = datetime.now(timezone.utc)
+    """The folder of one transfer below the destination root. 2.17: dates are the kiosk's own local time (they were
+    UTC, so a transfer just after midnight in Tehran landed in the folder of the day before), and the Iranian
+    calendar and the time are available as well."""
+    now = now or datetime.now().astimezone()
+    jy, jm, jd = to_jalali(now.date())
     replacements = {
+        "time": now.strftime("%H%M%S"),
+        "jdate": f"{jy:04d}-{jm:02d}-{jd:02d}",
+        "jyear": f"{jy:04d}",
+        "jmonth": f"{jm:02d}",
         "date": now.strftime("%Y-%m-%d"),
         "datetime": now.strftime("%Y%m%d_%H%M%S"),
         "year": now.strftime("%Y"),
@@ -69,6 +82,12 @@ def wants_receipt(config: dict[str, Any] | None) -> bool:
     return bool((config or {}).get(RECEIPT_KEY, False))
 
 
+def part_name() -> str:
+    """Name of the temporary file a driver writes before the checked rename. 2.17: short and not derived from the
+    file's own name, which may already use the full 255 bytes a file system allows (about 127 Persian letters)."""
+    return f".part_{secrets.token_hex(8)}"
+
+
 class TransferCancelledError(Exception):
     """Raised immediately when an operator cancels an active transfer."""
 
@@ -112,6 +131,10 @@ class BaseStorageDriver(ABC):
     @abstractmethod
     def abort_session(self) -> None:
         ...
+
+    def free_bytes(self) -> int | None:
+        """2.17: free space for a transfer that has begun; None when the destination does not tell."""
+        return None
 
     def close(self) -> None:
         """Releases any persistent connection held by the driver (idempotent)."""
