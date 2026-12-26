@@ -163,6 +163,11 @@ def reserve(username: str, role: str, destination_id: int, name: str) -> FileTes
     return job
 
 
+def busy() -> bool:
+    with _jobs_lock:
+        return bool(_running)
+
+
 def release(job: FileTestJob, phase: str | None = None, error: str = "",
             result: dict[str, Any] | None = None) -> None:
     """Ends a test: the file and anything opened from it are deleted, the slot is freed.

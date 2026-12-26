@@ -44,7 +44,7 @@ from pydantic import BaseModel, Field
 
 from backend.app.audit import record_audit
 from backend.app.auth.security import require_admin, require_admin_identity
-from backend.app.central import profile
+from backend.app.central import profile, upgrade
 from backend.app.central import state as st
 from backend.app.config import AppConfig, enforce_production_lock, get_config_manager
 
@@ -166,6 +166,15 @@ def managed_settings() -> dict[str, dict[str, Any]]:
     return {} if s.get("revoked") else dict(s.get("settings") or {})
 
 
+def managed_shared() -> dict[str, Any]:
+    """2.17: the group's roles, destinations, formats and antivirus choices (shared.py), as stored here."""
+    if not is_enrolled():
+        return {}
+    s = load_state()
+    doc = s.get("shared")
+    return {} if s.get("revoked") or not isinstance(doc, dict) else doc
+
+
 def check_local_change(section: str, current: dict[str, Any], values: dict[str, Any]) -> None:
     """Called by ConfigManager.update_section: under normal/strict lockdown a managed setting cannot be changed
     on the device (sending the same value is fine, so a form that posts the whole section still saves)."""
@@ -198,6 +207,7 @@ def admin_lockdown_denial(username: str, is_local_screen: bool) -> dict[str, str
 def compliance(cfg: AppConfig | None = None, settings: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Managed settings whose value on the device differs from the profile."""
     cfg = cfg or get_config_manager().config
+    objects = managed_shared() if settings is None else {}
     settings = managed_settings() if settings is None else settings
     data = cfg.model_dump(mode="json")
     out = []
@@ -206,6 +216,10 @@ def compliance(cfg: AppConfig | None = None, settings: dict[str, dict[str, Any]]
             have = (data.get(section) or {}).get(key)
             if have != want:
                 out.append({"key": f"{section}.{key}", "profile": want, "device": have})
+    if objects:
+        from backend.app.central import shared
+
+        out += shared.diffs(objects)
     return out
 
 
@@ -364,6 +378,8 @@ def collect_facts() -> dict[str, Any]:
         "cert_not_after": s.get("cert_not_after", ""), "last_error": s.get("last_error", ""),
         "last_drift": s.get("last_drift") or {}, "time": _iso(_now()), "remote_support": _remote_facts(),
         "audit_chain": _audit_facts(),
+        # 2.17: upgrades from the console (upgrade.py): how the last one went, and whether this device takes one
+        "upgrade": upgrade.facts(), "can_upgrade": upgrade.able(),
     }
 
 
@@ -578,9 +594,14 @@ def _set_error(msg: str) -> None:
 
 
 def _apply_state(doc: dict[str, Any], actor: str = "central") -> None:
+    from backend.app.central import shared
+
     settings = doc["settings"]
+    objects = shared.seal(doc.get("shared") or {}, [managed_shared()])
     _apply_settings(settings)
+    problems = shared.apply(objects)
     s = load_state()
+    s["shared"] = objects
     s.update(applied_serial=doc["serial"], applied_at=_iso(_now()), settings=settings, lockdown=doc["lockdown"],
              exception_users=doc["exception_users"], auto_remediate=bool(doc.get("auto_remediate")),
              av_central_updates=bool(doc.get("av_central_updates")), group=doc.get("group", ""))
@@ -588,7 +609,9 @@ def _apply_state(doc: dict[str, Any], actor: str = "central") -> None:
     get_config_manager().update_section("agent", {"checkin_minutes": doc["checkin_minutes"]})
     record_audit(action="agent.profile_applied", actor=actor, severity="WARNING", resource_type="agent",
                  resource_id=str(doc["serial"]), details={"group": doc.get("group", ""), "lockdown": doc["lockdown"],
-                                                         "settings": profile.managed_keys(settings)})
+                                                         "settings": profile.managed_keys(settings),
+                                                         **({"objects": shared.managed_names(objects)} if objects else {}),
+                                                         **({"not_applied": problems} if problems else {})})
     if doc.get("av_central_updates"):
         _engines_to_central()
 
@@ -652,15 +675,22 @@ def _drift_pass() -> list[dict[str, Any]]:
     if s.get("lockdown", "off") in ("normal", "strict") or s.get("auto_remediate"):
         try:
             _apply_settings(s.get("settings") or {})
+            from backend.app.central import shared
+
+            shared.apply(managed_shared())
         except Exception as exc:  # a profile value the device can no longer accept: report, do not loop
             _set_error(f"drift correction failed: {exc.__class__.__name__}")
             return diffs
-        record_audit(action="agent.drift_corrected", actor="central", severity="WARNING", resource_type="agent",
-                     details={"settings": [d["key"] for d in diffs]})
-        s = load_state()
-        s["last_drift"] = {"at": _iso(_now()), "settings": [d["key"] for d in diffs]}
-        save_state(s)
-        return []
+        left = compliance()  # an object this device cannot take stays a difference; it is not "corrected" every time
+        stuck = {d["key"] for d in left}
+        fixed = [d["key"] for d in diffs if d["key"] not in stuck]
+        if fixed:
+            record_audit(action="agent.drift_corrected", actor="central", severity="WARNING", resource_type="agent",
+                         details={"settings": fixed})
+            s = load_state()
+            s["last_drift"] = {"at": _iso(_now()), "settings": fixed}
+            save_state(s)
+        return left
     return diffs
 
 
@@ -813,6 +843,7 @@ def _checkin() -> dict[str, Any]:
                 s.update(transfer_reports="off", transfer_cursor=_iso(_now()))
                 save_state(s)
         # 2.10: antivirus engine containers the console publishes (a console older than 2.10 sends none)
+        upgrade.handle(body.get("upgrade"))
         offers = body.get("engines")
         if isinstance(offers, list) and offers:
             result["_offers"] = offers
@@ -977,6 +1008,12 @@ def _err(exc: AgentError, status: int = 400) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)})
 
 
+def _managed_objects() -> dict[str, list[str]]:
+    from backend.app.central import shared
+
+    return shared.managed_keys(managed_shared())
+
+
 def _status_view() -> dict[str, Any]:
     cfg = get_config_manager().config
     s = load_state()
@@ -986,6 +1023,7 @@ def _status_view() -> dict[str, Any]:
         "lockdown_in_force": lockdown_mode(), "exception_users": s.get("exception_users", []),
         "auto_remediate": bool(s.get("auto_remediate")), "av_central_updates": bool(s.get("av_central_updates")),
         "managed": profile.managed_keys(managed_settings()),
+        "managed_objects": _managed_objects(),
         "managed_labels": profile.labels(profile.managed_keys(managed_settings())), "compliance": compliance() if cfg.agent.enrolled else [],
         "applied_serial": s.get("applied_serial", 0), "applied_at": s.get("applied_at", ""),
         "last_checkin": s.get("last_checkin", ""), "last_error": s.get("last_error", ""),

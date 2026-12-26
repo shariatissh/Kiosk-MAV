@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from backend.app.usb.monitor import media_capabilities
+from backend.app import quarantine_release
 from backend.app.audit import changed_values, record_audit, siem_test, verify_audit_chain
 from backend.app.auth.security import CurrentUser, client_ip, require_admin, revoke_sessions
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
@@ -56,6 +58,24 @@ def _usbguard_status() -> dict[str, Any]:
         }
     except Exception as exc:
         return {"installed": True, "active": False, "message": str(exc)}
+
+
+def _notices() -> list[dict[str, Any]]:
+    from backend.app.backups import load_state, ops_state
+    from backend.app.system_router import certificate_status
+
+    out: list[dict[str, Any]] = []
+    last = load_state().get("last") or {}
+    if last and not last.get("ok"):
+        out.append({"code": "backup_failed", "at": last.get("at", ""), "reason": last.get("code") or last.get("error", "")[:200]})
+    tls = certificate_status()
+    if tls.get("days_left") is not None and not tls.get("self_signed") and tls["days_left"] < 30:
+        out.append({"code": "certificate", "days": tls["days_left"], "until": tls.get("not_after", "")})
+    for kind in ("restore", "upgrade"):
+        doc = ops_state(kind)
+        if doc.get("state") == "failed" and time.time() - int(doc.get("at") or 0) < 7 * 86400:
+            out.append({"code": f"{kind}_failed", "at": int(doc.get("at") or 0), "reason": str(doc.get("message") or "")[:200]})
+    return out
 
 
 @router.get("/overview")
@@ -104,6 +124,7 @@ def api_admin_overview(
         "quarantine_count": active_quarantine,
         "support_open": db.query(SupportRequest).filter(SupportRequest.status == "open").count(),
         "software_waiting": _software_waiting(db),
+        "notices": _notices(),  # 2.17: a failed backup, a certificate that ends, a restore or upgrade that was undone
         "policy_mode": cfg.policy.malware_action,
         "media_capabilities": media_capabilities(),
     }
@@ -237,9 +258,31 @@ def api_list_quarantine(
             "created_at": r.created_at,
             "encrypted": bool(r.encrypted),
             "purge_after": r.purge_after,
+            "release": quarantine_release.state(r),
         }
         for r in rows
     ]
+
+
+class QuarantineReleaseIn(BaseModel):
+    action: Literal["approve", "withdraw", "again"]
+    reason: str = Field(default="", max_length=500)
+
+
+@router.post("/quarantine/{record_id}/release")
+def api_quarantine_release(record_id: int, payload: QuarantineReleaseIn, admin: CurrentUser = Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    """2.17: a false alarm: two administrators, then every check again, then to the transfer's destination."""
+    try:
+        if payload.action == "approve":
+            out = quarantine_release.approve(db, record_id, admin.username, admin.provider, payload.reason)
+        elif payload.action == "again":
+            out = quarantine_release.again(db, record_id, admin.username)
+        else:
+            out = quarantine_release.withdraw(db, record_id, admin.username)
+    except quarantine_release.ReleaseRefused as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message}) from exc
+    return {"ok": True, "release": out}
 
 
 @router.get("/quarantine/{record_id}/download")
@@ -343,6 +386,8 @@ def api_purge_quarantine(
     rec = db.query(QuarantineRecord).filter(QuarantineRecord.id == record_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Quarantine record not found")
+    if quarantine_release.state(rec).get("running"):
+        raise HTTPException(status_code=409, detail="همین الان دارد دوباره بررسی می‌شود؛ چند دقیقه دیگر پاک کنید.")
     qp = Path(rec.quarantine_path)
     if qp.exists():
         try:
@@ -618,6 +663,9 @@ def api_delete_custom_format(fmt_id: int, admin: CurrentUser = Depends(require_a
     if not row:
         raise HTTPException(status_code=404, detail="Custom format not found")
     ext = row.ext
+    from backend.app.central import shared
+
+    shared.check_local("formats", ext, None)
     for role in db.query(RoleProfile).all():
         exts = json.loads(role.allowed_extensions_json or "[]")
         if ext in exts:
@@ -712,6 +760,11 @@ def api_update_role(
     row = db.query(RoleProfile).filter(RoleProfile.id == role_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Role not found")
+    from backend.app.central import shared
+
+    now = _serialize_role(row)
+    shared.check_local("roles", row.name, [k for k, v in payload.model_dump(exclude_none=True, exclude={"is_admin"}).items()
+                                           if (sorted(v) if isinstance(v, list) else v) != (sorted(now[k]) if isinstance(v, list) else now[k])])
     before_exts = json.loads(row.allowed_extensions_json or "[]")
     software_was = row.software_action or "block"
     if payload.display_name is not None:
@@ -804,6 +857,9 @@ def api_delete_role(
         raise HTTPException(status_code=404, detail="Role not found")
     if row.is_system:
         raise HTTPException(status_code=400, detail="نقش‌های اصلی سیستم (admin و user) را نمی‌شود حذف کرد")
+    from backend.app.central import shared
+
+    shared.check_local("roles", row.name, None)
     _refuse_role_if_used(db, row)
     rname = row.name
     db.delete(row)

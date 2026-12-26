@@ -40,6 +40,8 @@ from backend.app.branding import router as branding_router
 from backend.app.central.agent import router as agent_admin_router
 from backend.app.central.console import agent_router as central_agent_router
 from backend.app.central.console import router as central_router
+from backend.app.central.rollouts import agent_router as rollout_agent_router
+from backend.app.central.rollouts import router as rollout_router
 from backend.app.mav import router as mav_router
 from backend.app.request_guard import RequestGuard
 from backend.app.setup import router as setup_router
@@ -322,6 +324,8 @@ def create_app() -> FastAPI:
     app.include_router(filetest_router)  # 2.13: File protection › File test
     app.include_router(central_router)
     app.include_router(central_agent_router)
+    app.include_router(rollout_router)  # 2.17: upgrades of the devices
+    app.include_router(rollout_agent_router)
     app.include_router(agent_admin_router)
     app.include_router(mav_router)
 

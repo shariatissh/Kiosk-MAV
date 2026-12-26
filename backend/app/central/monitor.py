@@ -397,6 +397,16 @@ class Monitor:
                 db.rollback()
             finally:
                 db.close()
+            db = get_session_factory()()
+            try:  # 2.17: upgrades of the devices: time limits, and the next wave when the last one works
+                from backend.app.central import rollouts
+
+                rollouts.tick(db)
+            except Exception:
+                log.exception("rollout check failed")
+                db.rollback()
+            finally:
+                db.close()
             notify._quiet_tick()  # 2.17: messages that could not be sent before
 
 

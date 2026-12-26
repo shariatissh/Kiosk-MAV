@@ -422,7 +422,9 @@ class QuarantineRecord(Base):
     threat_type: Mapped[str] = mapped_column(String(32), default="malware")  # malware | spoofed
     threat_name: Mapped[str] = mapped_column(String(255), default="")
     detected_by: Mapped[str] = mapped_column(String(128), default="")
-    status: Mapped[str] = mapped_column(String(32), default="quarantined")  # quarantined | purged
+    status: Mapped[str] = mapped_column(String(32), default="quarantined")  # quarantined | purged | released
+    # 2.17: approvals and the result of giving the file back (quarantine_release.py)
+    release_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # v2 (I15): evidence is stored AES-256-GCM encrypted with a per-file key wrapped by the vault key
     encrypted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -460,6 +462,10 @@ class CentralGroup(Base):
     exception_users_json: Mapped[str] = mapped_column(Text, default="[]")
     auto_remediate: Mapped[bool] = mapped_column(Boolean, default=False)
     av_central_updates: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 2.17: roles, destinations, formats and antivirus choices (central/shared.py): in force, and taken from a device
+    # but not yet confirmed by an administrator
+    shared_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    shared_draft_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_by: Mapped[str] = mapped_column(String(128), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

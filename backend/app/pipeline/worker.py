@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
+from backend.app import quarantine_release
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -275,6 +276,8 @@ class Janitor:
 
                         if _delivering:
                             continue
+                    if child.name.startswith("rel_") and quarantine_release.running():  # 2.17: a file being given back
+                        continue
                     if child.is_dir() and child.name not in active_ids:
                         shutil.rmtree(child, ignore_errors=True)
                         report["scratch_dirs"] += 1
@@ -288,6 +291,8 @@ class Janitor:
                 QuarantineRecord.purge_after.is_not(None),
                 QuarantineRecord.purge_after < now,
             ).all():
+                if q.id in quarantine_release.running():
+                    continue
                 Path(q.quarantine_path).unlink(missing_ok=True)
                 q.status = "purged"
                 q.wrapped_key = ""

@@ -256,6 +256,25 @@ def _coded(msg: str) -> Any:
     return {"code": code, "message": rest} if sep and re.fullmatch(r"[A-Z][A-Z_]{2,30}", code) else msg
 
 
+_tls_cache: dict[str, Any] = {"at": 0.0, "tls": {}}
+
+
+def certificate_status() -> dict[str, Any]:
+    """The HTTPS certificate of this computer, asked from root at most every ten minutes; {} without the helper."""
+    if time.monotonic() - _tls_cache["at"] > 600 or not _tls_cache["at"]:
+        from backend.app import privileged
+
+        tls: dict[str, Any] = {}
+        if privileged.helper_daemon_available():
+            try:
+                res = privileged.run_privileged("host.status", [], timeout=20)
+                tls = (json.loads(res.stdout or "{}").get("tls") or {}) if res.ok else {}
+            except (privileged.HelperUnavailable, ValueError):
+                pass
+        _tls_cache.update(at=time.monotonic(), tls=tls)
+    return dict(_tls_cache["tls"])
+
+
 def _host(op: str, args: list[str] | None = None, timeout: float = 120) -> str:
     res = _helper(op, args, timeout=timeout)
     if not res.ok:

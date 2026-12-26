@@ -100,6 +100,7 @@ def purge_over_limit(db, root: Path, max_gb: int) -> int:
     """Deletes the oldest evidence until the quarantine fits its limit again (janitor). Returns how many."""
     from backend.app.audit import record_audit
     from backend.app.db import QuarantineRecord
+    from backend.app.quarantine_release import running
 
     rows = db.query(QuarantineRecord).filter(QuarantineRecord.status == "quarantined").order_by(
         QuarantineRecord.id.asc()).all()
@@ -114,7 +115,7 @@ def purge_over_limit(db, root: Path, max_gb: int) -> int:
     for q in rows[:-1]:  # the newest one stays even when it alone is over the limit
         if used <= limit:
             break
-        if not sizes[q.id]:
+        if not sizes[q.id] or q.id in running():
             continue
         Path(q.quarantine_path).unlink(missing_ok=True)
         q.status, q.wrapped_key = "purged", ""

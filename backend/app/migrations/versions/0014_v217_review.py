@@ -7,6 +7,8 @@
   are two people. An existing row goes to the local account of that name when there is one, else to the provider the
   person last sent a transfer with, else to LDAP.
 * ``central_notifications``: messages about console alerts (e-mail, SMS, webhook).
+* ``quarantine_records.release_json``: approvals and result of giving a file back after a false alarm.
+* ``central_groups.shared_json`` / ``shared_draft_json``: roles, destinations and antivirus choices of a group.
 * ``oidc_states.browser_hash``: ties a single sign-on request to the browser that started it.
 
 Revision ID: 0014_v217
@@ -64,6 +66,11 @@ def upgrade() -> None:
     with op.batch_alter_table('users') as batch_op:
         batch_op.add_column(sa.Column('totp_last_step', sa.Integer(), nullable=False, server_default='0'))
         batch_op.add_column(sa.Column('recovery_codes_enc', sa.Text(), nullable=False, server_default=''))
+    with op.batch_alter_table('quarantine_records') as batch_op:
+        batch_op.add_column(sa.Column('release_json', sa.Text(), nullable=False, server_default='{}'))
+    with op.batch_alter_table('central_groups') as batch_op:
+        batch_op.add_column(sa.Column('shared_json', sa.Text(), nullable=False, server_default='{}'))
+        batch_op.add_column(sa.Column('shared_draft_json', sa.Text(), nullable=False, server_default='{}'))
     with op.batch_alter_table('oidc_states') as batch_op:
         batch_op.add_column(sa.Column('browser_hash', sa.String(length=64), nullable=False, server_default=''))
     with op.batch_alter_table('secure_storage_assignments') as batch_op:
@@ -89,6 +96,11 @@ def downgrade() -> None:
         batch_op.drop_index('ix_secure_storage_assignments_username')
         batch_op.create_index('ix_secure_storage_assignments_username', ['username'], unique=True)
         batch_op.drop_column('provider')
+    with op.batch_alter_table('quarantine_records') as batch_op:
+        batch_op.drop_column('release_json')
+    with op.batch_alter_table('central_groups') as batch_op:
+        batch_op.drop_column('shared_draft_json')
+        batch_op.drop_column('shared_json')
     with op.batch_alter_table('oidc_states') as batch_op:
         batch_op.drop_column('browser_hash')
     with op.batch_alter_table('users') as batch_op:

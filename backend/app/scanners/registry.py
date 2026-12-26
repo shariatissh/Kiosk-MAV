@@ -280,6 +280,10 @@ def check_fail_closed_gate(db: Session | None = None) -> tuple[bool, str, list[d
       2. Every engine marked ``required`` is healthy. A stale DB / error is only tolerated for a required
          engine when the corresponding fail_closed_* switch is explicitly off (production-locked to on).
     """
+    from backend.app.central import upgrade
+
+    if upgrade.in_progress():  # 2.17: the service restarts in a moment; a transfer started now would be cut off
+        return False, "UPGRADING: this kiosk is being upgraded; try again in a few minutes", []
     policy = get_config_manager().config.policy
     own = db is None
     session = db or get_session_factory()()

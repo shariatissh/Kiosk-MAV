@@ -319,12 +319,14 @@ def api_get_transfer(
     ]
     # 2.15: software files of this transfer that wait for (or got) an administrator's approval
     from backend.app.db import SoftwareRequest
+    from backend.app.quarantine_release import released_for
     from backend.app.software_release import serialize as serialize_request
 
     data["software_requests"] = [
         serialize_request(db, r, admin_view=user.is_admin)
         for r in db.query(SoftwareRequest).filter(SoftwareRequest.session_id == session_id)
         .order_by(SoftwareRequest.id.asc()).all()]
+    data["released_files"] = released_for(db, session_id)  # 2.17: given back from the quarantine later
     data["manifest"] = json.loads(row.manifest_json) if row.manifest_json else None
     # 2.11: whether the signed receipt was also written into the destination folder (always before 2.11)
     data["has_receipt"] = bool(row.manifest_json and row.manifest_signature)

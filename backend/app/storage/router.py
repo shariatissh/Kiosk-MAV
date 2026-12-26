@@ -160,6 +160,12 @@ def api_update_destination(
     db: Session = Depends(get_db),
 ):
     row = _get_regular(db, dest_id)
+    from backend.app.central import shared
+
+    old_cfg = json.loads(row.config_json or "{}")
+    changed = [k for k in ("name", "enabled", "is_default", "path_template") if getattr(payload, k) is not None and getattr(payload, k) != getattr(row, k)]
+    changed += [k for k, v in (payload.config or {}).items() if k != "has_password" and (v if k == "password" else v != old_cfg.get(k, False if k == RECEIPT_KEY else None))]
+    shared.check_local("destinations", row.name, changed)
     if payload.is_default:
         db.query(StorageDestination).update({StorageDestination.is_default: False})
     if payload.name is not None:
@@ -226,6 +232,9 @@ def api_delete_destination(
     db: Session = Depends(get_db),
 ):
     row = _get_regular(db, dest_id)
+    from backend.app.central import shared
+
+    shared.check_local("destinations", row.name, None)
     _refuse_if_used(db, row)
     cfg = json.loads(row.config_json or "{}")
     if cfg.get("password_secret_ref"):

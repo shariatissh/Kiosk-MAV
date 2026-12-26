@@ -279,6 +279,12 @@ def api_update_scanner(
     if not row:
         raise HTTPException(status_code=404, detail="Scanner engine not found")
 
+    from backend.app.central import shared
+
+    pack = str(json.loads(row.config_json or "{}").get("pack_id") or "") if row.engine_type == "pack" else ""
+    shared.check_local("engines", f"{row.engine_type}:{pack}",
+                       [k for k in shared.ENGINE_FIELDS if getattr(payload, k) is not None and getattr(payload, k) != getattr(row, k)])
+
     # Enforce Min Required Engines Safeguard when disabling
     if payload.enabled is False and row.enabled:
         min_req = get_config_manager().config.policy.min_required_engines

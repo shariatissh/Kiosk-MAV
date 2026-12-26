@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from backend.app.audit import changed_values, record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
-from backend.app.central import engines, inherit, monitor, notify, packs, profile, vulnscan
+from backend.app.central import engines, inherit, monitor, notify, packs, profile, shared, vulnscan
 from backend.app.central import state as st
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -252,6 +252,10 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
     monitor.came_back(db, dev)  # 2.8.8: "back online" on the timeline, before evaluate() resolves the alert
     monitor.evaluate(db, dev, facts, prev)
     monitor.commit(db)
+    from backend.app.central import rollouts
+
+    offer = rollouts.checkin(db, dev, facts)  # 2.17: an upgrade that is this device's turn
+    monitor.commit(db)
     na = _aware(dev.cert_not_after)
     inv_hash = str(facts.get("inventory_hash") or "")
     cfg = get_config_manager().config.central
@@ -264,7 +268,7 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
             # 2.8.9: the device also pushes its support requests (and does so at once when one is made)
             "support_wanted": True,
             # 2.10: antivirus engine containers built here (a device installs a newer serial; older devices ignore it)
-            "engines": engines.offers() if dev.role in ("kiosk", "mav") else []}
+            "engines": engines.offers() if dev.role in ("kiosk", "mav") else [], "upgrade": offer}
 
 
 class EventsIn(BaseModel):
@@ -511,12 +515,17 @@ def contract_pack_id_ok(pack_id: str) -> bool:
 router = APIRouter(prefix="/api/central", tags=["central-console"])
 
 
+def _version(text: Any) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", str(text or ""))[:3])
+
+
 def _group_view(g: CentralGroup, counts: dict[int, int]) -> dict[str, Any]:
     settings = json.loads(g.profile_json or "{}")
     return {"id": g.id, "name": g.name, "description": g.description, "settings": settings,
             "managed": profile.managed_keys(settings), "lockdown": g.lockdown,
             "exception_users": json.loads(g.exception_users_json or "[]"), "auto_remediate": g.auto_remediate,
             "av_central_updates": g.av_central_updates, "devices": counts.get(g.id, 0),
+            "shared": shared.public(json.loads(g.shared_json or "{}")), "shared_draft": shared.public(json.loads(g.shared_draft_json or "{}")),
             "updated_at": _iso(g.updated_at), "updated_by": g.updated_by}
 
 
@@ -1017,6 +1026,93 @@ def api_delete_group(group_id: int, admin: CurrentUser = Depends(central_admin),
     record_audit(action="central.group_deleted", actor=admin.username, severity="WARNING", resource_type="central_group",
                  resource_id=str(group_id), details={"name": name})
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ 2.17: a group's roles, destinations and engines
+class SetupIn(BaseModel):
+    command: int
+    setup: dict[str, Any]
+
+
+@agent_router.post("/setup")
+def agent_setup(payload: SetupIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    """What ``setup.export`` was asked for. Only the asked device may answer, once, and it only becomes a draft."""
+    from backend.app.db import CentralCommand
+
+    c = db.get(CentralCommand, payload.command)
+    if c is None or c.device_pk != dev.id or c.kind != "setup.export" or c.status not in ("sent", "queued"):
+        raise HTTPException(status_code=404, detail="not asked for")
+    args = json.loads(c.args_json or "{}")
+    g = db.get(CentralGroup, int(args.get("group") or 0))
+    if g is None:
+        raise HTTPException(status_code=404, detail="the group is gone")
+    try:
+        doc = shared.clean({k: v for k, v in payload.setup.items() if k in (args.get("parts") or [])})
+    except shared.SharedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    g.shared_draft_json = json.dumps(shared.seal(doc, [json.loads(g.shared_json or "{}")]), ensure_ascii=False)
+    db.commit()
+    return {"ok": True}
+
+
+class TakeSetupIn(BaseModel):
+    device: int
+    parts: list[Literal["formats", "destinations", "roles", "engines"]] = Field(..., min_length=1, max_length=4)
+    passwords: bool = False
+
+
+@router.post("/groups/{group_id}/setup/take")
+def api_take_setup(group_id: int, payload: TakeSetupIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Asks a device for its roles, destinations and engines; they become this group's draft. Progress: /commands/{id}."""
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    dev = _get_device(db, payload.device)
+    if dev.status != "active" or monitor.device_state(dev) != "online":
+        raise HTTPException(status_code=409, detail={"code": "NOT_ONLINE", "message": "This device is not connected right now"})
+    if _version(json.loads(dev.facts_json or "{}").get("version")) < (2, 17):
+        raise HTTPException(status_code=409, detail={"code": "TOO_OLD", "message": "This device needs Kiosk-MAV 2.17 or newer"})
+    row = queue_command(db, dev, "setup.export", {"group": g.id, "parts": payload.parts, "passwords": payload.passwords}, admin.username)
+    record_audit(action="central.setup_requested", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(g.id), details={"name": g.name, "device": dev.name, "parts": payload.parts, "passwords": payload.passwords})
+    return {"id": row.id, "status": row.status}
+
+
+class GroupSetupIn(BaseModel):
+    setup: dict[str, Any]
+
+
+@router.put("/groups/{group_id}/setup")
+def api_put_setup(group_id: int, payload: GroupSetupIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """The objects every device of the group gets from now on (usually the draft, without what was unticked)."""
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    before = json.loads(g.shared_json or "{}")
+    try:
+        doc = shared.clean(payload.setup)
+    except shared.SharedError as exc:
+        code, _, _rest = str(exc).partition(":")
+        raise HTTPException(status_code=400, detail={"code": code if code.isupper() else "BAD_SETUP", "message": str(exc)}) from exc
+    doc = shared.seal(doc, [json.loads(g.shared_draft_json or "{}"), before])
+    g.shared_json = json.dumps(doc, ensure_ascii=False)
+    g.shared_draft_json = "{}"
+    g.updated_at, g.updated_by = _now(), admin.username
+    n = _bump_group(db, g.id)
+    db.commit()
+    record_audit(action="central.group_setup_updated", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(g.id), details={"name": g.name, "devices": n, "before": shared.managed_names(before), "now": shared.managed_names(doc)})
+    return _group_view(g, _group_counts(db))
+
+
+@router.delete("/groups/{group_id}/setup/draft")
+def api_drop_setup_draft(group_id: int, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    g.shared_draft_json = "{}"
+    db.commit()
+    return _group_view(g, _group_counts(db))
 
 
 # ------------------------------------------------------------------------------------------ alerts
