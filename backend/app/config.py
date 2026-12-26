@@ -253,6 +253,19 @@ class SystemConsoleConfig(BaseModel):
     shell_max_minutes: int = Field(default=60, ge=5, le=480)
 
 
+class BackupConfig(BaseModel):
+    """2.17: backups of settings, keys and database (backend/app/backups.py). The passphrase of the copies is a secret."""
+
+    enabled: bool = True
+    every: Literal["day", "week"] = "day"
+    weekday: int = Field(default=5, ge=0, le=6)  # Monday = 0; Saturday
+    hour: int = Field(default=2, ge=0, le=23)
+    minute: int = Field(default=30, ge=0, le=59)
+    keep: int = Field(default=7, ge=1, le=100)
+    # a storage destination that also gets an encrypted copy; 0 = none
+    destination_id: int = Field(default=0, ge=0)
+
+
 class FleetConfig(BaseModel):
     """Phase 4: centrally managed, Ed25519-signed policy bundles."""
 
@@ -415,6 +428,7 @@ class AppConfig(BaseModel):
     agent: AgentConfig = Field(default_factory=AgentConfig)
     mav: MavConfig = Field(default_factory=MavConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
 
 
 def deployment_role() -> str:

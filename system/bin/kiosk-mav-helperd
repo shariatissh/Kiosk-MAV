@@ -32,6 +32,9 @@ MAX_REQUEST = 8192
 MAX_PARALLEL = 4
 
 ENGINE_TOOL = "/usr/local/libexec/kiosk-mav/kiosk-mav-engine"
+VENV = "/opt/kiosk-mav/current/.venv/bin/python"  # root-owned, with the cryptography package
+BACKUP_TOOL = [VENV, "-I", "/usr/local/sbin/kiosk-mav-backup"]
+HOST_TOOL = [VENV, "-I", "/usr/local/sbin/kiosk-mav-host"]
 OPS: dict[str, tuple[list[str], int, int, int]] = {
     # op: (argv prefix, min extra args, max extra args, timeout seconds)
     "usb.mount": (["/usr/local/bin/kiosk-mav-mount", "mount"], 2, 2, 180),
@@ -53,12 +56,32 @@ OPS: dict[str, tuple[list[str], int, int, int]] = {
     "remote.status": (["/usr/local/bin/kiosk-mav-remote", "status"], 0, 0, 15),
     # 2.3: system & network console (kiosk-mav-netctl re-validates every argument itself)
     "net.status": (["/usr/local/sbin/kiosk-mav-netctl", "status"], 0, 0, 60),
-    "net.apply": (["/usr/local/sbin/kiosk-mav-netctl", "apply"], 6, 6, 240),
+    "net.apply": (["/usr/local/sbin/kiosk-mav-netctl", "apply"], 6, 9, 240),
     "net.confirm": (["/usr/local/sbin/kiosk-mav-netctl", "confirm"], 0, 0, 30),
     "net.rollback": (["/usr/local/sbin/kiosk-mav-netctl", "rollback", "manual"], 0, 0, 240),
     "net.ping": (["/usr/local/sbin/kiosk-mav-netctl", "ping"], 2, 2, 45),
     "net.trace": (["/usr/local/sbin/kiosk-mav-netctl", "trace"], 1, 1, 90),
     "sys.power": (["/usr/local/sbin/kiosk-mav-netctl", "power"], 1, 1, 30),
+    # 2.17: Wi-Fi (name in hex; the passphrase comes on stdin), name, clock and HTTPS certificate of this computer
+    "net.wifi": (["/usr/local/sbin/kiosk-mav-netctl", "wifi"], 3, 3, 240),
+    "net.wifi-scan": (["/usr/local/sbin/kiosk-mav-netctl", "wifi-scan"], 1, 1, 60),
+    "host.status": ([*HOST_TOOL, "status"], 0, 0, 60),
+    "host.hostname": ([*HOST_TOOL, "hostname"], 1, 1, 90),
+    "host.timezone": ([*HOST_TOOL, "timezone"], 1, 1, 60),
+    "host.ntp": ([*HOST_TOOL, "ntp"], 1, 1, 90),
+    "host.clock": ([*HOST_TOOL, "clock"], 1, 1, 60),
+    "tls.self-signed": ([*HOST_TOOL, "tls", "self-signed"], 0, 1, 120),
+    "tls.csr": ([*HOST_TOOL, "tls", "csr"], 1, 1, 60),
+    "tls.install": ([*HOST_TOOL, "tls", "install"], 1, 1, 60),
+    "tls.refresh": ([*HOST_TOOL, "tls", "refresh"], 0, 0, 120),
+    # 2.17: backups are made, kept and put back by root; the service sees names and gets encrypted copies only
+    "backup.create": ([*BACKUP_TOOL, "create", "--keep"], 1, 1, 1800),
+    "backup.status": ([*BACKUP_TOOL, "status"], 0, 0, 60),
+    "backup.delete": ([*BACKUP_TOOL, "delete"], 1, 1, 60),
+    "backup.export": ([*BACKUP_TOOL, "export"], 1, 1, 1800),
+    "backup.restore": ([*BACKUP_TOOL, "start-restore"], 1, 1, 1800),
+    # 2.17: a release from the central console; the tool accepts only one signed by a key in /etc/kiosk-mav/release-keys
+    "sys.upgrade": ([VENV, "-I", "/usr/local/bin/kiosk-mav-release", "start-upgrade"], 1, 1, 900),
     "sys.journal": (["/usr/local/sbin/kiosk-mav-netctl", "journal"], 0, 0, 120),
     # 2.10: antivirus engine containers (Incus). kiosk-mav-engine re-validates every argument and path itself and
     # checks a pack's signature again before importing its image.
@@ -87,6 +110,21 @@ _ENGINE_DIR_RE = re.compile(r"^/var/lib/kiosk-mav/(engine-packs/\.incoming|centr
 _IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")
 _NETVAL_RE = re.compile(r"^(-|[0-9a-fA-F.:/,]{1,200})$")
+_BACKUP = r"kmav-[A-Za-z0-9-]{1,40}-\d{8}-\d{6}\.tar\.gz"
+_SHAPES = {
+    "host.hostname": re.compile(r"^[A-Za-z0-9-]{1,63}\Z"),
+    "host.timezone": re.compile(r"^[A-Za-z0-9_+/-]{1,64}\Z"),
+    "host.ntp": re.compile(r"^[A-Za-z0-9.:,-]{1,500}\Z"),
+    "host.clock": re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\Z"),
+    "tls.self-signed": re.compile(r"^[A-Za-z0-9.:,-]{0,2000}\Z"),
+    "tls.csr": re.compile(r"^[A-Za-z0-9.:,-]{1,2000}\Z"),
+    "tls.install": re.compile(r"^/var/lib/kiosk-mav/tls-in/[A-Za-z0-9_-]{1,64}\.pem\Z"),
+    "backup.create": re.compile(r"^\d{1,3}\Z"),
+    "backup.delete": re.compile(rf"^{_BACKUP}\Z"),
+    "backup.export": re.compile(rf"^{_BACKUP}\Z"),
+    "backup.restore": re.compile(rf"^({_BACKUP}|/var/lib/kiosk-mav/restore-in/[A-Za-z0-9_-]{{1,64}}\.(kmavbak|tar\.gz))\Z"),
+    "sys.upgrade": re.compile(r"^/var/lib/kiosk-mav/upgrade-in/[A-Za-z0-9._-]{1,120}\.tar\.gz\Z"),
+}
 # 2.3: admin terminal. Only root's flag file turns it on; the helper then hands the web service the master side
 # of a new PTY on which /bin/login runs, so the OS itself asks for a Linux user and password (PAM). The web
 # service never starts a shell and never gets more rights than a login prompt on a local console.
@@ -101,7 +139,7 @@ _consoles: set[int] = set()
 MODE_RULES = {"av.update": {"--vendor", "--mirror", "--console", "--from-dir", "--rollback"}}
 # 2.2: operations that receive a secret (BitLocker/LUKS/FileVault passphrase) on stdin. The secret is never
 # put on a command line (visible in ps) and never written to syslog.
-STDIN_OPS = {"usb.unlock", "remote.start"}
+STDIN_OPS = {"usb.unlock", "remote.start", "net.wifi", "backup.export", "backup.restore"}
 MAX_STDIN = 1024
 
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)
@@ -141,10 +179,19 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
     if op == "remote.start" and len(args) == 4 and args[3] != "web":  # 2.2.6: browser (noVNC) mode
         return "argument not allowed"
     if op == "net.apply":
-        iface, mode, cidr, gw, dns, secs = args
+        iface, mode, cidr, gw, dns, secs = args[:6]
+        if len(args) > 6 and (len(args) != 9 or args[6] not in ("keep", "auto", "static", "off")
+                              or not all(_NETVAL_RE.match(x) for x in args[7:])):
+            return "argument not allowed"
         if (not _IFACE_RE.match(iface) or mode not in ("dhcp", "static") or not all(_NETVAL_RE.match(x) for x in (cidr, gw, dns))
                 or not secs.isdigit()):
             return "argument not allowed"
+    if op in ("net.wifi", "net.wifi-scan") and not _IFACE_RE.match(args[0]):
+        return "argument not allowed"
+    if op == "net.wifi" and not (re.match(r"^([0-9a-f]{2}){1,32}$", args[1]) and args[2].isdigit()):
+        return "argument not allowed"
+    if op in _SHAPES and any(not _SHAPES[op].match(a) for a in args):
+        return "argument not allowed"
     if op in ("net.ping", "net.trace") and not _HOST_RE.match(args[0]):
         return "argument not allowed"
     if op == "net.ping" and not (args[1].isdigit() and 1 <= int(args[1]) <= 10):
@@ -161,7 +208,7 @@ def check_request(op: str, args: list[str], stdin: str | None) -> str | None:
                    "engine.fetch-clamav": args}.get(op, [])
     if any(not _ENGINE_DIR_RE.match(a) or "/../" in a or a.endswith("/..") for a in engine_dirs):
         return "argument not allowed"
-    if stdin is not None and (op not in STDIN_OPS or not stdin or len(stdin) > MAX_STDIN
+    if stdin is not None and (op not in STDIN_OPS or (not stdin and op != "net.wifi") or len(stdin) > MAX_STDIN
                               or "\x00" in stdin or "\n" in stdin or "\r" in stdin):
         return "stdin not allowed for this operation"
     if op in STDIN_OPS and stdin is None:

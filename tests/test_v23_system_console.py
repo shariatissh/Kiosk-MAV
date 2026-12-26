@@ -318,7 +318,7 @@ def test_network_change_with_keep_and_undo(env_ctx, fake_net):
         "dns": ["10.0.0.53"]})
     assert r.status_code == 200, r.text
     assert r.json()["seconds"] == 90 and r.json()["deadline"]
-    assert ("net.apply", ["enp1s0", "static", "192.168.10.30/24", "192.168.10.1", "10.0.0.53", "90"]) in calls
+    assert ("net.apply", ["enp1s0", "static", "192.168.10.30/24", "192.168.10.1", "10.0.0.53", "90", "keep", "-", "-"]) in calls
     ev = _audit(client, admin, "system.network_changed")
     assert ev and ev[0]["severity"] == "WARNING"
     assert client.get("/api/admin/system/network", headers=admin).json()["pending"]["iface"] == "enp1s0"

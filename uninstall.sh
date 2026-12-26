@@ -149,9 +149,10 @@ rm -f /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /
 for b in kiosk-mav-release kiosk-mav-mount kiosk-mav-av-update kiosk-mav-ctl kiosk-mav-verify kiosk-mav-policy kiosk-mav-avpack kiosk-mav-remote kiosk-mav-usb-diagnose; do
   rm -f "/usr/local/bin/$b"
 done
-rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl
+rm -f /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl \
+      /usr/local/sbin/kiosk-mav-backup /usr/local/sbin/kiosk-mav-host
 rm -rf /var/lib/kiosk-mav-netctl /var/lib/kiosk-mav-eset
-rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote /run/kiosk-mav-engines /var/lib/kiosk-mav-engines
+rm -rf /usr/local/libexec/kiosk-mav /usr/local/lib/kiosk-mav /run/kiosk-mav /run/kiosk-mav-remote /run/kiosk-mav-engines /var/lib/kiosk-mav-engines /var/lib/kiosk-mav-ops
 rm -rf /opt/kiosk-mav /opt/kiosk-mav.v1-*
 rm -rf /etc/kiosk-mav /var/lib/kiosk-mav
 if [ "$PURGE_BACKUPS" = 1 ]; then rm -rf /var/backups/kiosk-mav; say "upgrade backups removed"; \

@@ -215,7 +215,11 @@ ln -sfn /opt/kiosk-mav/current/system/kiosk/kiosk-mav-kiosk /usr/local/sbin/kios
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-netctl" /usr/local/sbin/kiosk-mav-netctl
-install -d -m 0700 -o root -g root /var/lib/kiosk-mav-netctl
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-backup" /usr/local/sbin/kiosk-mav-backup
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-host" /usr/local/sbin/kiosk-mav-host
+install -d -m 0755 -o root -g root /var/lib/kiosk-mav-ops
+install -d -m 0700 -o root -g root /var/cache/kiosk-mav /var/lib/kiosk-mav-netctl
+if [ -d /var/cache/kiosk-mav/offline ]; then chmod 0755 /var/cache/kiosk-mav; fi
 install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper

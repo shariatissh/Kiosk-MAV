@@ -44,6 +44,7 @@ from backend.app.mav import router as mav_router
 from backend.app.request_guard import RequestGuard
 from backend.app.setup import router as setup_router
 from backend.app.support import router as support_router
+from backend.app.backups import router as backups_router
 from backend.app.system_router import router as system_router
 from backend.app.usb.router import router as usb_router
 
@@ -123,8 +124,11 @@ async def lifespan(_app: FastAPI):
 
         with get_session_factory()() as db:
             resume(db)
+    from backend.app.backups import backup_loop
+
     if os.environ.get("KIOSK_MAV_DISABLE_JANITOR") != "1":
         janitor.start()
+        backup_loop.start()
     from backend.app.fleet import fleet_agent
 
     if get_config_manager().config.fleet.enabled and os.environ.get("KIOSK_MAV_DISABLE_FLEET") != "1":
@@ -153,6 +157,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         janitor.stop()
+        backup_loop.stop()
         fleet_agent.stop()
         agent_loop.stop()
         monitor.stop()
@@ -309,6 +314,7 @@ def create_app() -> FastAPI:
     app.include_router(secure_storage_router)
     app.include_router(support_router)
     app.include_router(system_router)
+    app.include_router(backups_router)
     app.include_router(branding_router)
     app.include_router(usb_router)
     app.include_router(transfers_router)

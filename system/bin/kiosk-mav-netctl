@@ -13,7 +13,10 @@ Supported network back ends: NetworkManager (nmcli) and netplan (systemd-network
 
 Usage (root):
   kiosk-mav-netctl status                         JSON: back end, per-interface configuration, pending change
-  kiosk-mav-netctl apply IFACE dhcp|static CIDR|- GATEWAY|- DNS1,DNS2|- SECONDS
+  kiosk-mav-netctl apply IFACE dhcp|static CIDR|- GATEWAY|- DNS1,DNS2|- SECONDS [keep|auto|static|off CIDR6|- GATEWAY6|-]
+                                                  2.17: the last three set IPv6 ("keep": leave it as it is)
+  kiosk-mav-netctl wifi IFACE SSID_HEX SECONDS    2.17: join a Wi-Fi network (passphrase on stdin, empty = open)
+  kiosk-mav-netctl wifi-scan IFACE                2.17: JSON: networks in range
   kiosk-mav-netctl confirm                        keep the pending change
   kiosk-mav-netctl rollback [timeout|boot|manual] restore the configuration from before the pending change
   kiosk-mav-netctl boot-check                     roll back a change that was never confirmed (systemd, at boot)
@@ -43,7 +46,9 @@ ROLLBACK_UNIT = "kiosk-mav-net-rollback"
 SELF = "/usr/local/sbin/kiosk-mav-netctl"
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.\-:]{0,252})$")
-ADDR_KEYS = ("dhcp4", "dhcp4-overrides", "addresses", "routes", "gateway4", "nameservers")
+ADDR_KEYS = ("dhcp4", "dhcp4-overrides", "gateway4", "nameservers")
+V6_KEYS = ("dhcp6", "dhcp6-overrides", "gateway6", "accept-ra")
+SECTIONS = ("ethernets", "wifis")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
 JOURNAL_UNITS = ("kiosk-mav", "kiosk-mav-helperd", "kiosk-mav-display", "kiosk-mav-net-guard", ROLLBACK_UNIT, "nginx",
                  "NetworkManager", "systemd-networkd", "systemd-resolved", "systemd-timesyncd", "chrony",
@@ -87,6 +92,34 @@ def valid_host(host: str) -> str:
     if not HOST_RE.match(h) or ".." in h or h.endswith("-") or len(h) > 253:
         raise NetError("invalid host name or address")
     return h
+
+
+def validate_v6(mode: str, cidr: str, gateway: str) -> dict:
+    """2.17: {"mode": keep | auto | static | off, "cidr", "gateway"}."""
+    if mode not in ("keep", "auto", "static", "off"):
+        raise NetError("the IPv6 mode must be keep, auto, static or off")
+    out = {"mode": mode, "cidr": "", "gateway": ""}
+    if mode != "static":
+        return out
+    try:
+        iface = ipaddress.IPv6Interface(cidr)
+    except ValueError:
+        raise NetError("invalid IPv6 address/prefix (example: 2001:db8::25/64)") from None
+    if (iface.ip.is_loopback or iface.ip.is_multicast or iface.ip.is_unspecified or iface.ip.is_link_local
+            or iface.ip.ipv4_mapped is not None):
+        raise NetError("this IPv6 address cannot be used on a network interface")
+    if not 16 <= iface.network.prefixlen <= 128:
+        raise NetError("the IPv6 prefix length must be between 16 and 128")
+    out["cidr"] = str(iface)
+    if gateway not in ("", "-"):
+        try:
+            gw = ipaddress.IPv6Address(gateway)
+        except ValueError:
+            raise NetError("invalid IPv6 gateway address") from None
+        if gw == iface.ip or not (gw.is_link_local or gw in iface.network):
+            raise NetError("the IPv6 gateway must be another address of the same subnet, or a link-local one (fe80::...)")
+        out["gateway"] = str(gw)
+    return out
 
 
 def validate_change(mode: str, cidr: str, gateway: str, dns: str) -> dict:
@@ -164,7 +197,7 @@ def backend_for(iface: str | None = None) -> str:
     return "none"
 
 
-NM_FIELDS = ("ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns", "ipv4.ignore-auto-dns")
+NM_FIELDS = tuple(f"{v}.{k}" for v in ("ipv4", "ipv6") for k in ("method", "addresses", "gateway", "dns", "ignore-auto-dns"))
 
 
 def nm_read(con: str) -> dict:
@@ -179,12 +212,16 @@ def nm_read(con: str) -> dict:
 
 def nm_write(con: str, vals: dict) -> None:
     args = ["nmcli", "connection", "modify", con]
-    method = vals.get("ipv4.method") or "auto"
-    args += ["ipv4.method", method]
-    args += ["ipv4.addresses", vals.get("ipv4.addresses", "") if method == "manual" else ""]
-    args += ["ipv4.gateway", vals.get("ipv4.gateway", "") if method == "manual" else ""]
-    args += ["ipv4.dns", vals.get("ipv4.dns", "")]
-    args += ["ipv4.ignore-auto-dns", vals.get("ipv4.ignore-auto-dns", "no") or "no"]
+    for fam, auto in (("ipv4", "auto"), ("ipv6", "auto")):
+        if f"{fam}.method" not in vals:
+            continue
+        method = vals.get(f"{fam}.method") or auto
+        manual = method == "manual"
+        args += [f"{fam}.method", method]
+        args += [f"{fam}.addresses", vals.get(f"{fam}.addresses", "") if manual else ""]
+        args += [f"{fam}.gateway", vals.get(f"{fam}.gateway", "") if manual else ""]
+        args += [f"{fam}.dns", vals.get(f"{fam}.dns", "")]
+        args += [f"{fam}.ignore-auto-dns", vals.get(f"{fam}.ignore-auto-dns", "no") or "no"]
     run(args)
 
 
@@ -197,10 +234,22 @@ def nm_apply(iface: str, change: dict) -> dict:
         created = True
     backup = {"backend": "networkmanager", "iface": iface, "connection": con, "created": created,
               "values": {} if created else nm_read(con)}
-    dns = ",".join(change["dns"])
+    dns = ",".join(d for d in change["dns"] if ":" not in d)
+    dns6 = ",".join(d for d in change["dns"] if ":" in d)
     vals = {"ipv4.method": "manual" if change["mode"] == "static" else "auto",
             "ipv4.addresses": change["cidr"], "ipv4.gateway": change["gateway"], "ipv4.dns": dns,
             "ipv4.ignore-auto-dns": "yes" if dns and change["mode"] == "dhcp" else "no"}
+    v6 = change.get("v6") or {"mode": "keep"}
+    if v6["mode"] != "keep":
+        vals.update({"ipv6.method": {"auto": "auto", "static": "manual", "off": "disabled"}[v6["mode"]],
+                     "ipv6.addresses": v6["cidr"], "ipv6.gateway": v6["gateway"],
+                     "ipv6.dns": dns6 if v6["mode"] != "off" else "",
+                     "ipv6.ignore-auto-dns": "yes" if dns6 and v6["mode"] == "auto" else "no"})
+    elif dns6 or backup["values"].get("ipv6.dns"):
+        old = backup["values"]
+        vals.update({k: old.get(k, "") for k in NM_FIELDS if k.startswith("ipv6.")})
+        vals["ipv6.method"] = old.get("ipv6.method") or "auto"
+        vals["ipv6.dns"] = dns6 if vals["ipv6.method"] not in ("disabled", "ignore") else ""
     try:
         nm_write(con, vals)
         run(["nmcli", "connection", "up", con], timeout=90)
@@ -214,6 +263,8 @@ def nm_restore(backup: dict) -> None:
     con = backup["connection"]
     if backup.get("created"):
         run(["nmcli", "connection", "delete", con], check=False)
+        if backup.get("before"):
+            run(["nmcli", "connection", "up", backup["before"]], timeout=90, check=False)
         return
     nm_write(con, backup.get("values") or {})
     run(["nmcli", "connection", "up", con], timeout=90, check=False)
@@ -231,26 +282,71 @@ def _netplan_files() -> list[Path]:
     return sorted(p for p in NETPLAN_DIR.glob("*.yaml") if p.is_file())
 
 
+def wireless(iface: str) -> bool:
+    return Path(f"/sys/class/net/{iface}/wireless").exists() or iface in os.environ.get("KIOSK_MAV_NETCTL_WIFI", "").split(",")
+
+
+def netplan_section(doc: dict, iface: str) -> tuple[str | None, str | None, dict | None]:
+    """(section, key, definition) of an interface: Ethernet or, since 2.17, Wi-Fi."""
+    for section in SECTIONS:
+        for key, val in (((doc or {}).get("network") or {}).get(section) or {}).items():
+            if key == iface or (isinstance(val, dict) and val.get("set-name") == iface):
+                return section, key, (val if isinstance(val, dict) else {})
+    return None, None, None
+
+
 def netplan_definition(doc: dict, iface: str) -> tuple[str | None, dict | None]:
-    eth = ((doc or {}).get("network") or {}).get("ethernets") or {}
-    for key, val in eth.items():
-        if key == iface or (isinstance(val, dict) and val.get("set-name") == iface):
-            return key, (val if isinstance(val, dict) else {})
-    return None, None
+    _section, key, val = netplan_section(doc, iface)
+    return key, val
+
+
+def _addr_text(a: object) -> str:
+    """netplan also allows {"10.0.0.1/24": {"label": ...}} for an address."""
+    return str(next(iter(a), "")) if isinstance(a, dict) else str(a)
+
+
+def _is_v6_default(r: object) -> bool:
+    return isinstance(r, dict) and ":" in str(r.get("via", "")) and r.get("to") in ("default", "::/0")
+
+
+def _is_v4_default(r: object) -> bool:
+    return isinstance(r, dict) and ":" not in str(r.get("via", "")) and r.get("to") in ("default", "0.0.0.0/0")
 
 
 def netplan_new_definition(old: dict | None, change: dict) -> dict:
-    """Keeps everything about the interface (match, set-name, mtu, IPv6 ...) and replaces only the IPv4 part."""
-    new = {k: v for k, v in (old or {}).items() if k not in ADDR_KEYS}
+    """Keeps everything about the interface (match, set-name, mtu, Wi-Fi networks, other routes) and replaces only the
+    IPv4 part, and the IPv6 part when it is to change."""
+    old = old or {}
+    v6 = change.get("v6") or {"mode": "keep"}
+    keep6 = v6["mode"] == "keep"
+    new = {k: v for k, v in old.items() if k not in ADDR_KEYS and k not in ("addresses", "routes")
+           and (keep6 or (k not in V6_KEYS and k != "link-local"))}
+    addresses = [a for a in old.get("addresses") or [] if keep6 and ":" in _addr_text(a)]
+    # routes to other networks stay only while the address they go through stays
+    routes = [r for r in old.get("routes") or [] if isinstance(r, dict) and not _is_v4_default(r)
+              and (keep6 if ":" in str(r.get("via", "") or r.get("to", "")) else change["mode"] == "dhcp")]
     if change["mode"] == "dhcp":
         new["dhcp4"] = True
         if change["dns"]:
             new["dhcp4-overrides"] = {"use-dns": False}
     else:
         new["dhcp4"] = False
-        new["addresses"] = [change["cidr"]]
+        addresses.insert(0, change["cidr"])
         if change["gateway"]:
-            new["routes"] = [{"to": "default", "via": change["gateway"]}]
+            routes.insert(0, {"to": "default", "via": change["gateway"]})
+    if v6["mode"] == "auto":
+        new["dhcp6"], new["accept-ra"] = True, True
+    elif v6["mode"] == "static":
+        new["dhcp6"], new["accept-ra"] = False, False
+        addresses.append(v6["cidr"])
+        if v6["gateway"]:
+            routes.append({"to": "default", "via": v6["gateway"], **({"on-link": True} if v6["gateway"].startswith("fe80") else {})})
+    elif v6["mode"] == "off":
+        new["dhcp6"], new["accept-ra"], new["link-local"] = False, False, []
+    if addresses:
+        new["addresses"] = addresses
+    if routes:
+        new["routes"] = routes
     if change["dns"]:
         new["nameservers"] = {"addresses": list(change["dns"])}
     return new
@@ -262,27 +358,38 @@ def netplan_plan(files: dict[str, str], iface: str, change: dict) -> dict[str, s
     out = dict(files)
     found: dict | None = None
     found_key: str | None = None
+    section = "wifis" if wireless(iface) else "ethernets"
     for name in sorted(files):
         if name == OWN_NETPLAN:
             continue
         doc = yaml.safe_load(files[name]) or {}
-        key, val = netplan_definition(doc, iface)
-        if key is None:
+        sect, key, val = netplan_section(doc, iface)
+        if key is None or sect is None:
             continue
-        found, found_key = val, key
-        del doc["network"]["ethernets"][key]
-        if not doc["network"]["ethernets"]:
-            del doc["network"]["ethernets"]
-        out[name] = yaml.safe_dump(doc, sort_keys=False)
+        # like netplan itself: a later file adds to and overrides an earlier one
+        found, found_key, section = {**(found or {}), **(val or {})}, key, sect
+        del doc["network"][sect][key]
+        if not doc["network"][sect]:
+            del doc["network"][sect]
+        out[name] = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
     own = yaml.safe_load(files.get(OWN_NETPLAN, "")) or {}
-    own_key, own_val = netplan_definition(own, iface)
-    if own_key is not None:
-        found, found_key = own_val, own_key
-        del own["network"]["ethernets"][own_key]
+    own_sect, own_key, own_val = netplan_section(own, iface)
+    if own_key is not None and own_sect is not None:
+        found, found_key, section = {**(found or {}), **(own_val or {})}, own_key, own_sect
+        del own["network"][own_sect][own_key]
+        if not own["network"][own_sect]:
+            del own["network"][own_sect]
+    if change.get("wifi"):  # join a network; the addresses stay as they are
+        new = dict(found or {"dhcp4": True})
+        new["access-points"] = {change["wifi"]["ssid"]: ({"password": change["wifi"]["password"]} if change["wifi"]["password"] else {})}
+    else:
+        new = netplan_new_definition(found, change)
+    if section == "wifis" and not new.get("access-points"):
+        raise NetError("WIFI_FIRST: this is a Wi-Fi card that has not joined a network yet; choose the network first")
     own.setdefault("network", {}).setdefault("version", 2)
-    own["network"].setdefault("ethernets", {})[found_key or iface] = netplan_new_definition(found, change)
+    own["network"].setdefault(section, {})[found_key or iface] = new
     out[OWN_NETPLAN] = "# Written by Kiosk-MAV (admin panel > System & network). Earlier files: see backups.\n" + \
-        yaml.safe_dump(own, sort_keys=False)
+        yaml.safe_dump(own, sort_keys=False, allow_unicode=True)
     return out
 
 
@@ -361,20 +468,31 @@ def schedule_rollback(seconds: int) -> None:
          "--description=Kiosk-MAV: undo an unconfirmed network change", SELF, "rollback", "timeout"])
 
 
-def cmd_apply(iface: str, mode: str, cidr: str, gateway: str, dns: str, seconds: str) -> int:
+def cmd_apply(iface: str, mode: str, cidr: str, gateway: str, dns: str, seconds: str,
+              mode6: str = "keep", cidr6: str = "-", gateway6: str = "-") -> int:
+    change = validate_change(mode, cidr, gateway, dns)
+    change["v6"] = validate_v6(mode6, cidr6, gateway6)
+    return _change(iface, change, seconds)
+
+
+def _change(iface: str, change: dict, seconds: str) -> int:
     iface = valid_iface(iface)
     if not Path(f"/sys/class/net/{iface}").exists() and not os.environ.get("KIOSK_MAV_NETCTL_TEST"):
         raise NetError(f"no network interface {iface}")
     if not seconds.isdigit() or not 30 <= int(seconds) <= 600:
         raise NetError("the confirmation time must be 30-600 seconds")
-    change = validate_change(mode, cidr, gateway, dns)
     if read_pending() is not None:
         raise NetError("another network change is waiting for confirmation; keep it or undo it first")
     backend = backend_for(iface)
     if backend == "none":
         raise NetError("neither NetworkManager nor netplan manages the network on this system")
     STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    backup = nm_apply(iface, change) if backend == "networkmanager" else netplan_apply(iface, change)
+    if backend == "networkmanager":
+        backup = nm_wifi(iface, change["wifi"]) if change.get("wifi") else nm_apply(iface, change)
+    else:
+        backup = netplan_apply(iface, change)
+    if change.get("wifi"):  # the passphrase stays in the network settings only
+        change = {**change, "wifi": {"ssid": change["wifi"]["ssid"]}}
     deadline = int(time.time()) + int(seconds)
     write_pending({"iface": iface, "change": change, "backup": backup, "deadline": deadline, "created": int(time.time())})
     try:
@@ -384,6 +502,98 @@ def cmd_apply(iface: str, mode: str, cidr: str, gateway: str, dns: str, seconds:
         raise NetError(f"automatic undo could not be scheduled, the change was undone: {exc}") from None
     log(f"network change on {iface}: {json.dumps(change)}; undone automatically in {seconds}s unless kept")
     print(json.dumps({"ok": True, "backend": backend, "deadline": deadline}))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------ Wi-Fi (2.17)
+def valid_wifi(ssid_hex: str, password: str) -> dict:
+    try:
+        ssid = bytes.fromhex(ssid_hex).decode("utf-8")
+    except ValueError:
+        raise NetError("invalid network name") from None
+    if not 1 <= len(ssid.encode()) <= 32 or any(ord(c) < 32 or ord(c) == 127 for c in ssid):
+        raise NetError("invalid network name")
+    if password and not (8 <= len(password) <= 63 and password.isascii() and password.isprintable()):
+        raise NetError("WIFI_PASSWORD: the Wi-Fi password has 8 to 63 letters, digits and signs")
+    return {"ssid": ssid, "password": password}
+
+
+def nm_wifi(iface: str, wifi: dict) -> dict:
+    con = "kiosk-mav-wifi-" + iface
+    _state, before = nm_device(iface)
+    had = run(["nmcli", "-t", "-e", "no", "-f", "NAME", "connection", "show"], check=False).stdout.splitlines()
+    new = con if con not in had else f"{con}-{int(time.time())}"
+    backup = {"backend": "networkmanager", "iface": iface, "connection": new, "created": True, "before": before}
+    # a file nmcli reads, not an argument: arguments are visible to every program on the computer
+    sec = ""
+    if wifi["password"]:
+        sec = f"\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={wifi['password'].replace(chr(92), chr(92) * 2)}\n"
+    path = Path("/etc/NetworkManager/system-connections") / f"{new}.nmconnection"
+    ssid = ";".join(str(b) for b in wifi["ssid"].encode()) + ";"
+    text = (f"[connection]\nid={new}\ntype=wifi\ninterface-name={iface}\nautoconnect=true\nautoconnect-priority=10\n"
+            f"[wifi]\nmode=infrastructure\nssid={ssid}\n{sec}\n[ipv4]\nmethod=auto\n[ipv6]\nmethod=auto\n")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    try:
+        run(["nmcli", "connection", "load", str(path)])
+        run(["nmcli", "connection", "up", new, "ifname", iface], timeout=90)
+    except Exception:
+        nm_restore(backup)
+        raise NetError("WIFI_JOIN: could not join this network; check the password and the distance") from None
+    return backup
+
+
+def cmd_wifi(iface: str, ssid_hex: str, seconds: str) -> int:
+    iface = valid_iface(iface)
+    if not wireless(iface):
+        raise NetError("this is not a Wi-Fi card")
+    return _change(iface, {"wifi": valid_wifi(ssid_hex, sys.stdin.readline().rstrip("\n"))}, seconds)
+
+
+def parse_scan(text: str) -> list[dict]:
+    """``iw dev X scan``: name, signal in dBm, protected or not; the strongest of each name."""
+    out: dict[str, dict] = {}
+    cur: dict = {}
+    for line in [*text.splitlines(), "BSS end"]:
+        t = line.strip()
+        if line.startswith("BSS "):
+            if cur.get("ssid") and cur["signal"] > out.get(cur["ssid"], {"signal": -999})["signal"]:
+                out[cur["ssid"]] = cur
+            cur = {"ssid": "", "signal": -999, "secure": False}
+        elif t.startswith("signal:"):
+            cur["signal"] = int(float(t.split()[1]))
+        elif t.startswith("SSID:"):
+            raw = t[5:].strip()
+            try:  # iw writes other bytes than ASCII as \xNN
+                cur["ssid"] = re.sub(rb"\\x([0-9a-f]{2})", lambda m: bytes([int(m.group(1), 16)]), raw.encode()).decode("utf-8")
+            except ValueError:
+                cur["ssid"] = ""
+        elif t.startswith(("RSN:", "WPA:")) or "Privacy" in t:
+            cur["secure"] = True
+    return sorted(out.values(), key=lambda x: -x["signal"])
+
+
+def cmd_wifi_scan(iface: str) -> int:
+    iface = valid_iface(iface)
+    if not wireless(iface):
+        raise NetError("this is not a Wi-Fi card")
+    nets: list[dict] = []
+    if backend_for(iface) == "networkmanager":
+        out = run(["nmcli", "-t", "-e", "yes", "-f", "SIGNAL,SECURITY,SSID", "device", "wifi", "list", "ifname", iface], timeout=40, check=False).stdout
+        seen = set()
+        for line in out.splitlines():
+            sig, sec, ssid = (re.split(r"(?<!\\):", line, maxsplit=2) + ["", ""])[:3]
+            ssid = re.sub(r"\\(.)", r"\1", ssid)
+            if ssid and ssid not in seen and sig.isdigit():
+                seen.add(ssid)
+                nets.append({"ssid": ssid, "signal": int(sig) // 2 - 100, "secure": sec not in ("", "--")})
+    elif shutil.which("iw"):
+        run(["ip", "link", "set", iface, "up"], check=False)
+        nets = parse_scan(run(["iw", "dev", iface, "scan"], timeout=40).stdout)
+    else:
+        raise NetError("NO_SCAN: the list of networks needs the package iw; type the name instead")
+    print(json.dumps(nets[:40]))
     return 0
 
 
@@ -424,7 +634,7 @@ def cmd_status() -> int:
     ifaces: dict = {}
     names = sorted(p.name for p in Path("/sys/class/net").iterdir() if p.name != "lo") if Path("/sys/class/net").is_dir() else []
     for name in names:
-        info: dict = {"backend": backend_for(name)}
+        info: dict = {"backend": backend_for(name), "wifi": wireless(name)}
         try:
             if info["backend"] == "networkmanager":
                 state, con = nm_device(name)
@@ -433,16 +643,27 @@ def cmd_status() -> int:
                     v = nm_read(con)
                     info.update(mode="static" if v.get("ipv4.method") == "manual" else "dhcp",
                                 addresses=[a for a in v.get("ipv4.addresses", "").split(",") if a],
-                                gateway=v.get("ipv4.gateway", ""), dns=[d for d in v.get("ipv4.dns", "").split(",") if d])
+                                gateway=v.get("ipv4.gateway", ""),
+                                dns=[d for k in ("ipv4.dns", "ipv6.dns") for d in v.get(k, "").split(",") if d],
+                                v6={"mode": {"manual": "static", "disabled": "off", "ignore": "off"}.get(v.get("ipv6.method", ""), "auto"),
+                                    "addresses": [a.strip() for a in v.get("ipv6.addresses", "").split(",") if a.strip()],
+                                    "gateway": v.get("ipv6.gateway", "")})
             elif info["backend"] == "netplan":
                 yaml = _yaml()
                 for p in _netplan_files():
                     key, val = netplan_definition(yaml.safe_load(p.read_text(encoding="utf-8")) or {}, name)
                     if key is not None:
                         routes = val.get("routes") or []
-                        gw = next((r.get("via", "") for r in routes if isinstance(r, dict) and r.get("to") in ("default", "0.0.0.0/0")), val.get("gateway4", ""))
-                        info.update(mode="dhcp" if val.get("dhcp4") else "static", addresses=val.get("addresses") or [],
-                                    gateway=gw, dns=(val.get("nameservers") or {}).get("addresses") or [], file=p.name)
+                        gw = next((r.get("via", "") for r in routes if _is_v4_default(r)), val.get("gateway4", ""))
+                        gw6 = next((r.get("via", "") for r in routes if _is_v6_default(r)), val.get("gateway6", ""))
+                        addrs = [_addr_text(a) for a in val.get("addresses") or []]
+                        six = [a for a in addrs if ":" in a]
+                        info.update(mode="dhcp" if val.get("dhcp4") else "static", addresses=[a for a in addrs if ":" not in a],
+                                    gateway=gw, dns=(val.get("nameservers") or {}).get("addresses") or [], file=p.name,
+                                    v6={"mode": "static" if six else "off" if val.get("link-local") == [] else "auto",
+                                        "addresses": six, "gateway": gw6})
+                        if val.get("access-points"):
+                            info["ssid"] = str(next(iter(val["access-points"])))
         except Exception as exc:
             info["error"] = str(exc)[:200]
         ifaces[name] = info
@@ -513,7 +734,9 @@ def main(argv: list[str]) -> int:
         print("kiosk-mav-netctl must run as root", file=sys.stderr)
         return 1
     cmd, args = (argv[0] if argv else "help"), argv[1:]
-    table = {"status": (cmd_status, 0), "apply": (cmd_apply, 6), "confirm": (cmd_confirm, 0), "ping": (cmd_ping, 2),
+    if cmd == "apply" and len(args) == 6:
+        args = [*args, "keep", "-", "-"]
+    table = {"status": (cmd_status, 0), "apply": (cmd_apply, 9), "wifi": (cmd_wifi, 3), "wifi-scan": (cmd_wifi_scan, 1), "confirm": (cmd_confirm, 0), "ping": (cmd_ping, 2),
              "trace": (cmd_trace, 1), "power": (cmd_power, 1), "journal": (cmd_journal, 0)}
     try:
         if cmd in ("rollback", "boot-check"):

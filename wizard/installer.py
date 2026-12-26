@@ -161,7 +161,8 @@ def deploy_system_integration(role: str = "kiosk") -> None:
     script = APP_ROOT / "system" / "deploy" / "install-system.sh"
     proc = run_cmd(["bash", str(script), str(APP_ROOT), "--skip-usbguard", "--role", role], check=False)
     if proc.returncode != 0:
-        console.print(f"[bold red]System integration failed:[/bold red]\n{proc.stdout}\n{proc.stderr}")
+        console.print("[bold red]System integration failed (see the lines above).[/bold red]\n"
+                      + "\n".join(x for x in (proc.stdout, proc.stderr) if x))
         sys.exit(1)
     default_yar = APP_ROOT / "system" / "yara" / "default_media_threats.yar"
     if default_yar.exists():
@@ -649,20 +650,9 @@ def tls_ownership_and_services() -> None:
     crt_path = Path("/etc/kiosk-mav/tls/kiosk-mav.crt")
     key_path = Path("/etc/kiosk-mav/tls/kiosk-mav.key")
     if not (crt_path.exists() and key_path.exists()):
-        ip = get_primary_ip()
-        console.print(f"[cyan]Generating 4096-bit self-signed TLS certificate for {ip}...[/cyan]")
-        run_cmd(
-            [
-                "openssl", "req", "-x509", "-nodes", "-days", "3650",
-                "-newkey", "rsa:4096",
-                "-keyout", str(key_path),
-                "-out", str(crt_path),
-                "-subj", f"/CN={socket.gethostname()}/O=Kiosk-MAV",
-                "-addext", f"subjectAltName=IP:{ip},IP:127.0.0.1,DNS:{socket.gethostname()},DNS:localhost",
-            ],
-            quiet=True,
-        )
-        os.chmod(key_path, 0o600)
+        console.print("[cyan]Making the HTTPS certificate of this computer...[/cyan]")
+        # 2.17: for every address and the name, valid 800 days (browsers refuse longer ones) and renewed by itself
+        run_cmd([sys.executable, str(APP_ROOT / "system" / "bin" / "kiosk-mav-host"), "tls", "self-signed"], quiet=True)
         console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
 
     # Ownership: the service may rewrite config/secrets; credentials and TLS keys stay root-only.

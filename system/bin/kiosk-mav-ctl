@@ -143,7 +143,8 @@ PYEOF
     for f in /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-av-update /usr/local/bin/kiosk-mav-ctl \
              /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-release /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack \
              /usr/local/bin/kiosk-mav-remote /usr/local/bin/kiosk-mav-usb-diagnose /usr/local/sbin/kiosk-mav-usbguard-policy \
-             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/libexec/kiosk-mav/kesl-wrapper \
+             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/sbin/kiosk-mav-backup \
+             /usr/local/sbin/kiosk-mav-host /usr/local/libexec/kiosk-mav/kesl-wrapper \
              /usr/local/libexec/kiosk-mav/eset-wrapper /usr/local/libexec/kiosk-mav/kiosk-mav-engine; do
       src="$REL/system/bin/$(basename "$f")"; case "$(basename "$f")" in kesl-wrapper|eset-wrapper|kiosk-mav-engine) src="$REL/system/libexec/$(basename "$f")";; esac
       if [ -L "$f" ] || [ ! -e "$f" ]; then
@@ -358,12 +359,23 @@ PYEOF
   restart) need_root; systemctl restart kiosk-mav-helperd.service kiosk-mav.service nginx.service; echo "Kiosk-MAV restarted." ;;
   backup-config)
     need_root
-    TS="$(date +%Y%m%d_%H%M%S)"; OUT="/var/backups/kiosk-mav/config_${TS}.tar.gz"
-    install -d -m 0700 /var/backups/kiosk-mav
-    tmpdb="$(mktemp)"; python3 -c "import sqlite3,sys; s=sqlite3.connect('file:/var/lib/kiosk-mav/kiosk_mav.db?mode=ro',uri=True); d=sqlite3.connect(sys.argv[1]); s.backup(d)" "$tmpdb"
-    tar -czf "$OUT" -C / etc/kiosk-mav --transform "s|^|config/|" -C "$(dirname "$tmpdb")" "$(basename "$tmpdb")"
-    rm -f "$tmpdb"; chmod 600 "$OUT"; echo "Backup saved to: $OUT (contains credentials – store it like a key)"
+    name="$("$PY" /usr/local/sbin/kiosk-mav-backup create)" || exit 1
+    name="$(sed -n 's/.*"name": "\([^"]*\)".*/\1/p' <<<"$name")"
+    echo "Backup saved to: /var/backups/kiosk-mav/config/$name (opens every stored password: store it like a key)"
+    if [ -n "${1:-}" ]; then
+      echo "Encrypted copy: choose a passphrase of at least 8 characters. Without it the copy cannot be opened."
+      "$PY" /usr/local/sbin/kiosk-mav-backup export "$name" "$1"
+    fi
     ;;
+  restore-config)
+    # 2.17: a backup of this or of a replaced computer (docs/ADMIN-GUIDE.md "Backup and restore")
+    need_root
+    exec "$PY" /usr/local/sbin/kiosk-mav-backup restore "$@" ;;
+  list-backups) need_root; exec "$PY" /usr/local/sbin/kiosk-mav-backup list ;;
+  host)
+    # 2.17: name, clock and HTTPS certificate (the same as System & network in the panel)
+    need_root
+    exec "$PY" /usr/local/sbin/kiosk-mav-host "${@:-status}" ;;
   *)
     cat <<EOF
 Kiosk-MAV control CLI
@@ -406,7 +418,12 @@ Usage: kiosk-mav-ctl <command>
   enable-monitor [opts]  full-screen kiosk on the physical monitor (see: kiosk-mav-kiosk --help)
   disable-monitor        restore the normal tty1 console
   reconfigure            classic text-mode wizard (root steps such as Kaspersky KESL .deb install)
-  logs [N] | restart | backup-config
+  backup-config [FILE.kmavbak]  back up settings, passwords, keys, database and certificate; with a file name also
+                         an encrypted copy to take away
+  restore-config FILE|NAME [--yes]  put a backup back, on this or on a replacement computer (undone if it fails)
+  list-backups           the backups kept on this computer
+  host status|hostname|timezone|ntp|clock|tls ...  name, clock and HTTPS certificate of this computer
+  logs [N] | restart
 EOF
     ;;
 esac

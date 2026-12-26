@@ -165,7 +165,7 @@ def network_status() -> dict[str, Any]:
     for i in ifaces:
         c = configured.get(i["name"]) or {}
         i["configured"] = {k: c.get(k) for k in ("backend", "mode", "addresses", "gateway", "dns", "connection", "file",
-                                                 "error") if c.get(k) not in (None, "", [])}
+                                                 "error", "v6", "ssid", "wifi") if c.get(k) not in (None, "", [])}
     cfg = get_config_manager().config.system_console
     return {
         "hostname": socket.gethostname(),
@@ -211,7 +211,7 @@ def validate_network_change(iface: str, mode: str, address: str = "", prefix: in
     except ValueError:
         raise DiagError("نشانی IP درست نیست؛ مثال: 192.168.10.25") from None
     if ip.version != 4:
-        raise DiagError("فعلاً فقط IPv4 برای IP ثابت پشتیبانی می‌شود.")
+        raise DiagError("اینجا نشانی IPv4 لازم است؛ نشانی IPv6 را در بخش IPv6 بنویسید.")
     if prefix is None or not 8 <= int(prefix) <= 32:
         raise DiagError("طول پیشوند (ماسک) باید بین ۸ و ۳۲ باشد؛ مثال: 24 یعنی 255.255.255.0")
     net = ipaddress.ip_interface(f"{ip}/{int(prefix)}").network
@@ -228,6 +228,34 @@ def validate_network_change(iface: str, mode: str, address: str = "", prefix: in
         if gw.version != 4 or gw not in net or gw == ip:
             raise DiagError(f"دروازه باید نشانی دیگری داخل همان زیرشبکه ({net}) باشد.")
         out["gateway"] = str(gw)
+    return out
+
+
+def validate_v6_change(mode: str, address: str = "", prefix: int | None = None, gateway: str = "") -> dict[str, str]:
+    """2.17: the IPv6 part of a change; "keep" leaves it alone."""
+    if mode not in ("keep", "auto", "static", "off"):
+        raise DiagError("روش IPv6 باید «بدون تغییر»، «خودکار»، «دستی» یا «خاموش» باشد.")
+    out = {"mode6": mode, "cidr6": "", "gateway6": ""}
+    if mode != "static":
+        return out
+    try:
+        ip = ipaddress.IPv6Address(str(address).strip())
+    except ValueError:
+        raise DiagError("نشانی IPv6 درست نیست؛ مثال: 2001:db8::25") from None
+    if prefix is None or not 16 <= int(prefix) <= 128:
+        raise DiagError("طول پیشوند IPv6 باید بین ۱۶ و ۱۲۸ باشد؛ بیشتر شبکه‌ها 64 است.")
+    if ip.is_loopback or ip.is_multicast or ip.is_unspecified or ip.is_link_local or ip.ipv4_mapped is not None:
+        raise DiagError("این نشانی IPv6 روی کارت شبکه قابل استفاده نیست.")
+    net = ipaddress.IPv6Interface(f"{ip}/{int(prefix)}").network
+    out["cidr6"] = f"{ip}/{int(prefix)}"
+    if gateway:
+        try:
+            gw = ipaddress.IPv6Address(str(gateway).strip())
+        except ValueError:
+            raise DiagError("نشانی دروازه IPv6 درست نیست؛ مثال: fe80::1") from None
+        if gw == ip or not (gw.is_link_local or gw in net):
+            raise DiagError(f"دروازه IPv6 باید نشانی دیگری داخل همان زیرشبکه ({net}) یا یک نشانی fe80 باشد.")
+        out["gateway6"] = str(gw)
     return out
 
 

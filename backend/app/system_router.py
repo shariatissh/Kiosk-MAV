@@ -56,6 +56,32 @@ class NetworkChange(BaseModel):
     prefix: str = Field(default="", max_length=15)  # "24" or "255.255.255.0"
     gateway: str = Field(default="", max_length=64)
     dns: list[str] = Field(default_factory=list, max_length=3)
+    # 2.17: IPv6 ("keep": as it is)
+    mode6: Literal["keep", "auto", "static", "off"] = "keep"
+    address6: str = Field(default="", max_length=64)
+    prefix6: int | None = Field(default=None, ge=0, le=128)
+    gateway6: str = Field(default="", max_length=64)
+
+
+class WifiJoin(BaseModel):
+    iface: str = Field(..., max_length=15)
+    ssid: str = Field(..., min_length=1, max_length=32)
+    password: str = Field(default="", max_length=63)
+
+
+class HostSettings(BaseModel):
+    hostname: str | None = Field(default=None, max_length=63)
+    timezone: str | None = Field(default=None, max_length=64)
+    ntp: str | None = Field(default=None, max_length=500)  # "auto", "off" or servers separated by commas
+    clock: str | None = Field(default=None, max_length=19)  # local time, only while network time is off
+
+
+class TlsNames(BaseModel):
+    names: list[str] = Field(default_factory=list, max_length=20)
+
+
+class TlsUpload(BaseModel):
+    pem: str = Field(..., min_length=30, max_length=200_000)  # certificate, chain and (optional) private key
 
 
 class HostRequest(BaseModel):
@@ -84,7 +110,7 @@ class ConsoleSettings(BaseModel):
 
 class Reauth(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
-    otp: str | None = Field(default=None, max_length=8)
+    otp: str | None = Field(default=None, max_length=20)  # a code of the app, or a recovery code
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -92,11 +118,11 @@ def shell_enabled() -> bool:
     return Path(os.environ.get("KIOSK_MAV_SHELL_FLAG", "/etc/kiosk-mav/allow-admin-shell")).exists()
 
 
-def _helper(op: str, args: list[str] | None = None, timeout: float = 60):
+def _helper(op: str, args: list[str] | None = None, timeout: float = 60, stdin: str | None = None):
     from backend.app import privileged
 
     try:
-        return privileged.run_privileged(op, args or [], timeout=timeout)
+        return privileged.run_privileged(op, args or [], timeout=timeout, stdin=stdin)
     except privileged.HelperUnavailable as exc:
         raise HTTPException(status_code=424, detail="برنامه کمکی سیستم (kiosk-mav-helperd) روی این دستگاه در دسترس نیست.") from exc
 
@@ -127,27 +153,33 @@ def api_network(request: Request, _admin: CurrentUser = Depends(require_admin)):
     return st
 
 
+def _network_from_here(request: Request) -> None:
+    if not is_local_kiosk_client(request) and not get_config_manager().config.system_console.allow_remote_network_changes:
+        raise HTTPException(status_code=403, detail="تغییر شبکه از رایانه دیگر خاموش است؛ این کار را روی صفحه خود کیوسک انجام دهید "
+                                                    "(یا در «سیستم و شبکه › قواعد ایمنی» اجازه‌اش را بدهید).")
+
+
 @router.post("/network/apply")
 def api_network_apply(payload: NetworkChange, request: Request, admin: CurrentUser = Depends(require_admin)):
     cfg = get_config_manager().config.system_console
     ip = client_ip(request)
-    if not is_local_kiosk_client(request) and not cfg.allow_remote_network_changes:
-        raise HTTPException(status_code=403, detail="تغییر شبکه از رایانه دیگر خاموش است؛ این کار را روی صفحه خود کیوسک انجام دهید "
-                                                    "(یا در «سیستم و شبکه › قواعد ایمنی» اجازه‌اش را بدهید).")
+    _network_from_here(request)
     try:
         prefix: int | None = None
         if payload.mode == "static":
             p = payload.prefix.strip()
             prefix = int(p) if p.isdigit() else sysdiag.mask_to_prefix(p)
         change = sysdiag.validate_network_change(payload.iface, payload.mode, payload.address, prefix, payload.gateway, payload.dns)
+        change.update(sysdiag.validate_v6_change(payload.mode6, payload.address6, payload.prefix6, payload.gateway6))
     except (sysdiag.DiagError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     before = next((i for i in sysdiag.network_status()["interfaces"] if i["name"] == change["iface"]), None)
     if before is None:
         raise HTTPException(status_code=400, detail=f"کارت شبکه {change['iface']} روی این دستگاه نیست.")
     res = _helper("net.apply", [change["iface"], change["mode"], change["cidr"] or "-", change["gateway"] or "-",
-                                ",".join(change["dns"]) or "-", str(cfg.network_rollback_seconds)], timeout=240)
-    details = {"iface": change["iface"], "new": {k: change[k] for k in ("mode", "cidr", "gateway", "dns")},
+                                ",".join(change["dns"]) or "-", str(cfg.network_rollback_seconds),
+                                change["mode6"], change["cidr6"] or "-", change["gateway6"] or "-"], timeout=240)
+    details = {"iface": change["iface"], "new": {k: change[k] for k in ("mode", "cidr", "gateway", "dns", "mode6", "cidr6", "gateway6")},
                "old": {"ipv4": before.get("ipv4"), "gateway": before.get("gateway"), "configured": before.get("configured")},
                "rollback_seconds": cfg.network_rollback_seconds, "from_kiosk_screen": is_local_kiosk_client(request)}
     if not res.ok:
@@ -171,6 +203,7 @@ def api_network_confirm(request: Request, admin: CurrentUser = Depends(require_a
         raise HTTPException(status_code=409, detail="هیچ تغییری منتظر تأیید نیست (شاید وقتش تمام شده و خودش برگشته است).")
     record_audit(action="system.network_kept", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
                  resource_type="network", details={})
+    _helper("tls.refresh", timeout=120)  # 2.17: a self-signed certificate follows the new address
     return {"ok": True}
 
 
@@ -186,6 +219,111 @@ def api_network_rollback(request: Request, admin: CurrentUser = Depends(require_
     record_audit(action="system.network_rolled_back", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
                  resource_type="network", details={"rolled_back": done, "reason": "manual"})
     return {"ok": True, "rolled_back": done}
+
+
+@router.get("/network/wifi")
+def api_wifi_scan(iface: str, _admin: CurrentUser = Depends(require_admin)):
+    """2.17: Wi-Fi networks in range of this computer."""
+    res = _helper("net.wifi-scan", [iface], timeout=60)
+    if not res.ok:
+        msg = _helper_error(res, "فهرست شبکه‌های Wi-Fi خوانده نشد.")
+        raise HTTPException(status_code=400, detail=_coded(msg))
+    return {"networks": json.loads(res.stdout or "[]")}
+
+
+@router.post("/network/wifi")
+def api_wifi_join(payload: WifiJoin, request: Request, admin: CurrentUser = Depends(require_admin)):
+    """2.17: joins a Wi-Fi network; undone by itself like every network change unless it is kept."""
+    _network_from_here(request)
+    if len(payload.ssid.encode()) > 32:
+        raise HTTPException(status_code=400, detail=_coded("BAD_SSID: the name is too long"))
+    cfg = get_config_manager().config.system_console
+    res = _helper("net.wifi", [payload.iface, payload.ssid.encode().hex(), str(cfg.network_rollback_seconds)], timeout=240, stdin=payload.password)
+    msg = "" if res.ok else _helper_error(res, "اتصال به Wi-Fi برقرار نشد.")
+    record_audit(action="system.network_changed" if res.ok else "system.network_change_failed", actor=admin.username, severity="WARNING",
+                 source_ip=client_ip(request), resource_type="network", resource_id=payload.iface,
+                 details={"wifi": payload.ssid, **({"error": msg} if msg else {})})
+    if not res.ok:
+        raise HTTPException(status_code=400, detail=_coded(msg))
+    out = json.loads(res.stdout or "{}")
+    return {"ok": True, "deadline": out.get("deadline"), "seconds": cfg.network_rollback_seconds}
+
+
+# ---------------------------------------------------------------------- 2.17: name, clock, HTTPS certificate
+def _coded(msg: str) -> Any:
+    """"CODE: text" of the root tools becomes {"code", "message"}, so the page can say it in the person's language."""
+    code, sep, rest = msg.replace("kiosk-mav-host: ", "").replace("kiosk-mav-netctl: ", "").partition(": ")
+    return {"code": code, "message": rest} if sep and re.fullmatch(r"[A-Z][A-Z_]{2,30}", code) else msg
+
+
+def _host(op: str, args: list[str] | None = None, timeout: float = 120) -> str:
+    res = _helper(op, args, timeout=timeout)
+    if not res.ok:
+        raise HTTPException(status_code=400, detail=_coded(_helper_error(res, "انجام نشد.")))
+    return str(res.stdout or "")
+
+
+@router.get("/host")
+def api_host(_admin: CurrentUser = Depends(require_admin)):
+    from zoneinfo import available_timezones
+
+    return {**json.loads(_host("host.status") or "{}"), "zones": sorted(z for z in available_timezones() if "/" in z and not z.startswith("Etc/")) + ["UTC"]}
+
+
+@router.put("/host")
+def api_put_host(payload: HostSettings, request: Request, admin: CurrentUser = Depends(require_admin)):
+    vals = payload.model_dump(exclude_none=True)
+    done: dict[str, str] = {}
+    try:
+        for key in ("timezone", "ntp", "clock", "hostname"):  # the clock only after network time was switched off
+            if key in vals:
+                _host(f"host.{key}", [vals[key].strip().replace(" ", "") if key == "ntp" else vals[key].strip()])
+                done[key] = vals[key]
+    finally:
+        if done:
+            record_audit(action="system.host_changed", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
+                         resource_type="system", details=done)
+    if "timezone" in done:
+        time.tzset()
+    return api_host(admin)
+
+
+@router.post("/tls/self-signed")
+def api_tls_self(payload: TlsNames, request: Request, admin: CurrentUser = Depends(require_admin)):
+    names = ",".join(n.strip() for n in payload.names if n.strip())
+    _host("tls.self-signed", [names] if names else [])
+    record_audit(action="system.certificate_changed", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
+                 resource_type="tls", details={"kind": "self_signed", "names": names})
+    return api_host(admin)
+
+
+@router.post("/tls/csr")
+def api_tls_csr(payload: TlsNames, request: Request, admin: CurrentUser = Depends(require_admin)):
+    names = ",".join(n.strip() for n in payload.names if n.strip())
+    if not names:
+        raise HTTPException(status_code=400, detail=_coded("BAD_NAME: give the name people open in the browser"))
+    csr = _host("tls.csr", [names])
+    record_audit(action="system.certificate_requested", actor=admin.username, source_ip=client_ip(request), resource_type="tls",
+                 details={"names": names})
+    return {"csr": csr}
+
+
+@router.post("/tls/install")
+def api_tls_install(payload: TlsUpload, request: Request, admin: CurrentUser = Depends(require_admin)):
+    d = Path(get_config_manager().config.paths.data_dir) / "tls-in"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = d / f"{secrets.token_hex(12)}.pem"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload.pem)
+        _host("tls.install", [str(path)])
+    finally:
+        path.unlink(missing_ok=True)
+    out = api_host(admin)
+    record_audit(action="system.certificate_changed", actor=admin.username, severity="WARNING", source_ip=client_ip(request),
+                 resource_type="tls", details={"kind": "uploaded", **{k: (out.get("tls") or {}).get(k) for k in ("issuer", "names", "not_after")}})
+    return out
 
 
 # -------------------------------------------------------------------------------------------- tools
@@ -351,7 +489,7 @@ def _reauth(db: Session, user: CurrentUser, payload: Reauth, ip: str) -> None:
             ok = bool(payload.otp) and totp.verify(acc, payload.otp or "")
             db.commit()
     else:
-        raise HTTPException(status_code=400, detail="ترمینال به حساب محلی یا Active Directory نیاز دارد (با حساب SSO نمی‌شود رمز را دوباره تأیید کرد).")
+        raise HTTPException(status_code=400, detail="این کار به حساب محلی یا Active Directory نیاز دارد (با حساب SSO نمی‌شود رمز را دوباره تأیید کرد).")
     if not ok:
         throttle.register_failure(db, user.username, ip)
         record_audit(action="system.shell_reauth_failed", actor=user.username, severity="WARNING", source_ip=ip,

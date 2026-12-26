@@ -4,6 +4,7 @@
     kiosk-mav-release verify DIR|FILE.tar.gz [--extract DIR] [--allow-unsigned] [--keys FILE] [--json]
     kiosk-mav-release trust RELEASE_DIR        take over the signing keys a checked release brings (install-system.sh)
     kiosk-mav-release keys                     the keys this device accepts
+    kiosk-mav-release start-upgrade FILE       upgrade in the background to a signed, newer release (central console)
 
 A release holds ``RELEASE.sums`` (the SHA-256 of every file in it) and ``RELEASE.sig`` (an Ed25519 signature over that
 list). Everything is checked before a single file of the new release is run:
@@ -24,13 +25,22 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
+import time
 from pathlib import Path
 
 PURPOSE = b"kiosk-mav-release-v1\0"
 SUMS, SIG = "RELEASE.sums", "RELEASE.sig"
 KEYS = Path(os.environ.get("KIOSK_MAV_RELEASE_KEYS", "/etc/kiosk-mav/release-keys"))
+OPS = Path(os.environ.get("KMAV_OPS_DIR", "/var/lib/kiosk-mav-ops"))   # root writes, the service reads
+WORK = Path(os.environ.get("KMAV_WORK_DIR", "/var/cache/kiosk-mav"))
+CURRENT = Path(os.environ.get("KMAV_APP_ROOT", "/opt/kiosk-mav/current"))
+INCOMING = re.compile(os.environ.get("KMAV_UPGRADE_IN", r"^/var/lib/kiosk-mav/upgrade-in/[A-Za-z0-9._-]{1,120}\.tar\.gz$"))
 MAX_TOTAL = 8 * 1024 ** 3
 _KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
 _VERSION = re.compile(r'^__version__ = "([0-9][0-9A-Za-z.+-]{0,40})"', re.M)
@@ -183,6 +193,82 @@ def trust(release: Path) -> list[str]:
     return [key_id(k) for k in new]
 
 
+# ------------------------------------------------------------------------------------------------ from the console
+def _state(**kw: object) -> dict:
+    OPS.mkdir(parents=True, exist_ok=True, mode=0o755)
+    p = OPS / "upgrade.json"
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = {}
+    doc = {**doc, **kw, "at": int(time.time())}
+    tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}")
+    tmp.write_text(json.dumps(doc), encoding="utf-8")
+    tmp.chmod(0o644)
+    tmp.replace(p)
+    return doc
+
+
+def _newer(a: str, b: str) -> bool:
+    def key(v: str) -> list[int]:
+        return [int(x) for x in re.findall(r"\d+", v)[:3]]
+
+    return key(a) > key(b)
+
+
+def start_upgrade(path: str) -> dict:
+    """What a central console may ask for: only a release signed by a key root trusts, only a newer version. The work
+    happens in a unit of its own, because the service that asks is stopped by it; upgrade.sh makes a backup first and
+    goes back to the running version by itself when the new one does not start."""
+    if not INCOMING.match(path):
+        raise Refused("not a received release")
+    keys = read_keys(KEYS)
+    if not keys:
+        raise Refused("NO_KEY: this device has no release key yet, so it takes no release from the console; "
+                      "upgrade it once by hand to a signed release")
+    WORK.mkdir(parents=True, exist_ok=True, mode=0o700)
+    free = shutil.disk_usage(WORK).free
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as src:
+        if free < os.fstat(src.fileno()).st_size * 5 + 1024 ** 3:
+            raise Refused("NO_SPACE: not enough free disk space for the upgrade")
+        mine = WORK / f"release-{secrets.token_hex(6)}.tar.gz"
+        with os.fdopen(os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            shutil.copyfileobj(src, out, 1024 * 1024)
+    try:
+        with tempfile.TemporaryDirectory(dir=WORK, prefix="check.") as tmp:
+            res = verify(extract(mine, Path(tmp)), keys)
+        have = _VERSION.search((CURRENT / "backend/app/__init__.py").read_text(encoding="utf-8"))
+        if have and not _newer(res["version"], have.group(1)):
+            raise Refused(f"NOT_NEWER: {have.group(1)} is installed, the release is {res['version']}")
+        doc = _state(id=secrets.token_hex(6), state="running", version=res["version"], before=have.group(1) if have else "",
+                     message="", started_at=int(time.time()))
+        cmd = [sys.executable, str(Path(__file__).resolve()), "run-upgrade", str(mine)]
+        subprocess.run(["systemctl", "reset-failed", "kiosk-mav-upgrade.service"], check=False, capture_output=True)
+        p = subprocess.run(["systemd-run", "--unit=kiosk-mav-upgrade", "--collect", "--description=Kiosk-MAV: upgrade", *cmd],
+                           check=False, capture_output=True, text=True)
+        if p.returncode != 0:
+            _state(state="failed", message="the upgrade could not be started")
+            raise Refused("BUSY: " + (p.stderr or "the upgrade could not be started").strip()[:200])
+    except BaseException:
+        mine.unlink(missing_ok=True)
+        raise
+    return doc
+
+
+def run_upgrade(path: Path) -> int:
+    try:
+        p = subprocess.run(["/usr/local/bin/kiosk-mav-ctl", "upgrade", str(path), "--yes"], check=False, capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL)
+        text = p.stdout + p.stderr
+        why = [ln for ln in text.splitlines() if "[FAIL]" in ln or "refused:" in ln or "[ERROR]" in ln]
+        _state(state="done" if p.returncode == 0 else "failed", message="" if p.returncode == 0 else (why[-1] if why else text[-300:])[:300])
+        print(text)
+        return p.returncode
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="kiosk-mav-release", description=(__doc__ or "").split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -195,12 +281,19 @@ def main(argv: list[str]) -> int:
     t = sub.add_parser("trust")
     t.add_argument("release", type=Path)
     sub.add_parser("keys")
+    sub.add_parser("start-upgrade").add_argument("file")
+    sub.add_parser("run-upgrade").add_argument("file", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "keys":
         for k, c in read_keys(KEYS).items():
             print(f"{key_id(k)}  {k}  {c}".rstrip())
         return 0
+    if a.cmd == "run-upgrade":
+        return run_upgrade(a.file)
     try:
+        if a.cmd == "start-upgrade":
+            print(json.dumps(start_upgrade(a.file)))
+            return 0
         if a.cmd == "trust":
             ids = trust(a.release)
             print("release keys: " + (", ".join(ids) or "none in this release"))

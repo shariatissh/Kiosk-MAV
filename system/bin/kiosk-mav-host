@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""kiosk-mav-host: name, clock and HTTPS certificate of this computer (2.17). Runs as root; the admin panel uses it
+through kiosk-mav-helperd, which checks the arguments first.
+
+    kiosk-mav-host status                     JSON: name, clock, time servers, time zone, certificate
+    kiosk-mav-host hostname NAME
+    kiosk-mav-host timezone ZONE              for example Asia/Tehran
+    kiosk-mav-host ntp auto|off|SERVER[,SERVER...]   network time: Ubuntu's own servers, none, or yours
+    kiosk-mav-host clock 2026-12-26T14:30:00  set the clock (local time); only while network time is off
+    kiosk-mav-host tls self-signed [NAME,...]  a new certificate signed by itself, for this computer's names and addresses
+    kiosk-mav-host tls csr NAME[,NAME...]     a new key and a signing request (printed) for your own certificate authority
+    kiosk-mav-host tls install FILE           PEM file with the certificate, its chain and, unless the key was made by
+                                              "tls csr", the private key
+    kiosk-mav-host tls refresh                renew a self-signed certificate that ends within 30 days or lacks an
+                                              address this computer has now (same key); anything else is left alone
+
+A new certificate is taken into use only when nginx accepts it; otherwise the one before stays.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(os.environ.get("KMAV_HOST_ROOT", "/"))  # tests use a folder instead of the real system
+TEST = "KMAV_HOST_ROOT" in os.environ
+TLS = ROOT / "etc/kiosk-mav/tls"
+CRT, KEY, NEW_KEY = TLS / "kiosk-mav.crt", TLS / "kiosk-mav.key", TLS / "request.key"
+TIMESYNCD = ROOT / "etc/systemd/timesyncd.conf.d/kiosk-mav.conf"
+CHRONY = ROOT / "etc/chrony/sources.d/kiosk-mav.sources"
+ZONES = ROOT / "usr/share/zoneinfo"
+HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+FQDN = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+ZONE = re.compile(r"^[A-Za-z0-9_+-]{1,32}(/[A-Za-z0-9_+-]{1,32}){0,2}$")
+SELF_DAYS = 800   # browsers and phones refuse more than 825
+RENEW_DAYS = 30
+
+
+class HostError(Exception):
+    pass
+
+
+def run(*argv: str, check: bool = True, timeout: int = 60) -> subprocess.CompletedProcess:
+    if TEST:
+        with (ROOT / "calls.log").open("a") as fh:
+            fh.write(" ".join(argv) + "\n")
+        return subprocess.CompletedProcess(argv, int(os.environ.get("KMAV_HOST_FAIL", "none") == argv[0]), "", "refused")
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False,
+                       env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+    if check and p.returncode != 0:
+        raise HostError((p.stderr or p.stdout or f"{argv[0]} failed").strip()[:300])
+    return p
+
+
+def write(p: Path, data: bytes, mode: int) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+    tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.chmod(mode)
+    tmp.replace(p)
+
+
+# ------------------------------------------------------------------------------------------------ name and clock
+def set_hostname(name: str) -> None:
+    if not HOST.match(name):
+        raise HostError("BAD_NAME: letters, digits and hyphens, at most 63, no hyphen at the ends")
+    old = socket.gethostname()
+    run("hostnamectl", "set-hostname", name)
+    hosts = ROOT / "etc/hosts"
+    lines = hosts.read_text(encoding="utf-8").splitlines() if hosts.exists() else ["127.0.0.1 localhost"]
+    out, done = [], False
+    for ln in lines:
+        if re.match(r"^127\.0\.1\.1\s", ln):
+            if not done:
+                out.append(f"127.0.1.1 {name}")
+            done = True
+        else:
+            out.append(re.sub(rf"(?<=\s){re.escape(old)}(?=\s|$)", name, ln) if ln.startswith(("127.", "::1")) else ln)
+    if not done:
+        out.append(f"127.0.1.1 {name}")
+    write(hosts, ("\n".join(out) + "\n").encode(), 0o644)
+    if (ROOT / "etc/cloud/cloud.cfg.d").is_dir():  # cloud-init would put the old name back at the next start
+        write(ROOT / "etc/cloud/cloud.cfg.d/99-kiosk-mav.cfg", b"preserve_hostname: true\n", 0o644)
+    tls_refresh()
+
+
+def set_timezone(zone: str) -> None:
+    if not ZONE.match(zone) or not (ZONES / zone).is_file():
+        raise HostError("BAD_ZONE: unknown time zone")
+    run("timedatectl", "set-timezone", zone)
+
+
+def _chrony() -> bool:
+    return not TEST and run("systemctl", "is-active", "--quiet", "chrony.service", check=False).returncode == 0
+
+
+def _servers(value: str) -> list[str]:
+    out = []
+    for s in filter(None, (x.strip() for x in value.split(","))):
+        try:
+            out.append(str(ipaddress.ip_address(s)))
+        except ValueError:
+            if not FQDN.match(s):
+                raise HostError(f"BAD_SERVER: not a host name or address: {s[:60]}") from None
+            out.append(s)
+    if not 1 <= len(out) <= 4:
+        raise HostError("BAD_SERVER: one to four time servers")
+    return out
+
+
+def set_ntp(value: str) -> None:
+    servers = [] if value in ("auto", "off") else _servers(value)
+    chrony = _chrony()
+    if chrony:
+        if servers:
+            write(CHRONY, ("# Kiosk-MAV (admin panel)\n" + "".join(f"server {s} iburst prefer\n" for s in servers)).encode(), 0o644)
+        else:
+            CHRONY.unlink(missing_ok=True)
+    elif servers:
+        write(TIMESYNCD, f"# Kiosk-MAV (admin panel)\n[Time]\nNTP={' '.join(servers)}\n".encode(), 0o644)
+    else:
+        TIMESYNCD.unlink(missing_ok=True)
+    if value == "off":
+        run("timedatectl", "set-ntp", "false")
+        return
+    run("timedatectl", "set-ntp", "true")
+    run("systemctl", "restart", "chrony.service" if chrony else "systemd-timesyncd.service")
+
+
+def set_clock(value: str) -> None:
+    try:
+        t = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        raise HostError("BAD_TIME: year-month-dayThour:minute:second") from None
+    if not 2025 <= t.year <= 2099:
+        raise HostError("BAD_TIME: this year cannot be right")
+    if not TEST and "yes" in run("timedatectl", "show", "-p", "NTP", "--value", check=False).stdout:
+        raise HostError("NTP_ON: network time is on; it would change the clock back")
+    run("timedatectl", "set-time", t.strftime("%Y-%m-%d %H:%M:%S"))
+
+
+# ------------------------------------------------------------------------------------------------ certificate
+def addresses() -> list[str]:
+    if TEST:
+        return os.environ.get("KMAV_HOST_IPS", "192.0.2.7").split(",")
+    out = []
+    try:
+        for link in json.loads(run("ip", "-j", "addr").stdout or "[]"):
+            if link.get("ifname") == "lo" or link.get("ifname", "").startswith(("incus", "docker", "veth", "br-")):
+                continue
+            for a in link.get("addr_info") or []:
+                ip = ipaddress.ip_address(a["local"])
+                if not ip.is_link_local and not a.get("temporary"):
+                    out.append(str(ip))
+    except (ValueError, KeyError, HostError):
+        pass
+    return out
+
+
+def _x509():
+    from cryptography import x509
+
+    return x509
+
+
+def _load():
+    x = _x509()
+    return x.load_pem_x509_certificates(CRT.read_bytes())[0]
+
+
+def _sans(cert) -> tuple[list[str], list[str]]:
+    x = _x509()
+    try:
+        v = cert.extensions.get_extension_for_class(x.SubjectAlternativeName).value
+    except x.ExtensionNotFound:
+        return [], []
+    return list(v.get_values_for_type(x.DNSName)), [str(i) for i in v.get_values_for_type(x.IPAddress)]
+
+
+def _names(value: str) -> list[str]:
+    out = []
+    for n in filter(None, (s.strip().lower() for s in value.split(","))):
+        try:
+            out.append(str(ipaddress.ip_address(n)))
+        except ValueError:
+            if not FQDN.match(n):
+                raise HostError(f"BAD_NAME: not a host name or address: {n[:60]}") from None
+            out.append(n)
+    if len(out) > 20:
+        raise HostError("BAD_NAME: at most 20 names")
+    return out
+
+
+def _san_ext(names: list[str]):
+    x = _x509()
+    items: list = []
+    for n in dict.fromkeys(names):
+        try:
+            items.append(x.IPAddress(ipaddress.ip_address(n)))
+        except ValueError:
+            items.append(x.DNSName(n))
+    return x.SubjectAlternativeName(items)
+
+
+def _own_names(extra: list[str]) -> list[str]:
+    host = socket.gethostname().lower()
+    return [n for n in [host if FQDN.match(host) else "", "localhost", "127.0.0.1", *addresses(), *extra] if n]
+
+
+def _private_key(path: Path | None = None, new: bool = False):
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    if not new and path is not None and path.exists():
+        return ser.load_pem_private_key(path.read_bytes(), None)
+    return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+
+def _pem(key) -> bytes:
+    from cryptography.hazmat.primitives import serialization as ser
+
+    return key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption())
+
+
+def _activate(cert_pem: bytes, key_pem: bytes) -> None:
+    old = {p: p.read_bytes() for p in (CRT, KEY) if p.exists()}
+    write(KEY, key_pem, 0o600)
+    write(CRT, cert_pem, 0o644)
+    if not TEST and not shutil.which("nginx"):
+        return
+    p = run("nginx", "-t", check=False)
+    if p.returncode != 0:
+        for path in (CRT, KEY):
+            if path in old:
+                write(path, old[path], 0o600 if path == KEY else 0o644)
+            else:
+                path.unlink(missing_ok=True)
+        raise HostError(f"NGINX: the web server refused the certificate; the one before stays ({(p.stderr or '').strip()[-200:]})")
+    run("systemctl", "reload-or-restart", "nginx.service")
+
+
+def tls_self_signed(names: str = "", keep_key: bool = False) -> None:
+    from cryptography.hazmat.primitives import hashes, serialization as ser
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    x = _x509()
+    key = _private_key(KEY if keep_key else None)
+    now = dt.datetime.now(dt.timezone.utc)
+    subject = x.Name([x.NameAttribute(NameOID.COMMON_NAME, socket.gethostname()[:64] or "kiosk-mav"),
+                      x.NameAttribute(NameOID.ORGANIZATION_NAME, "Kiosk-MAV")])
+    cert = (x.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x.random_serial_number()).not_valid_before(now - dt.timedelta(hours=1))
+            .not_valid_after(now + dt.timedelta(days=SELF_DAYS)).add_extension(_san_ext(_own_names(_names(names))), critical=False)
+            .add_extension(x.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False).sign(key, hashes.SHA256()))
+    _activate(cert.public_bytes(ser.Encoding.PEM), _pem(key))
+
+
+def tls_csr(names: str) -> str:
+    from cryptography.hazmat.primitives import hashes, serialization as ser
+    from cryptography.x509.oid import NameOID
+
+    x = _x509()
+    want = _names(names)
+    if not want:
+        raise HostError("BAD_NAME: give the name people open in the browser")
+    key = _private_key(new=True)
+    write(NEW_KEY, _pem(key), 0o600)
+    req = (x.CertificateSigningRequestBuilder().subject_name(x.Name([x.NameAttribute(NameOID.COMMON_NAME, want[0][:64])]))
+           .add_extension(_san_ext(want), critical=False).sign(key, hashes.SHA256()))
+    return req.public_bytes(ser.Encoding.PEM).decode("ascii")
+
+
+def tls_install(path: str) -> None:
+    from cryptography.hazmat.primitives import serialization as ser
+
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as fh:
+            data = fh.read(256 * 1024)
+    except OSError:
+        raise HostError("BAD_FILE: the file cannot be read") from None
+    x = _x509()
+    try:
+        certs = x.load_pem_x509_certificates(data)
+    except ValueError:
+        raise HostError("NO_CERT: no certificate in PEM form in the file") from None
+    m = re.search(rb"-----BEGIN ([A-Z ]*)PRIVATE KEY-----.+?-----END \1PRIVATE KEY-----", data, re.S)
+    if m and (b"ENCRYPTED" in m.group(1) or b"Proc-Type: 4,ENCRYPTED" in m.group(0)):
+        raise HostError("KEY_LOCKED: the private key is protected by a password; save it without one")
+    candidates = [ser.load_pem_private_key(m.group(0), None)] if m else [
+        _private_key(p) for p in (NEW_KEY, KEY) if p.exists()]
+
+    def pub(k) -> bytes:
+        return k.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo)
+
+    # the certificate of the key goes first, whatever the order in the file
+    pair = next(((c, k) for k in candidates for c in certs if pub(c.public_key()) == pub(k.public_key())), None)
+    if pair is None:
+        raise HostError("KEY_MISMATCH: the private key does not belong to this certificate" if m else
+                        "NO_KEY: the file has no private key, and the certificate was not made from this computer's request")
+    leaf, key = pair
+    now = dt.datetime.now(dt.timezone.utc)
+    if leaf.not_valid_after_utc < now:
+        raise HostError("EXPIRED: this certificate has ended")
+    if leaf.not_valid_before_utc > now:
+        raise HostError("NOT_YET: this certificate is not valid yet; check the clock of this computer")
+    if not any(_sans(leaf)):
+        raise HostError("NO_NAMES: the certificate has no names (subject alternative names); browsers refuse it")
+    chain, rest = [leaf], [c for c in certs if c != leaf]
+    while nxt := next((c for c in rest if c.subject == chain[-1].issuer and c.subject != c.issuer), None):
+        chain.append(nxt)
+        rest.remove(nxt)
+    _activate(b"".join(c.public_bytes(ser.Encoding.PEM) for c in chain), _pem(key))
+    NEW_KEY.unlink(missing_ok=True)
+
+
+def tls_refresh() -> bool:
+    if not CRT.exists() or not KEY.exists():
+        return False
+    cert = _load()
+    if cert.subject != cert.issuer:
+        return False
+    dns, ips = _sans(cert)
+    left = cert.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)
+    want = set(_own_names([]))
+    if left > dt.timedelta(days=RENEW_DAYS) and want <= {n.lower() for n in dns} | set(ips):
+        return False
+    # names an administrator added stay; addresses the computer no longer has go
+    tls_self_signed(",".join(n for n in dns if n != "localhost"), keep_key=True)
+    return True
+
+
+def tls_status() -> dict:
+    if not CRT.exists():
+        return {"present": False}
+    from cryptography.hazmat.primitives import hashes
+
+    c = _load()
+    dns, ips = _sans(c)
+    now = dt.datetime.now(dt.timezone.utc)
+    missing = [a for a in addresses() if a not in ips]
+    return {"present": True, "self_signed": c.subject == c.issuer, "issuer": c.issuer.rfc4514_string()[:200],
+            "subject": c.subject.rfc4514_string()[:200], "names": dns + ips, "missing_addresses": missing,
+            "not_after": c.not_valid_after_utc.isoformat(), "days_left": (c.not_valid_after_utc - now).days,
+            "sha256": c.fingerprint(hashes.SHA256()).hex(":").upper(), "request_waiting": NEW_KEY.exists()}
+
+
+def status() -> dict:
+    ntp: dict = {"on": None, "synced": None, "servers": []}
+    zone = ""
+    if not TEST:
+        vals = dict(ln.split("=", 1) for ln in run("timedatectl", "show", check=False).stdout.splitlines() if "=" in ln)
+        zone = vals.get("Timezone", "")
+        ntp.update(on=vals.get("NTP") == "yes", synced=vals.get("NTPSynchronized") == "yes")
+    for p, pat in ((TIMESYNCD, r"^NTP=(.+)$"), (CHRONY, r"^server (\S+)")):
+        if p.exists():
+            ntp["servers"] = " ".join(re.findall(pat, p.read_text(encoding="utf-8"), re.M)).split()
+    return {"hostname": socket.gethostname(), "timezone": zone, "now": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "ntp": ntp, "tls": tls_status(), "addresses": addresses()}
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0 and not TEST:
+        print("kiosk-mav-host must run as root", file=sys.stderr)
+        return 1
+    cmd = argv[:2] if argv[:1] == ["tls"] else argv[:1]
+    args = argv[len(cmd):]
+    table = {("status",): (lambda: print(json.dumps(status())), 0, 0), ("hostname",): (set_hostname, 1, 1),
+             ("timezone",): (set_timezone, 1, 1), ("ntp",): (set_ntp, 1, 1), ("clock",): (set_clock, 1, 1),
+             ("tls", "self-signed"): (tls_self_signed, 0, 1), ("tls", "csr"): (lambda n: print(tls_csr(n), end=""), 1, 1),
+             ("tls", "install"): (tls_install, 1, 1), ("tls", "refresh"): (lambda: print("renewed" if tls_refresh() else "unchanged"), 0, 0)}
+    spec = table.get(tuple(cmd))
+    if spec is None or not spec[1] <= len(args) <= spec[2]:
+        print(__doc__, file=sys.stderr)
+        return 64
+    try:
+        spec[0](*args)
+        return 0
+    except HostError as exc:
+        print(f"kiosk-mav-host: {exc}", file=sys.stderr)
+        return 2
+    except subprocess.TimeoutExpired as exc:
+        print(f"kiosk-mav-host: {exc.cmd[0]} timed out", file=sys.stderr)
+        return 124
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
