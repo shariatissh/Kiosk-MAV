@@ -1,4 +1,4 @@
-# `config.yaml` reference (2.17.0)
+# `config.yaml` reference (2.17.1)
 
 File: `/etc/kiosk-mav/config.yaml` (override with `KIOSK_MAV_CONFIG`). Model and defaults: `backend/app/config.py`.
 Almost everything is set in the admin panel; edit the file by hand only where this page says so, then

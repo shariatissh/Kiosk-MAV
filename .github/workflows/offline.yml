@@ -1,0 +1,38 @@
+name: offline
+# Builds the packages for devices without internet and installs from them in a container without a network, whenever a
+# change touches how they are made. release.yml does the same before it publishes one.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/offline.yml
+      - .github/workflows/release.yml
+      - scripts/build-release.sh
+      - scripts/offline-bundle.sh
+      - scripts/fetch-snaps.py
+      - scripts/release-sign.py
+      - scripts/test-offline.sh
+      - system/deploy/offline-packages.txt
+      - system/deploy/offline-repo.sh
+      - requirements.lock
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["24.04", "26.04"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq snapd squashfs-tools
+          pip install cryptography pyyaml
+      - name: Build
+        run: bash scripts/build-release.sh --offline ${{ matrix.ubuntu }}
+      - name: Install from it without a network
+        run: scripts/test-offline.sh dist/*-offline-ubuntu${{ matrix.ubuntu }}.tar.gz ${{ matrix.ubuntu }}

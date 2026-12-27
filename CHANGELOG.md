@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.17.1
+
+- The packages for devices **without internet** (`kiosk-mav-<version>-offline-ubuntu24.04.tar.gz` and `…26.04`) are part of
+  the release: building them failed for 2.17.0, which has only the package that needs a network. Every one is now
+  installed in a container without a network before it is published, and a second attempt adds a missing one to
+  its release.
+- Two changes of the settings at the same moment (a console applying its profile while an administrator saves a page) no
+  longer undo each other, and a setting that could not be written to the disk is not in use until the next restart either.
+- Coming from 2.17.0: no migration, no setting changes.
+
 ## 2.17.0
 
 **Everything found in the full review of 2.16.** The numbers are those of the review report (1 to 99). See

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import threading
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
@@ -502,9 +503,13 @@ def write_file_safely(path: Path, text: str, default_mode: int = 0o600) -> None:
 
 
 class ConfigManager:
-    """Thread-safe configuration and protected secret manager."""
+    """Thread-safe configuration and protected secret manager.
+
+    2.17.1: whoever changes the settings holds ``lock`` from reading them to writing them. Before, a profile applied by
+    the console and an administrator's "Save" at the same moment each wrote their own copy, and one change was lost."""
 
     def __init__(self, config_path: Path | None = None):
+        self.lock = threading.RLock()
         self.config_path = config_path or resolve_config_path()
         self.secrets_path = resolve_secrets_path(self.config_path)
         self._config: AppConfig | None = None
@@ -661,13 +666,15 @@ class ConfigManager:
         return self._secrets.get(key, default)
 
     def set_secret(self, key: str, value: str) -> None:
-        self._secrets[key] = value
-        self._save_secrets()
+        with self.lock:
+            self._secrets[key] = value
+            self._save_secrets()
 
     def delete_secret(self, key: str) -> None:
-        if key in self._secrets:
-            del self._secrets[key]
-            self._save_secrets()
+        with self.lock:
+            if key in self._secrets:
+                del self._secrets[key]
+                self._save_secrets()
 
     @property
     def config(self) -> AppConfig:
@@ -676,18 +683,19 @@ class ConfigManager:
         return self._config
 
     def save(self, new_config: AppConfig | None = None) -> AppConfig:
-        if new_config is not None:
-            self._config = new_config
-        assert self._config is not None
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = yaml.safe_dump(
-            self._config.model_dump(mode="json"),
-            sort_keys=False,
-            allow_unicode=True,
-        )
-        write_file_safely(self.config_path, payload, default_mode=0o640)
-        self._ensure_directories()
-        return self._config
+        with self.lock:
+            config = new_config if new_config is not None else self._config
+            assert config is not None
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = yaml.safe_dump(
+                config.model_dump(mode="json"),
+                sort_keys=False,
+                allow_unicode=True,
+            )
+            write_file_safely(self.config_path, payload, default_mode=0o640)
+            self._config = config  # after the file: a full disk must not leave settings that a restart forgets
+            self._ensure_directories()
+            return config
 
     def update_section(self, section: str, values: dict[str, Any]) -> AppConfig:
         data = self.config.model_dump(mode="json")
@@ -699,12 +707,13 @@ class ConfigManager:
             from backend.app.central.agent import check_local_change
 
             check_local_change(section, data.get(section) or {}, values)
-        if isinstance(data[section], dict):
-            data[section].update(values)
-        else:
-            data[section] = values
-        updated = AppConfig.model_validate(data)
-        return self.save(updated)
+        with self.lock:
+            data = self.config.model_dump(mode="json")  # again: another change may have been saved since
+            if isinstance(data[section], dict):
+                data[section].update(values)
+            else:
+                data[section] = values
+            return self.save(AppConfig.model_validate(data))
 
 
 def normalize_networks(text: str | list[str]) -> list[str]:
@@ -758,13 +767,18 @@ def enforce_production_lock(section: str, current: dict[str, Any], values: dict[
 
 
 _manager: ConfigManager | None = None
+_manager_lock = threading.RLock()
 
 
 def get_config_manager(config_path: Path | None = None) -> ConfigManager:
     global _manager
-    if _manager is None or (config_path is not None and _manager.config_path != config_path):
-        _manager = ConfigManager(config_path)
-    return _manager
+    manager = _manager
+    if manager is None or (config_path is not None and manager.config_path != config_path):
+        with _manager_lock:  # one manager per file, also when two threads ask for the first one
+            manager = _manager
+            if manager is None or (config_path is not None and manager.config_path != config_path):
+                manager = _manager = ConfigManager(config_path)
+    return manager
 
 
 def reset_config_manager() -> None:
