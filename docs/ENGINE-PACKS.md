@@ -3,19 +3,19 @@
 From 2.6 an antivirus engine can run **separated from the kiosk application**: as an *Engine Pack* (the engine
 together with its signature database, described by a signed manifest) behind a small *shim* that speaks one fixed
 protocol over a Unix socket. The kiosk talks to every pack the same way, whether the pack runs as a process on the
-host or inside a Podman container. The existing engines (ClamAV daemon, Kaspersky KESL, YARA, vendor command lines,
+host or inside an Incus container ([ENGINE-CONTAINERS.md](ENGINE-CONTAINERS.md)). The existing engines (ClamAV daemon, Kaspersky KESL, YARA, vendor command lines,
 ICAP, REST) keep working exactly as before.
 
-Release plan (approved by Saeed, 2026-12-06):
+History (the plan of 2026-12-06 and what became of it):
 
 | Version | What it brings |
 | :--- | :--- |
-| **2.6.0** (this) | pack contract and shim protocol, `PackScanner` (`engine_type: "pack"`), host / container / network runtime abstraction, RAM budget, atomic ClamAV database switch with rollback (A/B), runtime facts on the engines page and in the central console |
-| 2.6.1 | Podman runtime: root helper operations `engine.load/start/stop/status/rollback`, Quadlet units, seccomp and AppArmor profiles, rootless details, official ClamAV and YARA packs, tests on real 24.04 / 26.04 |
-| 2.6.2 | build pipeline on the central console (engine + database image after each update, canary with EICAR and a clean corpus, signing, rings test / pilot / all, delta packages, auto-update and rollback on the kiosk) |
-| 2.6.3 | commercial packs (Kaspersky Scan Engine first), built on the customer's console from the customer's own installer and licence |
+| **2.6.0** | pack contract and shim protocol, `PackScanner` (`engine_type: "pack"`), host / container / network runtime abstraction, RAM budget, atomic ClamAV database switch with rollback (A/B), runtime facts on the engines page and in the central console |
+| 2.10 | containers, built on the console and signed there: **Incus** instead of the planned Podman/Quadlet; ClamAV, YARA, ESET, Kaspersky and Defender recipes |
+| 2.14 | licences, installers and refresh builds without manual work |
+| 2.17 | the old Podman renderer is removed; an upgrade of a device can be started from the console |
 
-Supported systems from 2.6: **Ubuntu 24.04 LTS and 26.04 LTS** (Podman 4.9+ with Quadlet). A fresh install on
+Supported systems from 2.6: **Ubuntu 24.04 LTS and 26.04 LTS**. A fresh install on
 22.04 is refused (`--allow-unsupported-os` for testing only); an upgrade of a 22.04 kiosk to 2.6.0 goes ahead with a
 warning because 2.6.0 does not run containers yet.
 

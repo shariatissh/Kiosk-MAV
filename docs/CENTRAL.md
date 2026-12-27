@@ -205,8 +205,39 @@ One open alert per device and kind. Critical: `offline`, `not_ready`, `profile_r
 2.14 console-level: `engine_licence` (an engine licence has 30 days or less, has ended or is not activated;
 critical from 7 days; opened again at 30, 14, 7, 1 and 0 days even after an acknowledgement; see
 [ENGINE-CONTAINERS.md](ENGINE-CONTAINERS.md#licences-installers-and-refresh-builds-214)).
+2.17: `audit_cut` (critical: a device's event log got shorter or was changed), `engine_build_failed`, `backup_failed`
+(also for the console's own backup) and `rollout_stopped`. The list has pages, a date filter and CSV.
 Info events (closed with "Seen"): `threats_blocked`, `drift_corrected`, `device_left`. Every alert is an audit
 record, so it reaches the SIEM when forwarding is on.
+
+### Messages about alerts (2.17)
+
+Menu **Messages** (`/api/central/notify`, `central/notify.py`): e-mail through your own mail server, SMS through the HTTP
+address of your provider (`{to}`, `{text}`, `{token}`), and a webhook (JSON, signed with HMAC-SHA256 in
+`X-Kiosk-MAV-Signature` when a key is set). Choose critical only or warnings too, the language, kinds that are never sent
+and whether the end of an alert is reported. A message that fails is sent again after 1, 5, 15 and 60 minutes and then
+every three hours for a day. **Save and send a test** shows the server's answer in plain words.
+
+## Upgrading the devices (2.17)
+
+Menu **Devices › Upgrade devices** (`/api/central/rollout`, `central/rollouts.py`).
+
+1. Upload `kiosk-mav-<version>.tar.gz`. The console checks the signature and keeps one release.
+2. **Start upgrading…**: choose the devices, mark trial devices, how many at a time, the wait between groups and, if you
+   like, the hours (each device's own clock).
+3. A device downloads the release over its mTLS connection, checks the signature again, waits for a running transfer,
+   makes a backup, upgrades, and goes back by itself if the new version does not start. The console counts it as done
+   when the device reports the new version.
+4. The first failure stops everything and raises `rollout_stopped`. Then: try again, skip that device, or cancel.
+
+A device needs 2.17 and a release key, so its first upgrade to 2.17 is by hand. Upgrade the console itself first, by hand.
+
+## Shared roles, destinations and antivirus choices (2.17)
+
+**Groups & profiles › a group › Shared roles, destinations and antivirus choices** (`central/shared.py`). Set up one device,
+**Take from a device…**, look through the list, **Save and apply**. The items travel in the signed desired state and are
+matched by name: missing ones are created, those with the same name are made equal, nothing is deleted. Passwords of
+destinations come along only when asked for, encrypted for the console and then for each device. Users never come along.
 
 ## Device security: hardening and vulnerabilities (2.5.3)
 

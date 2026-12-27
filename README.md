@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.12.6** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.17.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -45,15 +45,17 @@
 14. **بسته آنتی‌ویروس و جابه‌جایی امن بانک ویروس (۲.۶):** قرارداد «بسته آنتی‌ویروس» (Engine Pack) با امضای Ed25519 و پروتکل `kmav-shim/1` روی socket محلی برای جدا کردن آنتی‌ویروس‌ها از برنامه (آماده اجرای جداشده در ۲.۶.۱)، صفحه آنتی‌ویروس‌ها با محل اجرا، نسخه و اثر انگشت هر آنتی‌ویروس، تعداد آنتی‌ویروس‌های هم‌زمان بر اساس رم (کیوسک ۴ یا ۸ گیگابایت)، و دو نسخه A/B از بانک ویروس ClamAV: بانک ویروس جدید پیش از جایگزینی با EICAR و یک فایل سالم امتحان می‌شود و اگر درست کار نکند خودکار به بانک ویروس قبلی برمی‌گردد. جزئیات: [docs/ENGINE-PACKS.md](docs/ENGINE-PACKS.md).
 15. **راهنمای داخل برنامه و منوهای ساده (۲.۳.۱ تا ۲.۵.۱):** راهنمای کامل فارسی و انگلیسی با دکمه **?** در هر صفحه و «برو به این صفحه»؛ بخش مدیران فقط بعد از ورود مدیر از سرور فرستاده می‌شود تا کاربر راه دور زدن قوانین را از راهنما یاد نگیرد. منوی مدیریت بر اساس کار گروه‌بندی شده (روزانه، حفاظت فایل، انتقال، گزارش‌ها، مدیریت)، کلید «انتقال / مدیریت» در وسط نوار بالا ثابت است و هر مشکل در نمای کلی دکمه **رفع مشکل** دارد.
 16. **امنیت دستگاه‌ها در کنسول مرکزی (۲.۵.۳):** هر دستگاه در هر ارتباط **ایمن‌سازی** خود را گزارش می‌کند (تنظیمات امنیتی هسته، قانون udev، مالکیت root ابزارها و کد، فایل‌های خصوصی، سرویس‌ها، USBGuard، وصله USB هسته، راه‌اندازی مجددِ لازم و توصیه‌های Secure Boot/AppArmor/SSH) با راه رفع فارسی و انگلیسی هر مورد (`sudo kiosk-mav-ctl harden`). کنسول فهرست سیستم‌عامل، هسته و بسته‌های هر دستگاه را **به‌صورت دوره‌ای** با بانک آسیب‌پذیری **OSV** (Ubuntu، Debian، PyPI) مقایسه می‌کند که **بدون اینترنت** بارگذاری می‌شود، هشدار می‌دهد و می‌گوید کدام مورد با به‌روزرسانی سیستم‌عامل رفع می‌شود و کدام **نسخه جدید Kiosk-MAV** لازم دارد.
+17. **نگه‌داری آسان‌تر (۲.۱۷):** نصب و ارتقای کاملاً آفلاین با بسته امضاشده، ارتقای همه دستگاه‌ها از کنسول (اول دستگاه آزمایشی، با توقف در اولین خطا و برگشت خودکار)، پشتیبان‌گیری خودکار و بازیابی از پنل، تنظیم نام، ساعت، گواهی HTTPS، Wi-Fi و IPv6 از پنل، خبر دادن هشدارها با ایمیل، پیامک و وب‌هوک، و دادن نقش‌ها و مقصدهای یکسان به همه کیوسک‌های یک گروه.
+18. **کار روزانه کامل‌تر (۲.۱۷):** «فقط بررسی» حافظه بدون انتقال، رسید چاپی و گزارش ماهانه، آزاد کردن فایل قرنطینه با تأیید دو مدیر، بازسازی امن فایل‌های Office و PDF، نرم‌افزارِ ناشران مورد اعتماد با بررسی واقعی امضا، و خواندن گوشی اندرویدی و دوربین با کابل (از اول خاموش).
 
 ---
 
 ## نصب سریع روی Ubuntu 24.04 / 26.04 LTS
 
-پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید: قابلیت‌های ۲.۴ و ۲.۵ هنوز روی سخت‌افزار واقعی آزموده نشده‌اند و نصب هنوز به مخزن apt و (بدون wheelهای همراه) PyPI نیاز دارد؛ بسته کاملاً آفلاین در برنامه است.
+پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید؛ آنجا نوشته چه چیزی روی دستگاه واقعی آزموده شده و چه چیزی نه. برای دستگاه بدون اینترنت، بسته `kiosk-mav-<نسخه>-offline-ubuntu<نسخه>.tar.gz` را بگیرید؛ دستورها همان است.
 
 ```bash
-tar -xzf kiosk-mav-2.12.6.tar.gz && cd kiosk-mav-2.12.6
+tar -xzf kiosk-mav-2.17.0.tar.gz && cd kiosk-mav-2.17.0
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی
@@ -75,7 +77,8 @@ sudo ./install.sh --role central                   # کنسول مدیریت م�
 sudo kiosk-mav-ctl status            # سرویس‌ها، نسخه، نقش و سلامت
 sudo kiosk-mav-ctl selftest          # آزمون پذیرش (EICAR، فایل جعلی، ذخیره‌سازی، USB)
 sudo kiosk-mav-ctl create-admin NAME # مدیر محلی اضطراری (وقتی شبکه قطع است)
-sudo kiosk-mav-ctl backup-config     # پشتیبان تنظیمات، کلیدها و بانک ویروس
+sudo kiosk-mav-ctl backup-config kiosk.kmavbak   # کپی رمزگذاری‌شده از کاربران، تنظیمات و کلیدها
+sudo kiosk-mav-ctl restore-config kiosk.kmavbak  # برگرداندن آن، روی همین یا دستگاه تازه
 sudo kiosk-mav-ctl network status|undo|keep
 sudo kiosk-mav-ctl diagnostics       # گزارش عیب‌یابی بدون رمز و کلید
 sudo kiosk-mav-ctl role              # kiosk | central | mav
@@ -129,7 +132,7 @@ Kiosk-MAV is an on-premise appliance (Ubuntu 24.04/26.04) with three install rol
 - **Web MAV server** (2.5): users upload a file in the browser and see every engine's verdict; the file is deleted
   after the check.
 - **Engine Packs** (2.6): a signed engine contract and a local `kmav-shim/1` socket protocol that separate engines
-  from the application (isolated containers follow in 2.6.1), engine source/version/digest on the Engines page, a
+  from the application (isolated Incus containers since 2.10), engine source/version/digest on the Engines page, a
   RAM-based limit on parallel engines, and an A/B ClamAV database that is tested (EICAR + clean file) after every
   update and rolled back automatically if it does not work.
 - **Formats for every organisation** (2.7): over 200 content-checked formats grouped by use (documents and Office,
@@ -144,8 +147,14 @@ mandatory two-step sign-in (QR) for the first administrator. Administrators also
 kiosk's own screen). The UI and the in-app guide are fully Persian and English, work offline, and support touch
 screens.
 
-**Status**: 2.4/2.5 features are covered by about 250 automated tests but have **not yet been tested on real
-hardware**; installation still needs apt and PyPI (or bundled wheels); a fully offline package is planned. See
+- **Easier to run** (2.17): offline and signed releases, upgrades of every device from the console (trial devices first,
+  stop at the first failure, automatic way back), scheduled backups with restore, host name, clock, HTTPS certificate,
+  Wi-Fi and IPv6 from the panel, alert messages by e-mail, SMS and webhook, shared roles and destinations for a group,
+  "check only", a printable receipt and monthly report, release from quarantine by two administrators, rebuilt
+  Office/PDF files, trusted software publishers, and phones and cameras by cable (off by default).
+
+**Status**: covered by about 800 automated tests, including the pages in a real browser; what has and has not run on
+real hardware is listed in the status file. See
 [docs/STATUS.md](docs/STATUS.md). Start with [docs/INSTALL.md](docs/INSTALL.md); all documents are listed in
 [docs/README.md](docs/README.md).
 

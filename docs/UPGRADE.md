@@ -10,10 +10,41 @@ sudo ./upgrade.sh --check      # pre-flight only (version, Python 3.11+, disk, r
 sudo ./upgrade.sh              # options: --yes, --force (abort running transfers), --skip-usbguard
 ```
 
-Or in one step: `sudo kiosk-mav-ctl upgrade kiosk-mav-<version>.tar.gz` (checks the `.sha256` next to it).
+Or in one step: `sudo kiosk-mav-ctl upgrade kiosk-mav-<version>.tar.gz` (since 2.17 it checks every file and the
+signature inside the release; before that only the `.sha256` next to it).
 Going back: `sudo kiosk-mav-ctl rollback [backup-dir]`. An upgrade keeps the install role and never opens first-run
-setup. Read the sections below for every version between yours and the new one. The upgrade still needs apt and
-(without bundled wheels) PyPI access, see [STATUS.md](STATUS.md).
+setup. Read the sections below for every version between yours and the new one.
+
+**Without internet**: use `kiosk-mav-<version>-offline-ubuntu<24.04|26.04>.tar.gz`; the commands are the same. It carries
+the Ubuntu packages, the Python packages and the kiosk's browser. The plain file needs an apt mirror and PyPI.
+
+**Many devices**: from 2.17 on, the central console upgrades them (*Devices › Upgrade devices*, [CENTRAL.md](CENTRAL.md#upgrading-the-devices-217)).
+
+# Upgrading to 2.17.0
+
+Install it by hand once on every device (the console can do it from the next version on). **Upgrade the console first**,
+then the devices.
+
+- Database migration `0014_v217` (runs by itself, with a downgrade).
+- **Signed releases.** Releases carry `RELEASE.sums` and `RELEASE.sig`. A device takes over the release key when it
+  installs its first signed release; from then on `upgrade` refuses an unsigned or changed one
+  (`--allow-unsigned` for a release you built yourself). See `system/release-keys/README.md`.
+- **ClamAV** now answers "not checked" instead of "clean" for a file it gave up on (larger than 2 GB, or too slow).
+  Such a file is refused unless another engine checks it, so a kiosk with ClamAV alone no longer passes files over 2 GB.
+- **Optional engines** with an old database no longer count as a "clean" vote. If *Fewest “clean” verdicts per file* is
+  higher than the number of engines that are up to date, files are refused: update them or lower the number.
+- **Sandbox**: videos and 7z/rar archives are opened only inside bubblewrap. A device where it does not work keeps
+  its earlier behaviour with a warning on Overview; `policy.require_sandbox: true` closes it.
+- **LDAP administrators** get two-step sign-in too: with *Two-step sign-in required for administrators* on, they
+  register their phone at the next sign-in. Local and LDAP accounts with the same name are two people now; org storage
+  assignments go to the local account of that name, otherwise to the way that person last signed in.
+- **Destination folders** use the kiosk's local date, not UTC, and can carry the Persian calendar (`{jdate}`).
+- **Backups** run every day at 02:30 on the device's own disk (7 kept). Set a destination for a copy under *System &
+  network › Backups*.
+- **USB**: a kiosk that allowed only registered drives stays in that mode (upgrades before 2.17 opened it to any drive).
+- **Removed**: the signed policy bundles of 2.0 (`fleet.enabled`, `fleet.policy_url`) and `kiosk-mav-policy`. The
+  settings stay as they are; use the central console. The old Podman renderer of 2.6 is gone too (never used).
+- Going back to 2.16 with `rollback` restores the database backup, so what was recorded since is lost, as always.
 
 # Upgrading to 2.16.0
 

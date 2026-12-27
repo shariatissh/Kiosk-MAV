@@ -870,7 +870,7 @@ def main() -> None:
     console.print(
         Panel.fit(
             "[bold cyan]Kiosk-MAV — Enterprise Multi-AV Media Sanitization Kiosk[/bold cyan]\n"
-            "[white]Step-by-Step Guided Setup for Ubuntu 22.04 / 24.04 LTS[/white]",
+            "[white]Step-by-Step Guided Setup for Ubuntu 24.04 / 26.04 LTS[/white]",
             border_style="cyan",
         )
     )

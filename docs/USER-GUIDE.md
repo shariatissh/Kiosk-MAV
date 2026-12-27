@@ -1,4 +1,4 @@
-# راهنمای کاربر / User guide (2.6.0)
+# راهنمای کاربر / User guide (2.17.0)
 
 این خلاصه برای آموزش کارکنان است. راهنمای کامل، با مثال و راه‌حل هر مشکل، روی خود کیوسک است: دکمه **?** بالای
 هر صفحه بخش همان صفحه را باز می‌کند و از ۲.۶ تصویر همان صفحه را هم نشان می‌دهد (برای بزرگ‌نمایی روی تصویر بزنید). This
@@ -37,6 +37,9 @@ the kiosk itself: the **?** button at the top of each screen opens the section f
   «فرمت دیگر» فقط کنار گذاشته می‌شود و انتقال بقیه ادامه دارد.
 - **انتقال لغو شد**: فایل‌های نیمه‌کاره پاک شدند.
 - **انتقال طبق قوانین سازمان متوقف شد** یا **انتقال انجام نشد**: دوباره امتحان کنید یا به مدیر خبر دهید.
+
+**فقط بررسی (۲.۱۷):** اگر فقط می‌خواهید بدانید حافظه‌تان آلوده است یا نه، در قدم فایل‌ها **فقط بررسی، بدون انتقال** را
+بزنید. چیزی منتقل نمی‌شود.
 
 در پایان **جدا کردن امن حافظه** را بزنید. **انتقال‌های من** همه انتقال‌های شما را با نتیجه تک‌تک فایل‌ها نشان می‌دهد.
 
@@ -83,6 +86,9 @@ The back button next to the main button returns to the previous step and keeps y
   “Really a …”. A damaged file or “another format” is only left out; the other files go on.
 - **Transfer cancelled**: partly copied files were removed.
 - **Stopped by policy** or **The transfer failed**: try again or tell your administrator.
+
+**Check only (2.17)**: to know only whether your drive is infected, choose **Check only, no transfer** in the Files step.
+Nothing is transferred.
 
 Then tap **Eject the drive**. **My transfers** lists every transfer you made with the result for each file.
 

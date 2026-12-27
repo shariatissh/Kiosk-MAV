@@ -84,7 +84,7 @@ example "ask the admin to turn on X under Settings"). So the guide is split on t
    (`guideFits` in `frontend/app.js`), and `SEARCH_INDEX` entries are filtered the same way.
 6. The guide and `docs/` describe the same product. When a guide text changes a fact that `docs/` also states
    (commands, ports, defaults, menu names, what the installer asks), change both; `docs/README.md` lists the files.
-7. Screenshots (2.6): a section about a screen gets a picture of it where that helps (`shots`). Pictures of admin
+7. Screenshots (2.6; `node tests/ui/guide-shots.js` takes them from the example server since 2.17): a section about a screen gets a picture of it where that helps (`shots`). Pictures of admin
    screens are named `admin-…`, live in `backend/app/guide_img/` and are only used in `admin_guide.js`; pictures in
    `frontend/guide-img/` must show nothing a user should not see. Every picture exists in Persian and English, as
    WebP, 1280×800, under 150 KB (`cwebp -q 80` or Pillow `quality=80`), with invented people and data (Sara
