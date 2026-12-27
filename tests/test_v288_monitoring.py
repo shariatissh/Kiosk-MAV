@@ -181,9 +181,21 @@ def test_console_transfers_respect_the_report_level(env_ctx):
     tr = m["summary"]["transfers"]
     assert tr["count"] == 2 and tr["infected"] == 2 and tr["threats"] == 2 and len(m["chart"]) == 24
     assert m["rows"][0]["name"] == "Lobby" and m["rows"][0]["threats"] == 2
-    r = console.api_transfers(device=None, status="threats", q="eicar", days=30, limit=100, offset=0, format="json", _admin=None, db=db)
+    from types import SimpleNamespace
+
+    from fastapi import Request, Response
+
+    from backend.app.listing import Listing
+
+    def transfers(fmt, **kw):  # 2.17: dates and pages as in every other list
+        req = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b"", "client": ("127.0.0.1", 1)})
+        page = Listing(limit=100, offset=0, since=_iso(NOW - timedelta(days=30)), until=None, format=fmt)
+        return console.api_transfers(req, Response(), page=page, **{"device": None, "status": "", "q": "", **kw},
+                                     admin=SimpleNamespace(username="admin"), db=db)
+
+    r = transfers("json", status="threats", q="eicar")
     assert r["total"] == 2
-    csv = console.api_transfers(device=dev.id, status="", q="", days=30, limit=100, offset=0, format="csv", _admin=None, db=db)
+    csv = transfers("csv", device=dev.id)
     body = csv.body.decode("utf-8")
     assert body.startswith("﻿finished_at") and "Eicar-Test" in body and "sara" in body
     one = console.api_transfer(row.id, _admin=None, db=db)
@@ -261,7 +273,7 @@ def test_migration_panel_and_guide(env_ctx, tmp_path):
     assert "power_json" in {c["name"] for c in sa.inspect(eng).get_columns("central_devices")}
     app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
     for needle in ("PAGES.monitoring = async", '["monitoring", "activity"', "function eventText", "unexpected_shutdown:",
-                   "/api/central/transfers?", "transfer_reports: val(\"cs-trep\")", 'off: ["off", L("خاموش", "Shut down")]',
+                   "/api/central/transfers/${id}", "transfer_reports: val(\"cs-trep\")", 'off: ["off", L("خاموش", "Shut down")]',
                    "خاموشی ناگهانی"):
         assert needle in app, needle
     guide = (ROOT / "backend" / "app" / "admin_guide.js").read_text(encoding="utf-8")

@@ -532,7 +532,7 @@
             T("در کنسول **ارتقای دستگاه‌ها** را باز کنید، **انتخاب بسته…** را بزنید و فایل kiosk-mav-X.Y.Z.tar.gz را بدهید. کنسول امضایش را بررسی می‌کند.", "In the console open **Upgrade devices**, tap **Choose the package…** and give kiosk-mav-X.Y.Z.tar.gz. The console checks its signature."),
             T("**شروع ارتقا…** را بزنید و دستگاه‌ها را انتخاب کنید. دست‌کم یک دستگاه را که در دسترس شماست **آزمایشی** بگذارید.", "Tap **Start upgrading…** and choose the devices. Mark at least one you can get to as **Trial**."),
             T("**هر بار چند دستگاه** و **فاصله بین گروه‌ها (دقیقه)** را تعیین کنید. با **فقط در ساعت‌های مشخص** ارتقا مثلاً فقط شب‌ها انجام می‌شود (به وقت خود هر دستگاه).", "Set **How many at a time** and **Wait between groups (minutes)**. With **Only at certain hours** upgrades happen, say, only at night (by each device's own clock)."),
-            T("**شروع ارتقا** را بزنید. **پیشرفت ارتقا** وضع هر دستگاه را نشان می‌دهد؛ می‌توانید صفحه را ببندید.", "Tap **Start upgrading**. **Upgrade progress** shows each device; you can leave the page."),
+            T("**شروع ارتقا** را بزنید. پیشرفت ارتقا وضع هر دستگاه را نشان می‌دهد؛ می‌توانید صفحه را ببندید.", "Tap **Start upgrading**. Upgrade progress shows each device; you can leave the page."),
             T("اگر خطایی پیش بیاید، کار می‌ایستد و خبر می‌دهد. مشکل را ببینید و بعد یکی را بزنید: **دوباره روی دستگاه ناموفق**، **رد کردنش و ادامه با بقیه** یا **لغو ارتقا**.", "On a failure everything stops and you are told. Look at the problem, then tap **Try the failed device again**, **Skip it and go on** or **Cancel the upgrade**."),
           ],
           tips: [
