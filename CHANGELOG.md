@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.17.1
+
+- The packages for devices **without internet** (`kiosk-mav-<version>-offline-ubuntu24.04.tar.gz` and `…26.04`) are part of
+  the release: building them failed for 2.17.0, which has only the package that needs a network. Every one is now
+  installed in a container without a network before it is published, and a second attempt adds a missing one to
+  its release. The program itself is the same as 2.17.0, there is no migration.
+
 ## 2.17.0
 
 **Everything found in the full review of 2.16.** The numbers are those of the review report (1 to 99). See

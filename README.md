@@ -1,6 +1,6 @@
 # Kiosk-MAV — Enterprise Multi-AV Media Sanitization & Secure Transfer Kiosk
 
-> **Kiosk-MAV 2.17.0** · one package, three install roles: kiosk, central management console, web file check (MAV).
+> **Kiosk-MAV 2.17.1** · one package, three install roles: kiosk, central management console, web file check (MAV).
 > Fresh install: `sudo ./install.sh` ([docs/INSTALL.md](docs/INSTALL.md)) · Upgrade: `sudo ./upgrade.sh` ([docs/UPGRADE.md](docs/UPGRADE.md))
 > · Status and known limitations: [docs/STATUS.md](docs/STATUS.md) · All documents: [docs/README.md](docs/README.md) · [CHANGELOG](CHANGELOG.md)
 > · English summary: [below](#english-summary)
@@ -55,7 +55,7 @@
 پیش از نصب برای مشتری [docs/STATUS.md](docs/STATUS.md) را بخوانید؛ آنجا نوشته چه چیزی روی دستگاه واقعی آزموده شده و چه چیزی نه. برای دستگاه بدون اینترنت، بسته `kiosk-mav-<نسخه>-offline-ubuntu<نسخه>.tar.gz` را بگیرید؛ دستورها همان است.
 
 ```bash
-tar -xzf kiosk-mav-2.17.0.tar.gz && cd kiosk-mav-2.17.0
+tar -xzf kiosk-mav-2.17.1.tar.gz && cd kiosk-mav-2.17.1
 sudo ./install.sh                                  # فقط یک سؤال: ۱ کیوسک / ۲ کنسول مرکزی / ۳ سرور MAV
 sudo ./install.sh --role kiosk --kiosk-screen --touch   # بدون سؤال + صفحه تمام‌صفحه روی مانیتور لمسی
 sudo ./install.sh --role central                   # کنسول مدیریت مرکزی

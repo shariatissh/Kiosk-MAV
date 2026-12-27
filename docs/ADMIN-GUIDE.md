@@ -1,4 +1,4 @@
-# Administrator guide (2.17.0)
+# Administrator guide (2.17.1)
 
 This file is the map. Step-by-step help for every screen is in the app: the **?** button on a page opens its
 section of the administrators' guide (Persian and English; it is only sent to signed-in administrators), and

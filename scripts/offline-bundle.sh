@@ -36,3 +36,5 @@ echo "$ID $VERSION_ID $(dpkg --print-architecture)" > "$OUT/os"
 python3 -m pip download -q --require-hashes --only-binary :all: -r /src/requirements.lock -d /out/wheels
 
 du -sh "$OUT/debs" /out/wheels
+# the container works as root; whoever started it has to add the browser and pack everything
+[ -z "${OWNER:-}" ] || chown -R "$OWNER" /out

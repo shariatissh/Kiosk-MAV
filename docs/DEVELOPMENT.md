@@ -98,6 +98,8 @@ From the project owner, for every pull request:
 - `scripts/offline-bundle.sh` adds the Ubuntu packages, wheels and the browser for one Ubuntu version; the workflow does
   this for 24.04 and 26.04. A package the installer newly needs goes into `system/deploy/offline-packages.txt` (a test
   compares the two).
+- `scripts/test-offline.sh FILE 24.04` installs from an offline package in a container without a network; the workflow `offline`
+  does it for every change to how they are made, `release` before publishing one;
 - `scripts/build-release.sh` builds `dist/kiosk-mav-<version>.tar.gz` and its `.sha256`;
   `--with-wheels` also downloads the hash-locked wheels into `wheels/` for installs without PyPI.
 - A merge into `main` whose version has no release yet (or a pushed tag `v<version>`) runs

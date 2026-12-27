@@ -53,6 +53,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.publish == 'true'
     strategy:
+      fail-fast: false
       matrix:
         ubuntu: ["24.04", "26.04"]
     runs-on: ubuntu-24.04
@@ -69,13 +70,16 @@ jobs:
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: bash scripts/build-release.sh --offline ${{ matrix.ubuntu }}
+      - name: Install from it without a network
+        run: scripts/test-offline.sh dist/*-offline-ubuntu${{ matrix.ubuntu }}.tar.gz ${{ matrix.ubuntu }}
       - uses: actions/upload-artifact@v4
         with:
           name: offline-${{ matrix.ubuntu }}
           path: dist/*
           compression-level: 0
   publish:
-    # an offline package that could not be built (a mirror was down) does not hold back the release; re-run it later
+    # an offline package that could not be built (a mirror was down) does not hold back the release: "Re-run failed
+    # jobs" builds it again and adds it to the release
     needs: [decide, build, offline]
     if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
@@ -89,6 +93,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/release-notes.py "${{ needs.decide.outputs.tag }}" > notes.md
-          gh release create "${{ needs.decide.outputs.tag }}" dist/* --target "$GITHUB_SHA" \
-            --title "Kiosk-MAV ${{ needs.decide.outputs.tag }}" --notes-file notes.md --latest
+          TAG="${{ needs.decide.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # a second attempt adds what is missing; a file that people may have downloaded already stays as it is
+            gh release view "$TAG" --json assets --jq '.assets[].name' > there
+            for f in dist/*.tar.gz; do
+              grep -qxF "$(basename "$f")" there || gh release upload "$TAG" "$f" "$f.sha256"
+            done
+            exit 0
+          fi
+          python3 scripts/release-notes.py "$TAG" > notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "Kiosk-MAV $TAG" --notes-file notes.md --latest
