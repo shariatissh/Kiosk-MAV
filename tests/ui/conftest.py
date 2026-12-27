@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -46,6 +47,8 @@ def start_server(role: str, folder: Path, **extra: str) -> tuple[subprocess.Pope
 
 @pytest.fixture(scope="session")
 def servers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Callable[[str], str]]:
+    if not shutil.which("ffprobe"):
+        pytest.fail("the page tests need ffprobe (apt-get install ffmpeg): without it the kiosk closes transfers", pytrace=False)
     running: dict[str, tuple[subprocess.Popen[bytes], str]] = {}
     base = tmp_path_factory.mktemp("kmav-ui")
 

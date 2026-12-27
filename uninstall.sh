@@ -171,7 +171,7 @@ for name, config in rows:
     out.mkdir(parents=True, exist_ok=True)
     to = out / base.relative_to(data).as_posix().replace("/", "_")
     shutil.move(str(base), str(to))
-    for p in (to, *to.rglob("*")):
+    for p in (to, *to.rglob("*")) if os.geteuid() == 0 else ():
         os.lchown(p, 0, 0)  # the user kiosk-mav goes away; its number must not pass them on to somebody else
     moved += 1
     print(f"  - \"{name}\": moved to {to}")
