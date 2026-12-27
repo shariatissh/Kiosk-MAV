@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# 2.17: the size and time limits of a native clamd for Kiosk-MAV, in one place (installer and upgrade).
+#   clamd-limits <clamd.conf>     exit 0 = changed (restart clamd), 1 = already right, 2 = cannot
+# AlertExceedsMax: without it clamd answers "OK" for a file it did not finish. MaxScanTime is in milliseconds.
+set -euo pipefail
+conf="${1:-/etc/clamav/clamd.conf}"
+[ -w "$conf" ] || { echo "clamd-limits: cannot write $conf" >&2; exit 2; }
+tmp="$(mktemp "$conf.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+grep -vE '^[[:space:]]*(MaxFileSize|MaxScanSize|StreamMaxLength|AlertExceedsMax|MaxScanTime)([[:space:]]|$)' "$conf" > "$tmp" || true
+cat >> "$tmp" <<'EOF'
+MaxFileSize 2047M
+MaxScanSize 4000M
+StreamMaxLength 2047M
+AlertExceedsMax yes
+MaxScanTime 1500000
+EOF
+if cmp -s "$tmp" "$conf"; then exit 1; fi
+cat "$tmp" > "$conf"   # keeps owner, mode and SELinux/AppArmor labels

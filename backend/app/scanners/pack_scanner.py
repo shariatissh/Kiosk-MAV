@@ -19,6 +19,7 @@ from backend.app.enginepack.client import ShimClient
 from backend.app.enginepack.protocol import ProtocolError
 from backend.app.enginepack.runtime import EngineRuntime, runtime_for_pack, socket_allowed
 from backend.app.scanners.base import BaseScanner, EngineHealth, ScanResult, ScanVerdict
+from backend.app.scanners.clamav_scanner import CLAMAV_MAX_BYTES, CLAMAV_SILENT_TIMEOUT_MS, clamav_limit_hit
 
 
 # 2.11.1 batches: at most this many files or bytes in one request (the shim keeps them in its scratch folder)
@@ -117,10 +118,33 @@ class PackScanner(BaseScanner):
                 return f"Engine Pack {rt.pack_id} is still starting ({why})"
             time.sleep(READY_RETRY_SECONDS)
 
+    def _is_clamav(self, rt: EngineRuntime) -> bool:
+        name = str(rt.manifest.engine_name if rt.manifest else "")
+        return "clamav" in f"{rt.pack_id} {name}".lower()
+
+    def _from_reply(self, rt: EngineRuntime, r: dict) -> ScanResult:
+        """2.17: a ClamAV that stopped at one of its own limits (file size, scan time, nesting) did not scan the
+        file: never "clean", and not "infected" either."""
+        verdict = {"clean": ScanVerdict.CLEAN, "infected": ScanVerdict.INFECTED}.get(r["verdict"], ScanVerdict.ERROR)
+        db = r["db_version"] or (rt.manifest.db_version if rt.manifest else "")
+        if self._is_clamav(rt):
+            if verdict == ScanVerdict.INFECTED and clamav_limit_hit(r["threat"]):
+                return self.not_fully_scanned(f"ClamAV stopped at one of its limits ({r['threat']})", r["duration_ms"], db)
+            if (verdict == ScanVerdict.CLEAN and r["duration_ms"] >= CLAMAV_SILENT_TIMEOUT_MS
+                    and "limit_alerts" not in self._features(rt)):
+                return self.not_fully_scanned("ClamAV probably stopped at its time limit (MaxScanTime)", r["duration_ms"], db)
+        return self._result(verdict, r["threat"], r["details"], db, r["duration_ms"])
+
     def scan_file(self, file_path: Path) -> ScanResult:
         rt, why = self._resolve()
         if rt is None:
             return self._result(ScanVerdict.ERROR, details=why)
+        if self._is_clamav(rt):
+            try:
+                if file_path.stat().st_size >= CLAMAV_MAX_BYTES:
+                    return self.not_fully_scanned("ClamAV cannot scan files of 2 GB or more")
+            except OSError:
+                pass  # the scan itself reports the unreadable file
         not_ready = self._ensure_ready(rt)
         if not_ready:
             return self._result(ScanVerdict.ERROR, details=not_ready[:500])
@@ -129,9 +153,7 @@ class PackScanner(BaseScanner):
         except (ProtocolError, OSError) as exc:
             # a crashed, stopped or confused engine is an error, never a clean file
             return self._result(ScanVerdict.ERROR, details=f"Engine Pack {rt.pack_id} ({rt.kind}): {exc}"[:500])
-        verdict = {"clean": ScanVerdict.CLEAN, "infected": ScanVerdict.INFECTED}.get(r["verdict"], ScanVerdict.ERROR)
-        db = r["db_version"] or (rt.manifest.db_version if rt.manifest else "")
-        return self._result(verdict, r["threat"], r["details"], db, r["duration_ms"])
+        return self._from_reply(rt, r)
 
     def _features(self, rt: EngineRuntime) -> frozenset[str]:
         """What the shim on this socket can do (``scan_batch``, ``one_start``). Asked once per socket and engine
@@ -181,10 +203,7 @@ class PackScanner(BaseScanner):
                 err = f"Engine Pack {rt.pack_id} ({rt.kind}): {exc}"[:500]
                 out.extend(self._result(ScanVerdict.ERROR, details=err) for _ in group)
                 continue
-            for r in replies:
-                verdict = {"clean": ScanVerdict.CLEAN, "infected": ScanVerdict.INFECTED}.get(r["verdict"], ScanVerdict.ERROR)
-                db = r["db_version"] or (rt.manifest.db_version if rt.manifest else "")
-                out.append(self._result(verdict, r["threat"], r["details"], db, r["duration_ms"]))
+            out.extend(self._from_reply(rt, r) for r in replies)
         return out
 
     def check_health(self) -> EngineHealth:

@@ -1,4 +1,4 @@
-# Administrator guide (2.6.0)
+# Administrator guide (2.17.0)
 
 This file is the map. Step-by-step help for every screen is in the app: the **?** button on a page opens its
 section of the administrators' guide (Persian and English; it is only sent to signed-in administrators), and
@@ -10,7 +10,8 @@ settings, records and guide sections.
 - The admin panel opens only from the **management networks** (`auth.admin_allowed_networks`, set in setup or
   under **Administration › Sign-in methods › General**; `sudo kiosk-mav-ctl admin-networks` from the shell). The
   kiosk's own screen (loopback) is always allowed.
-- Two-step sign-in (TOTP, scanned as a QR code) is required for administrators after setup.
+- Two-step sign-in (TOTP, scanned as a QR code) is required for administrators after setup, for local and LDAP
+  accounts. Everyone gets 10 recovery codes; for a lost phone, **Users › Reset two-step sign-in** (2.17).
 - **Break-glass**: a *local* account with an admin role can always sign in at the kiosk's own screen, even when local
   sign-in is turned off and only LDAP/SSO is used (`auth.local_admin_breakglass`, default on). Keep at least one
   local administrator on every device: `sudo kiosk-mav-ctl create-admin NAME`.
@@ -34,31 +35,31 @@ and bookmarks keep working.
 | (daily, no title) | Overview · Support requests |
 | File protection | Antivirus engines · Scan policy · File test (2.13) · Quarantine · Software approval (2.15) |
 | Transfer | Roles & formats · Destinations · Secure org storage |
-| Reports | Transfers · File checks · System events |
+| Reports | Monthly report (2.17) · Transfers · File checks · System events |
 | Administration | Users · Sign-in methods · System & network · Settings |
 
 **Central console** (see [CENTRAL.md](CENTRAL.md))
 
 | Group | Pages |
 | :--- | :--- |
-| (daily) | Overview · Alerts |
-| Devices | Devices · Groups & profiles · Antivirus updates |
-| Administration | Administrators · Sign-in methods · System events · System & network · Settings |
+| (daily) | Overview · Monitoring · Alerts · Messages (2.17) · Support requests |
+| Devices | Devices · Groups & profiles · Upgrade devices (2.17) · Engine containers · Antivirus updates · Device security |
+| Administration | Administrators · Sign-in methods · Monthly report · System events · System & network · Settings |
 
 **Web MAV server**
 
 | Group | Pages |
 | :--- | :--- |
-| (daily) | Overview · Checked files |
+| (daily) | Overview · Checked files · Monthly report |
 | File protection | Antivirus engines · Scan policy |
 | Administration | Users · Sign-in methods · System events · System & network · Settings |
 
 Tabs worth knowing:
 
-- **Users**: Users · Signed-in sessions.
+- **Users**: Accounts of this device · LDAP and SSO users (2.17) · Signed-in sessions.
 - **Sign-in methods**: General (lock-out, password length, *Two-step sign-in required for administrators*,
   management networks) · LDAP / Active Directory · SSO (OIDC).
-- **System & network**: Status · Network · Troubleshoot · Maintenance · Terminal · **Safety rules** (renamed from
+- **System & network**: Status · Network · Name, clock, HTTPS (2.17) · Backups (2.17) · Troubleshoot · Maintenance · Terminal · **Safety rules** (renamed from
   "Settings" in 2.5.1).
 - **Settings**: General · Branding (not on the console) · Event forwarding (SIEM) · File checks (MAV only) ·
   Central console (kiosk and MAV) or Console (central).
@@ -70,8 +71,11 @@ Tabs worth knowing:
    engines, system, transfers and quarantine.
 2. **Support requests**: requests sent from the kiosk's **Request support** button (also before sign-in). Remote
    sessions (browser/noVNC or a VNC program) are off until root runs `sudo kiosk-mav-ctl remote-support on`.
-3. **Quarantine**: evidence of blocked files, kept `policy.quarantine_retention_days` (30) days.
-4. **Reports**: transfers with per-file verdicts and **Download signed receipt** (`_SCAN_MANIFEST.json` + `.sig`
+3. **Quarantine**: evidence of blocked files, kept `policy.quarantine_retention_days` (30) days and at most
+   `policy.quarantine_max_gb`. A false alarm can be given back (2.17): two different administrators approve it within
+   14 days, the file is checked again with today's databases and written to `released-<n>` in the transfer's folder.
+4. **Monthly report** (2.17): transfers, stopped files, sign-ins and administrator actions of any period, to print or
+   save as PDF. **Reports**: every list has pages, a date filter and CSV; transfers with per-file verdicts and **Download signed receipt** (`_SCAN_MANIFEST.json` + `.sig`
    as a zip; administrators only, logged as `transfer.receipt_downloaded`), file checks, and the
    tamper-evident system events (`sudo kiosk-mav-ctl audit-verify` checks the hash chain).
 
@@ -124,7 +128,9 @@ start-up; an upload left half way after 2 minutes). One test runs at a time on t
   receipt next to the files** (2.11, off for new destinations; destinations from before 2.11 keep it on) writes
   `_SCAN_MANIFEST.json` and `.sig` into every transfer folder. Turn it on only where the archive runs
   `kiosk-mav-verify` or an audit needs the files there; everyday users (photographers, office staff) only see clutter.
-  The receipt is always kept on the kiosk either way.
+  The receipt is always kept on the kiosk either way. A local folder or a mounted NFS share must be under `/srv`,
+  `/mnt` or `/var/lib/kiosk-mav` and belong to the service (`sudo chown kiosk-mav: /srv/archive`); the service can
+  write nowhere else.
 - **Secure org storage** (kiosk only, under Transfer): a registered organisation drive per user (serial + marker
   signed with the kiosk key, writable only during that user's transfer) or a personal folder on a destination.
   One switch decides whether org drives also get the signed receipt; personal folders follow their destination.
@@ -136,7 +142,9 @@ For the local administrator when the network or the remote panel does not work. 
 | Tab | What it does |
 | :--- | :--- |
 | Status | CPU, memory, disk, services, clock/NTP |
-| Network | current addresses; change to DHCP or a fixed IP, gateway, DNS. The change is **undone automatically** after `system_console.network_rollback_seconds` (90 s) unless you press **Keep**, also after a power cut (`kiosk-mav-net-guard.service`). From another computer only if *remote network changes* are allowed in Safety rules. |
+| Network | current addresses; change to DHCP or a fixed IP, gateway, DNS, IPv6 and Wi-Fi (2.17). The change is **undone automatically** after `system_console.network_rollback_seconds` (90 s) unless you press **Keep**, also after a power cut (`kiosk-mav-net-guard.service`). From another computer only if *remote network changes* are allowed in Safety rules. |
+| Name, clock, HTTPS (2.17) | host name, time zone, time servers (NTP) or the clock by hand; certificate request (CSR), installing your organisation's certificate, a new self-made one |
+| Backups (2.17) | daily or weekly backup, encrypted copy to a destination or as a download, restore on this or a new computer (goes back by itself when the program does not come up) |
 | Troubleshoot | ping, traceroute, **reachability check** of update sources, the central console, SIEM, LDAP/SSO and destinations, with a plain reason per failure |
 | Maintenance | diagnostic bundle (no passwords or keys) to the admin's own secure storage or as a download; reboot / power off (refused while transfers run unless confirmed again) |
 | Terminal | Linux **login prompt** at the kiosk's own screen only, after re-entering the admin password; off until `sudo kiosk-mav-ctl admin-shell on` |
@@ -175,11 +183,14 @@ installed. Details: [ENGINE-PACKS.md](ENGINE-PACKS.md).
 | `grub-password [status\|set\|remove]` | password for changing the boot settings (GRUB); normal start-up stays automatic (2.12.6) |
 | `selftest` | acceptance tests (EICAR, spoofed file, storage, USB, kiosk screen lock-down); checks that do not apply to the role (engines and destinations on a central console, secure org storage that belongs to a signed-in user) show N/A (2.12.2) |
 | `logs [N]` · `restart` | follow the service log · restart helper, service and nginx |
-| `backup-config` | configuration + credentials + database to `/var/backups/kiosk-mav` (store it like a key) |
+| `backup-config [FILE.kmavbak]` · `list-backups` · `restore-config FILE\|NAME [--yes]` | settings, keys, certificate and database (store it like a key); with a file name also an encrypted copy · the backups on this computer · put one back (2.17) |
+| `host status\|hostname\|timezone\|ntp\|clock\|tls …` | name, clock and HTTPS certificate (2.17) |
+| `reset-2fa USER` | take away a person's two-step sign-in (lost phone); they set it up again (2.17) |
+| `phones on\|off` | read files from Android phones and cameras by cable, read-only (2.17) |
 | `diagnostics [DIR]` | diagnostic bundle without secrets |
 | `host-check [--json]` | hardening baseline (each check with its fix) and kernel exposure to plug-time USB CVEs (USB2Shell) |
 | `harden` | put back the hardening the installer applies: sysctls, udev drive rule, root-owned tools and program, private files, services, USBGuard (2.5.3) |
-| `upgrade <dir\|tar.gz>` · `rollback [backup-dir]` · `cleanup` | upgrade with backup and automatic rollback · go back · remove old backups (keeps 5) |
+| `upgrade <dir\|tar.gz>` · `rollback [backup-dir]` · `cleanup` | upgrade with backup and automatic rollback (2.17: signature checked; `--allow-unsigned` for an own build) · go back · remove old backups (keeps 5) |
 | `migrate` | apply database migrations |
 | `audit-verify` | verify the audit hash chain |
 | `signing-key` | manifest signing public key, for `kiosk-mav-verify` on the archive side |
@@ -194,7 +205,7 @@ installed. Details: [ENGINE-PACKS.md](ENGINE-PACKS.md).
 | `admin-shell on\|off` | allow the admin terminal at the kiosk's own screen |
 | `network status\|undo\|keep` | network state; undo or keep a change made in the panel |
 | `usb-open-media` · `usb-approved-media [FILE]` · `usb-list-present` · `usb-diagnose` | USBGuard: any pure mass-storage drive · only listed drives · list plugged drives · why a drive is not offered |
-| `enable-monitor [opts]` · `disable-monitor` | full-screen kiosk on the monitor · back to the text console |
+| `enable-monitor [opts]` (`--sso-site URL` allows the SSO server on that screen, 2.17) · `disable-monitor` | full-screen kiosk on the monitor · back to the text console |
 | `reconfigure` | classic text wizard (root jobs such as installing KESL) |
 
 ClamAV database slots (root, normally run for you): `sudo kiosk-mav-av-update clamav --init-slots` (set up the
@@ -203,7 +214,7 @@ A/B slots; the installer and upgrade do it), `--rollback` (previous database, sa
 
 Other tools: `kiosk-mav-verify` (check a delivered folder against its signed manifest; add `--receipt receipt.zip`
 when the destination does not keep the receipt in the folder), `kiosk-mav-avpack`
-(build/verify signed antivirus packages), `kiosk-mav-policy` (offline keys and signed fleet policy bundles).
+(make the signing key, build and verify signed antivirus packages).
 
 ## Where things are on disk
 

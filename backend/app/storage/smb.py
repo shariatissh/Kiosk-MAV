@@ -14,12 +14,13 @@ import hashlib
 import io
 import re
 import secrets
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 from backend.app.config import get_config_manager
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, receipt_files
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, part_name, receipt_files
 
 _DIALECT_FLOOR = {"SMB2": 0x0202, "SMB3": 0x0300, "SMB3_02": 0x0302, "SMB3_11": 0x0311}
 _BAD_COMPONENT = re.compile(r'[\x00-\x1f\x7f\\/:*?"<>|]')
@@ -32,6 +33,10 @@ def _validate_component(part: str) -> str:
     if len(part.encode("utf-16-le")) > 510:
         raise ValueError("SMB path component too long")
     return part
+
+
+class _ReadBackError(OSError):
+    """The bytes on the server are not the bytes that were sent: never repeated silently."""
 
 
 class SmbStorageDriver(BaseStorageDriver):
@@ -116,6 +121,34 @@ class SmbStorageDriver(BaseStorageDriver):
             pass
         self._session = None
 
+    def _with_retry(self, fn, attempts: int = 3):
+        """2.17: a dropped connection (server restarted, cable, Wi-Fi) is opened again and the step repeated, as the
+        SFTP driver always did. Errors the server itself reports (no space, no permission) are not repeated."""
+        from smbprotocol.exceptions import SMBConnectionClosed, SMBResponseException
+
+        last: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                return fn()
+            except (TransferCancelledError, ValueError, SMBResponseException):
+                raise
+            except (SMBConnectionClosed, OSError) as exc:
+                # smbclient's file errors are OSErrors with the server's status: the connection is fine
+                if getattr(exc, "ntstatus", None) is not None or isinstance(exc, _ReadBackError):
+                    raise
+                last = exc
+                self.close()
+                time.sleep(min(2 ** attempt, 8))
+        raise OSError(f"SMB operation failed after {attempts} attempts: {last}")
+
+    def free_bytes(self) -> int | None:
+        try:
+            from smbclient import shutil as smb_shutil
+
+            return int(smb_shutil.disk_usage(self._unc(), **self._kw()).free)
+        except Exception:
+            return None
+
     def _makedirs(self, rel: str) -> None:
         import smbclient
 
@@ -136,7 +169,7 @@ class SmbStorageDriver(BaseStorageDriver):
                 h.update(buf)
         sent = h.hexdigest()
         if expected_sha256 and sent != expected_sha256:
-            raise OSError("Local source changed while uploading (SHA-256 mismatch before read-back)")
+            raise _ReadBackError("Local source changed while uploading (SHA-256 mismatch before read-back)")
         # C4: real end-to-end check: read the bytes back from the server.
         rb = hashlib.sha256()
         with smbclient.open_file(unc, mode="rb", **self._kw()) as back:
@@ -147,7 +180,7 @@ class SmbStorageDriver(BaseStorageDriver):
                 rb.update(buf)
         stored = rb.hexdigest()
         if stored != (expected_sha256 or sent):
-            raise OSError(f"SMB read-back SHA-256 mismatch: expected {expected_sha256 or sent}, server has {stored}")
+            raise _ReadBackError(f"SMB read-back SHA-256 mismatch: expected {expected_sha256 or sent}, server has {stored}")
         return stored
 
     def _remove_quiet(self, unc: str) -> None:
@@ -186,7 +219,7 @@ class SmbStorageDriver(BaseStorageDriver):
         self.transfer_id = transfer_id
         self.final_rel_path = "/".join(self._parts(final_rel_path))
         self.inflight_rel_path = f".inflight_{_validate_component(transfer_id)}"
-        self._makedirs(self.inflight_rel_path)
+        self._with_retry(lambda: self._makedirs(self.inflight_rel_path))
         return self._display(self._unc(self.final_rel_path))
 
     def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
@@ -197,11 +230,11 @@ class SmbStorageDriver(BaseStorageDriver):
         parts = self._parts(rel_file_path)
         if not parts:
             raise ValueError("Empty destination file name")
-        parent_rel = "/".join([self.inflight_rel_path] + parts[:-1])
-        self._makedirs(parent_rel)
         final_unc = self._unc("/".join([self.inflight_rel_path] + parts))
-        part_unc = final_unc + ".kpart"
-        try:
+        part_unc = self._unc(f"{self.inflight_rel_path}/{part_name()}")
+
+        def _do() -> str:
+            self._makedirs("/".join([self.inflight_rel_path] + parts[:-1]))
             with local_path.open("rb") as src:
                 self._write_and_verify(part_unc, src, expected_sha256, cancel_event)
             st = local_path.stat()
@@ -210,10 +243,13 @@ class SmbStorageDriver(BaseStorageDriver):
             except Exception:
                 pass  # timestamps are best effort on some NAS firmwares
             smbclient.replace(part_unc, final_unc, **self._kw())
+            return self._display(final_unc)
+
+        try:
+            return self._with_retry(_do)
         except BaseException:
             self._remove_quiet(part_unc)
             raise
-        return self._display(final_unc)
 
     def commit_session(self, manifest_bytes: bytes | None, extra_files: dict[str, bytes] | None = None) -> str:
         import smbclient

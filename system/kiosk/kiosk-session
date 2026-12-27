@@ -104,6 +104,7 @@ URL="$KIOSK_URL"
 sep="?"; [[ "$URL" == *\?* ]] && sep="&"
 URL="${URL}${sep}kiosk=1"
 [ "$TOUCH" = 1 ] && URL="${URL}&osk=1"
+[ -n "${SSO_SITES:-}" ] && URL="${URL}&sso=1"
 
 # shellcheck disable=SC2054  # commas belong to --disable-features
 FLAGS=(
@@ -131,7 +132,21 @@ fi
 [ "$TOUCH" = 1 ] && FLAGS+=(--touch-events=enabled)
 if is_wayland; then FLAGS+=(--ozone-platform=wayland --enable-wayland-ime); fi
 
-trap 'rm -rf "$PROFILE_DIR"; exit 0' TERM INT
+# 2.17: nothing of Kiosk-MAV runs on the SSO server's page. When somebody leaves the kiosk there, the backend says so
+# and the browser is started again (which also forgets the SSO server's cookies).
+sso_watch() {
+  local base="${KIOSK_URL%%\?*}"
+  while sleep 15; do
+    if curl -fsS --max-time 3 "${base%/}/api/auth/oidc/kiosk-wait" 2>/dev/null | grep -q '"overdue": *true'; then
+      log "sign-in page of the SSO server was left open; starting the browser again"
+      pkill -TERM -u "$(id -u)" -f -- "--user-data-dir=$PROFILE_DIR" || true
+    fi
+  done
+}
+WATCH_PID=""
+if [ -n "${SSO_SITES:-}" ]; then sso_watch & WATCH_PID=$!; fi
+
+trap '[ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null; rm -rf "$PROFILE_DIR"; exit 0' TERM INT
 
 wait_for_backend
 while true; do

@@ -20,18 +20,21 @@ import secrets
 import shutil
 import time
 from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from backend.app.audit import record_audit
+from backend.app import listing
+from backend.app.audit import changed_values, record_audit
 from backend.app.auth.security import CurrentUser, client_ip, require_admin
 from backend.app.central import ca as caf
-from backend.app.central import engines, inherit, monitor, packs, profile, vulnscan
+from backend.app.central import engines, inherit, monitor, notify, packs, profile, shared, vulnscan
 from backend.app.central import state as st
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -126,6 +129,7 @@ def agent_device(request: Request, db: Session = Depends(get_db)) -> CentralDevi
         raise HTTPException(status_code=403, detail={"code": "DEVICE_REMOVED", "message": "this device was removed from the console"})
     if not hmac.compare_digest(fp, dev.cert_fingerprint) and not (dev.prev_cert_fingerprint and hmac.compare_digest(fp, dev.prev_cert_fingerprint)):
         raise HTTPException(status_code=401, detail={"code": "OLD_CLIENT_CERT", "message": "certificate replaced"})
+    request.state.cert_fingerprint = fp
     return dev
 
 
@@ -211,7 +215,27 @@ def _clip_facts(f: dict[str, Any]) -> dict[str, Any]:
     raw = json.dumps(f, ensure_ascii=False, default=str)
     if len(raw) > 64 * 1024:
         raise HTTPException(status_code=413, detail="facts too large")
-    return json.loads(raw)
+    out = json.loads(raw)
+    # 2.17: what the console calculates with must have the right type, whatever a device (or a damaged file) sends
+    for k in ("transfers_24h", "threats_24h", "quarantine", "support_open", "applied_serial"):
+        if k in out:
+            out[k] = _int(out[k])
+    for k in ("engines", "hardening", "compliance"):
+        if k in out:
+            out[k] = [x for x in (out[k] if isinstance(out[k], list) else []) if isinstance(x, dict)]
+    for e in out.get("engines") or []:
+        for k in ("db_age_hours", "max_db_age_hours", "serial"):
+            if e.get(k) is not None and (isinstance(e[k], bool) or not isinstance(e[k], (int, float))):
+                e[k] = None
+    for k in ("problems",):
+        if k in out:
+            out[k] = [str(x)[:64] for x in out[k]] if isinstance(out[k], list) else []
+    for k in ("last_drift", "audit_chain", "remote_support"):
+        if k in out and not isinstance(out[k], dict):
+            out[k] = {}
+    if isinstance(out.get("scratch_used_percent"), str):
+        out["scratch_used_percent"] = None
+    return out
 
 
 @agent_router.post("/checkin")
@@ -231,6 +255,10 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
     monitor.came_back(db, dev)  # 2.8.8: "back online" on the timeline, before evaluate() resolves the alert
     monitor.evaluate(db, dev, facts, prev)
     monitor.commit(db)
+    from backend.app.central import rollouts
+
+    offer = rollouts.checkin(db, dev, facts)  # 2.17: an upgrade that is this device's turn
+    monitor.commit(db)
     na = _aware(dev.cert_not_after)
     inv_hash = str(facts.get("inventory_hash") or "")
     cfg = get_config_manager().config.central
@@ -243,7 +271,7 @@ def agent_checkin(payload: CheckinIn, request: Request, dev: CentralDevice = Dep
             # 2.8.9: the device also pushes its support requests (and does so at once when one is made)
             "support_wanted": True,
             # 2.10: antivirus engine containers built here (a device installs a newer serial; older devices ignore it)
-            "engines": engines.offers() if dev.role in ("kiosk", "mav") else []}
+            "engines": engines.offers() if dev.role in ("kiosk", "mav") else [], "upgrade": offer}
 
 
 class EventsIn(BaseModel):
@@ -429,13 +457,15 @@ class RenewIn(BaseModel):
 
 
 @agent_router.post("/renew")
-def agent_renew(payload: RenewIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+def agent_renew(payload: RenewIn, request: Request, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
     try:
         cert = caf.sign_device_csr(payload.csr, dev.device_id, get_config_manager().config.central.device_cert_days)
     except caf.CAError as exc:
         raise HTTPException(status_code=400, detail={"code": "BAD_CSR", "message": str(exc)}) from exc
     dev = db.merge(dev)
-    dev.prev_cert_fingerprint = dev.cert_fingerprint
+    # 2.17: the certificate the device is using right now stays valid until it uses the new one. (Before, the last one
+    # *issued* did: after two lost answers in a row that was a certificate the device never got.)
+    dev.prev_cert_fingerprint = request.state.cert_fingerprint
     dev.cert_fingerprint = caf.fingerprint(cert)
     dev.cert_not_after = cert.not_valid_after_utc
     monitor.resolve(db, dev, {"cert_expiring"})
@@ -488,12 +518,17 @@ def contract_pack_id_ok(pack_id: str) -> bool:
 router = APIRouter(prefix="/api/central", tags=["central-console"])
 
 
+def _version(text: Any) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", str(text or ""))[:3])
+
+
 def _group_view(g: CentralGroup, counts: dict[int, int]) -> dict[str, Any]:
     settings = json.loads(g.profile_json or "{}")
     return {"id": g.id, "name": g.name, "description": g.description, "settings": settings,
             "managed": profile.managed_keys(settings), "lockdown": g.lockdown,
             "exception_users": json.loads(g.exception_users_json or "[]"), "auto_remediate": g.auto_remediate,
             "av_central_updates": g.av_central_updates, "devices": counts.get(g.id, 0),
+            "shared": shared.public(json.loads(g.shared_json or "{}")), "shared_draft": shared.public(json.loads(g.shared_draft_json or "{}")),
             "updated_at": _iso(g.updated_at), "updated_by": g.updated_by}
 
 
@@ -532,9 +567,18 @@ def _alerts_by_device(db: Session) -> dict[int, list[CentralAlert]]:
     return out
 
 
+def _setting_labels(keys: Iterable[str]) -> dict[str, dict[str, str]]:
+    """Names of settings for a list of differences; objects of a group ("shared.…") are named by the page itself."""
+    found = [x for x in profile.labels([k for k in keys if not str(k).startswith("shared.")]) if x["fa"] != x["key"]]
+    return {lang: {x["key"]: x[lang] for x in found} for lang in ("fa", "en")}
+
+
 def _alert_view(a: CentralAlert, devs: dict[int, CentralDevice]) -> dict[str, Any]:
     d = devs.get(a.device_pk or -1)
-    return {"id": a.id, "kind": a.kind, "severity": a.severity, "status": a.status, "detail": json.loads(a.detail_json or "{}"),
+    detail = json.loads(a.detail_json or "{}")
+    if a.kind == "not_compliant":
+        detail["labels"] = _setting_labels(detail.get("settings") or [])
+    return {"id": a.id, "kind": a.kind, "severity": a.severity, "status": a.status, "detail": detail,
             "device_id": d.id if d else None, "device": d.name if d else "", "opened_at": _iso(a.opened_at),
             "last_seen_at": _iso(a.last_seen_at), "resolved_at": _iso(a.resolved_at),
             "acknowledged_by": a.acknowledged_by, "event": a.kind in monitor.EVENT_KINDS}
@@ -607,6 +651,7 @@ def api_device(dev_id: int, _admin: CurrentUser = Depends(central_admin), db: Se
             .order_by(CentralCheckin.at).all())
     view = _device_view(dev, groups, [a for a in alerts if a.status in ("open", "acknowledged")])
     view["facts"] = json.loads(dev.facts_json or "{}")
+    view["compliance_labels"] = _setting_labels(str(c.get("key", "")) for c in view["compliance"])
     view["alert_list"] = [_alert_view(a, {dev.id: dev}) for a in alerts]
     view["history"] = [{"at": _iso(h.at), "ready": h.ready, "threats": h.threats, "transfers": h.transfers} for h in hist]
     view["desired_serial"] = dev.desired_serial
@@ -996,17 +1041,104 @@ def api_delete_group(group_id: int, admin: CurrentUser = Depends(central_admin),
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ 2.17: a group's roles, destinations and engines
+class SetupIn(BaseModel):
+    command: int
+    setup: dict[str, Any]
+
+
+@agent_router.post("/setup")
+def agent_setup(payload: SetupIn, dev: CentralDevice = Depends(agent_device), db: Session = Depends(get_db)):
+    """What ``setup.export`` was asked for. Only the asked device may answer, once, and it only becomes a draft."""
+    from backend.app.db import CentralCommand
+
+    c = db.get(CentralCommand, payload.command)
+    if c is None or c.device_pk != dev.id or c.kind != "setup.export" or c.status not in ("sent", "queued"):
+        raise HTTPException(status_code=404, detail="not asked for")
+    args = json.loads(c.args_json or "{}")
+    g = db.get(CentralGroup, int(args.get("group") or 0))
+    if g is None:
+        raise HTTPException(status_code=404, detail="the group is gone")
+    try:
+        doc = shared.clean({k: v for k, v in payload.setup.items() if k in (args.get("parts") or [])})
+    except shared.SharedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    g.shared_draft_json = json.dumps(shared.seal(doc, [json.loads(g.shared_json or "{}")]), ensure_ascii=False)
+    db.commit()
+    return {"ok": True}
+
+
+class TakeSetupIn(BaseModel):
+    device: int
+    parts: list[Literal["formats", "destinations", "roles", "engines"]] = Field(..., min_length=1, max_length=4)
+    passwords: bool = False
+
+
+@router.post("/groups/{group_id}/setup/take")
+def api_take_setup(group_id: int, payload: TakeSetupIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """Asks a device for its roles, destinations and engines; they become this group's draft. Progress: /commands/{id}."""
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    dev = _get_device(db, payload.device)
+    if dev.status != "active" or monitor.device_state(dev) != "online":
+        raise HTTPException(status_code=409, detail={"code": "NOT_ONLINE", "message": "This device is not connected right now"})
+    if _version(json.loads(dev.facts_json or "{}").get("version")) < (2, 17):
+        raise HTTPException(status_code=409, detail={"code": "TOO_OLD", "message": "This device needs Kiosk-MAV 2.17 or newer"})
+    row = queue_command(db, dev, "setup.export", {"group": g.id, "parts": payload.parts, "passwords": payload.passwords}, admin.username)
+    record_audit(action="central.setup_requested", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(g.id), details={"name": g.name, "device": dev.name, "parts": payload.parts, "passwords": payload.passwords})
+    return {"id": row.id, "status": row.status}
+
+
+class GroupSetupIn(BaseModel):
+    setup: dict[str, Any]
+
+
+@router.put("/groups/{group_id}/setup")
+def api_put_setup(group_id: int, payload: GroupSetupIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """The objects every device of the group gets from now on (usually the draft, without what was unticked)."""
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    before = json.loads(g.shared_json or "{}")
+    try:
+        doc = shared.clean(payload.setup)
+    except shared.SharedError as exc:
+        code, _, _rest = str(exc).partition(":")
+        raise HTTPException(status_code=400, detail={"code": code if code.isupper() else "BAD_SETUP", "message": str(exc)}) from exc
+    doc = shared.seal(doc, [json.loads(g.shared_draft_json or "{}"), before])
+    g.shared_json = json.dumps(doc, ensure_ascii=False)
+    g.shared_draft_json = "{}"
+    g.updated_at, g.updated_by = _now(), admin.username
+    n = _bump_group(db, g.id)
+    db.commit()
+    record_audit(action="central.group_setup_updated", actor=admin.username, severity="WARNING", resource_type="central_group",
+                 resource_id=str(g.id), details={"name": g.name, "devices": n, "before": shared.managed_names(before), "now": shared.managed_names(doc)})
+    return _group_view(g, _group_counts(db))
+
+
+@router.delete("/groups/{group_id}/setup/draft")
+def api_drop_setup_draft(group_id: int, _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    g = db.get(CentralGroup, group_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    g.shared_draft_json = "{}"
+    db.commit()
+    return _group_view(g, _group_counts(db))
+
+
 # ------------------------------------------------------------------------------------------ alerts
 @router.get("/alerts")
-def api_alerts(status: str = "active", limit: int = 200, _admin: CurrentUser = Depends(central_admin),
-               db: Session = Depends(get_db)):
-    q = db.query(CentralAlert)
+def api_alerts(response: Response, page: listing.Listing = Depends(), status: str = "active",
+               _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    q = page.period(db.query(CentralAlert), CentralAlert.opened_at)
     if status == "active":
         q = q.filter(CentralAlert.status.in_(["open", "acknowledged"]))
     elif status in ("open", "acknowledged", "resolved"):
         q = q.filter(CentralAlert.status == status)
     devs = {d.id: d for d in db.query(CentralDevice).all()}
-    rows = q.order_by(CentralAlert.id.desc()).limit(max(1, min(limit, 1000))).all()
+    rows = page.page(q.order_by(CentralAlert.id.desc()), response)
     return [_alert_view(a, devs) for a in rows]
 
 
@@ -1065,30 +1197,33 @@ def api_monitoring(range_: str = Query("24h", alias="range"), group: int = 0, tz
 
 
 @router.get("/events")
-def api_events(device: int | None = None, kind: str = "", days: int = 7, limit: int = 300,
+def api_events(response: Response, page: listing.Listing = Depends(), device: int | None = None, kind: str = "",
                _admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
     from backend.app.db import CentralEvent
 
-    q = db.query(CentralEvent).filter(CentralEvent.at >= _now() - timedelta(days=max(1, min(days, 3650))))
+    q = page.period(db.query(CentralEvent), CentralEvent.at)
     if device:
         q = q.filter(CentralEvent.device_pk == device)
     if kind == "unexpected":
-        q = q.filter(CentralEvent.kind.in_(["startup", "service_start"]))
+        q = q.filter(CentralEvent.kind.in_(["startup", "service_start"]),
+                     or_(*[CentralEvent.detail_json.like(f'%"previous": "{x}"%') for x in ("unexpected", "service_crash")]))
     elif kind:
         q = q.filter(CentralEvent.kind == kind[:32])
-    rows = q.order_by(CentralEvent.at.desc(), CentralEvent.id.desc()).limit(max(1, min(limit, 2000))).all()
-    if kind == "unexpected":
-        rows = [e for e in rows if json.loads(e.detail_json or "{}").get("previous") in ("unexpected", "service_crash")]
+    q = q.order_by(CentralEvent.at.desc(), CentralEvent.id.desc())
+    if page.csv:
+        names = {d.id: d.name for d in db.query(CentralDevice).all()}
+        return listing.csv_file("kiosk-mav-device-events.csv", ["time", "device", "event", "source", "details"],
+                                q.limit(listing.CSV_MAX),
+                                lambda e: [e.at, names.get(e.device_pk, ""), e.kind, e.source, e.detail_json])
+    rows = page.page(q, response)
     devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({e.device_pk for e in rows} or {-1})).all()}
     return [_event_view(e, devs) for e in rows]
 
 
-def _transfer_query(db: Session, device: int | None, status: str, q: str, days: int):
-    from sqlalchemy import or_
-
+def _transfer_query(db: Session, page: listing.Listing, device: int | None, status: str, q: str):
     from backend.app.db import CentralTransfer
 
-    qq = db.query(CentralTransfer).filter(CentralTransfer.finished_at >= _now() - timedelta(days=max(1, min(days, 3650))))
+    qq = page.period(db.query(CentralTransfer), CentralTransfer.finished_at)
     if device:
         qq = qq.filter(CentralTransfer.device_pk == device)
     if status == "threats":
@@ -1096,39 +1231,34 @@ def _transfer_query(db: Session, device: int | None, status: str, q: str, days: 
     elif status == "completed":
         qq = qq.filter(CentralTransfer.status == "completed", CentralTransfer.infected_files == 0)
     elif status == "failed":
-        qq = qq.filter(CentralTransfer.status.in_(["failed", "aborted_user"]))
+        qq = qq.filter(CentralTransfer.status.in_(["failed", "aborted_user", "aborted_policy"]))
     if q.strip():
-        like = f"%{q.strip()[:64]}%"
-        qq = qq.filter(or_(CentralTransfer.username.ilike(like), CentralTransfer.project.ilike(like),
-                           CentralTransfer.destination.ilike(like), CentralTransfer.usb.ilike(like),
-                           CentralTransfer.stopped_json.ilike(like)))
+        like = listing.like(q[:64])
+        qq = qq.filter(or_(*[c.ilike(like, escape="\\") for c in (
+            CentralTransfer.username, CentralTransfer.project, CentralTransfer.destination, CentralTransfer.usb,
+            CentralTransfer.stopped_json)]))
     return qq.order_by(CentralTransfer.finished_at.desc(), CentralTransfer.id.desc())
 
 
 @router.get("/transfers")
-def api_transfers(device: int | None = None, status: str = "", q: str = "", days: int = 30, limit: int = 100,
-                  offset: int = 0, format: str = "json", _admin: CurrentUser = Depends(central_admin),
-                  db: Session = Depends(get_db)):
-    qq = _transfer_query(db, device, status, q, days)
-    if format == "csv":
-        import csv
-        import io
-
-        rows = qq.limit(50000).all()
+def api_transfers(request: Request, response: Response, page: listing.Listing = Depends(), device: int | None = None,
+                  status: str = "", q: str = "", admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    qq = _transfer_query(db, page, device, status, q)
+    if page.csv:
+        record_audit(action="admin.report_exported", actor=admin.username, resource_type="report", resource_id="transfers",
+                     source_ip=client_ip(request), details={"query": str(request.url.query)[:500]})
         devs = {d.id: d for d in db.query(CentralDevice).all()}
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(["finished_at", "started_at", "device", "status", "user", "project", "destination", "usb", "files",
-                    "clean", "infected", "blocked", "skipped", "bytes", "threats"])
-        for t in rows:
-            threats = sorted({x for f in json.loads(t.stopped_json or "[]") for x in f.get("threats", [])})
-            w.writerow([_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
-                        t.status, t.username, t.project, t.destination, t.usb, t.total_files, t.clean_files,
-                        t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes, "; ".join(threats)])
-        return PlainTextResponse("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
-                                 headers={"Content-Disposition": 'attachment; filename="kiosk-mav-transfers.csv"'})
-    total = qq.count()
-    rows = qq.offset(max(0, offset)).limit(max(1, min(limit, 500))).all()
+        return listing.csv_file(
+            "kiosk-mav-transfers.csv",
+            ["finished_at", "started_at", "device", "status", "user", "project", "destination", "usb", "files",
+             "clean", "infected", "blocked", "skipped", "bytes", "threats"],
+            qq.limit(listing.CSV_MAX),
+            lambda t: [_iso(t.finished_at), _iso(t.started_at), devs[t.device_pk].name if t.device_pk in devs else "",
+                       t.status, t.username, t.project, t.destination, t.usb, t.total_files, t.clean_files,
+                       t.infected_files, t.blocked_files, t.skipped_files, t.transferred_bytes,
+                       "; ".join(sorted({x for f in json.loads(t.stopped_json or "[]") for x in f.get("threats", [])}))])
+    rows = page.page(qq, response)
+    total = int(response.headers["X-Total-Count"])
     devs = {d.id: d for d in db.query(CentralDevice).filter(CentralDevice.id.in_({t.device_pk for t in rows} or {-1})).all()}
     return {"total": total, "rows": [_transfer_view(t, devs) for t in rows],
             "transfer_reports": get_config_manager().config.central.transfer_reports}
@@ -1383,6 +1513,7 @@ def api_engine_licence_next_clear(pack_id: str, admin: CurrentUser = Depends(cen
 class InstallerSourceIn(BaseModel):
     url: str = ""
     auto: bool = True
+    sha256: str = Field(default="", max_length=100)  # 2.17: needed for an http address, checked whenever given
 
 
 @router.put("/engines/{pack_id}/installer")
@@ -1391,11 +1522,11 @@ def api_engine_installer_source(pack_id: str, payload: InstallerSourceIn, admin:
     from backend.app.central import vendorfetch
 
     try:
-        v = vendorfetch.set_source(pack_id, payload.url, payload.auto)
+        v = vendorfetch.set_source(pack_id, payload.url, payload.auto, payload.sha256)
     except (vendorfetch.FetchError, engines.BuildRejected) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     record_audit(action="central.engine_installer_source", actor=admin.username, severity="WARNING",
-                 resource_type="engine_pack", resource_id=pack_id, details={"url": v["url"], "auto": v["auto"]})
+                 resource_type="engine_pack", resource_id=pack_id, details={"url": v["url"], "auto": v["auto"], "sha256": v["want_sha256"]})
     return v
 
 
@@ -1645,6 +1776,118 @@ def api_security_settings(payload: SecuritySettingsIn, admin: CurrentUser = Depe
     return vulnscan.fleet_view(db)["settings"]
 
 
+# ------------------------------------------------------------------------------------------ 2.17: alert messages
+class NotifyIn(BaseModel):
+    language: Literal["fa", "en"] | None = None
+    min_severity: Literal["info", "warning", "critical"] | None = None
+    send_resolved: bool | None = None
+    muted_kinds: list[str] | None = Field(default=None, max_length=50)
+    ca_file: str | None = Field(default=None, max_length=500)
+    email_enabled: bool | None = None
+    smtp_host: str | None = Field(default=None, max_length=253)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] | None = None
+    smtp_user: str | None = Field(default=None, max_length=255)
+    email_from: str | None = Field(default=None, max_length=255)
+    email_to: list[str] | None = Field(default=None, max_length=20)
+    sms_enabled: bool | None = None
+    sms_url: str | None = Field(default=None, max_length=1000)
+    sms_method: Literal["GET", "POST"] | None = None
+    sms_body: str | None = Field(default=None, max_length=2000)
+    sms_to: list[str] | None = Field(default=None, max_length=20)
+    webhook_enabled: bool | None = None
+    webhook_url: str | None = Field(default=None, max_length=1000)
+    # never sent back; None = keep, "" = delete
+    smtp_password: str | None = Field(default=None, max_length=500)
+    sms_token: str | None = Field(default=None, max_length=500)
+    webhook_secret: str | None = Field(default=None, max_length=500)
+
+
+def _bad(field: str, message: str) -> HTTPException:
+    return HTTPException(status_code=400, detail={"code": "BAD_FIELD", "field": field, "message": message})
+
+
+def _notify_values(payload: NotifyIn) -> dict[str, Any]:
+    vals = payload.model_dump(exclude_none=True, exclude=set(notify.SECRETS))
+    for k, v in list(vals.items()):
+        if isinstance(v, str) and k != "sms_body":
+            vals[k] = v.strip()
+    for k in ("email_to", "sms_to"):
+        if k in vals:
+            vals[k] = list(dict.fromkeys(x.strip() for x in vals[k] if x.strip()))
+    mail = re.compile(r"^[^\s@,;<>\"]+@[^\s@,;<>\"]+$")
+    for a in vals.get("email_to", []):
+        if not mail.match(a):
+            raise _bad("email_to", f"Not an e-mail address: {a}")
+    if vals.get("email_from") and not mail.match(vals["email_from"]):
+        raise _bad("email_from", "Not an e-mail address")
+    for n in vals.get("sms_to", []):
+        if not re.match(r"^\+?\d{5,15}$", n):
+            raise _bad("sms_to", f"Not a mobile number: {n}")
+    if vals.get("smtp_host") and not re.match(r"^[A-Za-z0-9.:_-]+$", vals["smtp_host"]):
+        raise _bad("smtp_host", "Not a host name or IP address")
+    for k in ("sms_url", "webhook_url"):
+        if vals.get(k) and not notify.url_ok(vals[k]):
+            raise _bad(k, "The address must start with https:// or http://")
+    if vals.get("ca_file") and not Path(vals["ca_file"]).is_file():
+        raise _bad("ca_file", "This file does not exist on the console")
+    if "muted_kinds" in vals:
+        vals["muted_kinds"] = [k for k in vals["muted_kinds"] if k in monitor.SEVERITY]
+    return vals
+
+
+@router.get("/notify")
+def api_notify(_admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    """How alerts are sent out, and the last messages. Passwords and tokens are only reported as set / not set."""
+    return {**notify.view(), "recent": notify.recent(db)}
+
+
+@router.put("/notify")
+def api_put_notify(payload: NotifyIn, admin: CurrentUser = Depends(central_admin), db: Session = Depends(get_db)):
+    vals = _notify_values(payload)
+    cm = get_config_manager()
+    after = cm.config.notify.model_copy(update=vals)
+    if "{text}" not in after.sms_url + after.sms_body and after.sms_enabled:
+        raise _bad("sms_url", "The address or the body must contain {text}")
+    if "{to}" not in after.sms_url + after.sms_body and after.sms_enabled:
+        raise _bad("sms_url", "The address or the body must contain {to}")
+    before = cm.config.notify.model_dump()
+    # a stored password is only ever used with the server it was entered for
+    moved = {"smtp_password": ("smtp_host",), "sms_token": ("sms_url",), "webhook_secret": ("webhook_url",)}
+    for name, key in notify.SECRETS.items():
+        given = getattr(payload, name)
+        if given:
+            cm.set_secret(key, given)
+        elif given == "" or (cm.get_secret(key) and any(
+                notify.host_of(before[f]) != notify.host_of(getattr(after, f)) for f in moved[name])):
+            cm.delete_secret(key)
+    cm.update_section("notify", vals)
+    record_audit(action="central.notify_updated", actor=admin.username, resource_type="central",
+                 details={"changes": changed_values(before, cm.config.notify.model_dump()),
+                          "secrets": [k for k in notify.SECRETS if getattr(payload, k) is not None]})
+    return api_notify(admin, db)
+
+
+class NotifyTestIn(BaseModel):
+    channel: Literal["email", "sms", "webhook"]
+
+
+@router.post("/notify/test")
+def api_notify_test(payload: NotifyTestIn, admin: CurrentUser = Depends(central_admin)):
+    """Sends one test message with the saved settings and says what happened."""
+    cfg = get_config_manager().config.notify
+    text = "این یک پیام آزمایشی از کنسول Kiosk-MAV است." if cfg.language == "fa" else "This is a test message from the Kiosk-MAV console."
+    res: dict[str, Any] = {"ok": True, "kind": "", "error": ""}
+    try:
+        notify.deliver(payload.channel, {"id": 0, "kind": "test", "severity": "info", "event": "test", "device": "",
+                                         "subject": "Kiosk-MAV | " + text, "body": text, "at": _iso(_now())}, cfg)
+    except notify.NotifyError as exc:
+        res = {"ok": False, "kind": exc.kind, "error": exc.message}
+    record_audit(action="central.notify_tested", actor=admin.username, severity="INFO" if res["ok"] else "WARNING",
+                 resource_type="central", details={"channel": payload.channel, **res})
+    return res
+
+
 # ------------------------------------------------------------------------------------------ console settings
 class CentralSettingsIn(BaseModel):
     public_address: str | None = Field(default=None, max_length=253)
@@ -1841,8 +2084,8 @@ def agent_command_result(cid: int, payload: CommandResultIn, dev: CentralDevice 
     if c.status in ("sent", "queued"):
         c.status = "done" if payload.ok else "failed"
         c.done_at = _now()
-        res = json.loads(json.dumps(payload.result, default=str)[:20000] or "{}") if payload.result else {}
-        c.result_json = json.dumps(res, ensure_ascii=False)
+        text = json.dumps(payload.result, ensure_ascii=False, default=str)
+        c.result_json = text if len(text) <= 20000 else json.dumps({"truncated": True, "text": text[:4000]}, ensure_ascii=False)
         c.error = payload.error[:500]
         db.commit()
         record_audit(action="central.command_done", actor="device", severity="INFO" if payload.ok else "WARNING",

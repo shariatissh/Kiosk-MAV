@@ -7,15 +7,24 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
 from backend.app.auth.security import CurrentUser, require_admin
-from backend.app.db import OrgDrive, SecureStorageAssignment, StorageDestination, User, get_db
+from backend.app.db import ExternalAccount, OrgDrive, SecureStorageAssignment, StorageDestination, User, get_db
 from backend.app.storage import secure
 from backend.app.storage.secure import SECURE_DRIVER, SecureStorageError
 
 router = APIRouter(prefix="/api/admin", tags=["secure-storage"])
+
+
+Provider = Literal["local", "ldap", "oidc"]
+
+
+def _not(username: str, provider: str):
+    """Everybody but this person."""
+    return or_(SecureStorageAssignment.username != username, SecureStorageAssignment.provider != provider)
 
 
 class RegisterDrive(BaseModel):
@@ -58,7 +67,7 @@ def _connected() -> dict[str, Any]:
 def api_secure_overview(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     connected = _connected()
     assignments = db.query(SecureStorageAssignment).order_by(SecureStorageAssignment.username.asc()).all()
-    owners = {a.org_drive_id: a.username for a in assignments if a.kind == "drive" and a.org_drive_id}
+    owners = {a.org_drive_id: a.username if a.provider == "local" else f"{a.username} ({a.provider})" for a in assignments if a.kind == "drive" and a.org_drive_id}
     drives = db.query(OrgDrive).order_by(OrgDrive.retired.asc(), OrgDrive.label.asc()).all()
     registered = {d.serial for d in drives if not d.retired}
     servers = db.query(StorageDestination).filter(StorageDestination.driver != SECURE_DRIVER).order_by(
@@ -69,16 +78,18 @@ def api_secure_overview(_admin: CurrentUser = Depends(require_admin), db: Sessio
         "device_id": d.id, "name": d.name, "vendor": d.vendor, "model": d.model, "serial": d.serial,
         "size_bytes": d.size_bytes, "filesystem": d.filesystem_label or d.filesystem,
         "writable": d.is_mock or (d.filesystem or "").lower() in secure.WRITABLE_FS,
-    } for s, d in connected.items() if s not in registered]
+    } for s, d in connected.items() if s not in registered and not s.startswith("NOSERIAL-")]
     return {
         "org_drive_receipt": secure.org_drive_receipt(db),
         "drives": [_drive_view(d, connected, owners) for d in drives],
         "candidates": candidates,
         "servers": [{"id": s.id, "name": s.name, "driver": s.driver, "enabled": s.enabled} for s in servers],
-        "users": [{"username": u.username, "display_name": u.display_name, "role": u.role, "is_active": u.is_active}
-                  for u in db.query(User).order_by(User.username.asc()).all()],
+        "users": [{"username": u.username, "display_name": u.display_name, "role": u.role, "is_active": u.is_active,
+                   "provider": "local"} for u in db.query(User).order_by(User.username.asc()).all()]
+        + [{"username": x.username, "display_name": x.display_name, "role": x.role, "is_active": True,
+            "provider": x.provider} for x in db.query(ExternalAccount).order_by(ExternalAccount.username.asc()).all()],
         "assignments": [{
-            "username": a.username, "kind": a.kind, "org_drive_id": a.org_drive_id, "destination_id": a.destination_id,
+            "username": a.username, "provider": a.provider, "kind": a.kind, "org_drive_id": a.org_drive_id, "destination_id": a.destination_id,
             "folder": a.folder,
             "label": (drive_names.get(a.org_drive_id or 0, "?") if a.kind == "drive"
                       else f"{names.get(a.destination_id or 0, '?')} / {secure.render_folder(a.folder, a.username)}"),
@@ -120,7 +131,9 @@ def api_register_drive(payload: RegisterDrive, admin: CurrentUser = Depends(requ
     dev = find_usb_device(payload.device_id)
     if dev is None or dev.status != "ready":
         raise HTTPException(status_code=404, detail="این حافظه وصل یا آماده نیست؛ اگر قفل است، اول قفلش را باز کنید.")
-    if not dev.serial:
+    if not dev.serial or dev.serial.startswith("NOSERIAL-"):
+        # 2.17: "NOSERIAL-sdb" is the kiosk's own stand-in for a drive without a serial number; the next such drive
+        # would get the same name and count as this one
         raise HTTPException(status_code=400, detail="این حافظه شماره سریال ندارد و نمی‌تواند حافظه سازمانی باشد.")
     if not dev.is_mock and (dev.filesystem or "").lower() not in secure.WRITABLE_FS:
         raise HTTPException(status_code=400, detail=(
@@ -201,20 +214,19 @@ def api_retire_drive(drive_id: int, admin: CurrentUser = Depends(require_admin),
 
 
 @router.put("/secure-storage/{username}")
-def api_assign_storage(username: str, payload: AssignStorage, admin: CurrentUser = Depends(require_admin),
-                       db: Session = Depends(get_db)):
+def api_assign_storage(username: str, payload: AssignStorage, provider: Provider = "local", admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     uname = username.strip().lower()
     if not uname or len(uname) > 128:
         raise HTTPException(status_code=400, detail="نام کاربری معتبر نیست.")
-    row = secure.assignment_for(db, uname)
+    row = secure.assignment_for(db, uname, provider)
     if payload.kind == "none":
         if row is not None:
             db.delete(row)
             db.commit()
             record_audit(action="admin.secure_storage_removed", actor=admin.username, severity="WARNING",
-                         resource_type="user", resource_id=uname, details={}, db=db)
+                         resource_type="user", resource_id=uname, details={"provider": provider}, db=db)
         return {"ok": True}
-    details: dict[str, object] = {"kind": payload.kind}
+    details: dict[str, object] = {"kind": payload.kind, "provider": provider}
     folder = "{username}"
     if payload.kind == "drive":
         drive = db.get(OrgDrive, payload.org_drive_id or 0)
@@ -222,7 +234,7 @@ def api_assign_storage(username: str, payload: AssignStorage, admin: CurrentUser
             raise HTTPException(status_code=400, detail="یک حافظه سازمانی ثبت‌شده انتخاب کنید.")
         other = db.query(SecureStorageAssignment).filter(SecureStorageAssignment.kind == "drive",
                                                          SecureStorageAssignment.org_drive_id == drive.id,
-                                                         SecureStorageAssignment.username != uname).first()
+                                                         _not(uname, provider)).first()
         if other is not None:
             raise HTTPException(status_code=409, detail=f"حافظه «{drive.label}» قبلاً به کاربر «{other.username}» داده شده است.")
         details.update(drive=drive.label, serial=drive.serial)
@@ -235,9 +247,17 @@ def api_assign_storage(username: str, payload: AssignStorage, admin: CurrentUser
         except SecureStorageError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         details.update(server=dest.name, folder=folder)
+        # 2.17: a personal folder is personal: two people (also "ali" and the LDAP "ali") never share one by accident
+        mine = secure.render_folder(folder, uname).lower()
+        for o in db.query(SecureStorageAssignment).filter(SecureStorageAssignment.kind == "folder",
+                                                          SecureStorageAssignment.destination_id == dest.id,
+                                                          _not(uname, provider)).all():
+            if secure.render_folder(o.folder, o.username).lower() == mine:
+                raise HTTPException(status_code=409, detail=(
+                    f"پوشه «{mine}» روی این سرور مال «{o.username}» ({o.provider}) است؛ نام دیگری برای پوشه بنویسید."))
     secure.ensure_secure_destination(db)
     if row is None:
-        row = SecureStorageAssignment(username=uname)
+        row = SecureStorageAssignment(username=uname, provider=provider)
         db.add(row)
     row.kind = payload.kind
     row.org_drive_id = payload.org_drive_id if payload.kind == "drive" else None
@@ -251,9 +271,9 @@ def api_assign_storage(username: str, payload: AssignStorage, admin: CurrentUser
 
 
 @router.post("/secure-storage/{username}/test")
-def api_test_storage(username: str, admin: CurrentUser = Depends(require_admin)):
+def api_test_storage(username: str, provider: Provider = "local", admin: CurrentUser = Depends(require_admin)):
     try:
-        driver = secure.build_secure_driver(username.strip().lower())
+        driver = secure.build_secure_driver(username.strip().lower(), provider)
     except SecureStorageError as exc:
         return {"ok": False, "message": str(exc)}
     try:

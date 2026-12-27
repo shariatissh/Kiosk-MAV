@@ -19,6 +19,29 @@ except Exception:
     HAS_LDAP3 = False
 
 
+class LdapUnavailable(Exception):
+    """2.17: the directory did not answer, or this kiosk may not ask it. Nothing is known about the password, so it
+    must not count as a wrong one. ``code``: down | service_account | tls | config."""
+
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+
+
+def insecure_reason(cfg: LdapConfig) -> str:
+    """Why real sign-ins are refused with these settings although a connection would work ("" = they are fine).
+    The connection test says the same, so it never passes for settings that cannot be used."""
+    from backend.app.config import is_dev_mode
+
+    if is_dev_mode():
+        return ""
+    if not (cfg.use_ssl or cfg.start_tls):
+        return "رمز کاربران بدون رمزنگاری فرستاده می‌شد؛ LDAPS یا StartTLS را روشن کنید."
+    if not cfg.verify_tls:
+        return "گواهی سرور بررسی نمی‌شود، پس معلوم نیست رمز کاربران به کدام سرور می‌رود؛ «بررسی گواهی» را روشن کنید."
+    return ""
+
+
 def _build_server(cfg: LdapConfig):
     tls = None
     if cfg.use_ssl or cfg.start_tls:
@@ -60,9 +83,11 @@ def test_ldap_connection(cfg: LdapConfig | None = None, bind_password: str | Non
             search_scope=ldap3.BASE,
             attributes=["dn"],
         )
-        ok = len(conn.entries) >= 0
         conn.unbind()
-        return {"ok": ok, "message": "Successfully connected and bound to LDAP directory"}
+        why = insecure_reason(cfg)
+        if why:
+            return {"ok": False, "message": f"سرور جواب داد، ولی با این تنظیمات کسی نمی‌تواند وارد شود: {why}"}
+        return {"ok": True, "message": "Successfully connected and bound to LDAP directory"}
     except Exception as exc:
         return {"ok": False, "message": f"LDAP error: {exc}"}
 
@@ -115,19 +140,21 @@ def _nested_groups(server, cfg: LdapConfig, bind_pw: str, user_dn: str) -> list[
         return []
 
 
+def conn_result_is_outage(result: dict[str, Any]) -> bool:
+    """busy (51), unavailable (52), other server trouble; a wrong password is invalidCredentials (49)."""
+    return int((result or {}).get("result", 49) or 0) in (51, 52, 80)
+
+
 def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
+    """None = the directory knows no such person or the password is wrong; ``LdapUnavailable`` = nobody can tell."""
     cm = get_config_manager()
     cfg = cm.config.auth.ldap
     if not cfg.enabled or not HAS_LDAP3 or not password or not password.strip():
         return None
-    if cfg.verify_tls is False or not (cfg.use_ssl or cfg.start_tls):
-        # Never send directory credentials in clear text or to an unverified server in production.
-        from backend.app.config import is_dev_mode
-
-        if not is_dev_mode():
-            return None
+    if why := insecure_reason(cfg):
+        raise LdapUnavailable("tls", why)
     if not cfg.server_url or not cfg.base_dn:
-        return None
+        raise LdapUnavailable("config", "server_url / base_dn missing")
 
     bind_pw = cm.get_secret(cfg.bind_password_secret)
     safe_user = escape_filter_chars(username)
@@ -146,7 +173,7 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
         if cfg.start_tls and not cfg.use_ssl:
             conn.start_tls()
         if not conn.bind():
-            return None
+            raise LdapUnavailable("service_account", f"service bind failed: {conn.result.get('description', 'unknown')}")
 
         attrs = [
             cfg.username_attribute,
@@ -182,6 +209,8 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
         if cfg.start_tls and not cfg.use_ssl:
             user_conn.start_tls()
         if not user_conn.bind():
+            if conn_result_is_outage(user_conn.result):
+                raise LdapUnavailable("down", f"user bind: {user_conn.result.get('description', 'unknown')}")
             return None
         user_conn.unbind()
 
@@ -213,5 +242,7 @@ def authenticate_ldap(username: str, password: str) -> CurrentUser | None:
             provider="ldap",
             is_admin=False,  # evaluated from the role profile at request time
         )
-    except Exception:
-        return None
+    except LdapUnavailable:
+        raise
+    except Exception as exc:
+        raise LdapUnavailable("down", f"{exc.__class__.__name__}: {exc}"[:300]) from exc

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
+from backend.app import quarantine_release
 from backend.app.audit import record_audit
 from backend.app.config import get_config_manager
 from backend.app.db import (
@@ -84,6 +85,12 @@ class _WorkerPool:
             return fut
 
     @staticmethod
+    def cancel_queued(session_id: str) -> bool:
+        """2.17: True when the transfer was still waiting for its turn and now never starts."""
+        fut = _futures.get(session_id)
+        return fut is not None and fut.cancel()
+
+    @staticmethod
     def active_count() -> int:
         return sum(1 for f in list(_futures.values()) if not f.done())
 
@@ -133,7 +140,7 @@ def _abort_remote_inflight(db, row: TransferSession) -> str:
 
     driver = None
     try:
-        driver = build_driver_from_row(dest, username=row.username)
+        driver = build_driver_from_row(dest, username=row.username, provider=row.auth_provider or "local")
         driver.transfer_id = row.id
         driver.inflight_rel_path = f".inflight_{row.id}"
         driver.abort_session()
@@ -261,13 +268,16 @@ class Janitor:
             scratch_root = Path(cfg.paths.scratch_dir)
             if scratch_root.is_dir():
                 for child in scratch_root.iterdir():
-                    if child.name in ("_archives", "mav"):  # 2.2 opened archives (until eject); 2.5 MAV uploads
+                    if child.name in ("_archives", "mav", "filetest"):  # 2.2 opened archives (until eject); 2.5 MAV uploads;
+                        # 2.13 file tests delete their own folder (2.17: a long test lost its files here)
                         continue
                     if child.name.startswith("sw_"):  # 2.15: an approved software file being delivered
                         from backend.app.software_release import _delivering
 
                         if _delivering:
                             continue
+                    if child.name.startswith("rel_") and quarantine_release.running():  # 2.17: a file being given back
+                        continue
                     if child.is_dir() and child.name not in active_ids:
                         shutil.rmtree(child, ignore_errors=True)
                         report["scratch_dirs"] += 1
@@ -281,17 +291,29 @@ class Janitor:
                 QuarantineRecord.purge_after.is_not(None),
                 QuarantineRecord.purge_after < now,
             ).all():
+                if q.id in quarantine_release.running():
+                    continue
                 Path(q.quarantine_path).unlink(missing_ok=True)
                 q.status = "purged"
                 q.wrapped_key = ""
                 report["quarantine_purged"] += 1
             db.commit()
 
+            from backend.app.quarantine import purge_over_limit
+
+            report["quarantine_purged"] += purge_over_limit(db, Path(cfg.paths.quarantine_dir), pol.quarantine_max_gb)
+
             # 4b. 2.15: held software nobody decided on (and copies a crash left behind)
             from backend.app.software_gate import vault_dir
             from backend.app.software_release import expire as expire_software
 
             report["software_expired"] = expire_software(db, now, vault_dir(Path(cfg.paths.quarantine_dir)))
+
+            # 4c. 2.17: drives whose people have left (idle or expired session, pulled out without "Eject")
+            if cfg.deployment.role == "kiosk":
+                from backend.app.auth.local_screen import release_left
+
+                report["drives_closed"] = len(release_left(db))
 
             # 5. transfer history retention
             cutoff = now - timedelta(days=pol.transfer_retention_days)
@@ -312,6 +334,9 @@ class Janitor:
                 report["audit_pruned"] = db.query(AuditLog).filter(AuditLog.id <= last_old[0]).delete(
                     synchronize_session=False)
                 db.commit()
+                from backend.app.audit import note_pruned
+
+                note_pruned(db)
                 anchor = db.query(AuditLog).order_by(AuditLog.id.asc()).first()
                 record_audit(action="audit.retention_pruned", severity="INFO", resource_type="audit",
                              details={"pruned": report["audit_pruned"],

@@ -68,19 +68,22 @@
             T("در کادر **نام کاربری**، نام کاربری خودتان را بنویسید (همانی که مدیر سیستم به شما داده، یا همان نامی که با آن به شبکه سازمان وارد می‌شوید).", "Type your name in **User name** (the one your administrator gave you, or your company network user name)."),
             T("در **رمز عبور** رمزتان را بنویسید و **ورود** را بزنید.", "Type your password in **Password** and tap **Sign in**."),
             T("اگر ورود دومرحله‌ای برایتان روشن است، کادر **کد تأیید دومرحله‌ای** هم نمایش داده می‌شود؛ کد ۶ رقمی را از برنامه گوشی‌تان بخوانید، بنویسید و دوباره **ورود** را بزنید.", "If you use two-step sign-in, the **Two-step code** field appears; type the 6-digit code from your phone app and tap **Sign in** again."),
+            T("اگر گوشی همراهتان نیست، زیر همان کادر **گوشی همراهم نیست؛ کد بازیابی دارم** را بزنید و یکی از کدهای بازیابی‌تان را بنویسید. هر کد فقط یک بار کار می‌کند ([[password]]).", "If you don't have your phone, tap **No phone? Use a recovery code** under that field and type one of your recovery codes. Each code works once ([[password]])."),
             T("اگر سازمان شما ورود یکپارچه (SSO) دارد، به جای نوشتن رمز می‌توانید دکمه‌ای را که زیر کلمه **یا** است بزنید (مثلاً **ورود سازمانی (SSO)**).", "If your company has single sign-on, tap the button under **or** instead (for example **Company sign-in (SSO)**)."),
           ],
           tips: [
             T("اگر گزینه **روش ورود** را می‌بینید، می‌توانید نوع حساب را انتخاب کنید: حسابی که مدیر روی همین کیوسک ساخته (محلی) یا حساب شبکه سازمان (Active Directory). معمولاً همان **خودکار** درست کار می‌کند.", "Under **Sign-in method** (when shown) you can pick a local or Active Directory account; **Automatic** is usually enough."),
             T("کیوسک را دیگران هم استفاده می‌کنند؛ پس کارتان که تمام شد، روی نام خودتان در بالای صفحه بزنید و **خروج** را انتخاب کنید.", "On a shared kiosk, always tap **Sign out** in the menu under your name when you are done."),
+            T("دکمه چشم کنار کادر رمز، رمزی را که نوشته‌اید نشان می‌دهد تا اشتباه تایپی را ببینید. پیش از زدن آن ببینید کسی پشت سرتان نباشد.", "The eye button next to the password shows what you typed, so you can spot a typing mistake. First make sure nobody is looking over your shoulder."),
           ],
           example: T("سارا نام کاربری شبکه‌اش «s.ahmadi» و رمز همیشگی‌اش را می‌نویسد. چون ورود دومرحله‌ای دارد، کد ۴۸۲۹۱۷ را از برنامه گوشی وارد می‌کند و صفحه «حافظه را به کیوسک وصل کنید» باز می‌شود.",
             "Sara types her network user name “s.ahmadi” and her usual password. Because she uses two-step sign-in, she enters 482917 from her phone app, and “Plug in your drive” opens."),
           trouble: [
             [T("«نام کاربری یا رمز عبور درست نیست.»", "“Wrong user name or password.”"), T("ببینید صفحه‌کلید روی انگلیسی باشد و Caps Lock روشن نباشد؛ رمز همیشه با حروف انگلیسی نوشته می‌شود و حروف بزرگ و کوچک در آن فرق دارند.", "Check upper and lower case and the keyboard language. Passwords are typed in Latin letters.")],
             [T("«به‌خاطر چند تلاش ناموفق، ورود چند دقیقه قفل است.»", "“Too many failed attempts. Try again in a few minutes.”"), T("چند دقیقه صبر کنید. اگر رمز را فراموش کرده‌اید، از مدیر سیستم بخواهید یک رمز تازه برایتان بگذارد.", "Wait a few minutes. If you forgot the password, ask your administrator to set a new one for you.")],
+            [T("«سرور حساب‌های سازمان جواب نمی‌دهد…»", "The message says the company directory does not answer."), T("رمز شما اشتباه نیست و حسابتان قفل نمی‌شود؛ ارتباط کیوسک با سرور سازمان قطع است. چند دقیقه بعد دوباره امتحان کنید یا به مدیر سیستم خبر دهید.", "Your password is not wrong and your account is not locked; the kiosk cannot reach the company's server. Try again in a few minutes or tell your administrator.")],
           ],
-          keywords: T("ورود لاگین رمز نام کاربری sso اکتیو دایرکتوری ldap کد دومرحله ای قفل", "login sign in password username sso active directory ldap two-step code locked"),
+          keywords: T("ورود لاگین رمز نام کاربری sso اکتیو دایرکتوری ldap کد دومرحله ای قفل گوشی همراهم نیست کد بازیابی نمایش رمز چشم", "login sign in password username sso active directory ldap two-step code locked no phone recovery code show password eye"),
         },
         {
           id: "password", title: T("تغییر رمز و ورود دومرحله‌ای", "Changing your password and two-step sign-in"),
@@ -92,6 +95,8 @@
             T("برای روشن کردن ورود دومرحله‌ای، **فعال‌سازی ورود دومرحله‌ای** را بزنید تا یک کد QR (مربع سیاه‌وسفید) روی صفحه نمایش داده شود.", "For two-step sign-in tap **Turn on two-step sign-in**. A QR code appears on the screen."),
             T("یک برنامه تأیید هویت روی گوشی‌تان باز کنید (مثل Google Authenticator یا Microsoft Authenticator)، گزینه «افزودن حساب» و بعد «اسکن کد QR» را بزنید و دوربین گوشی را جلوی کد روی صفحه بگیرید.", "In an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or any TOTP app) choose “Add account”, then scan a QR code, and point the camera at the code."),
             T("برنامه یک کد ۶ رقمی نشان می‌دهد؛ آن را در کادر پایین بنویسید و **فعال کن** را بزنید.", "Type the 6-digit code the app shows in the box below and tap **Turn on**."),
+            T("کیوسک ده **کد بازیابی** نشان می‌دهد. آن‌ها را در فایل ذخیره کنید یا روی کاغذ بنویسید و جای امنی نگه دارید، بعد **کدها را جای امنی نگه داشتم** را روشن کنید و **تمام** را بزنید. این فهرست دیگر نشان داده نمی‌شود.", "The kiosk shows ten **recovery codes**. Save them to a file or write them down and keep them somewhere safe, then turn on **I have kept the codes somewhere safe** and tap **Done**. The list is not shown again."),
+            T("هر وقت گوشی را عوض کردید یا کدهایتان رو به تمام شدن بود، از منوی زیر نامتان **ورود دومرحله‌ای و کدهای بازیابی** را باز کنید. با **ساختن کدهای بازیابی تازه** کدهای قبلی باطل می‌شوند، و با **خاموش کردن** می‌توانید آن را خاموش و روی گوشی تازه دوباره روشن کنید.", "When you change your phone or run low on codes, open **Two-step sign-in and recovery codes** in the menu under your name. **Make new recovery codes** cancels the old ones, and **Turn off** lets you turn it off and then on again with the new phone."),
           ],
           tips: [
             T("رمز تازه باید دست‌کم ۱۲ حرف باشد، دست‌کم سه نوع از این‌ها را داشته باشد: حرف کوچک، حرف بزرگ، عدد و نماد (مثل # یا !)، و نام کاربری شما در آن نباشد.", "New password: at least 12 characters using three of lower case, upper case, digits and symbols, and not the user name."),
@@ -102,11 +107,11 @@
             "Reza created a local account for Sara with the temporary password “Kiosk-Start-2026”. The first time she signs in she picks “Interview#Minister7”, then turns on two-step sign-in with her phone."),
           trouble: [
             [T("«تکرار رمز با رمز تازه یکی نیست.»", "“The two new passwords are different.”"), T("رمز تازه را دوباره با دقت در هر دو خانه بنویسید.", "Type the new password again carefully in both fields.")],
-            [T("گوشی‌ای که برنامه تأیید هویت روی آن بود گم شده است.", "I lost the phone with the authenticator app."), T("از مدیر سیستم بخواهید ورود دومرحله‌ای حسابتان را بازنشانی کند.", "Ask your administrator to reset two-step sign-in for your account.")],
+            [T("گوشی‌ای که برنامه تأیید هویت روی آن بود گم شده است.", "I lost the phone with the authenticator app."), T("در صفحه ورود **گوشی همراهم نیست؛ کد بازیابی دارم** را بزنید و یکی از کدهای بازیابی را بنویسید. اگر کدها را هم ندارید، از مدیر سیستم بخواهید ورود دومرحله‌ای حسابتان را بردارد؛ بعد با رمزتان وارد شوید و دوباره روشنش کنید.", "On the sign-in screen tap **No phone? Use a recovery code** and type one of them. If you don't have the codes either, ask your administrator to reset two-step sign-in for your account; then sign in with your password and turn it on again.")],
             [T("دوربین گوشی کد QR را نمی‌خواند.", "The phone camera does not read the QR code."), T("نور صفحه را بیشتر کنید و گوشی را کمی دورتر بگیرید. اگر باز هم نشد، **دوربین ندارید؟ کلید را دستی وارد کنید** را بزنید و کلید ۳۲ حرفی را که نشان داده می‌شود، در برنامه گوشی با گزینه «وارد کردن کلید» بنویسید.", "Make the screen brighter and hold the phone a little further away. If it still fails, tap **No camera? Type the key instead** and type that 32-character key in the app (its “Enter a setup key” option).")],
             [T("«کد نادرست است» با اینکه کد را درست زدم.", "“Invalid code” although I typed it right."), T("ساعت گوشی باید روی «تنظیم خودکار» باشد. کد هر ۳۰ ثانیه عوض می‌شود؛ صبر کنید کد تازه بیاید و همان را بنویسید.", "The phone's clock must be set automatically (from the network); the code changes every 30 seconds, so type the new one.")],
           ],
-          keywords: T("تغییر رمز پسورد دو مرحله ای totp گوگل آتنتیکیتور امنیت کد qr کیو آر اسکن دوربین", "change password two-step 2fa totp authenticator security qr code scan camera"),
+          keywords: T("تغییر رمز پسورد دو مرحله ای totp گوگل آتنتیکیتور امنیت کد qr کیو آر اسکن دوربین کد بازیابی گوشی گم شد گوشی تازه خاموش کردن", "change password two-step 2fa totp authenticator security qr code scan camera recovery codes lost phone new phone turn off"),
         },
         {
           id: "setup-start", title: T("راه‌اندازی اولیه کیوسک: شروع", "First-run setup of the kiosk: getting started"),
@@ -139,13 +144,14 @@
           pages: [],
           steps: [
             T("دکمه **حالت لمسی** (شکل دست) را بالای صفحه بزنید. تا وقتی این حالت روشن است، دکمه آبی می‌ماند.", "Tap the **Touch mode** button (a hand) at the top. It turns blue while it is on."),
-            T("روی هر کادری که باید در آن چیزی بنویسید بزنید تا صفحه‌کلید پایین صفحه باز شود. با **EN / فا** زبان صفحه‌کلید عوض می‌شود و با **⇧** حروف بزرگ انگلیسی می‌نویسید.", "Tap any text field; the keyboard opens at the bottom. **EN / فا** switches the language and **⇧** gives capital Latin letters."),
+            T("روی هر کادری که باید در آن چیزی بنویسید بزنید تا صفحه‌کلید پایین صفحه باز شود. کلید **فا** یا **EN** زبان صفحه‌کلید را عوض می‌کند، **⇧** حرف بزرگ انگلیسی می‌نویسد (دو بار بزنید تا بماند) و **?!#** نمادهایی مثل @ و $ و & را می‌آورد.", "Tap any text field; the keyboard opens at the bottom. The **فا** or **EN** key switches the language, **⇧** gives a capital letter (tap twice to keep it on) and **?!#** brings symbols such as @, $ and &."),
             T("دکمه **↵** شما را به کادر خالی بعدی می‌برد (مثلاً از نام کاربری به رمز) و در کادر آخر، فرم را می‌فرستد.", "**↵** moves to the next empty field (for example from user name to password) and submits on the last one."),
             T("برای خاموش کردن، همان دکمه دست را دوباره بزنید.", "To turn it off, tap the hand button again."),
           ],
           tips: [
             T("این انتخاب فقط تا وقتی کیوسک باز است می‌ماند؛ اگر صفحه بسته یا دوباره باز شود، کیوسک به حالت همیشگی‌اش برمی‌گردد.", "Your choice lasts for this session only; when the browser is closed or reloaded, the kiosk goes back to its default."),
             T("برای نوشتن رمز و نام کاربری، صفحه‌کلید خودش روی انگلیسی باز می‌شود.", "For passwords and user names the keyboard opens in English by itself."),
+            T("در کادر عددی، صفحه‌کلید عددی باز می‌شود و در کادر رمز، ردیفی از نمادهای پرکاربرد بالای حروف هست.", "A number field opens a number pad, and a password field has a row of common symbols above the letters."),
           ],
           example: T("کیوسک خبرگزاری یک نمایشگر لمسی دیواری دارد. مریم توکلی، تصویربردار، دستکش به دست دارد؛ دکمه دست را می‌زند، دکمه‌ها بزرگ می‌شوند و نام کاربری‌اش را با صفحه‌کلید روی صفحه می‌نویسد.",
             "The newsroom kiosk has a wall-mounted touch screen. Maryam Tavakoli, a camera operator, is wearing gloves; she taps the hand button, the buttons grow, and she types her user name on the on-screen keyboard."),
@@ -153,7 +159,7 @@
             [T("صفحه‌کلید روی دکمه **ورود** افتاده.", "The keyboard covers the **Sign in** button."), T("**↵** را بزنید تا ورود انجام شود، یا صفحه را کمی به بالا بکشید.", "Tap **↵** to submit, or scroll the page up a little.")],
             [T("صفحه‌کلید باز نمی‌شود.", "The keyboard doesn't open."), T("ببینید دکمه دست آبی باشد، بعد دوباره روی کادر بزنید.", "Make sure the hand button is blue, then tap the field again.")],
           ],
-          keywords: T("لمسی تاچ صفحه کلید مجازی دکمه بزرگ کیوسک دیواری دست", "touch screen on-screen keyboard osk bigger buttons kiosk hand"),
+          keywords: T("لمسی تاچ صفحه کلید مجازی دکمه بزرگ کیوسک دیواری دست نماد علامت عدد سمبل دلار اند", "touch screen on-screen keyboard osk bigger buttons kiosk hand symbols numbers special characters dollar"),
         },
         {
           id: "look", title: T("زبان، ظاهر روشن و تیره", "Language, light and dark look"),
@@ -200,7 +206,10 @@
             T("**بررسی**: کیوسک محتوای فایل‌ها را نگاه می‌کند تا نوع واقعی آن‌ها را بفهمد و فهرست نهایی را نشان می‌دهد ([[step-review]]).", "**Review**: the kiosk reads what the files really are and shows the final list ([[step-review]])."),
             T("**اسکن و انتقال**: آنتی‌ویروس‌ها فایل‌ها را بررسی می‌کنند و فقط فایل‌های سالم به مقصد فرستاده می‌شوند ([[step-run]]).", "**Scan & transfer**: the engines check the files and clean files are copied ([[step-run]])."),
           ],
-          tips: [T("با دکمه برگشت (پایین صفحه، کنار دکمه اصلی) به قدم قبل برمی‌گردید و انتخاب‌هایتان از بین نمی‌رود.", "The back button next to the main button (at the bottom) returns to the previous step; your choices are kept.")],
+          tips: [
+            T("با دکمه برگشت (پایین صفحه، کنار دکمه اصلی) به قدم قبل برمی‌گردید و انتخاب‌هایتان از بین نمی‌رود.", "The back button next to the main button (at the bottom) returns to the previous step; your choices are kept."),
+            T("اگر فقط می‌خواهید بدانید حافظه سالم است یا نه، لازم نیست چیزی منتقل کنید ([[check-only]]).", "If you only want to know whether a drive is safe, you don't have to transfer anything ([[check-only]])."),
+          ],
           example: T("سارا: حافظه «SanDisk 64GB» ← همه فایل‌های مجاز ← پروژه «مصاحبه وزیر» به «آرشیو خبر» ← ۲۴۰ فایل آماده ← شروع اسکن و انتقال.", "Sara: drive “SanDisk 64GB” → All allowed files → project “Minister interview” to “News archive” → 240 files ready → Scan and transfer."),
           keywords: T("مراحل قدم ها روند انتقال شروع", "steps flow how to transfer start"),
         },
@@ -238,6 +247,7 @@
             T("حافظه‌های ویندوزی: NTFS، exFAT و FAT32. حافظه‌ای که با BitLocker قفل شده با رمز یا کلید بازیابی‌اش باز می‌شود ([[unlock-drive]]).", "Windows formats: NTFS, exFAT and FAT32. A BitLocker drive opens with its password or recovery key ([[unlock-drive]])."),
             T("حافظه‌های مک: APFS (مک‌های امروزی)، Mac OS Extended یا HFS+ (مک‌های قدیمی‌تر) و exFAT. حافظه APFS که با FileVault رمز دارد، با همان رمز باز می‌شود.", "Mac formats: APFS (today's Macs), Mac OS Extended or HFS+ (older Macs) and exFAT. An APFS drive encrypted with FileVault opens with its password."),
             T("حافظه‌های لینوکسی: ext4، XFS و Btrfs، و حافظه رمزدار LUKS با رمزش.", "Linux formats: ext4, XFS and Btrfs, and encrypted LUKS with its password."),
+            T("گوشی و دوربین با کابل: به طور پیش‌فرض خاموش است. اگر سازمان شما آن را روشن کرده باشد، گوشی اندروید را وصل کنید، قفل صفحه‌اش را باز کنید و در اعلان USB گوشی «انتقال فایل» را انتخاب کنید؛ دوربین را روشن کنید. آیفون با کابل خوانده نمی‌شود.", "Phones and cameras by cable are off by default. Where your organisation turned them on: connect the Android phone, unlock its screen and choose “File transfer” in the phone's USB notification; switch the camera on. An iPhone cannot be read by cable."),
           ],
           tips: [
             T("فایل‌هایی که مک، ویندوز یا دوربین برای کار خودشان می‌سازند (مثل .DS_Store، ._ ، .Trashes، $RECYCLE.BIN و فایل‌های فهرست دوربین) خودکار کنار گذاشته می‌شوند و جزو فایل‌های شما حساب نمی‌شوند.", "Mac and Windows system files (.DS_Store, ._ files, .Trashes, $RECYCLE.BIN, camera index files and the like) are left out by themselves and are not counted as your files."),
@@ -247,8 +257,9 @@
           example: T("سارا یک SSD سامسونگ T7 دارد که روی مک با APFS آماده شده و یک هارد قدیمی WD که در ویندوز با NTFS آماده شده. هر دو را وصل می‌کند؛ هر دو با نوعشان روی صفحه می‌آیند و فایل‌هایشان خوانده می‌شود.", "Sara has a Samsung T7 SSD formatted APFS on a Mac and an old WD hard disk with Windows NTFS. She plugs in both; both appear with their kind and format and their files can be read."),
           trouble: [
             [T("«فایل‌سیستم … پشتیبانی نمی‌شود»", "“File system … is not supported”"), T("[[p-drive-unreadable]] را ببینید.", "See [[p-drive-unreadable]].")],
+            [T("گوشی یا دوربینی که با کابل وصل کرده‌ام دیده نمی‌شود.", "My phone or camera on a cable is not shown."), T("احتمالاً این کار روی کیوسک شما خاموش است. ساده‌ترین راه: کارت حافظه دوربین را در کارت‌خوان بگذارید، یا فایل‌های گوشی را روی یک فلش بریزید. اگر روی صفحه نوشته «هنوز فایلی نشان نمی‌دهد»، قفل گوشی را باز کنید و «انتقال فایل» را انتخاب کنید؛ اگر نوشته «اشکال‌زدایی USB یا اشتراک اینترنت روشن است»، آن را در تنظیمات گوشی خاموش کنید و کابل را دوباره وصل کنید.", "It is probably turned off on your kiosk. The easy way: put the camera's card in a card reader, or copy the phone's files to a USB stick. If the screen says the phone shows no files yet, unlock it and choose “File transfer”; if it says USB debugging or tethering is on, turn that off in the phone's settings and connect the cable again.")],
           ],
-          keywords: T("مک ویندوز apfs hfs ntfs exfat fat32 ext4 bitlocker filevault luks قالب فرمت حافظه پشتیبانی کارت حافظه دوربین cfexpress dvd", "mac windows apfs hfs ntfs exfat fat32 ext4 bitlocker filevault luks format file system supported camera card cfexpress dvd"),
+          keywords: T("مک ویندوز apfs hfs ntfs exfat fat32 ext4 bitlocker filevault luks قالب فرمت حافظه پشتیبانی کارت حافظه دوربین cfexpress dvd گوشی موبایل اندروید آیفون دوربین کابل mtp ptp", "mac windows apfs hfs ntfs exfat fat32 ext4 bitlocker filevault luks format file system supported camera card cfexpress dvd phone mobile android iphone camera cable mtp ptp"),
         },
         {
           id: "unlock-drive", title: T("باز کردن حافظه رمزگذاری‌شده (BitLocker، FileVault)", "Opening an encrypted drive (BitLocker, FileVault)"),
@@ -263,6 +274,7 @@
             T("رمز فقط برای همین یک بار به کار می‌رود؛ در هیچ گزارش یا فایلی نوشته نمی‌شود. با جدا کردن حافظه، دوباره قفل می‌شود.", "The password is used only this once; it is never written to a report or file. When the drive is ejected it is locked again."),
             T("اگر رمز پنج بار اشتباه وارد شود، تا ۱۵ دقیقه دیگر نمی‌توانید آن حافظه را باز کنید و مدیر سیستم هم از آن باخبر می‌شود.", "Five wrong passwords lock the drive for 15 minutes, and the administrator sees it in the events."),
             T("کلید بازیابی BitLocker معمولاً یکی از این جاهاست: حساب مایکروسافتِ صاحب حافظه (account.microsoft.com/devicerecoverykey)، فایل یا کاغذی که موقع روشن کردن BitLocker ذخیره یا چاپ شد، یا نزد واحد فناوری اطلاعات.", "The BitLocker recovery key is usually in the owner's Microsoft account (account.microsoft.com/devicerecoverykey), in the file or printout saved when BitLocker was turned on, or with IT."),
+            T("با دکمه چشم کنار کادر می‌توانید رمزی را که نوشته‌اید ببینید.", "The eye button next to the field shows the password you typed."),
           ],
           example: T("حافظه سازمانی علی با BitLocker قفل است. علی روی آن می‌زند، رمز «Ali-Proj-2026» را می‌نویسد و **باز کردن** را می‌زند؛ فایل‌های پروژه‌اش نشان داده می‌شوند.", "Ali's company stick is locked with BitLocker. He taps it, types the password “Ali-Proj-2026” and taps **Unlock**; his project files appear."),
           trouble: [
@@ -287,6 +299,7 @@
             T("برای دیدن نوع فایل‌هایی که اجازه انتقالشان را دارید، **فرمت‌هایی که نقش … می‌تواند منتقل کند** را (زیر گزینه‌ها) باز کنید. اگر فهرست بلند است، پسوند فایل‌تان (مثلاً mov) را در کادر جستجوی آن بنویسید.", "Open **Formats your role … can transfer** under the options to see the allowed formats. If the list is long, type your file's format in its search, for example mov."),
             T("فایل‌هایی که فرمتشان مجاز نیست، در قدم «بررسی» جداگانه نشان داده می‌شوند و منتقل نمی‌شوند.", "Files whose format is not allowed are shown apart on the review step and are not transferred."),
             T("کنار هر فایل فشرده (zip، 7z، rar، tar) یک پوشه تازه با نام «…-extracted» دیده می‌شود که محتوای همان فایل فشرده است؛ مثل یک پوشه معمولی بازش کنید و علامت بزنید ([[archives]]).", "Next to every archive (zip, 7z, rar, tar) a new folder named “…-extracted” appears; open and tick it like a normal folder ([[archives]])."),
+            T("با **فقط بررسی کل حافظه، بدون انتقال** کیوسک فقط می‌گوید چیز خطرناکی روی حافظه هست یا نه ([[check-only]]).", "**Only check the whole drive, no transfer** just tells you whether something dangerous is on the drive ([[check-only]])."),
           ],
           example: T("سارا فقط پوشه «DCIM/101CANON» را لازم دارد. **خودم انتخاب می‌کنم** را می‌زند، وارد DCIM می‌شود و جلوی 101CANON علامت می‌زند. پایین صفحه نوشته می‌شود «۱ مورد انتخاب شد».", "Sara only needs the folder “DCIM/101CANON”. She taps **Let me choose**, goes into DCIM and ticks 101CANON. The bottom bar says “1 selected”."),
           trouble: [
@@ -295,6 +308,28 @@
             [T("فرمت فایل من در فهرست نیست.", "My file's format is not in the list."), T("[[p-format]] را ببینید.", "See [[p-format]].")],
           ],
           keywords: T("انتخاب فایل پوشه همه فایل ها تیک فرمت مجاز", "choose files folders select all tick allowed formats"),
+        },
+        {
+          id: "check-only", roles: ["kiosk"], title: T("فقط بررسی حافظه، بدون انتقال", "Only checking a drive, no transfer"),
+          summary: T("کیوسک همه فایل‌های حافظه را با آنتی‌ویروس‌ها بررسی می‌کند و نتیجه را می‌گوید. چیزی جایی فرستاده نمی‌شود و چیزی روی حافظه عوض یا پاک نمی‌شود.", "The kiosk checks every file on the drive with its antivirus engines and tells you the result. Nothing is sent anywhere, and nothing on the drive is changed or deleted."),
+          shots: [{ img: "kiosk-check", cap: T("نتیجه «فقط بررسی»: حافظه سالم است و هنوز چیزی منتقل نشده.", "The result of “only check”: the drive is clean and nothing has been transferred.") }],
+          pages: [], where: { view: "kiosk" },
+          steps: [
+            T("حافظه را وصل کنید و انتخابش کنید ([[step-drive]]).", "Plug in the drive and pick it ([[step-drive]])."),
+            T("در قدم «فایل‌ها» **فقط بررسی کل حافظه، بدون انتقال** را بزنید. اگر با **خودم انتخاب می‌کنم** چند پوشه یا فایل را علامت زده باشید، این گزینه می‌شود **فقط بررسی انتخاب‌شده‌ها، بدون انتقال**.", "On the “Files” step tap **Only check the whole drive, no transfer**. If you ticked some folders or files with **Let me choose**, it becomes **Only check what I picked, no transfer**."),
+            T("پیشرفت را روی صفحه ببینید و تا پایان کار حافظه را بیرون نکشید. با **لغو بررسی** هر وقت خواستید متوقفش کنید.", "Watch the progress and leave the drive in until it ends. **Cancel the check** stops it at any time."),
+            T("نتیجه را بخوانید. **فایل خطرناکی پیدا نشد**: همه فایل‌ها بررسی شدند و سالم‌اند. **این حافظه فایل خطرناک دارد**: حافظه را به رایانه دیگری نزنید و به واحد فناوری اطلاعات بدهید. **بعضی فایل‌ها بررسی نشدند**: چند فایل خوانده نشد یا خیلی بزرگ بود، پس نمی‌شود گفت همه حافظه سالم است.", "Read the result. **Nothing dangerous was found**: every file was checked and is clean. **This drive has dangerous files**: don't plug it into another computer; hand it to IT. **Some files were not checked**: a few could not be read or were too large, so the whole drive cannot be called safe."),
+            T("اگر سالم بود و می‌خواهید فایل‌ها را بفرستید، **انتقال فایل‌ها** را بزنید؛ وگرنه حافظه را جدا کنید.", "If it is safe and you want to send the files, tap **Transfer the files**; otherwise eject the drive."),
+          ],
+          tips: [
+            T("این بررسی در **انتقال‌های من** ثبت می‌شود تا بعداً هم بتوانید نتیجه‌اش را ببینید ([[history]]).", "The check is kept in **My transfers**, so you can look at its result later ([[history]])."),
+          ],
+          example: T("مهمان اداره می‌خواهد فلشش را به رایانه اتاق جلسه بزند. سارا آن را به کیوسک وصل می‌کند و «فقط بررسی کل حافظه» را می‌زند؛ دو دقیقه بعد می‌بیند یکی از ۸۶ فایل آلوده است و فلش را به واحد فناوری اطلاعات می‌دهد.", "A visitor wants to use a USB stick in the meeting room. Sara plugs it into the kiosk and taps “Only check the whole drive”; two minutes later one of its 86 files turns out to be infected and she hands the stick to IT."),
+          trouble: [
+            [T("گزینه «فقط بررسی» را نمی‌بینم.", "I don't see the “Only check” option."), T("سازمان شما آن را خاموش کرده است؛ از مدیر سیستم بپرسید.", "Your organisation turned it off; ask your administrator.")],
+            [T("فایل‌هایی که نقش من اجازه انتقالشان را ندارد هم بررسی می‌شوند؟", "Are files my role may not transfer checked too?"), T("بله، همه فایل‌ها بررسی می‌شوند. در نتیجه نوشته می‌شود انتقال چند فایل برای نقش شما مجاز نیست.", "Yes, every file is checked. The result says how many of them your role may not transfer.")],
+          ],
+          keywords: T("فقط بررسی اسکن بدون انتقال ویروس فلش سالم مهمان", "only check scan without transfer virus usb safe guest"),
         },
         {
           id: "archives", title: T("فایل‌های فشرده (zip، rar، 7z، tar)", "Archives (zip, rar, 7z, tar)"),
@@ -311,6 +346,7 @@
             T("هیچ فایلی جای فایل دیگری را نمی‌گیرد: نام پوشه تازه هیچ‌وقت با پوشه‌ای که روی حافظه هست یکی نمی‌شود، و اگر داخل فایل فشرده دو فایل هم‌نام باشد، به آخر نام یکی از آن‌ها «(2)» اضافه می‌شود.", "The new folder never takes the name of a folder already on the drive and no file is overwritten; two files with the same name inside one archive get “(2)”."),
             T("اگر داخل فایل فشرده، فایل فشرده دیگری باشد، تا سه لایه باز می‌شود. رمز جایی ذخیره نمی‌شود و وقتی حافظه را جدا کنید، هر چه باز شده بود از کیوسک پاک می‌شود.", "An archive inside an archive opens too, up to three levels. The password is not stored; when the drive is ejected, the opened content is removed from the kiosk."),
             T("خودِ فایل فشرده منتقل نمی‌شود؛ فایل‌های داخل آن منتقل می‌شوند.", "The archive file itself is not transferred; the files inside it are."),
+            T("اگر چند فایل فشرده در یک پوشه اسم یکسانی داشته باشند (مثل a.zip و a.rar)، برای هر کدام پوشه جداگانه‌ای ساخته می‌شود و هیچ فایلی گم نمی‌شود.", "When several archives in one folder share a name (such as a.zip and a.rar), each gets a folder of its own and no file is lost."),
           ],
           example: T("همکار سارا عکس‌ها را در فایل رمزدار «gallery.rar» برایش فرستاده است. سارا روی «gallery-extracted» می‌زند، رمز را می‌نویسد، پوشه را علامت می‌زند و ادامه می‌دهد. در آرشیو، عکس‌ها در «gallery-extracted» هستند.", "Sara's fellow reporter sent the photos in “gallery.rar” with a password. Sara taps “gallery-extracted”, types the password, ticks the folder and continues. In the archive the photos are in “gallery-extracted”."),
           trouble: [
@@ -334,6 +370,7 @@
           tips: [
             T("در **محدودیت‌های نقش شما** (زیر فرم) می‌بینید هر فایل حداکثر چقدر می‌تواند بزرگ باشد، هر انتقال حداکثر چه حجمی و چند فایل می‌تواند داشته باشد.", "**Your role's limits** under the form shows the largest file, the size per transfer and the number of files."),
             T("نام پروژه، نام پوشه‌ای می‌شود که فایل‌ها در آرشیو در آن ذخیره می‌شوند. لازم نیست تاریخ یا نام خودتان را در آن بنویسید؛ کیوسک خودش آن‌ها را اضافه می‌کند.", "The project name becomes the archive folder name, so don't add the date or your name; the kiosk adds them itself."),
+            T("تاریخی که در نام پوشه مقصد می‌آید، تاریخ محلی همان روز است.", "The date in the destination's folder name is the local date of that day."),
           ],
           example: T("سارا «مصاحبه وزیر» را می‌نویسد و «آرشیو خبر» را انتخاب می‌کند. فایل‌ها در آرشیو در پوشه‌ای مثل 2026-12-01/s.ahmadi/مصاحبه وزیر_… ذخیره می‌شوند.", "Sara types “Minister interview” and picks “News archive”. In the archive the files land in a folder like 2026-12-01/s.ahmadi/Minister interview_…"),
           trouble: [
@@ -433,7 +470,7 @@
         },
         {
           id: "results", title: T("نتیجه انتقال یعنی چه؟", "What does the result mean?"),
-          summary: T("انتقال شش نتیجه ممکن دارد؛ هر کدام می‌گوید چه اتفاقی افتاد و حالا باید چه کنید.", "There are six possible results; each says what happened and what to do next."),
+          summary: T("صفحه پایان می‌گوید چه اتفاقی افتاد و حالا باید چه کنید. نتیجه‌های ممکن این‌ها هستند.", "The last screen says what happened and what to do next. These are the possible results."),
           shots: [{ img: "kiosk-5-details", cap: T("«گزارش فایل به فایل»: نظر هر آنتی‌ویروس درباره تک‌تک فایل‌ها.", "“File-by-file report”: every engine's result for each file.") }],
           pages: [],
           steps: [
@@ -442,6 +479,7 @@
             T("**بدافزار پیدا شد** یا **فایل جعلی پیدا شد**: برای امنیت، هیچ فایلی از این انتقال در آرشیو نگه داشته نشد. حافظه را بیرون بیاورید و به واحد فناوری اطلاعات بدهید.", "**Malware found** or **A disguised file was found**: for safety no file from this transfer was kept. Remove the drive and hand it to IT."),
             T("**انتقال لغو شد**: فایل‌هایی که نیمه‌کاره منتقل شده بودند پاک شدند؛ هر وقت خواستید دوباره شروع کنید.", "**Transfer cancelled**: partly copied files were removed; start again any time."),
             T("**انتقال طبق قوانین سازمان متوقف شد** و **انتقال انجام نشد**: دوباره امتحان کنید یا به مدیر خبر دهید.", "**Stopped by policy** and **The transfer failed**: try again or tell your administrator."),
+            T("در گزارش، «بررسی نشد» کنار یک فایل یعنی یکی از آنتی‌ویروس‌ها نتوانست آن را کامل بررسی کند (مثلاً چون خیلی بزرگ بود)؛ این فایل منتقل نمی‌شود ولی آلوده هم حساب نمی‌شود ([[p-format]]).", "In the report, “Not checked” next to a file means an engine could not check it completely (because it was too large, for example); the file is not transferred, but it is not called infected either ([[p-format]])."),
             T("در پایان یکی از این‌ها را بزنید: **جدا کردن امن حافظه**، **انتقال جدید** یا **خروج**. با **گزارش فایل به فایل** رسید کامل باز می‌شود.", "Then tap **Eject the drive**, **New transfer** or **Sign out**. **File-by-file report** opens the full receipt."),
           ],
           example: T("روی حافظه علی رضایی فایلی هست که اسمش شبیه عکس است ولی در واقع یک برنامه است. نتیجه «فایل جعلی پیدا شد» است، هیچ فایلی آرشیو نمی‌شود و علی حافظه را به واحد فناوری اطلاعات می‌برد.", "Ali Rezaei's drive has a file named like a photo that is really a program. The result is “A disguised file was found”, no file is archived and Ali takes the drive to IT."),
@@ -457,11 +495,15 @@
             T("روی یک انتقال بزنید تا **رسید انتقال** باز شود؛ در آن کاربر، مقصد، حافظه، نتیجه و شماره انتقال آمده است.", "Tap a transfer to open its **Transfer receipt** with the user, destination, drive, result and ID."),
             T("جدول پایین رسید نشان می‌دهد هر فایل چه شد و نتیجه بررسی‌اش چه بود.", "The table under the receipt shows each file's status and check result."),
             T("اگر نرم‌افزاری منتظر تأیید مدیر بوده، بالای جدول وضعیتش آمده است: **منتظر تأیید مدیر**، **تأیید شد و به مقصد رسید** (با پوشه‌ای که در آن ذخیره شد)، **رد شد** (با توضیح مدیر) یا **کسی تأیید نکرد و پاک شد** ([[software-wait]]).", "If a program waited for an administrator, its state is above the table: **Waiting for approval**, **Approved and delivered** (with the folder it went to), **Turned down** (with the administrator's note) or **Nobody approved it; deleted** ([[software-wait]])."),
+            T("اگر رسید کاغذی یا PDF لازم دارید، روی رایانه خودتان همین رسید را باز کنید و **چاپ یا ذخیره PDF** را بزنید. رسید جای امضای تحویل‌دهنده و گیرنده هم دارد. روی صفحه خود کیوسک چاپ نمی‌شود و این دکمه نیست.", "For a paper or PDF receipt, open the same receipt on your own computer and tap **Print or save as PDF**. It has room for the signatures of the person handing over and the person receiving. The kiosk's own screen cannot print, so the button is not there."),
             T("با **انتقال جدید** به قدم اول برمی‌گردید.", "**New transfer** takes you back to step one."),
           ],
-          tips: [T("وقتی با واحد فناوری اطلاعات تماس می‌گیرید، شماره انتقال را بگویید؛ با آن همه جزئیات پیدا می‌شود.", "Give the transfer ID when you call IT; everything can be found with it.")],
+          tips: [
+            T("وقتی با واحد فناوری اطلاعات تماس می‌گیرید، شماره انتقال را بگویید؛ با آن همه جزئیات پیدا می‌شود.", "Give the transfer ID when you call IT; everything can be found with it."),
+            T("اگر فقط حافظه را بررسی کرده باشید، آن هم اینجا با عنوان «فقط بررسی، بدون انتقال» آمده است ([[check-only]]).", "A drive you only checked is listed here too, as “Check only, no transfer” ([[check-only]])."),
+          ],
           example: T("دبیر بخش می‌پرسد عکس‌های دیروز کجا رفتند. سارا در «انتقال‌های من» انتقال «نمایشگاه کتاب» را باز می‌کند: ۱۱۲ فایل سالم به «آرشیو عکس».", "The section editor asks where yesterday's photos went. Sara opens the “Book fair” transfer in “My transfers”: 112 clean files to “Photo archive”."),
-          keywords: T("انتقال های من سابقه تاریخچه رسید گزارش شناسه", "my transfers history receipt report id"),
+          keywords: T("انتقال های من سابقه تاریخچه رسید گزارش شناسه چاپ پرینت pdf رسید کاغذی", "my transfers history receipt report id print pdf paper receipt"),
         },
         {
           id: "software-wait", roles: ["kiosk"], title: T("برنامه یا فایل نصبم «منتظر تأیید مدیر» است", "My program or installer is “Waiting for approval”"),
@@ -568,7 +610,10 @@
             T("**جزئیات برای مدیر سیستم** را باز کنید و به مدیر نشان دهید، یا **درخواست پشتیبانی** را بزنید ([[request-support]]).", "Open **Details for the administrator** and show it to your administrator, or tap **Request support** ([[request-support]])."),
           ],
           example: T("صبح بعد از قطعی برق، آنتی‌ویروس ClamAV هنوز در حال آماده شدن است. سه دقیقه بعد صفحه خودش به «حافظه را به کیوسک وصل کنید» برمی‌گردد.", "In the morning after a power cut, ClamAV hasn't loaded its database yet. Three minutes later the screen returns to “Plug in your drive” by itself."),
-          keywords: T("انتقال ممکن نیست مسدود موتور آماده نیست آنتی ویروس", "transfers paused blocked engines not ready"),
+          trouble: [
+            [T("نوشته «کیوسک در حال ارتقاست».", "It says “The kiosk is being upgraded”."), T("نسخه تازه برنامه در حال نصب است. چند دقیقه صبر کنید و کیوسک را خاموش نکنید؛ خودش دوباره آماده می‌شود.", "A new version is being installed. Wait a few minutes and don't turn the kiosk off; it comes back by itself.")],
+          ],
+          keywords: T("انتقال ممکن نیست مسدود موتور آماده نیست آنتی ویروس ارتقا نسخه تازه", "transfers paused blocked engines not ready upgrade being upgraded"),
         },
         {
           id: "p-no-drive", roles: ["kiosk"], title: T("حافظه پیدا نمی‌شود", "The drive doesn't appear"),
@@ -613,8 +658,10 @@
             [T("دلیل نوشته «کلید خصوصی» یا «پیوست خطرناک».", "The reason says “private key” or “dangerous attachment”."), T("فایل گواهی کلید خصوصی دارد، یا ایمیل پیوستی دارد که برنامه است. این برای شما مجاز نیست؛ گواهی را بدون کلید خصوصی بیاورید یا ایمیل را بدون آن پیوست ذخیره کنید، یا از مدیر بپرسید.", "The certificate holds a private key, or the e-mail has an attachment that is a program. Your role does not allow that; bring the certificate without its private key or save the e-mail without that attachment, or ask your administrator.")],
             [T("دلیل نوشته «خطای آنتی‌ویروس» و «still starting» (در حال آماده شدن).", "The reason says “AV engine error” and “still starting”."), T("کیوسک تازه روشن شده و یکی از آنتی‌ویروس‌ها هنوز آماده نیست. کیوسک تا آماده شدنش هیچ رأیی از آن قبول نمی‌کند، تا فایل سالمی به‌اشتباه آلوده حساب نشود. دو سه دقیقه صبر کنید و دوباره منتقل کنید؛ اگر باز تکرار شد، به مدیر خبر دهید.", "The kiosk has just been turned on and one engine is not ready yet. Until it is, the kiosk accepts no verdict from it, so a clean file is never called infected by mistake. Wait two or three minutes and transfer again; if it happens again, tell your administrator.")],
             [T("دلیل نوشته «محتوای فعال در سند».", "The reason says “active content in the document”."), T("داخل سند کدی هست که می‌تواند خودکار اجرا شود (ماکرو، اسکریپت یا شیء جاسازی‌شده)، و این برای شما مجاز نیست. یک نسخه بدون ماکرو از سند بسازید (مثلاً به جای docm با پسوند docx ذخیره کنید، یا با Print to PDF یک PDF بگیرید)، یا از مدیر بپرسید.", "The document has macros, scripts or an embedded object and your role does not allow them. Save a copy without macros (docx instead of docm, or Print to PDF) or ask your administrator.")],
+            [T("کنار فایل بزرگم نوشته «بررسی نشد» یا «بزرگ‌تر از حد آنتی‌ویروس».", "My big file says “Not checked”, or that it is over an engine's limit."), T("بعضی آنتی‌ویروس‌ها فایل خیلی بزرگ را کامل نمی‌خوانند (برای ClamAV این حد ۲ گیگابایت است). کیوسک فایلی را که کامل بررسی نشده سالم حساب نمی‌کند. اگر می‌شود فایل را به چند بخش کوچک‌تر تقسیم کنید، وگرنه به مدیر سیستم بگویید.", "Some engines cannot read a very large file to the end (for ClamAV the limit is 2 GB). The kiosk never calls a file clean when it was not checked completely. Split the file into smaller parts if you can, or tell your administrator.")],
+            [T("سند یا PDF من منتقل شد، ولی ماکرو یا فرم داخلش کار نمی‌کند.", "My document or PDF was transferred, but its macro or script no longer works."), T("سازمان شما خواسته بخش‌های اجرایی سندها (ماکرو، اسکریپت) پیش از انتقال برداشته شوند. متن و ظاهر سند همان است. اگر نسخه دست‌نخورده لازم دارید، از مدیر بپرسید.", "Your organisation has the active parts of documents (macros, scripts) removed before the transfer. The text and look stay the same. If you need the untouched file, ask your administrator.")],
           ],
-          keywords: T("فرمت غیرمجاز منتقل نشد کنار گذاشته شد سقف حجم ماکرو محتوای فعال نرم افزار برنامه نصب تأیید منتظر تأیید کلید خصوصی", "format not allowed left out skipped limit size macro active content software installer approval waiting private key"),
+          keywords: T("فرمت غیرمجاز منتقل نشد کنار گذاشته شد سقف حجم ماکرو محتوای فعال نرم افزار برنامه نصب تأیید منتظر تأیید کلید خصوصی خطای بررسی فایل بزرگ ۲ گیگابایت ماکرو برداشته شد", "format not allowed left out skipped limit size macro active content software installer approval waiting private key scan error large file 2 gb macro removed"),
         },
         {
           id: "p-json-files", roles: ["kiosk"], title: T("دو فایل json کنار فایل‌های منتقل‌شده", "Two .json files next to my transferred files"),
@@ -683,6 +730,9 @@
             T("حافظه را جدا کنید و به واحد فناوری اطلاعات بدهید.", "Eject the drive and hand it to IT."),
             T("فایل آلوده به هیچ مقصدی نمی‌رود و به‌صورت رمزگذاری‌شده در قرنطینه کیوسک نگه داشته می‌شود؛ لازم نیست شما کاری با آن بکنید.", "The infected file stays encrypted in the kiosk's quarantine and goes to no destination; you don't need to do anything with it."),
           ],
+          tips: [
+            T("اگر مطمئن‌اید فایل سالم است و آنتی‌ویروس اشتباه کرده، شماره انتقال و نام فایل را به مدیر سیستم بگویید. فایل در قرنطینه مانده و پس از بررسی می‌شود آن را بازگرداند؛ پس لازم نیست دوباره بیاورید.", "If you are sure the file is safe and the antivirus is wrong, give the administrator the transfer ID and the file's name. It is still in quarantine and can be released after a review, so you don't have to bring it again."),
+          ],
           example: T("آنتی‌ویروس کسپرسکی (KESL) در یک فایل ZIP داخل پوشه عکس‌ها ویروس تروجان پیدا کرد. هیچ فایلی از آن انتقال آرشیو نشد.", "KESL found a trojan in a file inside the photo folder. No file from that transfer was archived."),
           keywords: T("بدافزار ویروس آلوده تروجان", "malware virus infected trojan"),
         },
@@ -693,13 +743,14 @@
           steps: [
             T("ببینید صفحه‌کلید روی انگلیسی باشد و Caps Lock روشن نباشد.", "Check the keyboard language and Caps Lock."),
             T("بعد از چند تلاش ناموفق، چند دقیقه صبر کنید.", "After several failed attempts, wait a few minutes."),
+            T("اگر کد گوشی را ندارید، با کد بازیابی وارد شوید؛ اگر کد بازیابی هم ندارید، از مدیر بخواهید ورود دومرحله‌ای حسابتان را بردارد ([[password]]).", "If you don't have the phone code, use a recovery code; without those, ask your administrator to reset two-step sign-in for your account ([[password]])."),
             T("اگر باز هم نشد، از مدیر بخواهید رمز تازه‌ای برایتان بگذارد یا حسابتان را فعال کند. دکمه **درخواست پشتیبانی** در نوار بالا بدون ورود هم کار می‌کند ([[request-support]]).", "If it still fails, ask your administrator to set a new password or activate your account. **Request support** in the top bar works without signing in too ([[request-support]])."),
           ],
           example: T("صفحه‌کلید نیما روی فارسی مانده بود؛ با زدن EN روی صفحه‌کلیدِ روی صفحه، توانست وارد شود.", "Nima had left the keyboard in Persian; with EN on the on-screen keyboard he got in."),
           trouble: [
             [T("«Operator sign-in is only allowed at the kiosk terminal»", "“Operator sign-in is only allowed at the kiosk terminal”"), T("کاربران فقط از روی صفحه خود کیوسک می‌توانند وارد شوند، نه از رایانه دیگر. کنار خود کیوسک بروید و از همان‌جا وارد شوید.", "The kiosk accepts users only at its own screen. Sign in at the kiosk itself.")],
           ],
-          keywords: T("ورود نمی شود رمز فراموش قفل شبکه قطع ادمین محلی", "can't sign in forgot password locked network down local admin"),
+          keywords: T("ورود نمی شود رمز فراموش قفل شبکه قطع ادمین محلی گوشی گم شده کد بازیابی دومرحله ای", "can't sign in forgot password locked network down local admin lost phone recovery code two-step"),
         },
       ],
     },
@@ -713,6 +764,7 @@
     [T("فایل‌سیستم (قالب حافظه)", "File system (drive format)"), T("روشی که فایل‌ها روی حافظه نگه داشته می‌شوند؛ مثل NTFS در ویندوز، APFS در مک یا exFAT در کارت دوربین.", "How files are laid out on a drive, such as Windows NTFS, Mac APFS or a camera card's exFAT.")],
     [T("BitLocker / FileVault", "BitLocker / FileVault"), T("قفل رمزی حافظه در ویندوز و مک. بدون رمز یا کلید بازیابی، هیچ فایلی روی حافظه خواندنی نیست.", "Drive encryption on Windows and Mac. Without the password or recovery key, nothing on the drive can be read.")],
     [T("کلید بازیابی", "Recovery key"), T("یک عدد ۴۸ رقمی که حافظه BitLocker را به جای رمز باز می‌کند.", "BitLocker's 48-digit number that opens the drive instead of the password.")],
+    [T("کد بازیابی", "Recovery code"), T("کدی یک‌بارمصرف برای ورود، وقتی گوشی همراهتان نیست. موقع روشن کردن ورود دومرحله‌ای ده کد می‌گیرید.", "A one-time code for signing in when you don't have your phone. You get ten when you turn on two-step sign-in.")],
     [T("فایل فشرده", "Archive"), T("یک فایل (zip، rar، 7z، tar) که چند فایل و پوشه را در خودش جا داده است. کیوسک محتوای آن را به شکل یک پوشه تازه با نام «…-extracted» نشان می‌دهد.", "One file (zip, rar, 7z, tar) that holds several files and folders. The kiosk shows it as a new folder named “…-extracted”.")],
     [T("بمب فشرده", "Zip bomb"), T("فایل فشرده کوچکی که وقتی باز شود، حجم بسیار زیادی می‌سازد تا دستگاه را از کار بیندازد. کیوسک چنین فایلی را باز نمی‌کند.", "A small archive that expands to a huge size to break the computer; the kiosk refuses to open it.")],
     [T("فایل خراب", "Damaged file"), T("فایلی که نیمه‌کاره یا خراب است یا محتوایش برای هیچ فرمت شناخته‌شده‌ای جور نیست. منتقل نمی‌شود، ولی جعلی هم حساب نمی‌شود و انتقال بقیه فایل‌ها را متوقف نمی‌کند.", "A file that is cut short, broken or whose content fits no known format. It is not transferred, but it is not disguised and does not stop the other files.")],
@@ -742,7 +794,7 @@
 
   /* "How do I…" list on the guide's first page (section ids). The admin list is in backend/app/admin_guide.js. */
   const QUICK = {
-    all: ["mav-scan", "mav-results", "flow", "step-files", "step-review", "archives", "unlock-drive", "secure-storage", "results", "p-format", "history"],
+    all: ["mav-scan", "mav-results", "flow", "step-files", "step-review", "archives", "check-only", "unlock-drive", "secure-storage", "results", "p-format", "history"],
   };
 
   window.KMGuide = { chapters: CHAPTERS, words: WORDS, quick: QUICK };

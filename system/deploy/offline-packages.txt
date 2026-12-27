@@ -1,0 +1,67 @@
+# Every Ubuntu package Kiosk-MAV may install, one per line (tests/test_v217_deploy.py keeps this list complete).
+# scripts/offline-bundle.sh puts them, with all they depend on, into the offline release.
+
+# install.sh, upgrade.sh
+ca-certificates
+curl
+tar
+python3
+python3-venv
+# netplan files are edited with it (system & network page)
+python3-yaml
+
+# wizard/installer.py
+ffmpeg
+libimage-exiftool-perl
+libmagic1
+smbclient
+cifs-utils
+nfs-common
+rsync
+nginx
+openssl
+yara
+usbguard
+clamav
+clamav-daemon
+clamav-freshclam
+acl
+bubblewrap
+sqlite3
+
+# system/deploy/install-system.sh
+cryptsetup-bin
+dislocker
+apfs-fuse
+exfat-fuse
+ntfs-3g
+jmtpfs
+gphotofs
+libarchive-tools
+7zip
+7zip-rar
+p7zip-full
+wayvnc
+x11vnc
+nftables
+incus
+skopeo
+umoci
+
+# system/kiosk/kiosk-mav-kiosk
+dbus-user-session
+fonts-vazirmatn
+fonts-noto-core
+fonts-noto-color-emoji
+fonts-dejavu-core
+cage
+wlr-randr
+xserver-xorg-core
+xserver-xorg-input-libinput
+xinit
+x11-xserver-utils
+x11-xkb-utils
+xinput
+openbox
+unclutter
+snapd

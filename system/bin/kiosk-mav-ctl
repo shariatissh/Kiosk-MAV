@@ -141,9 +141,10 @@ PYEOF
       echo "udev media isolation rule installed"
     fi
     for f in /usr/local/bin/kiosk-mav-mount /usr/local/bin/kiosk-mav-av-update /usr/local/bin/kiosk-mav-ctl \
-             /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack \
+             /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-release /usr/local/bin/kiosk-mav-avpack \
              /usr/local/bin/kiosk-mav-remote /usr/local/bin/kiosk-mav-usb-diagnose /usr/local/sbin/kiosk-mav-usbguard-policy \
-             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/libexec/kiosk-mav/kesl-wrapper \
+             /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/sbin/kiosk-mav-backup \
+             /usr/local/sbin/kiosk-mav-host /usr/local/libexec/kiosk-mav/kesl-wrapper \
              /usr/local/libexec/kiosk-mav/eset-wrapper /usr/local/libexec/kiosk-mav/kiosk-mav-engine; do
       src="$REL/system/bin/$(basename "$f")"; case "$(basename "$f")" in kesl-wrapper|eset-wrapper|kiosk-mav-engine) src="$REL/system/libexec/$(basename "$f")";; esac
       if [ -L "$f" ] || [ ! -e "$f" ]; then
@@ -161,7 +162,7 @@ PYEOF
     systemctl enable --now kiosk-mav-helperd.service >/dev/null 2>&1 || true
     systemctl enable kiosk-mav-net-guard.service >/dev/null 2>&1 || true
     if [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
-      grep -q "kiosk-mav" /etc/usbguard/rules.conf 2>/dev/null || /usr/local/sbin/kiosk-mav-usbguard-policy >/dev/null 2>&1 || true
+      grep -q "kiosk-mav" /etc/usbguard/rules.conf 2>/dev/null || /usr/local/sbin/kiosk-mav-usbguard-policy --refresh >/dev/null 2>&1 || true
       systemctl enable --now usbguard.service >/dev/null 2>&1 || true
       echo "USBGuard on (an approved-media list, if any, is kept)"
     fi
@@ -169,12 +170,24 @@ PYEOF
     ;;
   upgrade)
     need_root
-    SRC="${1:?usage: kiosk-mav-ctl upgrade <extracted release dir | release .tar.gz>}"; shift
-    if [ -f "$SRC" ]; then
-      [ -f "$SRC.sha256" ] && (cd "$(dirname "$SRC")" && sha256sum -c "$(basename "$SRC").sha256")
-      tmp="$(mktemp -d)"; tar -xzf "$SRC" -C "$tmp"; SRC="$(find "$tmp" -maxdepth 2 -name upgrade.sh -printf '%h\n' | head -1)"
+    SRC="${1:?usage: kiosk-mav-ctl upgrade <extracted release dir | release .tar.gz> [--yes] [--allow-unsigned]}"; shift
+    [ -e "$SRC" ] || { echo "$SRC not found" >&2; exit 1; }
+    # without a terminal there is nobody to answer "Proceed?"; say it before a gigabyte is unpacked
+    if [ ! -t 0 ]; then
+      case " $* " in *" --yes "*|*" -y "*|*" --check "*) ;; *) echo "kiosk-mav-ctl upgrade: no terminal to ask on; add --yes" >&2; exit 1 ;; esac
     fi
-    exec bash "$SRC/system/deploy/upgrade.sh" "$@"
+    if [ -f "$SRC" ] && [ -f "$SRC.sha256" ]; then
+      (cd "$(dirname "$SRC")" && sha256sum -c "$(basename "$SRC").sha256") || { echo "The file is damaged. Copy or download it again." >&2; exit 1; }
+    fi
+    # 2.17: nothing of the new release runs before it was checked (complete, unchanged, signed)
+    vargs=(); case " $* " in *" --allow-unsigned "*) vargs=(--allow-unsigned) ;; esac
+    install -d -m 0700 /var/cache/kiosk-mav
+    tmp="$(mktemp -d /var/cache/kiosk-mav/upgrade.XXXXXX)"
+    trap 'rm -rf "$tmp"' EXIT
+    DIR="$("$PY" /usr/local/bin/kiosk-mav-release verify "$SRC" --extract "$tmp" "${vargs[@]}")" || {
+      echo "The release was not accepted; nothing was changed." >&2; exit 1; }
+    rc=0; bash "$DIR/system/deploy/upgrade.sh" --verified "$@" || rc=$?
+    exit "$rc"
     ;;
   rollback)
     need_root
@@ -183,13 +196,28 @@ PYEOF
   cleanup)
     need_root
     for d in "$BASE".v1-*; do [ -d "$d" ] && echo "removing $d" && rm -rf "$d"; done
-    ls -1dt /var/backups/kiosk-mav/2* 2>/dev/null | tail -n +6 | while read -r d; do echo "removing old backup $d"; rm -rf "$d"; done
+    ls -1d /var/backups/kiosk-mav/2* 2>/dev/null | sort -r | tail -n +6 | while read -r d; do echo "removing old backup $d"; rm -rf "$d"; done
+    if [ -d /var/cache/kiosk-mav ]; then find /var/cache/kiosk-mav -maxdepth 1 -name 'upgrade.*' -mmin +120 -exec rm -rf {} +; fi
     ;;
   migrate) need_root; manage migrate ;;
   audit-verify) need_root; manage audit-verify ;;
   signing-key) need_root; manage signing-key ;;
   admin-networks) need_root; manage admin-networks "$@" ;;
-  create-admin) need_root; read -r -s -p "New password: " pw; echo; printf '%s\n' "$pw" | manage create-admin "${1:?username}" ;;
+  trusted-keys)
+    # 2.17: the public keys whose antivirus packages root installs (/etc/kiosk-mav/trusted-pack-keys)
+    need_root
+    case "${1:-list}" in
+      list|accept) exec /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust "${1:-list}" ;;
+      *) echo "usage: kiosk-mav-ctl trusted-keys [list|accept]" >&2; exit 64 ;;
+    esac ;;
+  reset-2fa) need_root; manage reset-2fa "$@" ;;
+  create-admin)
+    need_root; u="${1:?username}"
+    if [ -t 0 ]; then
+      read -r -s -p "New password: " pw; echo; read -r -s -p "Repeat the password: " pw2; echo
+      [ "$pw" = "$pw2" ] || { echo "The two passwords differ; nothing changed." >&2; exit 1; }
+    else read -r pw; fi
+    printf '%s\n' "$pw" | manage create-admin "$u" ;;
   usb-open-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy "$@" ;;
   usb-approved-media) need_root; exec /usr/local/sbin/kiosk-mav-usbguard-policy --approved-media "${1:-/etc/kiosk-mav/approved-media.list}" "${@:2}" ;;
   external-nvme)
@@ -198,6 +226,20 @@ PYEOF
       on)  install -m 0644 /dev/null /etc/kiosk-mav/allow-external-nvme; echo "External NVMe drives (Thunderbolt/USB4) are allowed. Make sure IOMMU/Thunderbolt security is on in the firmware." ;;
       off) rm -f /etc/kiosk-mav/allow-external-nvme; echo "External NVMe drives (Thunderbolt/USB4) are refused." ;;
       *)   if [ -e /etc/kiosk-mav/allow-external-nvme ]; then echo "on"; else echo "off"; fi ;;
+    esac ;;
+  phones)
+    need_root
+    case "${1:-status}" in
+      on)
+        for t in jmtpfs gphotofs; do command -v "$t" >/dev/null 2>&1 || { echo "$t is not installed: sudo apt install jmtpfs gphotofs" >&2; exit 1; }; done
+        install -m 0644 /dev/null /etc/kiosk-mav/allow-phones
+        if command -v usbguard >/dev/null 2>&1; then /usr/local/sbin/kiosk-mav-usbguard-policy --refresh; fi
+        echo "Phones (Android, file-transfer mode) and cameras connected by cable are offered, read-only. Phones with USB debugging or tethering on, and iPhones, stay blocked." ;;
+      off)
+        rm -f /etc/kiosk-mav/allow-phones
+        if command -v usbguard >/dev/null 2>&1; then /usr/local/sbin/kiosk-mav-usbguard-policy --refresh; fi
+        echo "Phones and cameras connected by cable are refused." ;;
+      *)   if [ -e /etc/kiosk-mav/allow-phones ]; then echo "on"; else echo "off"; fi ;;
     esac ;;
   remote-support)
     need_root
@@ -249,7 +291,10 @@ PYEOF
     ;;
   setup-status) need_root; manage setup-status ;;
   role) need_root; manage role ;;
-  central-init) need_root; manage central-init "$@" && systemctl reload nginx 2>/dev/null || true ;;
+  central-init)
+    need_root
+    manage central-init "$@" || { echo "central-init failed (see above); the console's device port is not ready." >&2; exit 1; }
+    systemctl reload nginx || { echo "The certificates were made, but nginx could not load them: sudo nginx -t" >&2; exit 1; } ;;
   central-port)
     # 2.8.3: show / change the TCP port devices use to reach this central console (default 8443, mutual TLS)
     need_root
@@ -297,6 +342,7 @@ PYEOF
     # 2.5: connect this kiosk / web MAV server to a central console with the code from "Devices › Add device"
     need_root
     manage central-connect "${1:?connect code from the central console}" && systemctl restart kiosk-mav.service
+    /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust accept   # 2.17: root connected it, so root trusts its key
     ;;
   central-status) need_root; manage central-status ;;
   vuln-import) need_root; manage vuln-import "$@" ;;  # 2.8.4: OSV files copied onto the console (scp/USB)
@@ -306,6 +352,7 @@ PYEOF
     read -r -p "Disconnect this device from its central console? [y/N] " ans
     [ "${ans,,}" = "y" ] || exit 1
     manage central-leave && systemctl restart kiosk-mav.service
+    /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust accept
     ;;
   reconfigure) need_root; exec "$PY" "$APP_DIR/wizard/installer.py" --reconfigure ;;
   selftest)
@@ -314,7 +361,10 @@ PYEOF
     KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
       KIOSK_MAV_MANIFEST_KEY_FILE=/etc/kiosk-mav/credentials/manifest_signing_key \
       "$PY" "$APP_DIR/wizard/selftest.py" || rc=$?
-    [ -e /etc/systemd/system/kiosk-mav-display.service ] && bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" selftest || true
+    if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
+      bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" selftest || { drc=$?; echo "[FAIL] kiosk display self-test"; rc="${rc:-$drc}"; }
+    fi
+    if [ "${rc:-0}" = 0 ]; then echo "[OK] every self-test passed"; else echo "[FAIL] at least one self-test failed (see above)" >&2; fi
     exit "${rc:-0}"
     ;;
   enable-monitor) need_root; exec bash "$APP_DIR/system/kiosk/kiosk-mav-kiosk" enable "$@" ;;
@@ -323,12 +373,23 @@ PYEOF
   restart) need_root; systemctl restart kiosk-mav-helperd.service kiosk-mav.service nginx.service; echo "Kiosk-MAV restarted." ;;
   backup-config)
     need_root
-    TS="$(date +%Y%m%d_%H%M%S)"; OUT="/var/backups/kiosk-mav/config_${TS}.tar.gz"
-    install -d -m 0700 /var/backups/kiosk-mav
-    tmpdb="$(mktemp)"; python3 -c "import sqlite3,sys; s=sqlite3.connect('file:/var/lib/kiosk-mav/kiosk_mav.db?mode=ro',uri=True); d=sqlite3.connect(sys.argv[1]); s.backup(d)" "$tmpdb"
-    tar -czf "$OUT" -C / etc/kiosk-mav --transform "s|^|config/|" -C "$(dirname "$tmpdb")" "$(basename "$tmpdb")"
-    rm -f "$tmpdb"; chmod 600 "$OUT"; echo "Backup saved to: $OUT (contains credentials – store it like a key)"
+    name="$("$PY" /usr/local/sbin/kiosk-mav-backup create)" || exit 1
+    name="$(sed -n 's/.*"name": "\([^"]*\)".*/\1/p' <<<"$name")"
+    echo "Backup saved to: /var/backups/kiosk-mav/config/$name (opens every stored password: store it like a key)"
+    if [ -n "${1:-}" ]; then
+      echo "Encrypted copy: choose a passphrase of at least 8 characters. Without it the copy cannot be opened."
+      "$PY" /usr/local/sbin/kiosk-mav-backup export "$name" "$1"
+    fi
     ;;
+  restore-config)
+    # 2.17: a backup of this or of a replaced computer (docs/ADMIN-GUIDE.md "Backup and restore")
+    need_root
+    exec "$PY" /usr/local/sbin/kiosk-mav-backup restore "$@" ;;
+  list-backups) need_root; exec "$PY" /usr/local/sbin/kiosk-mav-backup list ;;
+  host)
+    # 2.17: name, clock and HTTPS certificate (the same as System & network in the panel)
+    need_root
+    exec "$PY" /usr/local/sbin/kiosk-mav-host "${@:-status}" ;;
   *)
     cat <<EOF
 Kiosk-MAV control CLI
@@ -336,6 +397,7 @@ Usage: kiosk-mav-ctl <command>
 
   status                 services, version and health
   selftest               post-install acceptance tests (+ kiosk display lock-down checks)
+  phones on|off          read files from phones and cameras by cable (Android file transfer / PTP; read-only)
   external-nvme on|off   allow NVMe drives in Thunderbolt/USB4 enclosures (USB enclosures always work)
   remote-support on|off  allow time-limited remote support (VNC with TLS) started from the admin panel
   admin-shell on|off     allow the admin terminal (Linux login prompt) at the kiosk's own screen
@@ -344,7 +406,8 @@ Usage: kiosk-mav-ctl <command>
   host-check [--json]    hardening baseline + kernel exposure to plug-time USB CVEs (e.g. CVE-2026-98232 USB2Shell)
   grub-password [status|set|remove]  password for changing boot settings (normal boot stays automatic)
   harden                 put back the hardening the installer applies (sysctls, udev rule, tool owners, private files)
-  upgrade <dir|tar.gz>   upgrade with backup + automatic rollback (also migrates v1 installations)
+  upgrade <dir|tar.gz> [--yes]  check the release (complete, unchanged, signed), then upgrade with backup and
+                         automatic rollback; --allow-unsigned accepts a release nobody signed
   rollback [backup-dir]  return to the previous version (schema downgraded, data kept)
   cleanup                remove the kept v1 tree and all but the 5 newest backups
   migrate                apply database schema migrations
@@ -352,6 +415,8 @@ Usage: kiosk-mav-ctl <command>
   signing-key            print the manifest-signing public key (pin it in kiosk-mav-verify on the archive)
   admin-networks [NETS]  show / set the networks admins may sign in from (e.g. 192.168.101.0/24,10.0.0.5)
   create-admin USER      create/reset a local break-glass admin
+  reset-2fa USER [local|ldap|oidc]  turn two-step sign-in off for someone who lost their phone (audited)
+  trusted-keys [list|accept]  signing keys of the antivirus packages this device installs; accept = the configured ones
   setup-code             first-run setup: print a new one-time code for the browser setup console
   setup-status           first-run setup: "open" or "completed"
   role                   this installation's role: kiosk | central | mav (set by the installer)
@@ -368,7 +433,12 @@ Usage: kiosk-mav-ctl <command>
   enable-monitor [opts]  full-screen kiosk on the physical monitor (see: kiosk-mav-kiosk --help)
   disable-monitor        restore the normal tty1 console
   reconfigure            classic text-mode wizard (root steps such as Kaspersky KESL .deb install)
-  logs [N] | restart | backup-config
+  backup-config [FILE.kmavbak]  back up settings, passwords, keys, database and certificate; with a file name also
+                         an encrypted copy to take away
+  restore-config FILE|NAME [--yes]  put a backup back, on this or on a replacement computer (undone if it fails)
+  list-backups           the backups kept on this computer
+  host status|hostname|timezone|ntp|clock|tls ...  name, clock and HTTPS certificate of this computer
+  logs [N] | restart
 EOF
     ;;
 esac

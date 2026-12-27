@@ -12,14 +12,18 @@ exhaust the kiosk. Two questions are answered separately:
 
 from __future__ import annotations
 
+import base64
 import csv
+import html
 import io
 import json
+import mmap
 import re
 import struct
 import zipfile
 import zlib
 from pathlib import Path
+from typing import Any
 
 from backend.app.scanners import enterprise, filetype
 from backend.app.scanners.filetype import danger, inspect_tail, note
@@ -197,51 +201,147 @@ def _ooxml_structure(ext: str, path: Path) -> str | None:
     return None
 
 
-def _ooxml_active(ext: str, path: Path) -> list[str]:
+MAX_XML_PART = 128 * 1024 * 1024
+MAX_EMBED_DEPTH = 3
+MAX_EMBED_BYTES = 256 * 1024 * 1024
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_INSTR = re.compile(r"<(?:[\w.-]+:)?instrText\b[^>]*>(.*?)</(?:[\w.-]+:)?instrText\s*>", re.S)
+_FLD_SIMPLE = re.compile(r"""\binstr\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.S)
+_PARAGRAPH_END = re.compile(r"</(?:[\w.-]+:)?p\s*>")
+_DDE = re.compile(r"\bDDE(?:AUTO)?\b", re.I)
+_RELATIONSHIP = re.compile(r"<(?:[\w.-]+:)?Relationship\b([^>]*)>", re.S)
+_ATTR = re.compile(r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.S)
+
+
+def _xml_text(data: bytes) -> str:
+    """An XML part as text whatever its encoding (UTF-16 is legal in office files and hid names from a byte search),
+    without comments (``DD<!-- -->EAUTO``)."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = data.decode("utf-16", "replace")
+    elif data[:4] in (b"<\x00?\x00", b"<\x00w\x00") or data[1:2] == b"\x00":
+        text = data.decode("utf-16-le", "replace")
+    elif data[:1] == b"\x00":
+        text = data.decode("utf-16-be", "replace")
+    else:
+        text = data.decode("utf-8-sig", "replace")
+    return _XML_COMMENT.sub("", text)
+
+
+def _read_part(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes | None:
+    if info.file_size > MAX_XML_PART:
+        return None
+    return zf.read(info)
+
+
+def _has_dde_field(text: str) -> bool:
+    """Word joins the pieces of a field instruction before it runs it, so they are joined here too: ``DD`` + ``EAUTO``."""
+    if "DDEAUTO" in text:
+        return True
+    if "instr" not in text:
+        return False
+    for para in _PARAGRAPH_END.split(text):
+        joined = html.unescape("".join(re.sub(r"<[^>]+>", "", m) for m in _INSTR.findall(para)))
+        if _DDE.search(joined):
+            return True
+    whole = html.unescape("".join(re.sub(r"<[^>]+>", "", m) for m in _INSTR.findall(text)))
+    if re.match(r"\s*DDE(?:AUTO)?\b", whole, re.I):
+        return True
+    return any(_DDE.search(html.unescape(a or b)) for a, b in _FLD_SIMPLE.findall(text))
+
+
+_REMOTE_TYPES = ("attachedtemplate", "oleobject", "frame", "subdocument", "package", "control")
+
+
+def _external_loads(text: str) -> bool:
+    for m in _RELATIONSHIP.finditer(text):
+        attrs = {k.rsplit(":", 1)[-1].lower(): html.unescape(a or b) for k, a, b in _ATTR.findall(m.group(1))}
+        if attrs.get("targetmode", "").strip().lower() != "external":
+            continue
+        kind = attrs.get("type", "").rstrip("/").rsplit("/", 1)[-1].lower()
+        if any(t in kind for t in _REMOTE_TYPES):
+            return True
+    return False
+
+
+def _embedded_active(zf: zipfile.ZipFile, info: zipfile.ZipInfo, head: bytes, depth: int) -> list[str]:
+    """2.17: a macro workbook inside a Word document opens with a double click, so an embedded office file is
+    inspected like the document around it (at most MAX_EMBED_DEPTH levels deep)."""
+    where = info.filename
+    if head.startswith(_DANGEROUS_EMBEDDED):
+        return [f"Executable embedded in the document ({where})"]
+    if head.startswith(b"\xd0\xcf\x11\xe0"):
+        return [f"Embedded OLE object ({where})"]
+    if head.startswith((b"Rar!", b"7z\xbc\xaf", b"MSCF", b"\x1f\x8b")):
+        return [f"Archive embedded in the document ({where})"]
+    if where.lower().endswith(".bin"):
+        return [f"Embedded OLE object ({where})"]
+    if not head.startswith(b"PK\x03\x04"):
+        return []
+    if depth >= MAX_EMBED_DEPTH or info.file_size > MAX_EMBED_BYTES:
+        return [f"Embedded file that cannot be inspected ({where})"]
+    try:
+        with zipfile.ZipFile(io.BytesIO(zf.read(info))) as inner:
+            infos = inner.infolist()
+            if len(infos) > MAX_ZIP_ENTRIES or any(zip_member_problem(i) for i in infos) \
+                    or sum(i.file_size for i in infos) > MAX_ZIP_EXPANDED:
+                return [f"Embedded file that cannot be inspected ({where})"]
+            low = {i.filename.lower() for i in infos}
+            if "[content_types].xml" not in low:
+                odf = "mimetype" in low and "content.xml" in low
+                if odf:
+                    return [f"{f} (inside {where})" for f in _odf_active_zip(inner)]
+                return [f"Archive embedded in the document ({where})"]
+            return [f"{f} (inside {where})" for f in _ooxml_active_zip(inner, depth + 1)]
+    except (zipfile.BadZipFile, OSError, RuntimeError, ValueError, zlib.error, NotImplementedError):
+        return [f"Embedded file that cannot be inspected ({where})"]
+
+
+def _ooxml_active_zip(zf: zipfile.ZipFile, depth: int = 0) -> list[str]:
     found: list[str] = []
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    names = [i.filename.lower() for i in infos]
+    if any(n.endswith(("vbaproject.bin", "vbadata.xml")) for n in names):
+        found.append("VBA macros (vbaProject.bin)")
+    if any("/activex/" in n for n in names):
+        found.append("ActiveX controls")
+    if any(n.startswith(("xl/macrosheets/", "xl/intl-macrosheets/")) for n in names):
+        found.append("Excel 4.0 (XLM) macro sheets")
+    for info, n in zip(infos, names, strict=True):
+        if n.endswith((".xml", ".rels", ".vml")):
+            if n == "[content_types].xml" or n.endswith(".rels") or n.startswith(("word/", "xl/externallinks/")):
+                data = _read_part(zf, info)
+                if data is None:
+                    found.append(f"Part too large to inspect ({info.filename})")
+                    continue
+                text = _xml_text(data)
+                if n == "[content_types].xml":
+                    # 2.17: a binary workbook (.xlsb) always calls itself "macroEnabled", with or without macros
+                    if re.search(r"macroEnabled|vbaProject", text.replace("application/vnd.ms-excel.sheet.binary.macroEnabled.main", ""), re.I):
+                        found.append("Macro-enabled content type")
+                elif n.endswith(".rels"):
+                    if _external_loads(text):
+                        found.append(f"Remote template or external object ({info.filename})")
+                elif n.startswith("xl/externallinks/"):
+                    if re.search(r"<(?:[\w.-]+:)?(?:ddeLink|oleLink)\b", text):
+                        found.append(f"DDE or OLE link to another program ({info.filename})")
+                elif _has_dde_field(text):
+                    found.append(f"DDE field ({info.filename})")
+            continue
+        with zf.open(info) as member:
+            head = member.read(8)
+        if "/embeddings/" in n:
+            found.extend(_embedded_active(zf, info, head, depth))
+        elif head.startswith((b"MZ", b"\x7fELF")):
+            found.append(f"Executable embedded in the document ({info.filename})")
+    return sorted(set(found))
+
+
+def _ooxml_active(ext: str, path: Path) -> list[str]:
     zf, problem = _open_zip(path)
     if problem or zf is None:
         return [problem or "Unreadable office container"]
     with zf:
-        names = [i.filename for i in zf.infolist()]
-        low = [n.lower() for n in names]
-        if any(n.endswith(("vbaproject.bin", "vbadata.xml")) for n in low):
-            found.append("VBA macros (vbaProject.bin)")
-        if any("/activex/" in n for n in low):
-            found.append("ActiveX controls")
-        if any(n.startswith(("xl/macrosheets/", "xl/intl-macrosheets/")) for n in low):
-            found.append("Excel 4.0 (XLM) macro sheets")
-        for n, orig in zip(low, names, strict=True):
-            if "/embeddings/" in n:
-                with zf.open(orig) as member:
-                    head = member.read(8)
-                if head.startswith(_DANGEROUS_EMBEDDED):
-                    found.append(f"Executable embedded in the document ({orig})")
-                elif head.startswith(b"\xd0\xcf\x11\xe0") or n.endswith(".bin"):
-                    found.append(f"Embedded OLE object ({orig})")
-        try:
-            ctypes = zf.read("[Content_Types].xml")
-            if b"macroEnabled" in ctypes or b"vbaProject" in ctypes:
-                found.append("Macro-enabled content type")
-        except KeyError:
-            pass
-        for n, orig in zip(low, names, strict=True):
-            if n.endswith(".rels"):
-                rels = zf.read(orig)
-                if b'TargetMode="External"' in rels and (b"attachedTemplate" in rels or b"oleObject" in rels
-                                                         or b"frame" in rels or b"subDocument" in rels):
-                    found.append(f"Remote template or external object ({orig})")
-        main = OOXML_MAIN_PART[ext]
-        if main.startswith("word/"):
-            real_main = filetype.ooxml_main_part(zf) or "word/document.xml"
-            for part in (real_main, "word/footnotes.xml", "word/endnotes.xml", "word/header1.xml"):
-                try:
-                    data = zf.read(part)
-                except KeyError:
-                    continue
-                if re.search(rb"DDEAUTO|\bDDE\b", data):
-                    found.append(f"DDE field ({part})")
-                    break
+        found = _ooxml_active_zip(zf)
     if ext in OOXML_MACRO_EXTS and not found:
         found.append("Macro-enabled office format")
     return sorted(set(found))
@@ -272,32 +372,44 @@ def _odf_structure(ext: str, path: Path) -> str | None:
     return None
 
 
-def _odf_active(ext: str, path: Path) -> list[str]:
+def _odf_active_zip(zf: zipfile.ZipFile) -> list[str]:
     found: list[str] = []
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    low = [i.filename.lower() for i in infos]
+    if any(n.startswith(("basic/", "scripts/")) for n in low):
+        found.append("Macros (Basic/Scripts)")
+    if any(re.match(r"object \d+/", n) for n in low):
+        found.append("Embedded objects")
+    for info, n in zip(infos, low, strict=True):
+        if n == "meta-inf/manifest.xml":
+            if "encryption-data" in _xml_text(_read_part(zf, info) or b""):
+                found.append("Encrypted document (content cannot be inspected)")
+        elif n in ("content.xml", "styles.xml"):
+            data = _read_part(zf, info)
+            if data is None:
+                found.append(f"Part too large to inspect ({info.filename})")
+                continue
+            text = _xml_text(data)
+            if "event-listener" in text or "vnd.sun.star.script" in text:
+                found.append("Script event handlers")
+            if re.search(r"dde-(?:source|link|connection)", text):
+                found.append("DDE link to another program")
+        elif not n.endswith(".xml"):
+            with zf.open(info) as member:
+                head = member.read(8)
+            if head.startswith((b"MZ", b"\x7fELF")):
+                found.append(f"Executable embedded in the document ({info.filename})")
+            elif head.startswith(b"\xd0\xcf\x11\xe0"):
+                found.append("Embedded objects")
+    return sorted(set(found))
+
+
+def _odf_active(ext: str, path: Path) -> list[str]:
     zf, problem = _open_zip(path)
     if problem or zf is None:
         return [problem or "Unreadable OpenDocument"]
     with zf:
-        low = [i.filename.lower() for i in zf.infolist()]
-        if any(n.startswith(("basic/", "scripts/")) for n in low):
-            found.append("Macros (Basic/Scripts)")
-        if any(re.match(r"object \d+/", n) for n in low):
-            found.append("Embedded objects")
-        try:
-            manifest = zf.read("META-INF/manifest.xml")
-            if b"encryption-data" in manifest:
-                found.append("Encrypted document (content cannot be inspected)")
-        except KeyError:
-            pass
-        for part in ("content.xml", "styles.xml"):
-            try:
-                data = zf.read(part)
-            except KeyError:
-                continue
-            if b"script:event-listener" in data or b"xlink:href=\"vnd.sun.star.script" in data:
-                found.append("Script event handlers")
-                break
-    return sorted(set(found))
+        return _odf_active_zip(zf)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -414,9 +526,9 @@ _PDF_NAME_RE = re.compile(rb"/[A-Za-z0-9#]+")
 _STREAM_RE = re.compile(rb"stream\r?\n")
 
 
-def _pdf_names(chunk: bytes) -> set[bytes]:
+def _pdf_names(chunk: Any, start: int = 0, end: int | None = None) -> set[bytes]:
     out = set()
-    for m in _PDF_NAME_RE.finditer(chunk):
+    for m in _PDF_NAME_RE.finditer(chunk, start, len(chunk) if end is None else end):
         name = m.group(0)
         if b"#" in name:
             name = _PDF_NAME_HEX.sub(lambda h: bytes([int(h.group(1), 16)]), name)
@@ -451,43 +563,227 @@ def _pdf_structure(path: Path, size: int, reject_trailing_data: bool) -> str | N
     return tail
 
 
+_PDF_FILTER_ALIAS = {b"/Fl": b"/FlateDecode", b"/AHx": b"/ASCIIHexDecode", b"/A85": b"/ASCII85Decode",
+                     b"/LZW": b"/LZWDecode", b"/RL": b"/RunLengthDecode", b"/DCT": b"/DCTDecode",
+                     b"/CCF": b"/CCITTFaxDecode"}
+_PDF_OBJ_START = re.compile(rb"\d\s+\d+\s+obj\b")
+MAX_PDF_TEXT_STREAM = 64 * 1024 * 1024  # a stream in one of the text encodings (hex, base 85, LZW, run length)
+
+
+class PdfInspectError(ValueError):
+    pass
+
+
+def _pdf_unescape(chunk: bytes) -> bytes:
+    """``/Fl#61teDecode`` is ``/FlateDecode`` to a reader."""
+    return _PDF_NAME_HEX.sub(lambda h: bytes([int(h.group(1), 16)]), chunk) if b"#" in chunk else chunk
+
+
+def _pdf_filters(sdict: bytes) -> list[bytes] | None:
+    """The stream's filters in order; None when they are named elsewhere in the file (an indirect object)."""
+    m = re.search(rb"/(?:Filter|F)\s*(\[[^\]]*\]|/[^\s/<>\[\]()]+|\d+\s+\d+\s+R)", sdict)
+    if not m:
+        return []
+    val = m.group(1)
+    if not val.startswith((b"/", b"[")) or re.search(rb"\d+\s+\d+\s+R", val):
+        return None
+    return [_PDF_FILTER_ALIAS.get(n, n) for n in re.findall(rb"/[^\s/<>\[\]()]+", val)]
+
+
+def _pdf_lzw(data: bytes, limit: int) -> bytes:
+    out = bytearray()
+    table: list[bytes] = [bytes([i]) for i in range(256)] + [b"", b""]
+    width, bits, nbits, prev = 9, 0, 0, b""
+    for byte in data:
+        bits = (bits << 8) | byte
+        nbits += 8
+        while nbits >= width:
+            code = (bits >> (nbits - width)) & ((1 << width) - 1)
+            nbits -= width
+            bits &= (1 << nbits) - 1
+            if code == 256:
+                table = table[:258]
+                width, prev = 9, b""
+                continue
+            if code == 257:
+                return bytes(out)
+            if code < len(table):
+                entry = table[code]
+            elif code == len(table) and prev:
+                entry = prev + prev[:1]
+            else:
+                raise PdfInspectError("broken LZW data")
+            out += entry
+            if len(out) > limit:
+                raise PdfInspectError("too large")
+            if prev and len(table) < 4096:
+                table.append(prev + entry[:1])
+            prev = entry
+            # EarlyChange 1 (the default): the code gets wider one entry early
+            width = 9 if len(table) < 511 else 10 if len(table) < 1023 else 11 if len(table) < 2047 else 12
+    return bytes(out)
+
+
+def _pdf_runlength(data: bytes, limit: int) -> bytes:
+    out = bytearray()
+    i = 0
+    while i < len(data) and data[i] != 128:
+        n = data[i]
+        if n < 128:
+            out += data[i + 1: i + 2 + n]
+            i += n + 2
+        else:
+            out += data[i + 1: i + 2] * (257 - n)
+            i += 2
+        if len(out) > limit:
+            raise PdfInspectError("too large")
+    return bytes(out)
+
+
+def _pdf_flate(data: Any, limit: int) -> bytes:
+    """Inflates what can be inflated (a reader shows a damaged stream up to the damage)."""
+    out = bytearray()
+    d = zlib.decompressobj()
+    try:
+        for i in range(0, len(data), _PDF_CHUNK):
+            out += d.decompress(data[i: i + _PDF_CHUNK], max(1, limit - len(out)))
+            if d.unconsumed_tail or len(out) >= limit:
+                raise PdfInspectError("too large")
+            if d.eof:
+                break
+    except zlib.error as exc:
+        if not out:
+            raise PdfInspectError("broken Flate data") from exc
+    return bytes(out)
+
+
+_PDF_CHUNK = 4 * 1024 * 1024
+
+
+def _pdf_unpredict(data: bytes, sdict: bytes) -> bytes:
+    """Undoes a PNG predictor, which would otherwise break the names in an object stream apart."""
+    m = re.search(rb"/Predictor\s+(\d+)", sdict)
+    if not m or int(m.group(1)) < 10:
+        return data
+    num = {k: int(v.group(1)) if (v := re.search(rb"/" + k + rb"\s+(\d+)", sdict)) else d
+           for k, d in ((b"Columns", 1), (b"Colors", 1), (b"BitsPerComponent", 8))}
+    bpp = max(1, num[b"Colors"] * num[b"BitsPerComponent"] // 8)
+    row = (num[b"Columns"] * num[b"Colors"] * num[b"BitsPerComponent"] + 7) // 8
+    if not 0 < row <= 1 << 20 or len(data) > MAX_PDF_TEXT_STREAM:
+        raise PdfInspectError("predictor")
+    out = bytearray()
+    prev = bytes(row)
+    for i in range(0, len(data), row + 1):
+        ft, line = data[i], bytearray(data[i + 1: i + 1 + row])
+        for x in range(len(line)):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if ft == 1:
+                line[x] = (line[x] + a) & 255
+            elif ft == 2:
+                line[x] = (line[x] + b) & 255
+            elif ft == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif ft == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        out += line
+        prev = bytes(line).ljust(row, b"\0")
+    return bytes(out)
+
+
+def _pdf_decode(raw: Any, sdict: bytes, limit: int) -> bytes:
+    """Undoes the stream's whole filter chain (2.17: hex, base 85, LZW, run length and Flate, in any order)."""
+    filters = _pdf_filters(sdict)
+    if filters is None:
+        raise PdfInspectError("filter named elsewhere")
+    data: Any = raw
+    for f in filters:
+        if f == b"/FlateDecode":
+            data = _pdf_flate(data, limit)
+            continue
+        if len(data) > MAX_PDF_TEXT_STREAM:
+            raise PdfInspectError("too large")
+        data = bytes(data)
+        if f == b"/ASCIIHexDecode":
+            digits = re.sub(rb"[^0-9A-Fa-f]", b"", data.split(b">", 1)[0])
+            data = bytes.fromhex((digits + b"0" * (len(digits) % 2)).decode("ascii"))
+        elif f == b"/ASCII85Decode":
+            body = data.split(b"~>", 1)[0].strip()
+            try:
+                data = base64.a85decode(body[2:] if body.startswith(b"<~") else body, ignorechars=b" \t\n\r\v\x00\x0c")
+            except ValueError as exc:
+                raise PdfInspectError("broken base 85 data") from exc
+        elif f == b"/LZWDecode":
+            data = _pdf_lzw(data, limit)
+        elif f == b"/RunLengthDecode":
+            data = _pdf_runlength(data, limit)
+        elif f == b"/Crypt":
+            continue
+        else:
+            raise PdfInspectError(f.decode("latin-1"))
+    return _pdf_unpredict(bytes(data), sdict) if filters else bytes(data[:MAX_PDF_TEXT_STREAM])
+
+
 def _pdf_active(path: Path, size: int) -> list[str]:
-    """Scans object names, including the ones hidden in compressed object streams (bounded inflate)."""
-    data = path.read_bytes() if size <= MAX_DOCUMENT_BYTES else b""
-    if not data:
+    """Scans object names, including the ones hidden in compressed object streams (bounded inflate). 2.17: the file
+    is mapped, not read into memory, and the whole filter chain of a stream is undone."""
+    if size > MAX_DOCUMENT_BYTES or not size:
         return ["PDF too large to inspect"]
-    names = _pdf_names(data)
-    if b"/Encrypt" in names:
-        return ["Encrypted PDF (content cannot be inspected)"]
+    with path.open("rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        return _pdf_active_map(data)
+
+
+def _pdf_active_map(data: mmap.mmap) -> list[str]:
+    """Names count where a reader looks for objects: between the streams, inside object streams, and in a stream's
+    raw bytes only when something there really looks like an object. (Before 2.17 every byte counted, so a big scan
+    or font whose compressed bytes happened to contain "/JS" was refused as "JavaScript".)"""
+    names: set[bytes] = set()
     inflated = 0
     streams = 0
     pos = 0
+    hidden = False
     while True:
         m = _STREAM_RE.search(data, pos)
+        names |= _pdf_names(data, pos, m.start() if m else len(data))
         if not m:
             break
-        start = m.end()
+        start, at = m.end(), m.start()
         end = data.find(b"endstream", start)
         if end == -1:
-            break
+            end = len(data)
         streams += 1
         if streams > MAX_PDF_STREAMS:
             return ["PDF has too many streams to inspect"]
-        dict_start = data.rfind(b"<<", max(0, m.start() - 2048), m.start())
-        sdict = data[dict_start: m.start()] if dict_start != -1 else b""
-        if b"/FlateDecode" in sdict or b"/Fl " in sdict or b"/Fl/" in sdict:
-            try:
-                d = zlib.decompressobj()
-                out = d.decompress(data[start:end], MAX_PDF_INFLATE - inflated)
-                inflated += len(out)
-                if b"/ObjStm" in sdict or b"/XRef" not in sdict:
-                    names |= _pdf_names(out)
-            except zlib.error:
-                pass
-            if inflated >= MAX_PDF_INFLATE:
+        if _PDF_OBJ_START.search(data, start, end):
+            names |= _pdf_names(data, start, end)
+        # the stream's dictionary: from its "n g obj" on (a nested /DecodeParms << >> must not hide the /Filter)
+        window = data[max(pos, at - 65536): at]
+        begin = 0
+        for o in _PDF_OBJ_START.finditer(window):
+            begin = o.end()
+        sdict = _pdf_unescape(window[begin:])
+        pos = min(end + 9, len(data))
+        if b"/ObjStm" not in sdict and not re.search(rb"/First\s*\d+", sdict):
+            continue
+        try:
+            out = _pdf_decode(data[start:end], sdict, MAX_PDF_INFLATE - inflated)
+        except PdfInspectError as exc:
+            if str(exc) == "too large":
                 return ["PDF expands beyond the safe inspection size"]
-        pos = end + 9
+            hidden = True  # objects a reader may see and the kiosk cannot
+            continue
+        inflated += len(out)
+        if inflated >= MAX_PDF_INFLATE:
+            return ["PDF expands beyond the safe inspection size"]
+        names |= _pdf_names(out)
+    if b"/Encrypt" in names:
+        return ["Encrypted PDF (content cannot be inspected)"]
     found = {label for key, label in _PDF_ACTIVE.items() if key in names}
+    if hidden:
+        found.add("Compressed objects that cannot be inspected")
     if b"/OpenAction" in names and (b"/JavaScript" in names or b"/JS" in names or b"/Launch" in names):
         found.add("Runs an action when opened")
     if b"/AA" in names and (b"/JavaScript" in names or b"/JS" in names):
@@ -508,16 +804,25 @@ def _rtf_structure(path: Path, size: int) -> str | None:
 
 
 def _rtf_active(path: Path, size: int) -> list[str]:
-    data = path.read_bytes()
+    if not size:
+        return []
     found = []
-    if re.search(rb"\\object|\\objdata|\\objocx|\\objemb|\\objlink|\\objautlink", data):
-        found.append("Embedded OLE object (common RTF exploit carrier)")
-    if b"\\objupdate" in data:
-        found.append("Object that updates itself when opened")
-    if re.search(rb"\\\*\\template\s*[^}]*(?:https?|\\\\)", data):
-        found.append("Remote template")
-    if re.search(rb"DDEAUTO", data):
-        found.append("DDE field")
+    with path.open("rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if re.search(rb"\\object|\\objdata|\\objocx|\\objemb|\\objlink|\\objautlink", data):
+            found.append("Embedded OLE object (common RTF exploit carrier)")
+        if data.find(b"\\objupdate") >= 0:
+            found.append("Object that updates itself when opened")
+        if re.search(rb"\\\*\\template\s*[^}]*(?:https?|\\\\)", data, re.I):
+            found.append("Remote template")
+        for m in re.finditer(rb"\\fldinst", data):
+            # the pieces of a field instruction, without the formatting words and groups between them
+            piece = re.sub(rb"\\[a-zA-Z]+-?\d* ?|[{}\r\n]", b"", data[m.end(): m.end() + 4096].split(b"\\fldrslt")[0])
+            if re.match(rb"\s*(?:\\\*)?\s*\"?\s*DDE(?:AUTO)?\b", piece, re.I):
+                found.append("DDE field")
+                break
+        else:
+            if data.find(b"DDEAUTO") >= 0:
+                found.append("DDE field")
     return found
 
 

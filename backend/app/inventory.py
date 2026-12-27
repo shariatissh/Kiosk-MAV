@@ -29,6 +29,7 @@ RELEASE_DIR = Path(__file__).resolve().parents[2]
 # source package names (Debian/Ubuntu) that touch untrusted media or files on a kiosk / MAV server
 MEDIA_SOURCES = {
     "ntfs-3g", "exfatprogs", "fuse-exfat", "exfat-utils", "dosfstools", "e2fsprogs", "util-linux", "apfs-fuse",
+    "jmtpfs", "gphotofs", "libmtp", "libgphoto2",
     "dislocker", "cryptsetup", "libarchive", "7zip", "p7zip", "p7zip-rar", "unrar-nonfree", "clamav", "ffmpeg",
     "file", "libmagic", "bubblewrap", "fuse3", "fuse", "udisks2", "mtools", "libxml2", "libpng1.6", "libjpeg-turbo",
     "tiff", "libwebp", "poppler", "libexif", "usbguard", "systemd", "glibc", "zlib", "xz-utils", "bzip2", "lz4",

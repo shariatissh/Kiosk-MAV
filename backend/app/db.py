@@ -87,7 +87,9 @@ class SecureStorageAssignment(Base):
     __tablename__ = "secure_storage_assignments"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    username: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)  # lower case
+    __table_args__ = (UniqueConstraint("provider", "username", name="uq_secure_storage_identity"),)
+    provider: Mapped[str] = mapped_column(String(32), default="local", server_default="local")  # 2.17: local | ldap | oidc
+    username: Mapped[str] = mapped_column(String(128), index=True, nullable=False)  # lower case
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # drive | folder
     org_drive_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     destination_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -162,6 +164,29 @@ class ApprovedSoftware(Base):
     roles_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
 
 
+class TrustedPublisher(Base):
+    """2.17: programs with a correct signature of this publisher go to the roles in ``roles_json`` without waiting
+    (scanners/authenticode.py says what "this publisher" means). status: pending (a second administrator is needed)
+    -> approved -> revoked."""
+
+    __tablename__ = "trusted_publishers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    publisher: Mapped[str] = mapped_column(String(255), nullable=False)
+    pin_json: Mapped[str] = mapped_column(Text, nullable=False)
+    roles_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")  # [] = every role with software on
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    from_request: Mapped[str] = mapped_column(String(16), default="")
+    proposed_by: Mapped[str] = mapped_column(String(128), default="")
+    proposed_provider: Mapped[str] = mapped_column(String(32), default="local")
+    approved_by: Mapped[str] = mapped_column(String(128), default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str] = mapped_column(String(128), default="")
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class SoftwareRequest(Base):
     """2.15 "hold and release": a software file that every antivirus called clean but nobody approved yet.
 
@@ -225,6 +250,29 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     totp_secret_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_last_step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 2.17: a code works once
+    recovery_codes_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
+class ExternalAccount(Base):
+    """2.17: a person who signed in through LDAP or single sign-on. No password here; the second factor (LDAP) and
+    who the other administrators are."""
+
+    __tablename__ = "external_accounts"
+    __table_args__ = (UniqueConstraint("provider", "username", name="uq_external_accounts_identity"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)  # ldap | oidc
+    username: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    role: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    totp_secret_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_last_step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    recovery_codes_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class AuthSession(Base):
@@ -272,6 +320,7 @@ class OidcState(Base):
     nonce: Mapped[str] = mapped_column(String(128), nullable=False)
     code_verifier: Mapped[str] = mapped_column(String(256), nullable=False)
     redirect_uri: Mapped[str] = mapped_column(Text, default="")
+    browser_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")  # 2.17: cookie of the asker
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -324,6 +373,8 @@ class TransferSession(Base):
     __tablename__ = "transfer_sessions"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # 2.17: "check" = "only check, no transfer" (pipeline/check.py); every number about transfers leaves those out
+    kind: Mapped[str] = mapped_column(String(16), default="transfer", server_default="transfer", index=True)
     username: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     auth_provider: Mapped[str] = mapped_column(String(32), default="local")
     project_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -396,7 +447,9 @@ class QuarantineRecord(Base):
     threat_type: Mapped[str] = mapped_column(String(32), default="malware")  # malware | spoofed
     threat_name: Mapped[str] = mapped_column(String(255), default="")
     detected_by: Mapped[str] = mapped_column(String(128), default="")
-    status: Mapped[str] = mapped_column(String(32), default="quarantined")  # quarantined | purged
+    status: Mapped[str] = mapped_column(String(32), default="quarantined")  # quarantined | purged | released
+    # 2.17: approvals and the result of giving the file back (quarantine_release.py)
+    release_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # v2 (I15): evidence is stored AES-256-GCM encrypted with a per-file key wrapped by the vault key
     encrypted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -434,6 +487,10 @@ class CentralGroup(Base):
     exception_users_json: Mapped[str] = mapped_column(Text, default="[]")
     auto_remediate: Mapped[bool] = mapped_column(Boolean, default=False)
     av_central_updates: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 2.17: roles, destinations, formats and antivirus choices (central/shared.py): in force, and taken from a device
+    # but not yet confirmed by an administrator
+    shared_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    shared_draft_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_by: Mapped[str] = mapped_column(String(128), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -512,6 +569,27 @@ class CentralAlert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[str] = mapped_column(String(128), default="")
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CentralNotification(Base):
+    """2.17: a message about an alert (e-mail, SMS, webhook): waiting, sent or given up (central/notify.py)."""
+
+    __tablename__ = "central_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    channel: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(32), default="")
+    severity: Mapped[str] = mapped_column(String(16), default="warning")
+    event: Mapped[str] = mapped_column(String(16), default="opened")  # opened | resolved
+    device: Mapped[str] = mapped_column(String(128), default="")
+    subject: Mapped[str] = mapped_column(String(255), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)  # queued | sent | failed
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    next_try_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class CentralInventory(Base):

@@ -90,7 +90,7 @@ def load_settings(raw: str | None) -> dict[str, Any]:
         data = {}
     if isinstance(data, dict):
         out.update({k: v for k, v in data.items() if k in ("source", "mirror_url", "interval_hours", "last_pack",
-                                                           "last_auto_run", "last_result", "last_cvd")})
+                                                           "last_auto_run", "last_result", "last_cvd", "before_central")})
     return out
 
 
@@ -262,12 +262,7 @@ def verify_pack(path: Path, engine_type: str, last_created_at: str | None) -> tu
 
 
 def central_pack_url(engine_type: str) -> str:
-    fleet = get_config_manager().config.fleet
-    if fleet.avpack_url:
-        return fleet.avpack_url.replace("{engine}", engine_type)
-    if not fleet.policy_url:
-        return ""
-    return fleet.policy_url.rsplit("/", 1)[0] + f"/avpacks/{engine_type}{PACK_SUFFIX}"
+    return get_config_manager().config.fleet.avpack_url.replace("{engine}", engine_type)
 
 
 def fetch_central_pack(engine_type: str, dest: Path) -> None:
@@ -282,7 +277,7 @@ def fetch_central_pack(engine_type: str, dest: Path) -> None:
         return
     url = central_pack_url(engine_type)
     if not url:
-        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی سرور تنظیمات امضاشده (روش قدیمی) هم تنظیم نشده است.")
+        raise PackRejected("این دستگاه به کنسول مرکزی وصل نیست (تنظیمات › کنسول مرکزی) و نشانی بسته‌ها (fleet.avpack_url) هم تنظیم نشده است.")
     if url.startswith("file://"):
         src = Path(url[len("file://"):])
         if src.stat().st_size > MAX_PACK_BYTES:

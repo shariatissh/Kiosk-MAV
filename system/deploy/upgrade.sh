@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Kiosk-MAV upgrade / migration with backup and automatic rollback.
 #
-#   sudo ./upgrade.sh [--yes] [--force] [--skip-usbguard] [--check]      (run from an extracted release)
+#   sudo ./upgrade.sh [--yes] [--force] [--skip-usbguard] [--check] [--allow-unsigned]   (from an extracted release)
 #   sudo kiosk-mav-ctl rollback [BACKUP_DIR]                             (manual rollback later)
 #
 # Handles both
@@ -19,7 +19,7 @@ SRC="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 TS="$(date +%Y%m%d-%H%M%S)"
 BACKUP_ROOT=/var/backups/kiosk-mav
 LOG_DIR=/var/log/kiosk-mav
-YES=0 FORCE=0 SKIP_USBGUARD=0 CHECK_ONLY=0 MODE=upgrade ROLLBACK_DIR=""
+YES=0 FORCE=0 SKIP_USBGUARD=0 CHECK_ONLY=0 UNSIGNED=0 VERIFIED=0 KEEP_BACKUPS=5 MODE=upgrade ROLLBACK_DIR=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +27,8 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1 ;;
     --skip-usbguard) SKIP_USBGUARD=1 ;;
     --check) CHECK_ONLY=1 ;;
+    --allow-unsigned) UNSIGNED=1 ;;
+    --verified) VERIFIED=1 ;;   # kiosk-mav-ctl has just checked this very folder
     --rollback) MODE=rollback; if [ -n "${2:-}" ] && [ "${2:0:1}" != "-" ]; then ROLLBACK_DIR="$2"; shift; fi ;;
     -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -75,6 +77,15 @@ wait_healthy() {  # $1 = expected version (or empty), $2 = seconds
   return 1
 }
 
+usable_backups() {  # those whose program files are still here
+  local m d
+  for m in "$BACKUP_ROOT"/2*/meta.env; do
+    [ -f "$m" ] || continue
+    d="$(sed -n 's/^PREV_DIR=//p' "$m")"
+    if [ -x "$d/.venv/bin/python" ]; then printf ' %s' "${m%/meta.env}"; fi
+  done
+}
+
 # =============================================================================================== rollback
 restore_from_backup() {
   local B="$1" restore_db="$2"
@@ -86,6 +97,9 @@ restore_from_backup() {
   local dbp; dbp="$(db_path)"
   if [ "$restore_db" = copy ] && [ -f "$B/kiosk_mav.db" ] && [ -n "$dbp" ]; then
     cp -f "$B/kiosk_mav.db" "$dbp"; rm -f "$dbp-wal" "$dbp-shm"
+    # 2.17: the signed end mark of the event log that belongs to this copy
+    if [ -f "$B/audit-checkpoint.json" ]; then cp -pf "$B/audit-checkpoint.json" /var/lib/kiosk-mav/audit-checkpoint.json
+    else rm -f /var/lib/kiosk-mav/audit-checkpoint.json; fi
     info "database restored from the pre-upgrade copy"
   elif [ "$restore_db" = downgrade ] && [ -n "$dbp" ] && [ -x "$BASE/current/.venv/bin/python" ]; then
     local pre="$B/kiosk_mav.before-rollback-$TS.db"
@@ -107,8 +121,11 @@ restore_from_backup() {
              /etc/opt/chrome_for_testing/policies/managed; do rm -f "$d/kiosk-mav.json"; done
     rm -f /etc/pam.d/kiosk-mav-display /etc/X11/xorg.conf.d/90-kiosk-mav.conf
   else
-    ln -sfn "releases/$PREV_VERSION" "$BASE/current.rb" && mv -T "$BASE/current.rb" "$BASE/current"
-    info "current -> releases/$PREV_VERSION"
+    # 2.17: the folder is not always named after the version (upgrade --force over the same version)
+    local prev_rel="${PREV_DIR##*/}"
+    [ -d "$BASE/releases/$prev_rel" ] || prev_rel="$PREV_VERSION"
+    ln -sfn "releases/$prev_rel" "$BASE/current.rb" && mv -T "$BASE/current.rb" "$BASE/current"
+    info "current -> releases/$prev_rel"
   fi
 
   # 2.6: a version before 2.6 reads the ClamAV databases from /var/lib/clamav itself, not from the A/B slots;
@@ -123,7 +140,7 @@ restore_from_backup() {
   local listing p
   listing="$(tar -tzf "$B/system-files.tgz")"
   for p in usr/local/bin/kiosk-mav-mount usr/local/bin/kiosk-mav-ctl usr/local/bin/kiosk-mav-av-update \
-           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-policy usr/local/bin/kiosk-mav-avpack usr/local/bin/kiosk-mav-remote usr/local/sbin/kiosk-mav-kiosk usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd usr/local/sbin/kiosk-mav-netctl \
+           usr/local/bin/kiosk-mav-verify usr/local/bin/kiosk-mav-release usr/local/bin/kiosk-mav-policy usr/local/bin/kiosk-mav-avpack usr/local/bin/kiosk-mav-remote usr/local/sbin/kiosk-mav-kiosk usr/local/sbin/kiosk-mav-usbguard-policy usr/local/sbin/kiosk-mav-helperd usr/local/sbin/kiosk-mav-netctl usr/local/sbin/kiosk-mav-backup usr/local/sbin/kiosk-mav-host \
            usr/local/libexec/kiosk-mav etc/tmpfiles.d/kiosk-mav.conf etc/sysctl.d/80-kiosk-mav-hardening.conf etc/sysctl.d/99-zz-kiosk-mav-hardening.conf \
            etc/systemd/system/kiosk-mav-helperd.service etc/systemd/system/kiosk-mav-net-guard.service etc/nginx/sites-available/kiosk-mav etc/nginx/sites-enabled/kiosk-mav; do
     if ! grep -qxE "$p/?" <<<"$listing"; then rm -rf "/${p:?}"; fi
@@ -150,9 +167,17 @@ restore_from_backup() {
 if [ "$MODE" = rollback ]; then
   B="${ROLLBACK_DIR:-$(cat "$BACKUP_ROOT/LATEST" 2>/dev/null || true)}"
   [ -n "$B" ] && [ -f "$B/meta.env" ] || fail "no backup found (pass the backup directory explicitly)"
+  # shellcheck disable=SC1091
+  rel="$(. "$B/meta.env" && [ "$PREV_LAYOUT" = v2 ] && echo "$PREV_DIR")" || rel=""
+  # 2.17: checked before anything is stopped: without its program files the previous version cannot start
+  if [ -n "$rel" ] && [ ! -x "$rel/.venv/bin/python" ]; then
+    old="$BASE/releases/$(. "$B/meta.env" && echo "$PREV_VERSION")"
+    [ -x "$old/.venv/bin/python" ] || fail "the program files of the version this backup belongs to ($rel) are no longer on this computer. Nothing was changed. Backups that can be used:$(usable_backups)"
+  fi
   if [ "$YES" = 0 ]; then
+    [ -t 0 ] || fail "this needs an answer, and there is no terminal to ask on: add --yes"
     read -r -p "Roll back using $B? Data written since the upgrade is kept (schema is downgraded). [y/N] " a
-    [[ "$a" =~ ^[Yy]$ ]] || exit 1
+    [[ "$a" =~ ^[Yy]$ ]] || { echo "Nothing was changed."; exit 1; }
   fi
   restore_from_backup "$B" downgrade
   exit 0
@@ -171,6 +196,14 @@ fi
 PREV_VERSION="$(version_of "$CUR_DIR")"; PREV_VERSION="${PREV_VERSION:-1.0.0}"
 
 step "Pre-flight: Kiosk-MAV $PREV_VERSION ($PREV_LAYOUT) -> $NEW_VERSION"
+# 2.17: the files are complete and unchanged, and signed when this device knows a release key. The checker of the
+# installed version is used when it has one; kiosk-mav-ctl upgrade does the same before it starts this script.
+if [ "$VERIFIED" = 0 ]; then
+  checker=/usr/local/bin/kiosk-mav-release; [ -x "$checker" ] || checker="$SRC/system/bin/kiosk-mav-release"
+  vpy="$CUR_DIR/.venv/bin/python"; [ -x "$vpy" ] || vpy=python3
+  vargs=(verify "$SRC"); [ "$UNSIGNED" = 1 ] && vargs+=(--allow-unsigned)
+  "$vpy" "$checker" "${vargs[@]}" >/dev/null || fail "the release was not accepted (see above). Nothing was changed."
+fi
 # 2.6: Ubuntu 24.04 / 26.04 are the supported systems. 2.6.0 itself still runs on 22.04, so an upgrade there
 # goes ahead with a warning; the separated engine containers (2.6.1) will need 24.04 or newer.
 if [ -f /etc/os-release ]; then
@@ -218,9 +251,13 @@ info "database: $DBP (${db_mb} MB), active transfers: $ACTIVE, offline wheels: $
 [ -e /etc/sudoers.d/kiosk-mav ] && info "v1 sudoers grant present – will be removed (replaced by kiosk-mav-helperd)"
 [ "$CHECK_ONLY" = 1 ] && { echo "[OK] pre-flight passed (--check: nothing changed)"; exit 0; }
 if [ "$YES" = 0 ]; then
+  [ -t 0 ] || fail "this needs an answer, and there is no terminal to ask on: add --yes"
   read -r -p "Proceed with the upgrade? Services stop for 1-3 minutes. [y/N] " a
-  [[ "$a" =~ ^[Yy]$ ]] || exit 1
+  [[ "$a" =~ ^[Yy]$ ]] || { echo "Nothing was changed. To upgrade, answer y (or start it with --yes)."; exit 1; }
 fi
+# shellcheck source=system/deploy/offline-repo.sh
+. "$SRC/system/deploy/offline-repo.sh"
+kmav_offline "$SRC" || fail "the offline release could not be used. Nothing was changed."
 
 # =============================================================================================== backup
 B="$BACKUP_ROOT/$TS"
@@ -229,7 +266,7 @@ install -d -m 0700 "$B"
 sqlite_backup "$DBP" "$B/kiosk_mav.db" && info "database copied (sqlite online backup)"
 paths=()
 for p in /etc/kiosk-mav /etc/tmpfiles.d/kiosk-mav.conf /etc/sysctl.d/80-kiosk-mav-hardening.conf /etc/sysctl.d/99-zz-kiosk-mav-hardening.conf \
-         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack /usr/local/bin/kiosk-mav-remote /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl \
+         /usr/local/bin/kiosk-mav-verify /usr/local/bin/kiosk-mav-release /usr/local/bin/kiosk-mav-policy /usr/local/bin/kiosk-mav-avpack /usr/local/bin/kiosk-mav-remote /usr/local/sbin/kiosk-mav-kiosk /usr/local/sbin/kiosk-mav-usbguard-policy /usr/local/sbin/kiosk-mav-helperd /usr/local/sbin/kiosk-mav-netctl /usr/local/sbin/kiosk-mav-backup /usr/local/sbin/kiosk-mav-host \
          /usr/local/libexec/kiosk-mav /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-display.service \
          /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-net-guard.service /etc/sudoers.d/kiosk-mav /etc/nginx/sites-available/kiosk-mav \
          /etc/nginx/sites-available/kiosk-mav.conf /etc/nginx/sites-enabled/kiosk-mav /etc/nginx/sites-enabled/kiosk-mav.conf \
@@ -274,8 +311,16 @@ step "Stopping services"
 systemctl stop kiosk-mav-display.service 2>/dev/null || true
 systemctl stop kiosk-mav.service
 STOPPED=1
+# 2.17: once more now that nothing writes: a failed upgrade then loses no event and no transfer of the last moments
+if sqlite_backup "$DBP" "$B/kiosk_mav.db.new"; then mv -f "$B/kiosk_mav.db.new" "$B/kiosk_mav.db"; fi
+if [ -f /var/lib/kiosk-mav/audit-checkpoint.json ]; then cp -p /var/lib/kiosk-mav/audit-checkpoint.json "$B/"; fi
 
 REL="$BASE/releases/$NEW_VERSION"
+if [ "$PREV_LAYOUT" = v2 ] && [ -e "$REL" ] && [ "$(readlink -f "$REL")" = "$(readlink -f "$CUR_DIR")" ]; then
+  # 2.17: --force over the running version. The running release is what a failed upgrade goes back to, so it is never
+  # touched: the new copy gets a folder of its own.
+  REL="$BASE/releases/$NEW_VERSION-r$TS"
+fi
 step "Deploying release $NEW_VERSION -> $REL"
 if [ "$PREV_LAYOUT" = v1 ]; then
   mv "$BASE" "$BASE.v1-$TS"
@@ -285,9 +330,9 @@ install -d -m 0755 "$BASE/releases"
 rm -rf "$REL"
 install -d -m 0755 "$REL"
 (cd "$SRC" && tar --exclude='./.git' --exclude='./.venv' --exclude='__pycache__' --exclude='./.pytest_cache' \
-  --exclude='./tests' --exclude='./data' -cf - .) | (cd "$REL" && tar -xf -)
+  --exclude='./tests' --exclude='./data' --exclude='./offline' -cf - .) | (cd "$REL" && tar -xf -)
 "$PYBIN" -m venv "$REL/.venv"
-"$REL/.venv/bin/pip" install -q --upgrade pip 2>/dev/null || true
+[ "$OFFLINE" = 1 ] || "$REL/.venv/bin/pip" install -q --upgrade pip 2>/dev/null || true
 req="$REL/requirements.txt"; hashes=()
 [ -f "$REL/requirements.lock" ] && req="$REL/requirements.lock" && hashes=(--require-hashes)
 if [ "$OFFLINE" = 1 ]; then
@@ -300,14 +345,25 @@ else
 fi
 chown -R root:root "$REL"
 chmod -R go-w "$REL"
-ln -sfn "releases/$NEW_VERSION" "$BASE/current.new"
+ln -sfn "releases/${REL##*/}" "$BASE/current.new"
 mv -T "$BASE/current.new" "$BASE/current"
-info "current -> releases/$NEW_VERSION"
+info "current -> releases/${REL##*/}"
 
 step "System integration (helper daemon, units, credentials, secrets, database, nginx, USBGuard, display)"
 args=("$REL")
 [ "$SKIP_USBGUARD" = 1 ] && args+=(--skip-usbguard)
 bash "$REL/system/deploy/install-system.sh" "${args[@]}"
+# 2.17: the signed policy bundles and heartbeats of 2.0 are gone; say so where they were in use
+if "$REL/.venv/bin/python" - "$B/system-files.tgz" <<'PY'
+import sys, tarfile
+import yaml
+with tarfile.open(sys.argv[1]) as t:
+    old = (yaml.safe_load(t.extractfile("etc/kiosk-mav/config.yaml")) or {}).get("fleet") or {}
+sys.exit(0 if old.get("enabled") else 1)
+PY
+then
+  echo "[WARN] This device took signed policy bundles from a web server (fleet.enabled in config.yaml). Version 2.17 no longer does: its settings stay as they are now. Connect it to the central console instead (docs/CENTRAL.md)."
+fi
 
 step "Starting Kiosk-MAV $NEW_VERSION"
 systemctl restart kiosk-mav-helperd.service
@@ -324,6 +380,10 @@ fi
 trap - ERR
 
 step "Post-upgrade checks"
+if [ -e /etc/nginx/sites-available/kiosk-mav ] || [ -e /etc/nginx/conf.d/kiosk-mav.conf ]; then
+  curl -fsSk --max-time 5 https://127.0.0.1/api/health >/dev/null 2>&1 && info "the web page answers over HTTPS" \
+    || info "WARNING: Kiosk-MAV runs, but its web page does not answer over HTTPS. Check: sudo nginx -t; systemctl status nginx"
+fi
 (cd "$REL" && KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
   .venv/bin/python -m backend.app.manage audit-verify >/dev/null 2>&1) && info "audit chain verified" || info "audit chain check reported a problem – run: kiosk-mav-ctl audit-verify"
 if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
@@ -331,7 +391,18 @@ if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
 fi
 # keep the three newest releases
 mapfile -t old < <(ls -1dt "$BASE"/releases/*/ 2>/dev/null | tail -n +4)
-for d in "${old[@]}"; do [ "$(readlink -f "$d")" != "$(readlink -f "$BASE/current")" ] && rm -rf "$d"; done
+for d in "${old[@]}"; do
+  case "$(readlink -f "$d")" in
+    "$(readlink -f "$BASE/current")" | "$(readlink -f "$CUR_DIR")") ;;  # running, or what "rollback" goes back to
+    *) rm -rf "$d" ;;
+  esac
+done
+# 2.17: the newest backups are kept, older ones go (each holds a whole copy of the database). The one "rollback" uses
+# now is the newest, so it always stays.
+mapfile -t old < <(ls -1d "$BACKUP_ROOT"/2[0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]* 2>/dev/null | sort -r | tail -n +$((KEEP_BACKUPS + 1)))
+for d in "${old[@]}"; do
+  if [ -f "$d/meta.env" ] || [ -f "$d/system-files.tgz" ]; then rm -rf "$d"; info "old upgrade backup removed: $d"; fi
+done
 
 cat <<EOF
 
@@ -340,7 +411,9 @@ cat <<EOF
      log:       $LOG
      rollback:  sudo kiosk-mav-ctl rollback
      signing key for the archive side (kiosk-mav-verify):  sudo kiosk-mav-ctl signing-key
-
-  Operator-visible changes: sign-in now uses a session cookie (everyone signs in again once),
-  passwords need 12+ characters on next change, admins can enable TOTP under the user menu.
 EOF
+if [ "$PREV_LAYOUT" = v1 ]; then
+  echo
+  echo "  Changes for people: sign-in now uses a session cookie (everyone signs in again once), passwords need"
+  echo "  12+ characters on the next change, and administrators can switch two-step sign-in on in the user menu."
+fi

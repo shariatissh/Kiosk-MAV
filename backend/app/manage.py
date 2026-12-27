@@ -10,6 +10,7 @@
     python -m backend.app.manage signing-key        # print the manifest-signing public key (PEM)
     python -m backend.app.manage admin-networks [CIDR,CIDR]  # show / set the networks admins may sign in from
     python -m backend.app.manage create-admin USER  # create/reset a local admin (password from stdin)
+    python -m backend.app.manage reset-2fa USER [PROVIDER]  # 2.17: lost phone: turn two-step sign-in off
     python -m backend.app.manage setup-code         # 2.4: open first-run setup / issue a new one-time setup code
     python -m backend.app.manage setup-status       # 2.4: "open" or "completed"
     python -m backend.app.manage role               # 2.5: kiosk | central | mav
@@ -338,6 +339,28 @@ def main(argv: list[str]) -> int:
         _give_to_service(code_file())
         print(code)
         print(f"(valid for {CODE_TTL_HOURS} hours, one use; any older code no longer works)", file=sys.stderr)
+        return 0
+    if cmd == "reset-2fa" and len(argv) in (2, 3):
+        from backend.app.audit import record_audit
+        from backend.app.auth import totp
+        from backend.app.auth.security import revoke_sessions
+        from backend.app.db import get_session_factory
+
+        provider = argv[2] if len(argv) == 3 else "local"
+        db = get_session_factory()()
+        try:
+            acc = totp.account_for(db, provider, argv[1])
+            if acc is None:
+                print(f"no {provider} account named '{argv[1]}'", file=sys.stderr)
+                return 1
+            totp.clear(acc)
+            db.commit()
+            revoke_sessions(db, argv[1], provider, reason="2fa_reset")
+        finally:
+            db.close()
+        record_audit(action="auth.totp_reset", actor="root@" + (os.environ.get("SUDO_USER") or "console"),
+                     severity="WARNING", resource_type="user", resource_id=argv[1], details={"provider": provider})
+        print(f"two-step sign-in is off for '{argv[1]}' ({provider}); they can turn it on again after signing in")
         return 0
     if cmd == "create-admin" and len(argv) == 2:
         from backend.app.auth.local_auth import ensure_local_user

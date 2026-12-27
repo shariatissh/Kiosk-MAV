@@ -39,6 +39,11 @@ class PreflightItem:
         return d
 
 
+# 2.12/2.17: verdicts of files that are only left out once the transfer runs (a broken file, a real file of another
+# format, an empty one): it goes on without them whatever ``unsupported_action`` says
+LEFT_OUT_VERDICTS = frozenset({"damaged", "other", "empty"})
+
+
 @dataclass
 class PreflightResult:
     valid: list[PreflightItem] = field(default_factory=list)
@@ -47,6 +52,12 @@ class PreflightResult:
     junk: list[PreflightItem] = field(default_factory=list)
     quota_violations: list[str] = field(default_factory=list)
     total_files: int = 0
+
+    @property
+    def stoppers(self) -> list[PreflightItem]:
+        """Refused files that stop the start under a "stop" setting of ``unsupported_action`` (the person can untick
+        them). 2.17: an empty file is no reason to stop anybody; it is only left out."""
+        return [i for i in self.blocked if i.verdict != "empty"]
 
     @property
     def valid_bytes(self) -> int:

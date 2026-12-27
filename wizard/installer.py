@@ -29,8 +29,11 @@ import pwd
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1]
@@ -145,7 +148,14 @@ def install_os_packages(role: str = "kiosk") -> None:
     opts = ["-y", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef",
             "-o", "Dpkg::Options::=--force-confold"]
     subprocess.run(["apt-get", "update", "-qq"], env=env, check=False, stdin=subprocess.DEVNULL)
-    subprocess.run(["apt-get", "install", *opts, *pkgs], env=env, check=False, stdin=subprocess.DEVNULL)
+    if subprocess.run(["apt-get", "install", *opts, *pkgs], env=env, check=False, stdin=subprocess.DEVNULL).returncode == 0:
+        return
+    # 2.17: one package apt cannot find must not leave out all the others
+    failed = [p for p in pkgs if subprocess.run(["apt-get", "install", *opts, p], env=env, check=False, stdin=subprocess.DEVNULL,
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0]
+    if failed:
+        console.print(f"[bold red]These Ubuntu packages could not be installed: {', '.join(failed)}[/bold red]\n"
+                      "  Without internet, use the offline release (kiosk-mav-...-offline-ubuntu....tar.gz).")
 
 
 def deploy_system_integration(role: str = "kiosk") -> None:
@@ -154,7 +164,8 @@ def deploy_system_integration(role: str = "kiosk") -> None:
     script = APP_ROOT / "system" / "deploy" / "install-system.sh"
     proc = run_cmd(["bash", str(script), str(APP_ROOT), "--skip-usbguard", "--role", role], check=False)
     if proc.returncode != 0:
-        console.print(f"[bold red]System integration failed:[/bold red]\n{proc.stdout}\n{proc.stderr}")
+        console.print("[bold red]System integration failed (see the lines above).[/bold red]\n"
+                      + "\n".join(x for x in (proc.stdout, proc.stderr) if x))
         sys.exit(1)
     default_yar = APP_ROOT / "system" / "yara" / "default_media_threats.yar"
     if default_yar.exists():
@@ -242,11 +253,7 @@ def step_antivirus_setup(db) -> None:
         # Tune clamd.conf for large media files
         clamd_conf = Path("/etc/clamav/clamd.conf")
         if clamd_conf.exists():
-            lines = clamd_conf.read_text(encoding="utf-8").splitlines()
-            tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
-            filtered = [ln for ln in lines if not any(ln.strip().startswith(k) for k in tuned_keys)]
-            filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
-            clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+            run_cmd([str(APP_ROOT / "system" / "libexec" / "clamd-limits"), str(clamd_conf)], quiet=True)
 
         # Allow kiosk-mav user to access clamd socket
         run_cmd(["usermod", "-aG", "clamav", "kiosk-mav"], quiet=True)
@@ -646,20 +653,12 @@ def tls_ownership_and_services() -> None:
     crt_path = Path("/etc/kiosk-mav/tls/kiosk-mav.crt")
     key_path = Path("/etc/kiosk-mav/tls/kiosk-mav.key")
     if not (crt_path.exists() and key_path.exists()):
-        ip = get_primary_ip()
-        console.print(f"[cyan]Generating 4096-bit self-signed TLS certificate for {ip}...[/cyan]")
-        run_cmd(
-            [
-                "openssl", "req", "-x509", "-nodes", "-days", "3650",
-                "-newkey", "rsa:4096",
-                "-keyout", str(key_path),
-                "-out", str(crt_path),
-                "-subj", f"/CN={socket.gethostname()}/O=Kiosk-MAV",
-                "-addext", f"subjectAltName=IP:{ip},IP:127.0.0.1,DNS:{socket.gethostname()},DNS:localhost",
-            ],
-            quiet=True,
-        )
-        os.chmod(key_path, 0o600)
+        console.print("[cyan]Making the HTTPS certificate of this computer...[/cyan]")
+        # 2.17: for every address and the name, valid 800 days (browsers refuse longer ones) and renewed by itself
+        run_cmd([sys.executable, str(APP_ROOT / "system" / "bin" / "kiosk-mav-host"), "tls", "self-signed"], quiet=True)
+        if not (crt_path.exists() and key_path.exists()):
+            console.print("[red]✗ The HTTPS certificate could not be made.[/red] See: sudo kiosk-mav-ctl host tls self-signed")
+            sys.exit(1)
         console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
 
     # Ownership: the service may rewrite config/secrets; credentials and TLS keys stay root-only.
@@ -675,9 +674,47 @@ def tls_ownership_and_services() -> None:
     run_cmd(["systemctl", "restart", "kiosk-mav-helperd.service"], quiet=True)
     run_cmd(["systemctl", "restart", "kiosk-mav.service"], quiet=True)
     if shutil.which("nginx"):
-        run_cmd(["bash", str(APP_ROOT / "system" / "deploy" / "install-system.sh"), str(APP_ROOT), "--only-nginx"], quiet=True)
         run_cmd(["systemctl", "enable", "--now", "nginx"], quiet=True)
-    console.print("[green]✓[/green] Kiosk-MAV systemd service and HTTPS Nginx proxy are running.")
+        done = run_cmd(["bash", str(APP_ROOT / "system" / "deploy" / "install-system.sh"), str(APP_ROOT), "--only-nginx"], quiet=True)
+        if done.returncode != 0:
+            console.print((done.stderr or done.stdout or "").strip(), markup=False)
+    wait_until_running()
+
+
+def answers(url: str) -> bool:
+    # this computer's own address: never through a proxy; the certificate is the self-signed one made just now
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    try:
+        with opener.open(url, timeout=3) as r:
+            return r.status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def wait_until_running(seconds: int = 60) -> None:
+    """2.17: "running" is said only after both the service and the web page have answered; otherwise the reason."""
+    page = "https://127.0.0.1/api/health" if shutil.which("nginx") else ""
+    end = time.monotonic() + seconds
+    service = web = False
+    while time.monotonic() < end and not (service and web):
+        service = service or answers("http://127.0.0.1:8440/api/health")
+        web = service and (not page or answers(page))
+        if not (service and web):
+            time.sleep(1)
+    if service and web:
+        console.print("[green]✓[/green] Kiosk-MAV and its HTTPS web page are running.")
+        return
+    unit = "nginx" if service else "kiosk-mav"
+    what = "the web page (nginx) does not answer" if service else "the Kiosk-MAV service does not start"
+    log = run_cmd(["journalctl", "-u", unit, "-n", "15", "--no-pager", "-o", "cat"], quiet=True)
+    console.print(f"[bold red]✗ The installation is not finished: {what}.[/bold red] Its last messages:")
+    console.print((log.stdout or "").strip(), markup=False)
+    again = ("sudo systemctl restart kiosk-mav" if unit == "kiosk-mav" else
+             f"sudo bash {APP_ROOT}/system/deploy/install-system.sh {APP_ROOT} --only-nginx")
+    console.print(f"Look at: systemctl status {unit}\nOnce it is solved: {again}\n"
+                  "Then the setup code for the browser: sudo kiosk-mav-ctl setup-code", markup=False)
+    sys.exit(1)
 
 
 def base_usb_and_screen(args: argparse.Namespace) -> None:
@@ -688,8 +725,14 @@ def base_usb_and_screen(args: argparse.Namespace) -> None:
     console.print("[green]✓[/green] Desktop auto-mount of USB drives is blocked.")
     if shutil.which("usbguard") and not args.no_usbguard:
         run_cmd([str(APP_ROOT / "system" / "bin" / "kiosk-mav-usbguard-policy")], quiet=True)
-        console.print("[green]✓[/green] USBGuard on: the keyboard/mouse plugged in now + USB storage only (anti-BadUSB).")
+        time.sleep(1)
+        if run_cmd(["systemctl", "is-active", "--quiet", "usbguard"], quiet=True).returncode == 0:
+            console.print("[green]✓[/green] USBGuard on: the keyboard/mouse plugged in now + USB storage only (anti-BadUSB).")
+        else:
+            console.print("[yellow]![/yellow] USBGuard did not start; see: journalctl -u usbguard. Then: sudo kiosk-mav-ctl usb-open-media")
     elif args.no_usbguard:
+        # the Ubuntu package switches itself on and then blocks every device plugged in later
+        run_cmd(["systemctl", "disable", "--now", "usbguard.service"], quiet=True)
         console.print("[yellow]![/yellow] USBGuard left off (--no-usbguard). Turn it on later: sudo kiosk-mav-ctl usb-open-media")
     if args.kiosk_screen:
         kiosk_cmd = [str(APP_ROOT / "system" / "kiosk" / "kiosk-mav-kiosk"), "enable", "--rotate", args.rotate]
@@ -706,12 +749,7 @@ def base_clamav_prep() -> None:
     if not Path("/etc/clamav/clamd.conf").exists():
         console.print("[yellow]![/yellow] ClamAV is not installed; the setup console will show which engines are available.")
         return
-    clamd_conf = Path("/etc/clamav/clamd.conf")
-    lines = clamd_conf.read_text(encoding="utf-8").splitlines()
-    tuned_keys = {"MaxFileSize", "MaxScanSize", "StreamMaxLength"}
-    filtered = [ln for ln in lines if not any(ln.strip().startswith(k) for k in tuned_keys)]
-    filtered.extend(["MaxFileSize 2000M", "MaxScanSize 2000M", "StreamMaxLength 2000M"])
-    clamd_conf.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    run_cmd([str(APP_ROOT / "system" / "libexec" / "clamd-limits"), "/etc/clamav/clamd.conf"], quiet=True)
     run_cmd(["usermod", "-aG", "clamav", "kiosk-mav"], quiet=True)
     run_cmd(["usermod", "-aG", "kiosk-mav", "clamav"], quiet=True)
     run_cmd(["systemctl", "enable", "--now", "clamav-freshclam"], quiet=True)
@@ -882,7 +920,7 @@ def main() -> None:
     console.print(
         Panel.fit(
             "[bold cyan]Kiosk-MAV — Enterprise Multi-AV Media Sanitization Kiosk[/bold cyan]\n"
-            "[white]Step-by-Step Guided Setup for Ubuntu 22.04 / 24.04 LTS[/white]",
+            "[white]Step-by-Step Guided Setup for Ubuntu 24.04 / 26.04 LTS[/white]",
             border_style="cyan",
         )
     )
@@ -917,8 +955,6 @@ def main() -> None:
         db.close()
 
     header(8, 8, "Automated 7-Point Post-Install Acceptance Self-Test")
-    import time
-
     time.sleep(2)
     from wizard.selftest import run_all_selftests
 

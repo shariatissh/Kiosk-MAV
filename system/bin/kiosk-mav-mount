@@ -23,7 +23,11 @@
 #   * ro,noexec,nosuid,nodev(,nosymfollow); per-device lock against concurrent mount/eject races;
 #   * a filesystem driver that refuses the volume is retried with the userspace driver (ntfs3 -> ntfs-3g,
 #     exfat -> exfat-fuse, apfs kernel module -> apfs-fuse) so Windows/Mac drives in odd states still open.
-# Exit codes the service understands: 30 = a passphrase is needed, 31 = wrong passphrase / key,
+#   * phones and cameras by cable (2.17, only when /etc/kiosk-mav/allow-phones exists; <dev> = /dev/bus/usb/BBB/DDD):
+#     devices whose only interface is "still image" are opened with jmtpfs or gphotofs. These programs talk to an
+#     untrusted device, so they run as the service user, never as root, and the mount is read-only.
+# Exit codes the service understands: 17 = the phone shows no files yet (locked, or "charge only"),
+# 30 = a passphrase is needed, 31 = wrong passphrase / key,
 # 14 = filesystem not supported, 10/11/12 = refused device.
 set -euo pipefail
 umask 077
@@ -35,15 +39,17 @@ TARGET_DIR="${3:-}"
 MOUNT_ROOT="/run/kiosk-mav/mounts"
 STATE_DIR="/run/kiosk-mav/unlocked"
 NVME_FLAG="/etc/kiosk-mav/allow-external-nvme"
+PHONE_FLAG="/etc/kiosk-mav/allow-phones"
 
-die() { echo "kiosk-mav-mount: $*" >&2; exit "${2:-1}"; }
+die() { echo "kiosk-mav-mount: $1" >&2; exit "${2:-1}"; }
 
 [[ -n "$ACTION" && -n "$DEV_PATH" && -n "$TARGET_DIR" ]] || die "usage: $0 <mount|mount-rw|unlock|umount|eject|probe> <dev> <target>" 2
-[[ "$DEV_PATH" =~ ^/dev/(sd[a-z]{1,2}[0-9]{0,3}|sr[0-9]{1,2}|mmcblk[0-9]{1,2}(p[0-9]{1,3})?|nvme[0-9]{1,2}n[0-9]{1,2}(p[0-9]{1,3})?)$ ]] \
+[[ "$DEV_PATH" =~ ^/dev/(sd[a-z]{1,2}[0-9]{0,3}|sr[0-9]{1,2}|mmcblk[0-9]{1,2}(p[0-9]{1,3})?|nvme[0-9]{1,2}n[0-9]{1,2}(p[0-9]{1,3})?|bus/usb/[0-9]{3}/[0-9]{3})$ ]] \
   || die "rejected device path: $DEV_PATH" 3
 [[ "$TARGET_DIR" =~ ^/run/kiosk-mav/mounts/[A-Za-z0-9_-]{2,32}$ ]] || die "rejected mount target: $TARGET_DIR" 4
 
 DEV_NAME="${DEV_PATH#/dev/}"
+DEV_NAME="${DEV_NAME//\//-}"
 MAPPER_NAME="kmav-${DEV_NAME}"
 mkdir -p /run/lock
 exec 9>"/run/lock/kiosk-mav-${DEV_NAME}.lock"
@@ -128,8 +134,10 @@ backing_device() {
   fi
 }
 
+# 9>&-: a FUSE driver (ntfs-3g, exfat-fuse, apfs-fuse, dislocker, phones) keeps running and must not take the lock of this
+# device with it, or taking the drive off waits a minute and fails (before 2.17 it did).
 try_mount() {  # try_mount <type> <opts> <dev>
-  mount -t "$1" -o "$2" "$3" "$TARGET_DIR" 2>/tmp/kiosk-mav-mount.$$ && return 0
+  mount -t "$1" -o "$2" "$3" "$TARGET_DIR" 2>/tmp/kiosk-mav-mount.$$ 9>&- && return 0
   return 1
 }
 
@@ -141,9 +149,9 @@ mount_apfs() {  # mount_apfs <dev> [password-from-stdin]
   command -v apfs-fuse >/dev/null 2>&1 || die "APFS (Mac) drives need apfs-fuse: apt install apfs-fuse" 14
   local out rc=0
   if [[ "$with_pw" == 1 ]]; then
-    out="$(apfs-fuse -o "ro,noexec,nosuid,nodev,allow_other,${OWNER_OPTS}" "$dev" "$TARGET_DIR" 2>&1)" || rc=$?
+    out="$(apfs-fuse -o "ro,noexec,nosuid,nodev,allow_other,${OWNER_OPTS}" "$dev" "$TARGET_DIR" 2>&1 9>&-)" || rc=$?
   else
-    out="$(apfs-fuse -o "ro,noexec,nosuid,nodev,allow_other,${OWNER_OPTS}" "$dev" "$TARGET_DIR" 2>&1 </dev/null)" || rc=$?
+    out="$(apfs-fuse -o "ro,noexec,nosuid,nodev,allow_other,${OWNER_OPTS}" "$dev" "$TARGET_DIR" 2>&1 </dev/null 9>&-)" || rc=$?
   fi
   if [[ $rc -ne 0 ]] || ! mountpoint -q "$TARGET_DIR"; then
     if grep -qiE 'password|passphrase|encrypt' <<<"$out"; then
@@ -255,7 +263,7 @@ do_unlock() {
         local ddir="/run/kiosk-mav/dislocker/${DEV_NAME}" opt="-u"
         [[ "$secret" =~ ^[0-9]{6}(-[0-9]{6}){7}$ ]] && opt="-p"
         mkdir -p "$ddir"; chmod 0700 "$ddir"
-        if ! printf '%s\n' "$secret" | dislocker-fuse -r -V "$DEV_PATH" "$opt" -- "$ddir" >/dev/null 2>&1; then
+        if ! printf '%s\n' "$secret" | dislocker-fuse -r -V "$DEV_PATH" "$opt" -- "$ddir" >/dev/null 2>&1 9>&-; then
           rmdir "$ddir" 2>/dev/null || true
           rm -f /tmp/kiosk-mav-unlock.$$
           die "wrong BitLocker password or recovery key" 31
@@ -301,7 +309,7 @@ do_mount_rw() {
   mkdir -p "$MOUNT_ROOT"
   chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
   if mountpoint -q "$TARGET_DIR"; then
-    if findmnt -no OPTIONS "$TARGET_DIR" | grep -qE '(^|,)rw(,|$)'; then exit 0; fi
+    if grep -qE '(^|,)rw(,|$)' <<<"$(findmnt -no OPTIONS "$TARGET_DIR")"; then exit 0; fi
     umount "$TARGET_DIR" || die "cannot remount $DEV_PATH for writing" 13
   fi
   mkdir -p "$TARGET_DIR"
@@ -344,7 +352,19 @@ close_unlocked() {
   rm -f "$sf"
 }
 
+# 2.17: only what this helper mounted for this very device is taken off, and only an external drive is switched off.
+# (The drive may already be pulled out, so its block device does not have to exist any more.)
+assert_ours() {
+  local src
+  src="$(findmnt -no SOURCE "$TARGET_DIR" 2>/dev/null | head -n1 || true)"
+  case "$src" in
+    ""|"$DEV_PATH"|"$(backing_device)"|"/dev/mapper/$MAPPER_NAME") ;;
+    /dev/*) die "$TARGET_DIR holds $src, not $DEV_PATH" 12 ;;
+  esac
+}
+
 do_umount() {
+  assert_ours
   if mountpoint -q "$TARGET_DIR"; then
     sync -f "$TARGET_DIR" 2>/dev/null || sync
     umount "$TARGET_DIR" || umount -l "$TARGET_DIR"
@@ -353,6 +373,69 @@ do_umount() {
   close_unlocked
 }
 
+# ---- phones and cameras (2.17) ----
+phone_sysfs() {  # the sysfs folder of /dev/bus/usb/BBB/DDD
+  local b d s
+  b=$((10#${DEV_PATH:13:3})); d=$((10#${DEV_PATH:17:3}))
+  for s in /sys/bus/usb/devices/*; do
+    [[ "${s##*/}" != *:* && -r "$s/busnum" ]] || continue
+    [[ "$(<"$s/busnum")" == "$b" && "$(<"$s/devnum")" == "$d" ]] && { echo "$s"; return 0; }
+  done
+  return 1
+}
+
+phone_mounted() { grep -qF " $TARGET_DIR " /proc/self/mounts; }  # root itself cannot look into this mount
+
+phone_mount() {
+  [[ -e "$PHONE_FLAG" ]] || die "phones and cameras are turned off on this kiosk" 10
+  [[ -c "$DEV_PATH" ]] || die "not connected: $DEV_PATH" 5
+  local s i n=0 user=kiosk-mav bus="${DEV_PATH:13:3}" num="${DEV_PATH:17:3}" log
+  s="$(phone_sysfs)" || die "not connected: $DEV_PATH" 5
+  for i in "$s":*; do
+    [[ -r "$i/bInterfaceClass" ]] || continue
+    n=$((n + 1))
+    [[ "$(<"$i/bInterfaceClass")$(<"$i/bInterfaceSubClass")$(<"$i/bInterfaceProtocol")" == 060101 ]] \
+      || die "refusing a device that is more than a phone or camera (USB debugging or tethering is on?)" 10
+  done
+  [[ $n -eq 1 ]] || die "refusing a device with $n interfaces" 10
+  mkdir -p "$MOUNT_ROOT"; chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
+  phone_mounted && exit 0
+  mkdir -p "$TARGET_DIR"; chown "$user:$user" "$TARGET_DIR"; chmod 0700 "$TARGET_DIR"
+  chgrp "$user" "$DEV_PATH"; chmod 0660 "$DEV_PATH"
+  log="$(mktemp)"
+  as_user() { setpriv --reuid "$user" --regid "$user" --init-groups env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C.UTF-8 timeout 40 "$@" </dev/null >"$log" 2>&1 9>&-; }
+  phone_empty() { ! as_user ls -A "$TARGET_DIR" || [[ ! -s "$log" ]]; }
+  # Android (MTP) first, then cameras and phones in "photos" mode (PTP)
+  as_user jmtpfs "-device=$((10#$bus)),$((10#$num))" "$TARGET_DIR" -o ro,nosuid,nodev,noexec || true
+  if phone_mounted && phone_empty; then umount -l "$TARGET_DIR" || true; fi
+  if ! phone_mounted; then
+    as_user gphotofs --port "usb:$bus,$num" "$TARGET_DIR" -o ro,nosuid,nodev,noexec || true
+    if phone_mounted && phone_empty; then umount -l "$TARGET_DIR" || true; fi
+  fi
+  if ! phone_mounted; then
+    local err; err="$(tail -c 200 "$log" | tr '\n' ' ')"
+    rm -f "$log"; rmdir "$TARGET_DIR" 2>/dev/null || true
+    die "the phone or camera shows no files: ${err}" 17
+  fi
+  rm -f "$log"
+  grep -qE '(^|,)ro(,|$)' <<<"$(findmnt -no OPTIONS "$TARGET_DIR")" || { umount -l "$TARGET_DIR"; rmdir "$TARGET_DIR" 2>/dev/null || true; die "not read-only" 15; }
+}
+
+if [[ "$DEV_PATH" == /dev/bus/usb/* ]]; then
+  case "$ACTION" in
+    mount) phone_mount ;;
+    umount|eject)
+      case "$(findmnt -no FSTYPE "$TARGET_DIR" 2>/dev/null | head -n1 || true)" in
+        ""|fuse*) ;;
+        *) die "$TARGET_DIR is not a phone" 12 ;;
+      esac
+      if phone_mounted; then umount "$TARGET_DIR" 2>/dev/null || umount -l "$TARGET_DIR"; fi
+      rmdir "$TARGET_DIR" 2>/dev/null || true ;;
+    *) die "not possible with a phone or camera: $ACTION" 6 ;;
+  esac
+  exit 0
+fi
+
 case "$ACTION" in
   probe)  do_probe ;;
   mount)  do_mount ;;
@@ -360,6 +443,7 @@ case "$ACTION" in
   unlock) do_unlock ;;
   umount) do_umount ;;
   eject)
+    [[ ! -b "$DEV_PATH" ]] || assert_external_device
     do_umount
     PARENT="$(parent_disk)"
     if [[ -b "$PARENT" ]]; then

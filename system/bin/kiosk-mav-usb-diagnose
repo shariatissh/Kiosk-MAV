@@ -7,12 +7,20 @@ set -uo pipefail
 echo "== USBGuard =="
 if systemctl is-active --quiet usbguard 2>/dev/null; then
   usbguard list-devices 2>/dev/null | sed -E 's/ hash .*with-interface/ with-interface/; s/ serial "[^"]{12,}"/ serial "…"/' | cut -c1-200
-  if usbguard list-devices 2>/dev/null | grep -q ': block '; then
+  if grep -q ': block ' <<<"$(usbguard list-devices 2>/dev/null)"; then
     echo "-> a device above is BLOCKED by USBGuard. For a storage drive: sudo kiosk-mav-ctl usb-open-media"
   fi
 else
   echo "not running"
 fi
+echo; echo "== Phones and cameras =="
+[ -e /etc/kiosk-mav/allow-phones ] && echo "turned on" || echo "turned off (sudo kiosk-mav-ctl phones on)"
+for i in /sys/bus/usb/devices/*:*; do
+  [ "$(cat "$i/bInterfaceClass" 2>/dev/null)" = 06 ] || continue
+  dev="${i%%:*}"; n=$(ls -d "$dev":* 2>/dev/null | wc -l)
+  printf '%-10s %s %s -> %s\n' "${dev##*/}" "$(cat "$dev/manufacturer" 2>/dev/null)" "$(cat "$dev/product" 2>/dev/null)" \
+    "$([ "$n" = 1 ] && echo "offered when phones are on" || echo "refused: $n interfaces (USB debugging or tethering is on?)")"
+done
 echo; echo "== Disks =="
 lsblk -o NAME,SIZE,TYPE,TRAN,RM,FSTYPE,LABEL,MOUNTPOINT 2>/dev/null
 echo; echo "== Verdict per disk =="

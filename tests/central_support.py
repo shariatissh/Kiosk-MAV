@@ -56,7 +56,7 @@ def free_port() -> int:
 def _env(base: Path) -> dict[str, str]:
     env = dict(os.environ)
     env.update(KIOSK_MAV_CONFIG=str(base / "config.yaml"), KIOSK_MAV_SECRETS=str(base / "secrets.json"),
-               KIOSK_MAV_DEV_MODE="1", KIOSK_MAV_DISABLE_JANITOR="1", KIOSK_MAV_DISABLE_FLEET="1",
+               KIOSK_MAV_DEV_MODE="1", KIOSK_MAV_DISABLE_JANITOR="1",
                KIOSK_MAV_DISABLE_AV_SCHEDULER="1", KIOSK_MAV_DISABLE_CENTRAL_MONITOR="1",
                KIOSK_MAV_SECRETS_KEY_FILE=str(base / "vault.key"), KIOSK_MAV_MANIFEST_KEY_FILE=str(base / "sign.key"),
                KIOSK_MAV_LOG_LEVEL="WARNING", PYTHONPATH=str(ROOT))

@@ -121,6 +121,41 @@ def parse_output(text: str) -> dict[str, Any]:
     return out
 
 
+# unpacked copy, root's own copy, the image in Incus' store, and the container's file system (about three times the
+# compressed image)
+SPACE_FACTOR = 6
+SPACE_RESERVE = 1024 ** 3
+
+
+def check_space(bundle_bytes: int) -> None:
+    """2.17: an engine is several gigabytes; found out half-way, a full disk stops transfers too."""
+    need = bundle_bytes * SPACE_FACTOR + SPACE_RESERVE
+    inc = incoming_root()
+    inc.mkdir(parents=True, exist_ok=True, mode=0o750)
+    free = shutil.disk_usage(inc).free
+    if free < need:
+        raise BundleRejected(f"NO_SPACE: {need / 1024 ** 3:.1f} GB free disk space is needed to install this engine, "
+                             f"{free / 1024 ** 3:.1f} GB is free")
+
+
+def offer_key(key: str, actor: str) -> bool:
+    """2.17: root keeps its own list of signing keys. The first key of a device is taken over by itself; for a
+    different one later the answer is no, until root runs ``kiosk-mav-ctl trusted-keys accept``."""
+    from backend.app.audit import record_audit
+    from backend.app.privileged import HelperUnavailable, run_privileged
+
+    if not key:
+        return False
+    try:
+        res = run_privileged("engine.trust", [key], timeout=60)
+    except (HelperUnavailable, OSError, ValueError):
+        return False
+    if not res.ok:
+        record_audit(action="engine.key_not_accepted", actor=actor, severity="WARNING", resource_type="engine_pack",
+                     details={"key": key, "fix": "sudo kiosk-mav-ctl trusted-keys accept"})
+    return res.ok
+
+
 def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
     """Checks and installs one bundle. Returns {"ok", "pack_id", "serial", "message", ...}; raises BundleRejected
     for a bundle that is not acceptable (nothing was changed then)."""
@@ -129,6 +164,7 @@ def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
 
     inc = incoming_root()
     inc.mkdir(parents=True, exist_ok=True, mode=0o750)
+    check_space(bundle.stat().st_size)
     work = inc / secrets.token_hex(6)
     work.mkdir(mode=0o750)
     try:
@@ -136,6 +172,7 @@ def install_bundle(bundle: Path, actor: str) -> dict[str, Any]:
         man, kid = verify_dir(work)
         for p in work.iterdir():
             p.chmod(0o640)
+        offer_key(str(json.loads((work / "manifest.sig").read_text(encoding="utf-8")).get("public_key") or ""), actor)
         res = run_privileged("engine.install", [str(work)], timeout=3600)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -188,9 +225,12 @@ def ensure_engine_row(man: contract.Manifest) -> int | None:
 
 def status() -> dict[str, Any]:
     """Every engine container (from the root helper) next to every installed, verified pack."""
-    from backend.app.privileged import run_privileged
+    from backend.app.privileged import HelperResult, HelperUnavailable, run_privileged
 
-    res = run_privileged("engine.status", [], timeout=60)
+    try:
+        res = run_privileged("engine.status", [], timeout=60)
+    except HelperUnavailable as exc:  # 2.17: the page still lists the engines and says why their state is missing
+        res = HelperResult(returncode=1, stdout="", stderr=str(exc))
     try:
         doc = json.loads(res.stdout or "{}") if res.ok else {}
     except ValueError:
@@ -417,6 +457,8 @@ def sync_from_console(offers: list[dict[str, Any]], actor: str = "central") -> l
         tmp = incoming_root() / f".dl-{secrets.token_hex(6)}{BUNDLE_SUFFIX}"
         tmp.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
         try:
+            if isinstance(o.get("size"), int):
+                check_space(o["size"] * 7 // 6)  # the download itself too
             code = agent.download_engine(pack_id, tmp, MAX_BUNDLE)
             if code != 200:
                 done.append({"pack_id": pack_id, "ok": False, "message": f"console answered {code}"})

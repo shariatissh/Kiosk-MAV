@@ -42,9 +42,12 @@ class DestinationUpdate(BaseModel):
 def _extract_and_store_secrets(config: dict[str, Any], existing_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """Moves raw password out of DB config_json into mode-0600 secrets.json."""
     cm = get_config_manager()
-    clean = dict(config)
+    clean = {k: v for k, v in config.items() if k != "has_password"}
     raw_pw = clean.pop("password", None)
-    if raw_pw:
+    if raw_pw == "" and (existing_cfg or {}).get("password_secret_ref"):  # 2.17: an empty one deletes it, none keeps it
+        cm.delete_secret(str((existing_cfg or {})["password_secret_ref"]))
+        clean.pop("password_secret_ref", None)
+    elif raw_pw:
         ref = (existing_cfg or {}).get("password_secret_ref") or f"dest_pw_{secrets.token_hex(8)}"
         cm.set_secret(ref, str(raw_pw))
         clean["password_secret_ref"] = ref
@@ -107,7 +110,7 @@ def api_list_destinations(
             rows = [r for r in rows if r.id in allowed_set]
     out = [_serialize_destination(r, include_config=is_admin) for r in rows]
     # 2.2: the signed-in user's own secure org storage, only when the admin assigned one to them
-    if secure_rows and (view := user_view(db, user.username)) is not None:
+    if secure_rows and (view := user_view(db, user.username, user.provider)) is not None:
         out.append({**_serialize_destination(secure_rows[0]), "is_default": False, "secure": view})
     return out
 
@@ -160,6 +163,12 @@ def api_update_destination(
     db: Session = Depends(get_db),
 ):
     row = _get_regular(db, dest_id)
+    from backend.app.central import shared
+
+    old_cfg = json.loads(row.config_json or "{}")
+    changed = [k for k in ("name", "enabled", "is_default", "path_template") if getattr(payload, k) is not None and getattr(payload, k) != getattr(row, k)]
+    changed += [k for k, v in (payload.config or {}).items() if k != "has_password" and (v if k == "password" else v != old_cfg.get(k, False if k == RECEIPT_KEY else None))]
+    shared.check_local("destinations", row.name, changed)
     if payload.is_default:
         db.query(StorageDestination).update({StorageDestination.is_default: False})
     if payload.name is not None:
@@ -190,6 +199,35 @@ def api_update_destination(
     return _serialize_destination(row, include_config=True)
 
 
+def _refuse_if_used(db: Session, row: StorageDestination) -> None:
+    """2.17: nothing may be left pointing at a deleted destination (its number can be given to a new one)."""
+    from backend.app.db import RoleProfile, SecureStorageAssignment, SoftwareRequest, TransferSession
+    from backend.app.pipeline.engine import ACTIVE_STATUSES
+
+    why = []
+    if db.query(TransferSession.id).filter(TransferSession.destination_id == row.id,
+                                           TransferSession.status.in_(list(ACTIVE_STATUSES))).first():
+        why.append("یک انتقال به آن در جریان است")
+    if n := db.query(SoftwareRequest).filter(SoftwareRequest.destination_id == row.id,
+                                             SoftwareRequest.status.in_(("waiting", "approved"))).count():
+        why.append(f"{n} نرم‌افزار منتظر تأیید به آن می‌رود (در «تأیید نرم‌افزار» تعیین تکلیف کنید)")
+    people = [a.username for a in db.query(SecureStorageAssignment).filter(
+        SecureStorageAssignment.destination_id == row.id).all()]
+    if people:
+        why.append("پوشه شخصی این افراد روی آن است: " + "، ".join(people[:5]))
+    roles = []
+    for r in db.query(RoleProfile).all():
+        ids = json.loads(r.allowed_destination_ids_json or "[]")
+        if row.id in ids:
+            if ids == [row.id]:  # taking it out would leave an empty list, which means "every destination"
+                why.append(f"تنها مقصد مجاز نقش «{r.display_name or r.name}» است")
+            roles.append((r, [i for i in ids if i != row.id]))
+    if why:
+        raise HTTPException(status_code=409, detail="این مقصد هنوز لازم است: " + "؛ ".join(why) + ".")
+    for r, left in roles:
+        r.allowed_destination_ids_json = json.dumps(left)
+
+
 @router.delete("/{dest_id}")
 def api_delete_destination(
     dest_id: int,
@@ -197,6 +235,10 @@ def api_delete_destination(
     db: Session = Depends(get_db),
 ):
     row = _get_regular(db, dest_id)
+    from backend.app.central import shared
+
+    shared.check_local("destinations", row.name, None)
+    _refuse_if_used(db, row)
     cfg = json.loads(row.config_json or "{}")
     if cfg.get("password_secret_ref"):
         get_config_manager().delete_secret(cfg["password_secret_ref"])

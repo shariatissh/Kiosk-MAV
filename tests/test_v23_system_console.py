@@ -318,7 +318,7 @@ def test_network_change_with_keep_and_undo(env_ctx, fake_net):
         "dns": ["10.0.0.53"]})
     assert r.status_code == 200, r.text
     assert r.json()["seconds"] == 90 and r.json()["deadline"]
-    assert ("net.apply", ["enp1s0", "static", "192.168.10.30/24", "192.168.10.1", "10.0.0.53", "90"]) in calls
+    assert ("net.apply", ["enp1s0", "static", "192.168.10.30/24", "192.168.10.1", "10.0.0.53", "90", "keep", "-", "-"]) in calls
     ev = _audit(client, admin, "system.network_changed")
     assert ev and ev[0]["severity"] == "WARNING"
     assert client.get("/api/admin/system/network", headers=admin).json()["pending"]["iface"] == "enp1s0"
@@ -359,7 +359,7 @@ def test_ping_traceroute_and_reachability(env_ctx, fake_net):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         closed = s.getsockname()[1]
-    env_ctx["cm"].update_section("fleet", {"policy_url": "https://does-not-exist.invalid/policy.json"})
+    env_ctx["cm"].update_section("fleet", {"avpack_url": "https://does-not-exist.invalid/{engine}.kmavpack"})
     r = client.put("/api/admin/system/settings", headers=admin, json={"extra_targets": [f"127.0.0.1:{port}", f"127.0.0.1:{closed}"]})
     assert r.status_code == 200, r.text
     assert client.put("/api/admin/system/settings", headers=admin, json={"extra_targets": ["bad host:1"]}).status_code == 400
@@ -367,7 +367,7 @@ def test_ping_traceroute_and_reachability(env_ctx, fake_net):
     by = {(x["group"], x["name"]): x for x in rep["results"]}
     assert by[("extra", f"127.0.0.1:{port}")]["ok"] and by[("extra", f"127.0.0.1:{port}")]["step"] == "tcp"
     assert by[("extra", f"127.0.0.1:{closed}")]["step"] == "tcp" and not by[("extra", f"127.0.0.1:{closed}")]["ok"]
-    assert by[("central", "policy")]["step"] == "dns" and not by[("central", "policy")]["ok"]
+    assert by[("central", "avpacks")]["step"] == "dns" and not by[("central", "avpacks")]["ok"]
     assert rep["gateway"]["address"] == "192.168.10.1" and rep["gateway"]["ok"] and rep["link_up"]
     ev = _audit(client, admin, "system.reachability_checked")
     assert ev and ev[0]["severity"] == "WARNING"

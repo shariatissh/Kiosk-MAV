@@ -1,0 +1,4 @@
+a,b
+1,=cmd|' /C calc'!A0
+"=HYPERLINK(""http://x"",""y"")",ok
+-5,+3

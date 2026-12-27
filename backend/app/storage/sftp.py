@@ -23,7 +23,7 @@ from typing import Any
 import paramiko
 
 from backend.app.config import get_config_manager
-from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, receipt_files
+from backend.app.storage.base import BaseStorageDriver, TransferCancelledError, part_name, receipt_files
 
 _CHUNK = 1024 * 1024
 
@@ -213,10 +213,21 @@ class SftpStorageDriver(BaseStorageDriver):
         self._with_retry(lambda sftp: self._mkdir_p(sftp, inflight_dir))
         return posixpath.join(self._base_path(), self.final_rel_path)
 
+    def free_bytes(self) -> int | None:
+        """OpenSSH's statvfs extension (paramiko has no public call for it); other servers simply do not answer."""
+        try:
+            kind, msg = self._open()._request(200, "statvfs@openssh.com", self._base_path())  # type: ignore[attr-defined]
+            if kind != 201:
+                return None
+            _bsize, frsize, _blocks, _bfree, bavail = (msg.get_int64() for _ in range(5))
+            return frsize * bavail
+        except Exception:
+            return None
+
     def upload_file(self, local_path: Path, rel_file_path: str, expected_sha256: str = "", cancel_event=None) -> str:
         clean_rel = self._clean_rel(rel_file_path)
         remote_target = posixpath.join(self._base_path(), self.inflight_rel_path, clean_rel)
-        remote_part = remote_target + ".kpart"
+        remote_part = posixpath.join(self._base_path(), self.inflight_rel_path, part_name())
 
         def _do(sftp: paramiko.SFTPClient) -> str:
             self._mkdir_p(sftp, posixpath.dirname(remote_target))

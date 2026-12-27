@@ -97,18 +97,37 @@ def _stem(name: str) -> str:
     return name
 
 
+def virtual_folder_names(names: list[str]) -> dict[str, str]:
+    """2.17: archive name -> folder name for one directory's entries. Every archive gets a folder of its own:
+    ``a.zip`` and ``a.rar`` side by side become ``a.zip-extracted`` and ``a.rar-extracted`` (before 2.17 both
+    became ``a-extracted`` and one archive's files silently disappeared). Never the name of something that
+    already exists there. Upper and lower case count as the same name, as on Windows and SMB."""
+    arch = sorted(n for n in names if archive_kind(n))
+    stems: dict[str, int] = {}
+    for n in arch:
+        stems[_stem(n).lower()] = stems.get(_stem(n).lower(), 0) + 1
+    taken = {n.lower() for n in names}
+    out: dict[str, str] = {}
+    for n in arch:
+        base = f"{_stem(n) if stems[_stem(n).lower()] == 1 else n}-extracted"
+        cand, i = base, 2
+        while cand.lower() in taken:
+            cand = f"{base}-{i}"
+            i += 1
+        taken.add(cand.lower())
+        out[n] = cand
+    return out
+
+
 def virtual_folder_name(parent_dir: Path, archive_name: str) -> str:
-    """The new folder shown next to the archive. Never the name of something that already exists there."""
-    base = f"{_stem(archive_name)}-extracted"
-    cand, i = base, 2
+    """The new folder shown next to one archive (see ``virtual_folder_names``)."""
     try:
-        existing = {p.name for p in parent_dir.iterdir()}
+        names = [p.name for p in parent_dir.iterdir()]
     except OSError:
-        existing = set()
-    while cand in existing:
-        cand = f"{base}-{i}"
-        i += 1
-    return cand
+        names = []
+    if archive_name not in names:
+        names.append(archive_name)
+    return virtual_folder_names(names)[archive_name]
 
 
 def header_matches(path: Path, kind: str) -> bool:
@@ -308,10 +327,18 @@ def sevenzip_binary() -> str | None:
     return None
 
 
-def _sevenzip_members(binary: str, path: Path, password: str | None) -> list[_Member]:
-    from backend.app.sandbox import wrap
+def _sandboxed(cmd: list[str], read_only: list[Path], writable: list[Path] | None = None) -> list[str]:
+    from backend.app.sandbox import SandboxRequired, wrap
 
-    cmd = wrap([binary, "l", "-slt", "-ba", "-bd", f"-p{password or ''}", "--", str(path)], [path])
+    try:
+        return wrap(cmd, read_only, writable_dirs=writable)
+    except SandboxRequired as exc:
+        raise ArchiveError("محیط جداشده برای باز کردن این فایل فشرده روی این دستگاه در دسترس نیست "
+                           "(bubblewrap). به مدیر خبر بدهید.") from exc
+
+
+def _sevenzip_members(binary: str, path: Path, password: str | None) -> list[_Member]:
+    cmd = _sandboxed([binary, "l", "-slt", "-ba", "-bd", f"-p{password or ''}", "--", str(path)], [path])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
@@ -344,8 +371,6 @@ def _sevenzip_members(binary: str, path: Path, password: str | None) -> list[_Me
 
 
 def _extract_sevenzip(path: Path, out: Path, password: str | None, budget: int) -> tuple[int, int, bool]:
-    from backend.app.sandbox import wrap
-
     binary = sevenzip_binary()
     if not binary:
         raise ArchiveError("ابزار باز کردن این نوع فایل فشرده (7-Zip) روی کیوسک نصب نیست.")
@@ -354,8 +379,8 @@ def _extract_sevenzip(path: Path, out: Path, password: str | None, budget: int) 
     encrypted = any(m.encrypted for m in members)
     if encrypted and not password:
         raise ArchivePasswordRequired("این فایل فشرده رمز دارد.")
-    cmd = wrap([binary, "x", "-y", "-bd", "-bb0", "-aou", f"-p{password or ''}", f"-o{out}", "--", str(path)],
-               [path], writable_dirs=[out])
+    cmd = _sandboxed([binary, "x", "-y", "-bd", "-bb0", "-aou", f"-p{password or ''}", f"-o{out}", "--", str(path)],
+                     [path], [out])
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SEVENZIP_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:

@@ -1,20 +1,19 @@
-# Installing Kiosk-MAV (2.6.0)
+# Installing Kiosk-MAV (2.17.0)
 
 One package, three install roles. The command line does the base system and asks a single question (the role);
 everything else is done step by step in the browser **first-run setup**.
 
-> Before you start, read [STATUS.md](STATUS.md): the 2.4/2.5 features have not been tested on real hardware yet,
-> and an install still needs package mirrors (apt and pip) unless you bring the Python wheels yourself.
+> Before you start, read [STATUS.md](STATUS.md): it says what has run on real hardware and what has not.
 
 ## 1. What you need
 
 | | |
 | :--- | :--- |
-| Operating system | Ubuntu Server/Desktop **24.04 or 26.04 LTS**. A fresh machine. Since 2.6 the installer refuses 22.04 (it lacks Podman 4.9 with Quadlet, which the separated antivirus engines need); `--allow-unsupported-os` installs anyway, for tests only. Other distributions get a warning and are not tested. |
+| Operating system | Ubuntu Server/Desktop **24.04 or 26.04 LTS**. A fresh machine. Since 2.6 the installer refuses 22.04 (its Python and packages are too old); `--allow-unsupported-os` installs anyway, for tests only. Other distributions get a warning and are not tested. |
 | Python | 3.11 or newer (24.04 has 3.12). |
 | Memory (kiosk) | 4 GB works with ClamAV and one more local engine; 8 GB for three or more local engines. The engines page shows the memory budget ([ENGINE-PACKS.md](ENGINE-PACKS.md#memory-4-gb-and-8-gb-kiosks)). |
 | Network | A fixed IP address, set while installing Ubuntu. The admin's computer must reach TCP 443. |
-| Package sources | Access to an Ubuntu apt mirror (internal or public) for the system packages, and to a PyPI mirror for the Python packages **unless** the package was built with wheels (`scripts/build-release.sh --with-wheels`, then the installer uses `./wheels` with `--no-index`). |
+| Package sources | None with the **offline** file `kiosk-mav-<version>-offline-ubuntu<24.04\|26.04>.tar.gz` (2.17): it carries the Ubuntu packages, the Python packages and the kiosk browser. The plain file needs an apt mirror and PyPI. |
 | Disk (kiosk) | A fast scratch disk (NVMe recommended) for `/var/lib/kiosk-mav/scratch`; files are copied there one by one, so it does not need the size of the whole source drive. ClamAV keeps two copies of its database since 2.6 (about 700 MB). |
 | Kiosk screen (optional) | A monitor (touch works) on the kiosk itself. |
 
@@ -32,8 +31,8 @@ The role is stored in `/etc/kiosk-mav/config.yaml` (`deployment.role`). It is ne
 ## 3. Run the installer
 
 ```bash
-tar -xzf kiosk-mav-2.5.3.tar.gz && cd kiosk-mav-2.5.3
-sha256sum -c ../kiosk-mav-2.5.3.tar.gz.sha256      # check the download first
+tar -xzf kiosk-mav-2.17.0.tar.gz && cd kiosk-mav-2.17.0
+sha256sum -c ../kiosk-mav-2.17.0.tar.gz.sha256      # check the download first
 sudo ./install.sh                                  # asks: 1 kiosk / 2 central console / 3 web MAV
 ```
 
@@ -58,7 +57,8 @@ authority; opens first-run setup and starts the services.
 
 At the end a green box shows:
 
-- the address, `https://<IP>/` (the certificate is self-signed; accept the warning once), and
+- the address, `https://<IP>/` (the certificate is self-signed; accept the warning once, or install your own later
+  under *System & network › Name, clock, HTTPS*), and
 - a 16-character **one-time setup code** (valid 72 hours, one use, 10 wrong tries).
 
 Lost the code or it expired? `sudo kiosk-mav-ctl setup-code` prints a new one (only while setup is open and no
@@ -106,11 +106,13 @@ sudo kiosk-mav-ctl selftest        # acceptance tests (EICAR, spoofed file, stor
 sudo kiosk-mav-ctl host-check      # kernel exposure to plug-time USB bugs (USB2Shell)
 sudo kiosk-mav-ctl signing-key     # pin this public key on the archive side (kiosk-mav-verify)
 sudo kiosk-mav-ctl create-admin NAME   # a second local administrator: the way in when the network is down
-sudo kiosk-mav-ctl backup-config   # keep a copy of the configuration, credentials and database
+sudo kiosk-mav-ctl backup-config kiosk.kmavbak   # an encrypted copy to take away (daily backups on the device run by themselves)
 ```
 
 - Kiosk screen later: `sudo kiosk-mav-ctl enable-monitor [--touch] [--rotate …]`; back to the text console:
-  `sudo kiosk-mav-ctl disable-monitor`.
+  `sudo kiosk-mav-ctl disable-monitor`. Company sign-in (SSO) at that screen needs `--sso-site`, see
+  [CONFIG.md](CONFIG.md#auth--sign-in-methods).
+- Phones and cameras by cable (off by default): `sudo kiosk-mav-ctl phones on`.
 - USB: by default any pure mass-storage device may connect. To allow only enrolled drives:
   `sudo kiosk-mav-ctl usb-list-present` then `sudo kiosk-mav-ctl usb-approved-media /etc/kiosk-mav/approved-media.list`.
 - Host hardening checklist (BIOS password, boot order, Secure Boot, GRUB password): [SECURITY.md](SECURITY.md#host-checklist).
@@ -131,14 +133,24 @@ sudo kiosk-mav-ctl backup-config   # keep a copy of the configuration, credentia
 | Kiosk / MAV / console → SSO provider | TCP 443 | OIDC sign-in |
 | Kiosk / MAV / console → SIEM | TCP 6514 (TLS, default) or 514 TCP/UDP | audit events and alerts (syslog) |
 | Kiosk / MAV → central console | TCP 8443 by default, or the console's own device port (`--agent-port`, 2.8.3) (mutual TLS) | check-in, profiles, antivirus packages; nothing goes from the console to devices |
+| Kiosk / MAV / console → time server | UDP 123 | correct clock (NTP) |
+| Console → mail server, SMS or webhook address | TCP 587 / 465 / 443 | messages about alerts (2.17, optional) |
 | Admin computer → kiosk (optional) | TCP 5900 | remote support in "VNC program" mode only; browser mode uses 443 |
 
 Put kiosks in their own VLAN without direct internet access and open only what you use.
 
-## 7. Remove everything (clean reinstall)
+## 7. Moving to another computer
+
+Install the same or a newer version on the new computer, finish the first administrator, then restore the backup:
+*System & network › Backups › Restore from a file*, or `sudo kiosk-mav-ctl restore-config FILE.kmavbak`. Users, roles,
+destinations, keys, the console connection and the HTTPS certificate come back; quarantined files and virus databases
+do not. Switch the old computer off first: two devices with the same keys confuse the console.
+
+## 8. Remove everything (clean reinstall)
 
 ```bash
-sudo ./uninstall.sh            # type WIPE; a final backup goes to /root first
+sudo ./uninstall.sh            # type WIPE; a final backup goes to /root first; files delivered to a folder on this
+                               # computer inside /var/lib/kiosk-mav are moved to /srv
 sudo ./uninstall.sh --yes --no-backup --purge-backups   # unattended, nothing kept
 ```
 

@@ -104,14 +104,25 @@ class SecurityPolicyConfig(BaseModel):
     max_concurrent_workers: int = Field(default=2, ge=1, le=16)
     scratch_max_usage_percent: int = Field(default=85, ge=50, le=98)
     quarantine_retention_days: int = Field(default=30, ge=1, le=3650)
+    # 2.17: room the encrypted quarantine may take, in GB; 0 = by itself (a quarter of the disk it is on). Over it the
+    # oldest evidence goes first, before its retention date, and the event log says which.
+    quarantine_max_gb: int = Field(default=0, ge=0, le=100000)
+    # room for software waiting for an administrator (0 = by itself, a quarter of the disk). When it is full a new
+    # program is not held but left out, with the reason; nothing that waits is ever deleted for space.
+    software_hold_max_gb: int = Field(default=0, ge=0, le=100000)
     verify_ffprobe_media: bool = True
     # C2: when the deep validator cannot run (ffprobe missing / timed out) the file is rejected.
     require_deep_validation: bool = True
+    # 2.17: videos and 7z/rar archives are only opened inside the sandbox (bubblewrap); without it nothing is
+    # transferred. None = not decided yet: set when the service starts (sandbox.decide_default).
+    require_sandbox: bool | None = None
     ffprobe_timeout_seconds: int = Field(default=120, ge=10, le=3600)
     # Reject files with bytes appended after the format's logical end (polyglot / appended payloads).
     reject_trailing_data: bool = True
     # Phase 4: opt-in Content Disarm & Reconstruction for still images (re-encode, strip metadata).
     cdr_images: bool = False
+    # 2.17: people may have a drive checked without sending anything ("only check")
+    allow_check_only: bool = True
     # I8: worker pool / housekeeping
     stale_session_minutes: int = Field(default=240, ge=10, le=10080)
     transfer_retention_days: int = Field(default=365, ge=7, le=36500)
@@ -157,6 +168,10 @@ class OidcConfig(BaseModel):
     group_role_map: dict[str, str] = Field(default_factory=dict)
     default_role: str = "user"
     verify_tls: bool = True
+    # 2.17: with "two-step sign-in required for administrators", is a sign-in through this server enough? True = the
+    # server is trusted to ask for the second step itself (as before 2.17); False = its token must say it did
+    # (``amr`` / ``acr``), otherwise the administrator pages stay closed for that session.
+    trust_provider_mfa: bool = True
 
 
 class AuthConfig(BaseModel):
@@ -240,17 +255,35 @@ class SystemConsoleConfig(BaseModel):
     shell_max_minutes: int = Field(default=60, ge=5, le=480)
 
 
-class FleetConfig(BaseModel):
-    """Phase 4: centrally managed, Ed25519-signed policy bundles."""
+class BackupConfig(BaseModel):
+    """2.17: backups of settings, keys and database (backend/app/backups.py). The passphrase of the copies is a secret."""
 
-    enabled: bool = False
-    policy_url: str = ""
+    enabled: bool = True
+    every: Literal["day", "week"] = "day"
+    weekday: int = Field(default=5, ge=0, le=6)  # Monday = 0; Saturday
+    hour: int = Field(default=2, ge=0, le=23)
+    minute: int = Field(default=30, ge=0, le=59)
+    keep: int = Field(default=7, ge=1, le=100)
+    # a storage destination that also gets an encrypted copy; 0 = none
+    destination_id: int = Field(default=0, ge=0)
+
+
+class FleetConfig(BaseModel):
+    """Keys this device trusts for signed antivirus packages, and the address of an own package server.
+
+    2.17: the signed policy bundles and heartbeats of 2.0 are gone; the central console (2.5) does both. An old
+    config.yaml keeps its package address: it used to be derived from the address of the policy."""
+
     trusted_public_keys: list[str] = Field(default_factory=list)
-    poll_interval_minutes: int = Field(default=15, ge=1, le=1440)
-    heartbeat_url: str = ""
-    kiosk_id: str = ""
-    # 2.2: signed AV update packages ("{engine}" = clamav | kesl); empty = <policy_url folder>/avpacks/{engine}.kmavpack
+    # 2.2: signed AV update packages; "{engine}" = clamav | kesl | eset
     avpack_url: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_policy_url(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("policy_url") and not data.get("avpack_url"):
+            return {**data, "avpack_url": str(data["policy_url"]).rsplit("/", 1)[0] + "/avpacks/{engine}.kmavpack"}
+        return data
 
 
 class SetupConfig(BaseModel):
@@ -342,6 +375,31 @@ class CentralConfig(BaseModel):
     vuln_include_ubuntu_pro: bool = False
 
 
+class NotifyConfig(BaseModel):
+    """2.17: messages about the console's alerts (central/notify.py). Passwords and tokens: ``set_secret``."""
+
+    language: Literal["fa", "en"] = "fa"
+    min_severity: Literal["info", "warning", "critical"] = "critical"
+    send_resolved: bool = True
+    muted_kinds: list[str] = Field(default_factory=list, max_length=50)
+    # own certificate authority of the mail server / gateway (PEM); "" = the system's
+    ca_file: str = Field(default="", max_length=500)
+    email_enabled: bool = False
+    smtp_host: str = Field(default="", max_length=253)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_user: str = Field(default="", max_length=255)
+    email_from: str = Field(default="", max_length=255)
+    email_to: list[str] = Field(default_factory=list, max_length=20)
+    sms_enabled: bool = False
+    sms_url: str = Field(default="", max_length=1000)  # with {to}, {text} and {token}
+    sms_method: Literal["GET", "POST"] = "POST"
+    sms_body: str = Field(default="", max_length=2000)
+    sms_to: list[str] = Field(default_factory=list, max_length=20)
+    webhook_enabled: bool = False
+    webhook_url: str = Field(default="", max_length=1000)
+
+
 class MavConfig(BaseModel):
     """2.5: the web multi-antivirus scan service (role ``mav``)."""
 
@@ -376,6 +434,8 @@ class AppConfig(BaseModel):
     central: CentralConfig = Field(default_factory=CentralConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     mav: MavConfig = Field(default_factory=MavConfig)
+    notify: NotifyConfig = Field(default_factory=NotifyConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
 
 
 def deployment_role() -> str:
@@ -673,6 +733,7 @@ PRODUCTION_LOCKED_SETTINGS: dict[str, dict[str, Any]] = {
         "verify_ffprobe_media": True,
         "require_deep_validation": True,
         "reject_trailing_data": True,
+        "require_sandbox": True,
     },
     "ui": {"allow_mock_usb": False},
     "ldap": {"verify_tls": True},

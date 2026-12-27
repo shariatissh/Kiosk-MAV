@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""kiosk-mav-backup: backup and restore of one Kiosk-MAV installation (2.17). Runs as root.
+
+    kiosk-mav-backup create [--keep N]                 make a backup, keep the N newest (0 = all)
+    kiosk-mav-backup list
+    kiosk-mav-backup delete NAME
+    kiosk-mav-backup export NAME [OUT]                 an encrypted copy (.kmavbak); passphrase on stdin
+    kiosk-mav-backup restore NAME|FILE [--yes] [--keep-root-files]   put a backup back (passphrase on stdin for .kmavbak)
+    kiosk-mav-backup start-restore NAME|FILE           the same in the background, for the admin panel
+    kiosk-mav-backup status                            JSON: the last backup and restore
+
+A backup holds everything a replacement computer needs to become this one: settings and passwords, the vault key and
+the signing key, the HTTPS certificate, the database (users, roles, destinations, reports, event log), the logo, the
+connection to the central console, and on a console its certificate authority, engine build files excepted. It does NOT
+hold quarantined or held files, transferred files, antivirus databases or engine containers.
+
+It can open every stored password: the local copies are readable by root only, and a copy that leaves this computer is
+encrypted with a passphrase (scrypt, AES-256-GCM).
+
+Restoring first makes a backup of the present state, stops the service, puts the files back, updates the database to
+the installed version and starts. If the service does not come up healthy, the present state is put back by itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(os.environ.get("KMAV_BACKUP_ROOT", "/"))  # tests use a folder instead of the real system
+TEST = "KMAV_BACKUP_ROOT" in os.environ
+STORE = ROOT / "var/backups/kiosk-mav/config"
+OPS = ROOT / "var/lib/kiosk-mav-ops"          # root writes, the service reads
+OUT = OPS / "out"
+WORK = ROOT / "var/cache/kiosk-mav"
+ETC = ROOT / "etc/kiosk-mav"
+DATA = ROOT / "var/lib/kiosk-mav"
+RELEASE = Path(os.environ.get("KMAV_APP_ROOT", "/opt/kiosk-mav/current"))
+SERVICE_USER = "kiosk-mav"
+SCHEMA = 1
+MAX_TOTAL = 20 * 1024 ** 3
+NAME = re.compile(r"^kmav-[A-Za-z0-9-]{1,40}-\d{8}-\d{6}\.tar\.gz$")
+INCOMING = re.compile(r"^/var/lib/kiosk-mav/restore-in/[A-Za-z0-9_-]{1,64}\.(kmavbak|tar\.gz)$")
+MAGIC = b"KMAVBAK1"
+CHUNK = 1024 * 1024
+# settings only root decides about; a restore started from the panel never brings them
+ROOT_FILES = ("etc/kiosk-mav/trusted-pack-keys", "etc/kiosk-mav/release-keys", "etc/kiosk-mav/kiosk.conf",
+              "etc/kiosk-mav/approved-media.list")
+ROOT_PREFIXES = ("etc/kiosk-mav/allow-",)
+# folders of the data directory that are part of a backup (everything else is a cache, a queue or somebody's files)
+DATA_ITEMS = ("agent", "branding", "keys", "fleet_state.json", "audit-checkpoint.json", "central")
+CENTRAL_SKIP = ("engines", "packs")
+AGENT_CONF = re.compile(rb'\Aset \$kmav_agent_secret "[A-Za-z0-9_-]{16,128}";\n?\Z')
+
+
+class BackupError(Exception):
+    pass
+
+
+def say(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------------------------------------------------ create
+def _data_dir_is_default() -> None:
+    try:
+        text = (ETC / "config.yaml").read_text(encoding="utf-8")
+    except OSError:
+        raise BackupError("no Kiosk-MAV configuration found on this computer") from None
+    m = re.search(r"^\s+data_dir:\s*['\"]?([^'\"\n]+)", text, re.M)
+    if m and m.group(1).strip() != "/var/lib/kiosk-mav" and not TEST:
+        raise BackupError(f"the data folder is {m.group(1).strip()}; only /var/lib/kiosk-mav can be backed up by this tool")
+
+
+def _version(release: Path) -> str:
+    try:
+        m = re.search(r'^__version__ = "([^"]+)"', (release / "backend/app/__init__.py").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        m = None
+    return m.group(1) if m else ""
+
+
+def _vkey(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+
+def _role(etc: Path) -> str:
+    sect = False
+    for line in (etc / "config.yaml").read_text(encoding="utf-8").splitlines():
+        if re.match(r"^\S", line):
+            sect = line.startswith("deployment:")
+        elif sect and (m := re.match(r"^\s+role:\s*['\"]?(\w+)", line)):
+            return m.group(1)
+    return "kiosk"
+
+
+def _db_revision(db: Path) -> str:
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        row = con.execute("select version_num from alembic_version").fetchone()
+        return str(row[0]) if row else ""
+    except sqlite3.Error:
+        return ""
+    finally:
+        con.close()
+
+
+def _walk(base: Path, skip: tuple[str, ...] = ()) -> list[Path]:
+    """Plain files below ``base`` (no links: a link could point at anything)."""
+    if base.is_symlink():
+        return []
+    if base.is_file():
+        return [base]
+    out = []
+    for folder, dirs, files in os.walk(base):
+        rel = Path(folder).relative_to(base)
+        dirs[:] = sorted(d for d in dirs if not (rel == Path(".") and d in skip) and not (Path(folder) / d).is_symlink())
+        out += [Path(folder) / f for f in sorted(files) if (Path(folder) / f).is_file() and not (Path(folder) / f).is_symlink()]
+    return out
+
+
+def create(keep: int = 0) -> Path:
+    _data_dir_is_default()
+    db = DATA / "kiosk_mav.db"
+    if not db.is_file():
+        raise BackupError("the database was not found")
+    STORE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    STORE.chmod(0o700)
+    need = db.stat().st_size * 2 + 200 * 1024 ** 2
+    if shutil.disk_usage(STORE).free < need:
+        raise BackupError(f"NO_SPACE: {need // 1024 ** 2} MB of free disk space is needed for a backup")
+    host = re.sub(r"[^A-Za-z0-9-]", "-", socket.gethostname())[:40].strip("-") or "device"
+    at = dt.datetime.now()
+    # two in one second: the second must not replace the first (it may be the one being restored)
+    while (STORE / (name := f"kmav-{host}-{at:%Y%m%d-%H%M%S}.tar.gz")).exists():
+        at += dt.timedelta(seconds=1)
+    with tempfile.TemporaryDirectory(dir=STORE, prefix=".new-") as tmpd:
+        tmp = Path(tmpd)
+        snap = tmp / "kiosk_mav.db"
+        # the signed end mark of the event log before the database: events written meanwhile only follow it. The other
+        # way round the mark would name an event that the copy does not have, as if the log had been cut
+        mark, mark_copy = DATA / "audit-checkpoint.json", tmp / "audit-checkpoint.json"
+        if mark.is_file():
+            shutil.copy2(mark, mark_copy)
+        src, dst = sqlite3.connect(f"file:{db}?mode=ro", uri=True), sqlite3.connect(snap)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        files: list[tuple[str, Path]] = [(str(p.relative_to(ROOT)), p) for p in _walk(ETC)]
+        files.append(("var/lib/kiosk-mav/kiosk_mav.db", snap))
+        for item in DATA_ITEMS:
+            if item != mark.name:
+                files += [(str(p.relative_to(ROOT)), p) for p in _walk(DATA / item, CENTRAL_SKIP if item == "central" else ())]
+        if mark_copy.exists():
+            files.append((str(mark.relative_to(ROOT)), mark_copy))
+        meta = {"schema": SCHEMA, "version": _version(RELEASE), "db_revision": _db_revision(snap), "role": _role(ETC),
+                "hostname": socket.gethostname(), "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                "files": {}}
+        part = tmp / name
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz", compresslevel=6) as tar:
+            for rel, p in files:
+                try:
+                    data = p.read_bytes() if p != snap else None
+                except FileNotFoundError:
+                    continue  # replaced by the service at this very moment
+                info = tarfile.TarInfo(rel)
+                info.mode, info.mtime = 0o600, int(p.stat().st_mtime)
+                if data is None:
+                    info.size = p.stat().st_size
+                    with p.open("rb") as fh:
+                        meta["files"][rel] = hashlib.file_digest(fh, "sha256").hexdigest()
+                        fh.seek(0)
+                        tar.addfile(info, fh)
+                else:
+                    info.size = len(data)
+                    meta["files"][rel] = hashlib.sha256(data).hexdigest()
+                    tar.addfile(info, io.BytesIO(data))
+            doc = json.dumps(meta, indent=1).encode()
+            info = tarfile.TarInfo("backup.json")
+            info.size, info.mode = len(doc), 0o600
+            tar.addfile(info, io.BytesIO(doc))
+        with part.open("rb") as fh:
+            os.fsync(fh.fileno())
+        part.replace(STORE / name)
+    if keep > 0:
+        for old in listing()[keep:]:
+            (STORE / old["name"]).unlink(missing_ok=True)
+    return STORE / name
+
+
+def listing() -> list[dict]:
+    out = []
+    for p in STORE.glob("kmav-*.tar.gz") if STORE.is_dir() else []:
+        if NAME.match(p.name):
+            st = p.stat()
+            out.append({"name": p.name, "size": st.st_size, "created_at": int(st.st_mtime)})
+    return sorted(out, key=lambda x: (x["created_at"], x["name"]), reverse=True)
+
+
+# ------------------------------------------------------------------------------------------------ encrypted copies
+def _derive(passphrase: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 ** 2, dklen=32)
+
+
+def encrypt(src: Path, dst_fd: int, passphrase: str) -> None:
+    """MAGIC salt(16) prefix(8), then chunks: length(4) + AES-GCM(chunk). The nonce is prefix + counter, the last chunk
+    is marked, so a cut-off or reordered file is refused."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    salt, prefix = secrets.token_bytes(16), secrets.token_bytes(8)
+    aes = AESGCM(_derive(passphrase, salt))
+    with src.open("rb") as fh, os.fdopen(dst_fd, "wb") as out:
+        out.write(MAGIC + salt + prefix)
+        n, chunk = 0, fh.read(CHUNK)
+        while True:
+            nxt = fh.read(CHUNK)
+            box = aes.encrypt(prefix + struct.pack(">I", n), chunk, b"last" if not nxt else b"more")
+            out.write(struct.pack(">I", len(box)) + box)
+            if not nxt:
+                break
+            n, chunk = n + 1, nxt
+
+
+def decrypt(src: Path, dst: Path, passphrase: str) -> None:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    with src.open("rb") as fh:
+        head = fh.read(len(MAGIC) + 24)
+        if len(head) != len(MAGIC) + 24 or not head.startswith(MAGIC):
+            raise BackupError("BAD_FILE: this is not a Kiosk-MAV backup")
+        salt, prefix = head[len(MAGIC):len(MAGIC) + 16], head[len(MAGIC) + 16:]
+        aes = AESGCM(_derive(passphrase, salt))
+        with os.fdopen(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            n = 0
+            while True:
+                size = fh.read(4)
+                if len(size) != 4 or not 16 <= struct.unpack(">I", size)[0] <= CHUNK + 16:
+                    raise BackupError("BAD_FILE: the backup file is cut off or damaged")
+                box = fh.read(struct.unpack(">I", size)[0])
+                last = not fh.peek(1)
+                try:
+                    out.write(aes.decrypt(prefix + struct.pack(">I", n), box, b"last" if last else b"more"))
+                except InvalidTag:
+                    raise BackupError("BAD_PASSPHRASE: wrong passphrase, or the file is damaged" if n == 0
+                                      else "BAD_FILE: the backup file is cut off or damaged") from None
+                if last:
+                    return
+                n += 1
+
+
+def _passphrase(new: bool = False) -> str:
+    if sys.stdin.isatty():
+        import getpass
+
+        p = getpass.getpass("Passphrase: ")
+    else:
+        p = sys.stdin.readline().rstrip("\n")
+    if len(p) < 8:  # a short one can never open a copy: the same answer as for any other wrong one
+        raise BackupError("WEAK_PASSPHRASE: the passphrase needs at least 8 characters" if new else
+                          "BAD_PASSPHRASE: wrong passphrase, or the file is damaged")
+    return p
+
+
+def export(name: str, passphrase: str, out: Path | None = None) -> Path:
+    if not NAME.match(name) or not (STORE / name).is_file():
+        raise BackupError("no such backup")
+    if out is None:
+        OUT.mkdir(parents=True, exist_ok=True, mode=0o750)
+        _own(OPS, 0o755)
+        _own(OUT, 0o750, group=True)
+        for p in OUT.glob("*.kmavbak"):
+            if time.time() - p.stat().st_mtime > 3600:
+                p.unlink(missing_ok=True)
+        out = OUT / (name.removesuffix(".tar.gz") + ".kmavbak")
+        out.unlink(missing_ok=True)
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+    else:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        encrypt(STORE / name, fd, passphrase)
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+    if out.parent == OUT:
+        _own(out, 0o640, group=True)
+    return out
+
+
+def _own(p: Path, mode: int, group: bool = False) -> None:
+    p.chmod(mode)
+    if os.geteuid() == 0:
+        import grp
+
+        try:
+            os.chown(p, 0, grp.getgrnam(SERVICE_USER).gr_gid if group else 0)
+        except KeyError:
+            pass
+
+
+# ------------------------------------------------------------------------------------------------ restore
+def write_state(**kw: object) -> dict:
+    OPS.mkdir(parents=True, exist_ok=True, mode=0o755)
+    p = OPS / "restore.json"
+    doc = {**read_state(), **kw, "at": int(time.time())}
+    tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}")
+    tmp.write_text(json.dumps(doc), encoding="utf-8")
+    tmp.chmod(0o644)
+    tmp.replace(p)
+    return doc
+
+
+def read_state() -> dict:
+    try:
+        doc = json.loads((OPS / "restore.json").read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def unpack(archive: Path, to: Path, root_files: bool) -> dict:
+    """Checks every file of the archive against its list and writes the ones that will be put back into ``to``."""
+    seen: dict[str, str] = {}
+    meta: dict = {}
+    total = 0
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            for m in tar:
+                parts = m.name.split("/")
+                if not m.isreg() or m.name.startswith("/") or ".." in parts or "." in parts or not all(parts):
+                    raise BackupError("BAD_FILE: the backup holds something that does not belong there")
+                total += m.size
+                if total > MAX_TOTAL:
+                    raise BackupError("BAD_FILE: the backup is too large")
+                src = tar.extractfile(m)
+                assert src is not None
+                if m.name == "backup.json":
+                    meta = json.loads(src.read(16 * 1024 ** 2))
+                    continue
+                if not (m.name.startswith("etc/kiosk-mav/") or m.name == "var/lib/kiosk-mav/kiosk_mav.db"
+                        or (m.name.startswith("var/lib/kiosk-mav/") and parts[3] in DATA_ITEMS)):
+                    raise BackupError("BAD_FILE: the backup holds something that does not belong there")
+                dest = to / m.name
+                dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                h = hashlib.sha256()
+                with dest.open("xb") as out:
+                    while chunk := src.read(CHUNK):
+                        h.update(chunk)
+                        out.write(chunk)
+                seen[m.name] = h.hexdigest()
+    except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
+        if isinstance(exc, OSError) and exc.errno == 28:
+            raise BackupError("NO_SPACE: not enough free disk space to unpack the backup") from None
+        raise BackupError(f"BAD_FILE: the backup cannot be read ({exc.__class__.__name__})") from None
+    if meta.get("schema") != SCHEMA or meta.get("files") != seen:
+        raise BackupError("BAD_FILE: the backup is incomplete or damaged")
+    for must in ("etc/kiosk-mav/config.yaml", "etc/kiosk-mav/credentials/secrets_key",
+                 "etc/kiosk-mav/credentials/manifest_signing_key", "var/lib/kiosk-mav/kiosk_mav.db"):
+        if must not in seen:
+            raise BackupError(f"BAD_FILE: the backup lacks {must}")
+    conf = to / "etc/kiosk-mav/central/nginx-agent.conf"
+    if conf.exists() and not AGENT_CONF.match(conf.read_bytes()):
+        raise BackupError("BAD_FILE: nginx-agent.conf in the backup is not what Kiosk-MAV writes")
+    con = sqlite3.connect(f"file:{to / 'var/lib/kiosk-mav/kiosk_mav.db'}?mode=ro", uri=True)
+    try:
+        ok = con.execute("pragma quick_check").fetchone()[0] == "ok"
+    except sqlite3.Error:
+        ok = False
+    finally:
+        con.close()
+    if not ok:
+        raise BackupError("BAD_FILE: the database in the backup is damaged")
+    have, installed = str(meta.get("version", "")), _version(RELEASE)
+    if _vkey(have) > _vkey(installed):
+        raise BackupError(f"NEWER_VERSION: the backup is from Kiosk-MAV {have}, this computer has {installed}. "
+                          "Install that version or a newer one first.")
+    if not root_files:
+        for name in list(seen):
+            if name in ROOT_FILES or name.startswith(ROOT_PREFIXES):
+                (to / name).unlink()
+    return meta
+
+
+def _systemctl(*args: str) -> None:
+    if not TEST:
+        subprocess.run(["systemctl", *args], check=False, capture_output=True, timeout=180)
+
+
+def _put_back(src: Path, root_files: bool) -> None:
+    """Replaces the present state by the unpacked one. Files root decides about stay unless the backup may bring them."""
+    keep = [] if root_files else [p for p in _walk(ETC) if str(p.relative_to(ROOT)) in ROOT_FILES
+                                  or str(p.relative_to(ROOT)).startswith(ROOT_PREFIXES)]
+    saved = [(p, p.read_bytes(), p.stat().st_mode & 0o777) for p in keep]
+    for p in list(ETC.iterdir()) if ETC.is_dir() else []:
+        shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+    for p in [DATA / "kiosk_mav.db", DATA / "kiosk_mav.db-wal", DATA / "kiosk_mav.db-shm", *(DATA / i for i in DATA_ITEMS if i != "central")]:
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        else:
+            p.unlink(missing_ok=True)
+    central = DATA / "central"
+    for p in list(central.iterdir()) if central.is_dir() else []:
+        if p.name not in CENTRAL_SKIP:
+            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+    for p in _walk(src):
+        dest = ROOT / p.relative_to(src)
+        dest.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+        shutil.copyfile(p, dest)
+        dest.chmod(0o600)
+    for p, data, mode in saved:
+        p.write_bytes(data)
+        p.chmod(mode)
+    for p in ETC.glob("*"):
+        if p.is_file() and p.name not in ("config.yaml", "secrets.json"):
+            p.chmod(0o644)
+    for sub in ("yara", "tls"):
+        for p in (ETC / sub).glob("*") if (ETC / sub).is_dir() else []:
+            p.chmod(0o600 if p.suffix == ".key" else 0o644)
+    # the console's authority, as manage.py central-init leaves it: the service may read three of the files, no more
+    if (central := ETC / "central").is_dir():
+        _own(central, 0o750, group=True)
+        for p in central.glob("*"):
+            mode = {"ca.key": 0o640, "agent-secret": 0o640, "agent-server.key": 0o600, "nginx-agent.conf": 0o600}.get(p.name, 0o644)
+            _own(p, mode, group=mode == 0o640)
+
+
+def _integrate() -> bool:
+    """Owners and modes, database schema, nginx: the same script an installation and an upgrade use."""
+    if TEST:
+        return os.environ.get("KMAV_BACKUP_TEST_HEALTH", "ok") == "ok"
+    proc = subprocess.run(["bash", str(RELEASE / "system/deploy/install-system.sh"), str(RELEASE.resolve()), "--skip-usbguard"],
+                          capture_output=True, text=True, timeout=1800, env={**os.environ, "KIOSK_MAV_NO_APT": "1"})
+    if proc.returncode != 0:
+        say((proc.stdout + proc.stderr)[-2000:])
+        return False
+    _systemctl("restart", "kiosk-mav-helperd.service")
+    _systemctl("start", "kiosk-mav.service")
+    for _ in range(90):
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8440/api/health", timeout=3) as r:  # noqa: S310
+                if r.status == 200:
+                    return True
+        except OSError as exc:
+            if getattr(exc, "code", 0) == 503:  # answers, but for example without an antivirus on this computer
+                return True
+        time.sleep(1)
+    return False
+
+
+def restore(source: str, passphrase: str | None, root_files: bool) -> dict:
+    """The whole restore. Returns the final state."""
+    archive = STORE / source if NAME.match(source) else Path(source)
+    if not archive.is_file():
+        raise BackupError("no such backup")
+    WORK.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=WORK, prefix="restore.") as tmpd:
+        tmp = Path(tmpd)
+        with archive.open("rb") as fh:
+            sealed = fh.read(len(MAGIC)) == MAGIC
+        if sealed:
+            if passphrase is None:
+                raise BackupError("this backup needs its passphrase")
+            decrypt(archive, tmp / "plain.tar.gz", passphrase)
+            archive = tmp / "plain.tar.gz"
+        write_state(state="running", step="check", message="")
+        new = tmp / "new"
+        new.mkdir(mode=0o700)
+        meta = unpack(archive, new, root_files)
+        if (role := _role(new / "etc/kiosk-mav")) != _role(ETC) and not root_files:
+            raise BackupError(f"OTHER_ROLE: the backup is of a {role}, this computer is a {_role(ETC)}")
+        write_state(step="save", backup={k: meta.get(k) for k in ("version", "role", "hostname", "created_at")})
+        before = create()
+        old = tmp / "old"
+        old.mkdir(mode=0o700)
+        unpack(before, old, True)
+        write_state(step="files", before=before.name)
+        _systemctl("stop", "kiosk-mav.service")
+        try:
+            _put_back(new, root_files)
+            write_state(step="start")
+            ok = _integrate()
+            error = "the service did not start with the restored data"
+        except Exception as exc:  # whatever went wrong, the computer must work again
+            ok, error = False, f"{exc.__class__.__name__}: {exc}"
+        if ok:
+            return write_state(state="done", step="done", message="")
+        write_state(step="undo", message=error)
+        _systemctl("stop", "kiosk-mav.service")
+        _put_back(old, True)
+        if TEST:
+            os.environ["KMAV_BACKUP_TEST_HEALTH"] = "ok"
+        back = _integrate()
+        return write_state(state="failed", step="undone" if back else "broken", message=error[:300])
+
+
+def start_restore(source: str) -> None:
+    """Checks the request, then hands the work to a unit of its own: the caller (the web service) is stopped by it."""
+    if not NAME.match(source) and not INCOMING.match(source) and not TEST:
+        raise BackupError("no such backup")
+    if read_state().get("state") == "running" and time.time() - int(read_state().get("at") or 0) < 1800:
+        raise BackupError("BUSY: a restore is already running")
+    path = STORE / source if NAME.match(source) else Path(source)
+    if not path.is_file() or path.is_symlink():
+        raise BackupError("no such backup")
+    with path.open("rb") as fh:
+        sealed = fh.read(len(MAGIC)) == MAGIC
+    passphrase = _passphrase() if sealed else ""
+    WORK.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # the service owns its upload folder and could swap the file after the check: root works on its own copy
+    mine = WORK / f"restore-{secrets.token_hex(6)}"
+    shutil.copyfile(path, mine)
+    mine.chmod(0o600)
+    try:
+        with tempfile.TemporaryDirectory(dir=WORK, prefix="check.") as tmpd:
+            src = mine
+            if sealed:
+                src = Path(tmpd) / "plain.tar.gz"
+                decrypt(mine, src, passphrase)
+            meta = unpack(src, Path(tmpd), False)
+            if meta.get("role") != _role(ETC):
+                raise BackupError(f"OTHER_ROLE: the backup is of a {meta.get('role')}, this computer is a {_role(ETC)}")
+            if sealed:  # the passphrase is not kept: the unit gets the opened file
+                src.replace(mine)
+    except BaseException:
+        mine.unlink(missing_ok=True)
+        raise
+    write_state(id=secrets.token_hex(6), state="running", step="check", message="", before="", source=Path(source).name)
+    cmd = [sys.executable, str(Path(__file__).resolve()), "run-restore", str(mine)]
+    if TEST:
+        subprocess.run(cmd, check=False)
+        return
+    subprocess.run(["systemctl", "reset-failed", "kiosk-mav-restore.service"], check=False, capture_output=True)
+    subprocess.run(["systemd-run", "--unit=kiosk-mav-restore", "--collect", "--description=Kiosk-MAV: restore a backup", *cmd],
+                   check=True, capture_output=True)
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="kiosk-mav-backup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("create").add_argument("--keep", type=int, default=0)
+    sub.add_parser("list")
+    sub.add_parser("status")
+    sub.add_parser("delete").add_argument("name")
+    e = sub.add_parser("export")
+    e.add_argument("name")
+    e.add_argument("out", type=Path, nargs="?")
+    r = sub.add_parser("restore")
+    r.add_argument("source")
+    r.add_argument("--yes", action="store_true")
+    r.add_argument("--keep-root-files", action="store_true", help="keep this computer's own trusted keys and allow-* switches")
+    sub.add_parser("start-restore").add_argument("source")
+    sub.add_parser("run-restore").add_argument("source")
+    a = ap.parse_args(argv)
+    if os.geteuid() != 0 and not TEST:
+        say("kiosk-mav-backup must run as root")
+        return 1
+    os.umask(0o077)
+    try:
+        if a.cmd == "create":
+            p = create(max(0, a.keep))
+            print(json.dumps({"name": p.name, "size": p.stat().st_size}))
+        elif a.cmd == "list":
+            print(json.dumps(listing()))
+        elif a.cmd == "status":
+            print(json.dumps({"restore": read_state(), "backups": listing()}))
+        elif a.cmd == "delete":
+            if not NAME.match(a.name):
+                raise BackupError("no such backup")
+            (STORE / a.name).unlink(missing_ok=True)
+        elif a.cmd == "export":
+            print(export(a.name, _passphrase(new=True), a.out))
+        elif a.cmd == "start-restore":
+            start_restore(a.source)
+        elif a.cmd == "run-restore":
+            src = Path(a.source)
+            try:
+                doc = restore(str(src), None, False)
+            except Exception as exc:
+                write_state(state="failed", step="refused", message=str(exc)[:300])
+                raise
+            finally:
+                src.unlink(missing_ok=True)
+            return 0 if doc["state"] == "done" else 1
+        elif a.cmd == "restore":
+            path = STORE / a.source if NAME.match(a.source) else Path(a.source)
+            if not path.is_file():
+                raise BackupError(f"{a.source} not found")
+            with path.open("rb") as fh:
+                sealed = fh.read(len(MAGIC)) == MAGIC
+            if not a.yes:
+                if not sys.stdin.isatty():
+                    raise BackupError("no terminal to ask on; add --yes")
+                if input("Replace the settings, users, reports and keys of this computer by the backup? [y/N] ").lower() != "y":
+                    print("Nothing was changed.")
+                    return 1
+            pw = _passphrase() if sealed else None
+            write_state(id=secrets.token_hex(6), source=path.name, message="", before="")
+            try:
+                doc = restore(str(path) if not NAME.match(a.source) else a.source, pw, not a.keep_root_files)
+            except BackupError as exc:
+                write_state(state="failed", step="refused", message=str(exc)[:300])
+                raise
+            if doc["state"] != "done":
+                say(f"[FAIL] not restored: {doc['message']}. "
+                    + ("The state from before was put back." if doc["step"] == "undone" else
+                       f"The state from before could not be started either; its backup is {STORE / doc['before']}"))
+                return 1
+            print(f"[OK] restored. The state from before is kept as {STORE / doc['before']}")
+        return 0
+    except BackupError as exc:
+        say(f"kiosk-mav-backup: {exc}")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

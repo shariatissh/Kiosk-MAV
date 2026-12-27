@@ -1,5 +1,82 @@
 # Changelog
 
+## 2.17.0
+
+**Everything found in the full review of 2.16.** The numbers are those of the review report (1 to 99). See
+[docs/UPGRADE.md](docs/UPGRADE.md#upgrading-to-2170) before upgrading. Migration `0014_v217`.
+
+**Checking files**
+- 1: ClamAV said "clean" about files over 2 GB and about files it gave up on after 120 s. It now says so
+  (`AlertExceedsMax`, `libexec/clamd-limits`), and such a file counts as *not checked*.
+- 2: `a.zip` and `a.rar` in one folder were both opened as `a-extracted` and files got lost; every archive has its own folder.
+- 3: an optional antivirus with an old database or a fault no longer counts as a "clean" vote.
+- 4, 26: active content in more hiding places (compressed and object-stream PDF scripts, macro files inside documents,
+  DDE, remote templates, programs attached to e-mail), read piece by piece instead of 2 GB in memory.
+- 11, 45: a missing ffprobe shows as a fault. Videos and 7z/rar archives are opened only inside the sandbox.
+- 16 to 18: photo rebuilding keeps every page and frame, accepts harmless wrong extensions, and runs in *File test* too.
+- 93: Office, PDF, RTF and CSV files can be delivered **without** their macros, scripts and links instead of being
+  refused (a role's choice for active content).
+- 97: **trusted publishers**: software with a really verified Authenticode signature needs no approval of its own.
+
+**Transfers and drives**
+- Fixed besides the report: files *inside* archives chosen on the review screen were counted but never delivered; FUSE drivers kept the
+  drive locked, so ejecting waited 60 s and failed.
+- 15, 19 to 25, 27: File test is no longer cleaned away while it runs, long names, cancelling in the queue, the right
+  result after a late error, local date in folder names, drives are locked and unmounted at sign-out and when pulled
+  out, drives without a serial number cannot become org drives, free space is checked before the start, limits for the
+  quarantine and held software, names differing only in case on SMB, reconnecting SMB, empty files.
+- 86: **release from quarantine** by two administrators after a new check.
+- 92: **check only**, without a transfer.
+- 94: `{jdate}`, `{jyear}`, `{jmonth}` and `{time}` in folder names (Persian calendar, local time).
+- 96: Android phones and cameras by cable, read-only, off until `kiosk-mav-ctl phones on`.
+
+**Sign-in and security**
+- 5, 6, 95: the on-screen keyboard has every symbol, the missing Persian letters and works in number and e-mail
+  fields; an eye button shows a password.
+- 8, 38: lost phone: ten recovery codes, *Reset two-step sign-in* and `reset-2fa`; a code works once.
+- 9, 10, 12, 31 to 33: an LDAP outage is not a wrong password; the forced password change is enforced by the server;
+  people are (sign-in method, name); two-step sign-in for LDAP administrators; optional proof of a second step from SSO.
+- 28, 44: uploads are refused before they are read; engine details only for administrators.
+- 29, 30, 39: the event log notices when its end is cut (signed checkpoint, console alert), a large event no longer
+  blocks the SIEM queue, test button, changed limits and addresses are logged.
+- 34, 35, 42: a second approver cannot widen the approval; LDAP administrators count; roles and destinations in use
+  cannot be deleted silently.
+- 36, 37: SSO errors in plain words, bound to the browser. SSO at the kiosk's own screen: `enable-monitor --sso-site`.
+- 40, 41, 46: keys only root can write, only external disks can be ejected, installers only over https or with a fingerprint.
+
+**Console**
+- 47, 48, 55 to 58: leaving the console resets update sources; emergency codes and check-in during a long download;
+  CVSS 4; free space before an engine is installed; damaged reports; device identity replaced in one step.
+- 49, 87: **messages** by e-mail, SMS or webhook. 88: **upgrades of every device from the console**. 99: **shared roles,
+  destinations and antivirus choices** of a group. Fixed besides: cancelled and stopped transfers were counted as clean.
+
+**Installing and running**
+- Found by installing it for real, besides the report: the installer says "running" only after the service and the web
+  page answered; the web page also starts where IPv6 is switched off; `--no-usbguard` really leaves USBGuard off (the
+  Ubuntu package switched itself on and blocked new drives) and an upgrade does not switch it on; the uninstaller gets
+  the rules from before Kiosk-MAV back and moves files delivered to a folder inside `/var/lib/kiosk-mav` to `/srv`
+  instead of deleting them; a failed upgrade loses no event and raises no false "event log was cut" alarm; a destination on this computer or on NFS can be under `/srv` or `/mnt` (the
+  service could not write there at all).
+- 13, 53, 54, 61: `upgrade --force` no longer deletes the running release; rollback checks its target first; old backups
+  go; clearer commands. An upgrade no longer switches a kiosk with registered drives back to "any drive".
+- 50, 51, 89: **offline and signed releases**.
+- 52, 90: **scheduled backups and restore**. 59, 60, 98: **HTTPS certificate, name, time zone, NTP, Wi-Fi and IPv6** from the panel.
+
+**Pages**
+- 7, 62 to 79: no false "restarting" screen, phone layout, cards instead of tables, every server message in both languages,
+  contrast, texts for each role, question before unsaved changes, paged reports with dates and CSV, upload progress with
+  cancel, clear messages where the kiosk's own screen cannot choose files, deleting a stored password, user search and
+  editing, focus kept when a drive is plugged in, and the two promises on the screen are kept or gone.
+- 91: printable receipt and **monthly report**.
+
+**Guide, documents, tests**
+- 80 to 82: new and corrected guide sections in both languages, new pictures, every file in `docs/`.
+- 83: tests of the pages in a real browser (`tests/ui`) and a server with example data. 84: CI checks every script and
+  fails on vulnerable libraries. 85: the old Podman renderer and the signed policy of 2.0 are removed.
+
+Needs a person: 14 (the ESET licence ends on 2027-01-05) and the release signing key
+(`system/release-keys/README.md`).
+
 ## 2.16.0
 
 **File test takes several files at once** (Saeed, 2026-12-21: "why does File test accept only one file per run?")

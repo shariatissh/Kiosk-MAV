@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Literal
 
 import secrets
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.app.audit import record_audit
+from backend.app.audit import changed_values, record_audit
 from backend.app.auth.security import CurrentUser, get_current_user, require_admin
 from backend.app.config import get_config_manager
 from backend.app.db import ScannerEngine, get_db
@@ -60,13 +61,29 @@ def _bool_cfg(v: Any, default: bool) -> bool:
     return bool(v)
 
 
-def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[str, Any]:
-    cfg = {}
-    if include_config:
-        try:
-            cfg = json.loads(row.config_json or "{}")
-        except Exception:
-            cfg = {}
+def _secret_keys(engine_type: str) -> set[str]:
+    """The password fields of an engine type (presets.py)."""
+    from backend.app.scanners.presets import ENGINE_PRESETS
+
+    return {str(f["key"]) for p in [ENGINE_PRESETS.get(engine_type, {})]
+            for f in p.get("fields") or [] if f.get("type") == "password"}
+
+
+def _with_secrets(engine_type: str, new: dict[str, Any], old_json: str) -> dict[str, Any]:
+    """2.17: a password that is not in the request stays as it is; an empty one deletes it."""
+    old = json.loads(old_json or "{}")
+    out = dict(new)
+    for k in _secret_keys(engine_type):
+        if out.get(k) is None and old.get(k):
+            out[k] = old[k]
+    return out
+
+
+def _serialize_engine(row: ScannerEngine) -> dict[str, Any]:
+    try:
+        cfg = json.loads(row.config_json or "{}")
+    except Exception:
+        cfg = {}
     return {
         "id": row.id,
         "name": row.name,
@@ -78,7 +95,9 @@ def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[s
         "oversize_policy": row.oversize_policy,
         "timeout_seconds": row.timeout_seconds,
         "max_db_age_hours": row.max_db_age_hours,
-        "config": cfg if include_config else None,
+        # 2.17: a stored key or password never goes back to the browser, only that there is one
+        "config": {k: v for k, v in cfg.items() if k not in _secret_keys(row.engine_type)},
+        "has_secret": [k for k in _secret_keys(row.engine_type) if cfg.get(k)],
         "last_health_status": row.last_health_status,
         "last_health_message": row.last_health_message,
         "last_db_version": row.last_db_version,
@@ -86,8 +105,30 @@ def _serialize_engine(row: ScannerEngine, include_config: bool = True) -> dict[s
         "last_tested_at": row.last_tested_at,
         "update": _update_view(row),
         # 2.6: where the engine runs and which build scans (admin only)
-        "runtime": _runtime_view(row) if include_config else None,
+        "runtime": _runtime_view(row),
     }
+
+
+_AUDITED = ("name", "enabled", "required", "priority", "max_file_size_mb", "oversize_policy", "timeout_seconds",
+            "max_db_age_hours")
+
+
+def _audited_settings(row: ScannerEngine) -> dict[str, Any]:
+    """The settings of an engine as the event log shows them (a password or API key only as "changed")."""
+    out = {k: getattr(row, k) for k in _AUDITED}
+    for k, v in json.loads(row.config_json or "{}").items():
+        secret = any(w in k.lower() for w in ("password", "secret", "token", "api_key", "apikey"))
+        out[f"config.{k}"] = "#" + hashlib.sha256(str(v).encode()).hexdigest()[:6] if secret and v else v
+    return out
+
+
+def _weaker(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    return bool((old["enabled"] and not new["enabled"]) or (old["required"] and not new["required"])
+                or (old["max_db_age_hours"] and (not new["max_db_age_hours"]
+                                                 or new["max_db_age_hours"] > old["max_db_age_hours"]))
+                or (new["max_file_size_mb"] and (not old["max_file_size_mb"]
+                                                 or new["max_file_size_mb"] < old["max_file_size_mb"]))
+                or (old["oversize_policy"] == "block" and new["oversize_policy"] != "block"))
 
 
 def _runtime_view(row: ScannerEngine) -> dict[str, Any]:
@@ -175,8 +216,11 @@ def api_list_scanners(
     db: Session = Depends(get_db),
 ):
     rows = db.query(ScannerEngine).order_by(ScannerEngine.priority.asc(), ScannerEngine.id.asc()).all()
-    is_admin = user.role == "admin"
-    return [_serialize_engine(r, include_config=is_admin) for r in rows]
+    if user.is_admin:  # 2.17: by right, not by the role's name (an organisation may name its own administrator role)
+        return [_serialize_engine(r) for r in rows]
+    # everybody else sees what the scan screens need: which engines are on and whether they are ready
+    return [{"id": r.id, "name": r.name, "engine_type": r.engine_type, "enabled": r.enabled, "required": r.required,
+             "last_health_status": r.last_health_status} for r in rows]
 
 
 @router.post("")
@@ -241,7 +285,7 @@ def api_create_scanner(
         details={"name": row.name, "engine_type": row.engine_type, "enabled": row.enabled},
         db=db,
     )
-    return _serialize_engine(row, include_config=True)
+    return _serialize_engine(row)
 
 
 @router.put("/{engine_id}")
@@ -254,6 +298,12 @@ def api_update_scanner(
     row = db.query(ScannerEngine).filter(ScannerEngine.id == engine_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Scanner engine not found")
+
+    from backend.app.central import shared
+
+    pack = str(json.loads(row.config_json or "{}").get("pack_id") or "") if row.engine_type == "pack" else ""
+    shared.check_local("engines", f"{row.engine_type}:{pack}",
+                       [k for k in shared.ENGINE_FIELDS if getattr(payload, k) is not None and getattr(payload, k) != getattr(row, k)])
 
     # Enforce Min Required Engines Safeguard when disabling
     if payload.enabled is False and row.enabled:
@@ -272,6 +322,7 @@ def api_update_scanner(
         cfg = payload.config if payload.config is not None else json.loads(row.config_json or "{}")
         _check_pack(db, row.engine_type, cfg, payload.enabled if payload.enabled is not None else row.enabled, exclude_id=row.id)
 
+    before = _audited_settings(row)
     if payload.name is not None:
         row.name = payload.name.strip()
     if payload.enabled is not None:
@@ -289,7 +340,7 @@ def api_update_scanner(
     if payload.max_db_age_hours is not None:
         row.max_db_age_hours = payload.max_db_age_hours
     if payload.config is not None:
-        row.config_json = json.dumps(payload.config, ensure_ascii=False)
+        row.config_json = json.dumps(_with_secrets(row.engine_type, payload.config, row.config_json), ensure_ascii=False)
 
     db.commit()
     db.refresh(row)
@@ -297,12 +348,15 @@ def api_update_scanner(
     record_audit(
         action="admin.scanner_updated",
         actor=admin.username,
+        # 2.17: loosening an engine (off, optional, larger limits, older database allowed) is worth a second look
+        severity="WARNING" if _weaker(before, _audited_settings(row)) else "INFO",
         resource_type="scanner_engine",
         resource_id=str(row.id),
-        details={"name": row.name, "enabled": row.enabled, "required": row.required},
+        details={"name": row.name, "enabled": row.enabled, "required": row.required,
+                 "changes": changed_values(before, _audited_settings(row))},
         db=db,
     )
-    return _serialize_engine(row, include_config=True)
+    return _serialize_engine(row)
 
 
 @router.delete("/{engine_id}")
@@ -413,7 +467,7 @@ def api_upload_update_pack(
         tmp.unlink(missing_ok=True)
     health = refresh_engine_health(engine_id, db=db)
     if not res["ok"]:
-        raise HTTPException(status_code=502, detail=f"بسته معتبر بود ولی نصب نشد: {res['output'][-300:]}")
+        raise HTTPException(status_code=422, detail=f"بسته معتبر بود ولی نصب نشد: {res['output'][-300:]}")
     return {"ok": health.healthy, "pack": res["pack"], "health": health.to_dict(), "update": _update_view(row)}
 
 
@@ -460,7 +514,7 @@ def api_upload_cvd_files(
         shutil.rmtree(tmpdir, ignore_errors=True)
     health = refresh_engine_health(engine_id, db=db)
     if not res["ok"]:
-        raise HTTPException(status_code=502, detail=f"فایل‌ها نصب نشدند: {res['output'][-300:]}")
+        raise HTTPException(status_code=422, detail=f"فایل‌ها نصب نشدند: {res['output'][-300:]}")
     return {"ok": health.healthy, "files": res["files"], "health": health.to_dict(), "update": _update_view(row)}
 
 
@@ -540,7 +594,7 @@ def api_eset_exclusions(
     try:
         result = apply_exclusions(action)
     except HelperUnavailable as exc:
-        raise HTTPException(status_code=503, detail=f"ابزار دسترسی ریشه (kiosk-mav-helperd) در دسترس نیست: {exc}") from None
+        raise HTTPException(status_code=424, detail=f"ابزار دسترسی ریشه (kiosk-mav-helperd) در دسترس نیست: {exc}") from None
     except Exception as exc:
         result = {"ok": False, "message": str(exc)[:400]}
     record_audit(
@@ -562,11 +616,16 @@ def api_eset_exclusions(
 
 @router.get("/gate-status")
 def api_gate_status(
-    _user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    from backend.app.central import upgrade
+
     ok, message, snapshots = check_fail_closed_gate(db=db)
-    return {"ok": ok, "message": message, "engines": snapshots}
+    if not user.is_admin:  # 2.17: paths, addresses and versions are for administrators
+        message = "" if ok else "Fail-Closed: antivirus not ready"
+        snapshots = [{k: s[k] for k in ("id", "name", "engine_type", "required", "healthy", "status")} for s in snapshots]
+    return {"ok": ok, "message": message, "engines": snapshots, "upgrading": upgrade.in_progress(), "check_only": get_config_manager().config.policy.allow_check_only}
 
 
 @router.get("/resources")
@@ -595,9 +654,29 @@ def api_engine_containers(_admin: CurrentUser = Depends(require_admin)):
     return containers.status()
 
 
+async def _engine_bundle_upload(request: Request, _admin: CurrentUser = Depends(require_admin)) -> UploadFile:
+    """2.17: the rights and the free disk space are checked before the body is read (it may be 8 GB)."""
+    from starlette.datastructures import UploadFile as StarletteUpload
+
+    from backend.app.enginepack import containers
+
+    size = int(request.headers.get("content-length") or 0)
+    if size > containers.MAX_BUNDLE + 1024 * 1024:
+        raise HTTPException(status_code=413, detail="بسته آنتی‌ویروس بزرگ‌تر از حد مجاز است.")
+    try:
+        containers.check_space(size * 8 // containers.SPACE_FACTOR)  # the upload and its working copy too
+    except containers.BundleRejected as exc:
+        raise HTTPException(status_code=400, detail=f"بسته آنتی‌ویروس پذیرفته نشد: {exc}") from None
+    form = await request.form(max_files=1, max_fields=5)
+    file = form.get("file")
+    if not isinstance(file, StarletteUpload):
+        raise HTTPException(status_code=422, detail="file is missing")
+    return file  # type: ignore[return-value]
+
+
 @router.post("/containers/upload")
-def api_engine_container_upload(file: UploadFile = File(...), admin: CurrentUser = Depends(require_admin),
-                                db: Session = Depends(get_db)):
+def api_engine_container_upload(file: UploadFile = Depends(_engine_bundle_upload),
+                                admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     """2.10: installs a signed engine bundle (.kmavengine) by hand, for kiosks without a central console."""
     from backend.app.enginepack import containers
 
@@ -610,12 +689,12 @@ def api_engine_container_upload(file: UploadFile = File(...), admin: CurrentUser
             while chunk := file.file.read(1024 * 1024):
                 total += len(chunk)
                 if total > containers.MAX_BUNDLE:
-                    raise HTTPException(status_code=413, detail="بسته موتور بزرگ‌تر از حد مجاز است.")
+                    raise HTTPException(status_code=413, detail="بسته آنتی‌ویروس بزرگ‌تر از حد مجاز است.")
                 out.write(chunk)
         try:
             res = containers.install_bundle(tmp, admin.username)
         except containers.BundleRejected as exc:
-            raise HTTPException(status_code=400, detail=f"بسته موتور پذیرفته نشد: {exc}") from None
+            raise HTTPException(status_code=400, detail=f"بسته آنتی‌ویروس پذیرفته نشد: {exc}") from None
     finally:
         tmp.unlink(missing_ok=True)
     if res.get("engine_id"):

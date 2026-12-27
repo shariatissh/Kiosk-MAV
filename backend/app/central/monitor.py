@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
+from backend.app.central import notify
 from backend.app.config import get_config_manager
 from backend.app.db import (
     CentralAlert, CentralCheckin, CentralConnectCode, CentralDevice, CentralEvent, CentralTransfer, get_session_factory)
@@ -37,15 +38,21 @@ SEVERITY = {
     "unexpected_shutdown": "warning", "service_crash": "warning", "powered_off": "info",
     # 2.14: an engine licence ends within 30 days (critical from 7 days or once it has ended; central/licences.py)
     "engine_licence": "warning",
+    # 2.17: a device's event log ends earlier than it did before, or its signed end was changed
+    "audit_cut": "critical",
+    # 2.17: console-level: a scheduled build failed (the devices keep their engine, which slowly gets old); a
+    # scheduled backup failed; an upgrade of the devices from the console stopped
+    "engine_build_failed": "warning", "backup_failed": "warning", "rollout_stopped": "critical",
 }
 # 2.8.4: the console's data disk (database, vulnerability files, antivirus packages). Below these it alerts.
 DISK_WARN_FREE = (0.10, 2 * 1024 ** 3)   # 10 % or 2 GB free, whichever is larger
 DISK_CRIT_FREE = (0.03, 512 * 1024 ** 2)  # 3 % or 512 MB free: SQLite is about to fail ("disk I/O error")
 # kinds that describe something that happened (not a state): they stay open until acknowledged
-EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left", "unexpected_shutdown", "service_crash"}
+EVENT_KINDS = {"drift_corrected", "threats_blocked", "device_left", "unexpected_shutdown", "service_crash", "audit_cut"}
 # 2.8.8: what a device may report (power.py) and what the console adds itself
 DEVICE_EVENT_KINDS = {"startup", "service_start", "shutdown", "console_unreachable"}
 CONSOLE_EVENT_KINDS = {"offline", "online", "powered_off"}
+LEVEL = {"info": 0, "warning": 1, "critical": 2}
 AUDIT_SEVERITY = {"critical": "CRITICAL", "warning": "WARNING", "info": "INFO"}
 
 
@@ -74,17 +81,22 @@ def open_alert(db: Session, dev: CentralDevice | None, kind: str, detail: dict[s
     now = _now()
     sev = severity or SEVERITY.get(kind, "warning")
     if row is not None:
+        worse = LEVEL.get(sev, 1) > LEVEL.get(row.severity, 1)
         row.last_seen_at = now
         row.severity = sev
         if json.loads(row.detail_json or "{}") != detail:
             row.detail_json = json.dumps(detail, ensure_ascii=False)
             if kind in EVENT_KINDS and row.status == "acknowledged":
                 row.status = "open"  # a new event of the same kind asks for attention again
+                worse = True
+        if worse:
+            notify.queue(db, row, dev.name if dev else "")
         return row
     row = CentralAlert(device_pk=dev.id if dev else None, kind=kind, severity=sev,
                        detail_json=json.dumps(detail, ensure_ascii=False), status="open", opened_at=now,
                        last_seen_at=now)
     db.add(row)
+    notify.queue(db, row, dev.name if dev else "")
     _later(db, dict(action="central.alert_opened", actor="central", severity=AUDIT_SEVERITY[row.severity],
                     resource_type="central_alert", row=row,
                     details={"kind": kind, "device": dev.device_id if dev else "", "name": dev.name if dev else "",
@@ -101,6 +113,8 @@ def _later(db: Session, entry: dict[str, Any]) -> None:
 
 def commit(db: Session) -> None:
     db.commit()
+    if db.info.pop("kmav_notify", None):
+        notify.kick()
     for e in db.info.pop("kmav_audit", []):
         row = e.pop("row", None)
         if row is not None:
@@ -118,6 +132,7 @@ def resolve(db: Session, dev: CentralDevice, kinds: set[str]) -> None:
     for row in rows:
         row.status = "resolved"
         row.resolved_at = now
+        notify.queue(db, row, dev.name, "resolved")
         _later(db, dict(action="central.alert_resolved", actor="central", resource_type="central_alert",
                         resource_id=str(row.id), details={"kind": row.kind, "device": dev.device_id}))
 
@@ -129,6 +144,7 @@ def resolve_console(db: Session, kinds: set[str]) -> None:
                                               CentralAlert.status.in_(["open", "acknowledged"])).all()):
         row.status = "resolved"
         row.resolved_at = now
+        notify.queue(db, row, "", "resolved")
         _later(db, dict(action="central.alert_resolved", actor="central", resource_type="central_alert",
                         resource_id=str(row.id), details={"kind": row.kind, "device": ""}))
 
@@ -184,6 +200,16 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
                    "kernel_usb", "support_waiting", "offline", "powered_off", "hardening"}
     resolve(db, dev, state_kinds - set(active))
     # events
+    now_a, was_a = facts.get("audit_chain") or {}, prev.get("audit_chain") or {}
+    if now_a.get("state") == "invalid" and was_a.get("state") != "invalid":
+        open_alert(db, dev, "audit_cut", {"reason": "checkpoint"})
+    elif isinstance(was_a.get("last_id"), int) and ("audit_chain" in facts or facts.get("version") == prev.get("version")):
+        last = now_a.get("last_id")
+        if not isinstance(last, int) or last < was_a["last_id"] or (
+                last == was_a["last_id"] and now_a.get("head") != was_a.get("head")):
+            restored = bool(now_a.get("restored")) and now_a["restored"] != was_a.get("restored")
+            open_alert(db, dev, "audit_cut", {"reason": "restored" if restored else "shorter", "before": was_a["last_id"], "now": last},
+                       severity="warning" if restored else None)
     threats = int(facts.get("threats_24h") or 0)
     if threats > int(prev.get("threats_24h") or 0):
         open_alert(db, dev, "threats_blocked", {"count": threats})
@@ -373,6 +399,17 @@ class Monitor:
                 db.rollback()
             finally:
                 db.close()
+            db = get_session_factory()()
+            try:  # 2.17: upgrades of the devices: time limits, and the next wave when the last one works
+                from backend.app.central import rollouts
+
+                rollouts.tick(db)
+            except Exception:
+                log.exception("rollout check failed")
+                db.rollback()
+            finally:
+                db.close()
+            notify._quiet_tick()  # 2.17: messages that could not be sent before
 
 
 monitor = Monitor()

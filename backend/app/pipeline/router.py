@@ -16,13 +16,15 @@ import threading
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from backend.app import listing
 from backend.app.audit import record_audit
-from backend.app.auth.security import SESSION_COOKIE, CurrentUser, get_current_user, require_admin, resolve_session
+from backend.app.auth.security import SESSION_COOKIE, CurrentUser, client_ip, get_current_user, require_admin, resolve_session
 from backend.app.db import RoleProfile, StorageDestination, TransferFile, TransferSession, get_db, get_session_factory
 from backend.app.storage.secure import SECURE_DRIVER, registered_serials, user_view
 from backend.app.pipeline.engine import (
@@ -68,6 +70,7 @@ def _get_owned(db: Session, session_id: str, user: CurrentUser) -> TransferSessi
 def _serialize_session(row: TransferSession) -> dict[str, Any]:
     return {
         "id": row.id,
+        "kind": row.kind or "transfer",
         "username": row.username,
         "auth_provider": row.auth_provider,
         "project_name": row.project_name,
@@ -126,7 +129,7 @@ def api_start_transfer(
     if src is not None and src.serial and src.serial in org_drives:
         raise HTTPException(status_code=400, detail="این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است، نه مبدأ.")
     if is_secure:
-        view = user_view(db, user.username)
+        view = user_view(db, user.username, user.provider)
         if view is None:
             raise HTTPException(status_code=403, detail="برای شما حافظه امن سازمانی تعیین نشده است.")
         if not view["available"]:
@@ -139,11 +142,11 @@ def api_start_transfer(
         raise HTTPException(status_code=403, detail=f"نقش «{role_pol.display_name}» اجازه ارسال به مقصد انتخاب‌شده را ندارد.")
 
     if payload.review_id:
-        found = get_review(payload.review_id, user.username)
+        found = get_review(payload.review_id, user.identity)
         if found is not None and found.phase == "done" and found.device_id == payload.device_id:
             skip = set(payload.excluded)
             payload.selected_paths = [p for p in found.valid_paths if p not in skip]
-        review = reusable_review(payload.review_id, user.username, payload.device_id, payload.selected_paths)
+        review = reusable_review(payload.review_id, user.identity, payload.device_id, payload.selected_paths)
         if review is None:
             # never fall back to "the whole drive": the screen runs the review again
             raise HTTPException(status_code=409, detail={
@@ -157,7 +160,7 @@ def api_start_transfer(
             raise HTTPException(status_code=400, detail={
                 "code": "PREFLIGHT_QUOTA", "message": " | ".join(violations), "blocked_files": [], "spoofed_files": [],
             })
-        return _queue_transfer(payload, user, dest_id, len(sizes), sum(sizes))
+        return _queue_transfer(payload, user, dest_id, len(sizes), sum(sizes), review.selected_paths)
 
     try:
         mp = mount_usb_readonly(payload.device_id)
@@ -183,13 +186,14 @@ def api_start_transfer(
             "message": "پیش از اسکن، فایل جعلی پیدا و مسدود شد (پسوندش با محتوایش جور نیست)؛ این انتقال ادامه پیدا نمی‌کند.",
             "spoofed_files": spoofed[:50], "blocked_files": blocked[:50],
         })
-    if blocked and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
+    stoppers = [i.to_dict() for i in pf.stoppers]
+    if stoppers and policy.unsupported_action in ("block_preflight", "strict_abort_rollback"):
         record_audit(action="transfer.preflight_blocked_policy", actor=user.username, severity="WARNING",
-                     resource_type="usb_device", resource_id=payload.device_id, details={"blocked_files": blocked[:30]})
+                     resource_type="usb_device", resource_id=payload.device_id, details={"blocked_files": stoppers[:30]})
         raise HTTPException(status_code=400, detail={
             "code": "PREFLIGHT_BLOCKED",
             "message": "بین فایل‌های انتخاب‌شده فایل‌هایی هست که نقش شما اجازه نمی‌دهد یا از محدودیت‌های نقش بیشتر است.",
-            "blocked_files": blocked[:50], "spoofed_files": [],
+            "blocked_files": stoppers[:50], "spoofed_files": [],
         })
     if pf.quota_violations:
         raise HTTPException(status_code=400, detail={
@@ -201,20 +205,58 @@ def api_start_transfer(
     return _queue_transfer(payload, user, dest_id, len(pf.valid), pf.valid_bytes)
 
 
-def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: int, n_valid: int, valid_bytes: int):
+def _refuse_if_busy(device_id: str, user: CurrentUser) -> None:
+    sf = get_session_factory()()
+    try:
+        active = sf.query(TransferSession).filter(TransferSession.status.in_(list(ACTIVE_STATUSES)))
+        if active.filter(TransferSession.usb_device_id == device_id).first():
+            raise HTTPException(status_code=409, detail={
+                "code": "DEVICE_BUSY", "message": "یک انتقال یا بررسی دیگر روی همین حافظه در جریان است."})
+        if active.filter(TransferSession.username == user.username,
+                         TransferSession.auth_provider == user.provider).first():
+            raise HTTPException(status_code=409, detail={
+                "code": "USER_BUSY", "message": "شما یک انتقال یا بررسی فعال دارید؛ تا پایان آن صبر کنید یا آن را لغو کنید."})
+    finally:
+        sf.close()
+
+
+class StartCheckRequest(BaseModel):
+    device_id: str = Field(..., min_length=1, max_length=128)
+    selected_paths: list[str] = Field(default_factory=list, max_length=10000)  # [] = the whole drive
+
+
+@router.post("/check")
+def api_start_check(payload: StartCheckRequest, user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    """2.17: "only check": what is on this drive? Nothing is transferred (pipeline/check.py)."""
+    from backend.app.config import get_config_manager
+    from backend.app.pipeline.check import start_check
+
+    if not get_config_manager().config.policy.allow_check_only:
+        raise HTTPException(status_code=403, detail={"code": "CHECK_OFF", "message": "«فقط بررسی» را مدیر سیستم خاموش کرده است."})
+    dev = find_usb_device(payload.device_id)
+    if dev is None:
+        raise HTTPException(status_code=404, detail="این حافظه دیگر به کیوسک وصل نیست.")
+    if dev.serial and dev.serial in registered_serials(db):
+        raise HTTPException(status_code=400, detail="این حافظه، حافظه امن سازمانی ثبت‌شده است و فقط مقصد انتقال است، نه مبدأ.")
+    try:
+        mount_usb_readonly(payload.device_id)
+    except DriveLockedError as exc:
+        raise HTTPException(status_code=423, detail=str(exc) or "این حافظه رمزگذاری شده است؛ ابتدا قفل آن را باز کنید.")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    with _start_lock:
+        _refuse_if_busy(payload.device_id, user)
+        row = start_check(username=user.username, auth_provider=user.provider, device_id=payload.device_id,
+                          selected_paths=payload.selected_paths, user_role=user.role, label=dev.label or dev.model or "USB")
+    record_audit(action="check.queued", actor=user.username, resource_type="transfer_session", resource_id=row.id,
+                 details={"device_id": payload.device_id, "whole_drive": not payload.selected_paths})
+    return _serialize_session(row)
+
+
+def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: int, n_valid: int, valid_bytes: int,
+                    scope: list[str] | None = None):
     with _start_lock:  # check + insert must be atomic, otherwise two clicks start two transfers (I9)
-        sf = get_session_factory()()
-        try:
-            active = sf.query(TransferSession).filter(TransferSession.status.in_(list(ACTIVE_STATUSES)))
-            if active.filter(TransferSession.usb_device_id == payload.device_id).first():
-                raise HTTPException(status_code=409, detail={
-                    "code": "DEVICE_BUSY", "message": "یک انتقال دیگر روی همین حافظه در جریان است."})
-            if active.filter(TransferSession.username == user.username,
-                             TransferSession.auth_provider == user.provider).first():
-                raise HTTPException(status_code=409, detail={
-                    "code": "USER_BUSY", "message": "شما یک انتقال فعال دارید؛ تا پایان آن صبر کنید یا آن را لغو کنید."})
-        finally:
-            sf.close()
+        _refuse_if_busy(payload.device_id, user)
         row = start_transfer_async(
             username=user.username,
             auth_provider=user.provider,
@@ -223,6 +265,7 @@ def _queue_transfer(payload: StartTransferRequest, user: CurrentUser, dest_id: i
             project_name=payload.project_name,
             selected_paths=payload.selected_paths or None,
             user_role=user.role,
+            scope_paths=scope,
         )
     record_audit(action="transfer.queued", actor=user.username, resource_type="transfer_session", resource_id=row.id,
                  details={"device_id": payload.device_id, "destination_id": dest_id, "valid_files": n_valid,
@@ -253,15 +296,44 @@ def api_cancel_transfer(
 
 @router.get("")
 def api_list_transfers(
-    limit: int = 50,
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
+    mine: bool = False,
+    status: str = "",
+    search: str = "",
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = db.query(TransferSession)
-    if not user.is_admin:
+    """Everyone sees their own transfers; an administrator sees all of them, or with ``mine`` only their own."""
+    q = page.period(db.query(TransferSession), TransferSession.started_at)
+    if mine or not user.is_admin:
         q = q.filter(TransferSession.username == user.username, TransferSession.auth_provider == user.provider)
-    rows = q.order_by(TransferSession.started_at.desc()).limit(max(1, min(limit, 200))).all()
-    return [_serialize_session(r) for r in rows]
+    if status == "threat":
+        q = q.filter(or_(TransferSession.status.in_(["aborted_malware", "aborted_spoof"]), TransferSession.infected_files > 0))
+    elif status == "check":
+        q = q.filter(TransferSession.kind == "check")
+    elif status:
+        q = q.filter(TransferSession.status == status)
+    if search.strip():
+        pat = listing.like(search)
+        q = q.filter(or_(*[c.ilike(pat, escape="\\") for c in (
+            TransferSession.id, TransferSession.project_name, TransferSession.username, TransferSession.destination_name,
+            TransferSession.usb_serial)]))
+    q = q.order_by(TransferSession.started_at.desc(), TransferSession.id.desc())
+    if page.csv:
+        record_audit(action="admin.report_exported" if user.is_admin else "transfer.list_downloaded", actor=user.username,
+                     resource_type="report", resource_id="transfers", source_ip=client_ip(request),
+                     details={"query": str(request.url.query)[:500]})
+        return listing.csv_file(
+            "kiosk-mav-transfers.csv",
+            ["id", "kind", "started_at", "finished_at", "status", "user", "project", "destination", "folder", "usb", "files",
+             "clean", "infected", "blocked", "skipped", "bytes"],
+            q.limit(listing.CSV_MAX),
+            lambda t: [t.id, t.kind or "transfer", t.started_at, t.finished_at, t.status, t.username, t.project_name,
+                       t.destination_name, t.destination_path, t.usb_serial, t.total_files, t.clean_files, t.infected_files,
+                       t.blocked_policy_files, t.skipped_junk_files, t.transferred_bytes])
+    return [_serialize_session(r) for r in page.page(q, response)]
 
 
 class SoftwareReasonIn(BaseModel):
@@ -314,14 +386,18 @@ def api_get_transfer(
         }
         for f in files
     ]
+    # 2.17: the list above stops at 1000; the printed receipt says how many there are
+    data["files_total"] = db.query(TransferFile.id).filter(TransferFile.session_id == session_id).count()
     # 2.15: software files of this transfer that wait for (or got) an administrator's approval
     from backend.app.db import SoftwareRequest
+    from backend.app.quarantine_release import released_for
     from backend.app.software_release import serialize as serialize_request
 
     data["software_requests"] = [
         serialize_request(db, r, admin_view=user.is_admin)
         for r in db.query(SoftwareRequest).filter(SoftwareRequest.session_id == session_id)
         .order_by(SoftwareRequest.id.asc()).all()]
+    data["released_files"] = released_for(db, session_id)  # 2.17: given back from the quarantine later
     data["manifest"] = json.loads(row.manifest_json) if row.manifest_json else None
     # 2.11: whether the signed receipt was also written into the destination folder (always before 2.11)
     data["has_receipt"] = bool(row.manifest_json and row.manifest_signature)

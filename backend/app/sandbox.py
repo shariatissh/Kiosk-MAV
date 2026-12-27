@@ -3,8 +3,9 @@
 ffprobe/libavformat is the most exposed parser on the kiosk: it reads attacker-controlled containers.
 When ``bwrap`` is available and user namespaces are permitted, every ffprobe run gets: no network,
 a read-only view of /usr only, the single input file bound read-only, a private /tmp, no new
-privileges, all capabilities dropped and a new PID/IPC/UTS namespace. If bwrap is unavailable the
-command runs unsandboxed and the condition is reported in /api/health and the admin overview.
+privileges, all capabilities dropped and a new PID/IPC/UTS namespace. If bwrap is unavailable the kiosk
+refuses to work (2.17, ``policy.require_sandbox``); with that setting off the command runs unsandboxed and the
+condition is only reported in /api/health and the admin overview.
 """
 
 from __future__ import annotations
@@ -60,9 +61,38 @@ def sandbox_status() -> dict[str, object]:
         return dict(_state)
 
 
+class SandboxRequired(RuntimeError):
+    """The sandbox is not available and the policy does not allow working without it."""
+
+
+def sandbox_problem() -> str:
+    """Why nothing may be opened right now ("" = fine)."""
+    from backend.app.config import get_config_manager, is_dev_mode
+
+    st = sandbox_status()
+    if st.get("available") or is_dev_mode() or not get_config_manager().config.policy.require_sandbox:
+        return ""
+    return f"the sandbox for opening untrusted files is not available ({st.get('detail')})"
+
+
+def decide_default() -> None:
+    """2.17, once, when the service starts: a new installation requires the sandbox. An installation that was already
+    working without one goes on as it is (the overview keeps asking for it); everybody else now requires it."""
+    from backend.app.config import get_config_manager, is_dev_mode
+
+    cm = get_config_manager()
+    if cm.config.policy.require_sandbox is None and not is_dev_mode():
+        need = bool(sandbox_status().get("available")) or not cm.config.setup.completed
+        cfg = cm.config.model_copy(deep=True)
+        cfg.policy.require_sandbox = need
+        cm.save(cfg)
+
+
 def wrap(cmd: list[str], read_only_files: list[Path], writable_dirs: list[Path] | None = None) -> list[str]:
     st = sandbox_status()
     if not st.get("available"):
+        if problem := sandbox_problem():
+            raise SandboxRequired(problem)
         return cmd
     args = [
         str(st["binary"]),

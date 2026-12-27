@@ -58,6 +58,8 @@ function duration(sec) {
   if (s < 60) return L(`${num(s)} ثانیه`, `${s} s`);
   const m = Math.round(s / 60);
   if (m < 60) return L(`${num(m)} دقیقه`, `${m} min`);
+  const h = Math.floor(m / 60);
+  if (h >= 48) return L(`${num(Math.floor(h / 24))} روز${h % 24 ? ` و ${num(h % 24)} ساعت` : ""}`, `${Math.floor(h / 24)} days${h % 24 ? ` ${h % 24} h` : ""}`);
   return L(`${num(Math.floor(m / 60))} ساعت و ${num(m % 60)} دقیقه`, `${Math.floor(m / 60)} h ${m % 60} min`);
 }
 function initials(name) {
@@ -73,30 +75,110 @@ function getCookie(name) {
   const m = document.cookie.split("; ").find((c) => c.startsWith(name + "="));
   return m ? decodeURIComponent(m.slice(name.length + 1)) : "";
 }
+/* 2.17: every sentence the server writes is shown in the language of the page (messages.js). */
+const said = (text) => window.KMMessages ? window.KMMessages.translate(text, S.lang).text : String(text || "");
+const STATUS_TEXT = (status) => ({
+  400: L("درخواست درست نبود.", "The request was not valid."), 401: L("نشست شما تمام شده است؛ دوباره وارد شوید.", "Your session ended; sign in again."),
+  403: L("اجازه این کار را ندارید.", "You are not allowed to do this."), 404: L("پیدا نشد؛ شاید پاک شده باشد. صفحه را تازه کنید.", "Not found; it may have been deleted. Refresh the page."),
+  409: L("همین حالا ممکن نیست، چون کار دیگری در جریان است یا وضعیت عوض شده است.", "Not possible right now: something else is running, or the state has changed."),
+  413: L("حجم فایل بیش از حد مجاز است.", "The file is larger than allowed."), 422: L("یکی از مقدارها درست نیست.", "One of the values is not right."),
+  429: L("درخواست‌ها پشت سر هم زیاد بود؛ چند دقیقه صبر کنید.", "Too many requests; wait a few minutes."),
+  502: L("برنامه جواب نداد؛ شاید در حال راه‌اندازی دوباره است. کمی بعد امتحان کنید.", "The application did not answer; it may be restarting. Try again shortly."),
+  507: L("فضای خالی دیسک کافی نیست.", "There is not enough free disk space."),
+}[status === 503 || status === 504 ? 502 : status] || L("خطایی در برنامه رخ داد و کار انجام نشد. اگر تکرار شد، بسته گزارش عیب‌یابی را برای پشتیبانی بفرستید.", "Something went wrong and nothing was done. If it happens again, send the diagnostic report to support."));
+/* The fields the server refused, from its validation list: [{loc, msg, type, ctx}]. */
+function fieldErrors(list) {
+  return list.map((x) => {
+    const name = String((x.loc || []).filter((p) => p !== "body" && p !== "query").pop() ?? "");
+    const c = x.ctx || {};
+    const what = { missing: L("خالی است", "is missing"), string_too_long: L(`بیشتر از ${num(c.max_length)} نویسه است`, `is longer than ${c.max_length} characters`), string_too_short: L(c.min_length > 1 ? `کمتر از ${num(c.min_length)} نویسه است` : "خالی است", c.min_length > 1 ? `is shorter than ${c.min_length} characters` : "is empty"),
+      greater_than_equal: L(`باید ${num(c.ge)} یا بیشتر باشد`, `must be ${c.ge} or more`), less_than_equal: L(`باید ${num(c.le)} یا کمتر باشد`, `must be ${c.le} or less`), greater_than: L(`باید بیشتر از ${num(c.gt)} باشد`, `must be more than ${c.gt}`), less_than: L(`باید کمتر از ${num(c.lt)} باشد`, `must be less than ${c.lt}`),
+      int_parsing: L("باید عدد باشد", "must be a number"), int_type: L("باید عدد باشد", "must be a number"), int_from_float: L("باید عدد صحیح باشد", "must be a whole number"), float_parsing: L("باید عدد باشد", "must be a number") }[x.type];
+    if (!what) return x.type === "value_error" ? said(String(x.msg || "").replace(/^Value error, /, "")) : L(`مقدار «${name}» درست نیست`, `“${name}” is not valid`);
+    return L(`«${name}» ${what}`, `“${name}” ${what}`);
+  }).join(" · ");
+}
+/* A result kept as "CODE: technical text", or a code beside the text */
+function codeText(message, code = "") {
+  const m = String(message || "").match(/^([A-Z][A-Z_]{2,30})(?:: ([\s\S]*))?$/);
+  return window.KMMessages?.code(code || (m ? m[1] : ""), S.lang) || said(m ? m[2] || m[1] : message) || code;
+}
+/* One error object for every refused request, in the page's language. An unknown technical text stays visible after a plain sentence. */
+function apiError(status, body) {
+  let data = body;
+  if (typeof body === "string") { try { data = body ? JSON.parse(body) : {}; } catch { data = {}; } }
+  const d = data?.detail;
+  let msg = "";
+  if (Array.isArray(d)) msg = fieldErrors(d);
+  else if (Array.isArray(d?.errors)) msg = d.errors.map(said).join(" ");
+  else {
+    const raw = typeof d === "string" ? d : d?.message || "";
+    if (/CENTRALLY_MANAGED/.test(raw) || d?.code === "CENTRALLY_MANAGED") msg = L("این تنظیم از کنسول مرکزی کنترل می‌شود و قفل مدیریت مرکزی این دستگاه روشن است؛ برای تغییرش، تنظیمات گروه این دستگاه را در کنسول مرکزی عوض کنید.", "The central console manages this setting and the device is in lockdown; change it in this device's group profile on the central console.");
+    else if (raw) { const t = window.KMMessages ? window.KMMessages.translate(raw, S.lang) : { text: raw, known: true }; msg = t.known ? t.text : window.KMMessages?.code(d?.code, S.lang) || `${STATUS_TEXT(status)} (${raw.slice(0, 300)})`; }
+  }
+  const err = new Error(msg || STATUS_TEXT(status));
+  err.payload = d; err.status = status; err.code = d?.code || "";
+  return err;
+}
+const offlineError = () => Object.assign(new Error(L("ارتباط با برنامه برقرار نشد. شبکه را بررسی کنید و دوباره امتحان کنید.", "The application could not be reached. Check the network and try again.")), { offline: true });
+/* 2.17: sends a file with its progress, speed and a Cancel button; resolves to the answer. ``body`` is a File or a FormData. */
+function sendFile(url, body, { name = "", headers = {}, checking = "" } = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const files = body instanceof FormData ? [...body.values()].filter((v) => v instanceof File) : [body];
+    const title = name || files.map((f) => f.name).filter(Boolean).join("، ");
+    const el = document.createElement("div");
+    el.className = "upload-card";
+    el.innerHTML = `<div class="row" style="justify-content:space-between;gap:12px"><b class="truncate" dir="auto">${esc(title)}</b><button type="button" class="btn btn-quiet btn-sm" data-stop>${ic("x", "ic-sm")}<span>${L("لغو", "Cancel")}</span></button></div>
+      <div class="progress"><span style="width:0%"></span></div><div class="small muted" role="status">${L("در حال شروع بارگذاری…", "Starting the upload…")}</div>`;
+    const bar = $(".progress", el), line = $("[role=status]", el);
+    const started = Date.now();
+    if (files.length) document.body.appendChild(el);
+    $("[data-stop]", el).addEventListener("click", () => xhr.abort());
+    const leaving = (e) => { e.preventDefault(); e.returnValue = ""; };
+    addEventListener("beforeunload", leaving);
+    const end = () => { el.remove(); removeEventListener("beforeunload", leaving); };
+    xhr.open("POST", url);
+    xhr.withCredentials = true;
+    if (!(body instanceof FormData)) { xhr.setRequestHeader("Content-Type", "application/octet-stream"); if (body.name) xhr.setRequestHeader("X-File-Name", encodeURIComponent(body.name)); }
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable) return;
+      const pct = Math.round((100 * ev.loaded) / ev.total), speed = ev.loaded / Math.max((Date.now() - started) / 1000, 0.1);
+      bar.firstElementChild.style.width = pct + "%";
+      line.textContent = [L(`${bytes(ev.loaded)} از ${bytes(ev.total)} (${num(pct)}٪)`, `${bytes(ev.loaded)} of ${bytes(ev.total)} (${pct}%)`), rateText(speed), etaText((ev.total - ev.loaded) / speed)].filter(Boolean).join(" · ");
+    };
+    xhr.upload.onload = () => { bar.classList.add("indet"); bar.firstElementChild.style.width = "30%"; line.textContent = checking || L("فایل رسید؛ در حال بررسی…", "The file arrived; checking it…"); $("[data-stop]", el).remove(); };
+    xhr.onerror = () => { end(); reject(offlineError()); };
+    xhr.onabort = () => { end(); reject(Object.assign(new Error(L("بارگذاری لغو شد؛ چیزی تغییر نکرد.", "The upload was cancelled; nothing changed.")), { name: "AbortError" })); };
+    xhr.onload = () => {
+      end();
+      if (xhr.status === 401) { signedOut(STATUS_TEXT(401)); reject(new Error(STATUS_TEXT(401))); return; }
+      if (xhr.status >= 400) { reject(apiError(xhr.status, xhr.responseText)); return; }
+      try { resolve(JSON.parse(xhr.responseText || "{}")); } catch { resolve({}); }
+    };
+    xhr.send(body);
+  });
+}
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 async function api(url, opts = {}) {
   const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
   const method = (opts.method || "GET").toUpperCase();
   if (UNSAFE.has(method)) headers["X-CSRF-Token"] = getCookie("kiosk_mav_csrf");
   const body = opts.json !== undefined ? JSON.stringify(opts.json) : opts.body;
-  const res = await fetch(url, { method, headers, body, credentials: "same-origin" });
+  let res;
+  try { res = await fetch(url, { method, headers, body, credentials: "same-origin" }); } catch (err) { throw err.name === "AbortError" ? err : offlineError(); }
   if (res.status === 401 && !opts.allow401) {
     signedOut(L("نشست شما تمام شد؛ دوباره وارد شوید.", "Your session ended. Please sign in again."));
     throw new Error(L("نشست شما تمام شد.", "Session ended."));
   }
   const text = await res.text();
-  let data = {};
+  if (!res.ok) throw apiError(res.status, text);
+  let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
-  if (!res.ok) {
-    const d = data.detail;
-    let msg = typeof d === "string" ? d : d?.message || (Array.isArray(d) ? d.map((x) => x.msg).join(" · ") : "") || `HTTP ${res.status}`;
-    if (d?.errors) msg = d.errors.join(" · ");
-    if (/CENTRALLY_MANAGED/.test(msg)) msg = L("این تنظیم از کنسول مرکزی کنترل می‌شود و قفل مدیریت مرکزی این دستگاه روشن است؛ برای تغییرش، تنظیمات گروه این دستگاه را در کنسول مرکزی عوض کنید.", "The central console manages this setting and the device is in lockdown; change it in this device's group profile in the console.");
-    const err = new Error(msg);
-    err.payload = d; err.status = res.status;
-    throw err;
-  }
-  return data;
+  // a report list: the rows of one page, and how many there are in all (backend/app/listing.py)
+  return opts.paged ? { data, rows: Array.isArray(data) ? data : data.rows || [], total: Number(res.headers.get("X-Total-Count")) || 0 } : data;
 }
 
 /* ------------------------------------------------------------------------------------- toasts */
@@ -250,8 +332,47 @@ function menu(anchor, items) {
   if (first) first.focus();
 }
 
+/* The same screens run on a kiosk, on the central console and on the file check server: LM() is L() for a sentence about
+ * the machine itself, with its word for that role. Account pages: account.js uses HERE(). */
+function LM(fa, en) {
+  if (appRole() === "kiosk") return L(fa, en);
+  const w = isCentral() ? ["کنسول", "console"] : ["سرور", "server"];
+  return L(fa.replaceAll("کیوسک", w[0]), en.replace(/\b([Kk])iosks?\b(?!-)/g, (m, k) => (k === "K" ? w[1][0].toUpperCase() + w[1].slice(1) : w[1])));
+}
+const SCREEN_FLAGS = ["kiosk", "osk", "sso"].filter((k) => new URLSearchParams(location.search).get(k) === "1");
+const OWN_SCREEN = SCREEN_FLAGS.includes("kiosk");
+/* 2.17: the kiosk's own browser opens only this program; the SSO server's page only after `enable-monitor --sso-site` */
+const ssoHere = () => !OWN_SCREEN || SCREEN_FLAGS.includes("sso");
 /* Small form helpers */
-const field = (label, input, hint = "") => `<div class="field"><label>${label}</label>${input}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+/* A label belongs to its input, and every password field gets the "show" button (2.17). */
+const field = (label, input, hint = "") => {
+  const id = (input.match(/<(?:input|select|textarea)\b[^>]*\sid="([^"]+)"/) || [])[1];
+  if (input.includes('type="password"')) input = input.replace(/<input\b[^>]*type="password"[^>]*>/, (m) => `<span class="pw-box">${m.replace("<input", "<input data-secret")}<button type="button" class="icon-btn pw-eye" data-pw-eye aria-pressed="false" aria-label="${L("نمایش رمز", "Show the password")}" title="${L("نمایش رمز", "Show the password")}">${ic("eye")}</button></span>`);
+  return `<div class="field"><label${id ? ` for="${id}"` : ""}>${label}</label>${input}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+};
+/* 2.17: a stored password never comes back to the page. Empty keeps it; the tick box is the only way to delete it. */
+function secretField(id, label, has, hint = "") {
+  return field(label, `<input class="input ltr" id="${id}" type="password" autocomplete="new-password" placeholder="${has ? L("ذخیره شده؛ برای عوض کردن، رمز تازه را بنویسید", "Saved; type a new one to change it") : ""}" />`, hint)
+    + (has ? `<label class="check-line"><input type="checkbox" id="${id}-del" /><span>${L("رمز ذخیره‌شده پاک شود", "Delete the saved password")}</span></label>` : "");
+}
+function readSecret(id) { return val(id) || (checked(`${id}-del`) ? "" : null); }
+function pwShown(box, on) {
+  const input = box.querySelector("input"), b = box.querySelector("[data-pw-eye]");
+  if (!input || !b || (input.type === "text") === on) return;
+  const at = [input.selectionStart, input.selectionEnd];
+  input.type = on ? "text" : "password";
+  if (document.activeElement === input) input.setSelectionRange(...at);
+  b.setAttribute("aria-pressed", String(on));
+  b.innerHTML = ic(on ? "eye-off" : "eye");
+  b.title = on ? L("پنهان کردن رمز", "Hide the password") : L("نمایش رمز", "Show the password");
+  b.setAttribute("aria-label", b.title);
+}
+document.addEventListener("pointerdown", (e) => { if (e.target.closest("[data-pw-eye]")) e.preventDefault(); });  // the field keeps the focus
+document.addEventListener("mousedown", (e) => { if (e.target.closest("[data-pw-eye]")) e.preventDefault(); });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-pw-eye]"); if (b) pwShown(b.closest(".pw-box"), b.getAttribute("aria-pressed") !== "true"); });
+// a shown password is hidden again when the field is left or its form is sent
+document.addEventListener("focusout", (e) => { const box = e.target.closest?.(".pw-box"); if (box && !box.contains(e.relatedTarget)) pwShown(box, false); });
+document.addEventListener("submit", (e) => { $$(".pw-box", e.target).forEach((box) => pwShown(box, false)); }, true);
 const toggleRow = (id, title, sub, checked, opts = {}) => `
   <label class="item ${opts.noIcon === false ? "" : "no-icon"}" for="${id}">
     <div class="grow"><div class="item-title">${title}</div>${sub ? `<div class="item-sub">${sub}</div>` : ""}</div>
@@ -308,6 +429,7 @@ function errorBlock(err, retryId) {
 
 /* ==================================================================================== language */
 function setLang(lang) {
+  if (formDirty()) { leaveForm(() => setLang(lang)); return; }
   S.lang = lang === "en" ? "en" : "fa";
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
@@ -364,11 +486,12 @@ function renderTop() {
   // Transfer/Admin switch can sit in the exact centre in every view
   const inMenu = Boolean(u) && isAdmin();
   const themeBtn = `<button type="button" class="icon-btn${sm}" id="theme-btn" aria-label="${L("روشن یا تیره", "Light or dark")}" title="${L("روشن یا تیره", "Light or dark")}">${ic(currentDark() ? "sun" : "moon")}</button>`;
+  const inMenuSm = inMenu ? " hide-sm" : ""; // 2.17: on a phone the administrator's bar keeps the switch, the search and the account; the rest is in the menu
   const touchOn = touchMode();
-  const touchBtn = `<button type="button" class="icon-btn" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
-  const helpBtn = `<button type="button" class="icon-btn" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
+  const touchBtn = `<button type="button" class="icon-btn${inMenuSm}" id="touch-btn" aria-pressed="${touchOn}" aria-label="${L("حالت لمسی", "Touch mode")}" title="${touchOn ? L("حالت لمسی روشن است", "Touch mode is on") : L("حالت لمسی", "Touch mode")}">${ic("pointer")}</button>`;
+  const helpBtn = `<button type="button" class="icon-btn${inMenuSm}" id="help-btn" aria-label="${L("راهنما", "Guide")}" title="${L("راهنمای این صفحه", "Guide for this page")}">${ic("help")}</button>`;
   const inSetup = S.view === "setup" || (setupOpen() && Boolean(u) && isAdmin()); // also in the guide while setup is open
-  const supportBtn = S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm${isAdmin() ? " lbl-wide" : ""}">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
+  const supportBtn = S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm${inMenuSm}" id="support-btn" title="${L("درخواست پشتیبانی از مدیر سیستم", "Ask the administrator for help")}">${ic("lifebuoy", "ic-sm")}<span class="hide-sm${isAdmin() ? " lbl-wide" : ""}">${L("درخواست پشتیبانی", "Request support")}</span></button>` : "";
   const searchBtn = u && isAdmin() ? `<button type="button" class="icon-btn" id="search-btn" aria-label="${L("جستجو", "Search")}" title="${L("جستجو در همه‌چیز (/)", "Search everything (/)")}">${ic("search")}</button>` : "";
   let switcher = "";
   if (u && isAdmin() && !inSetup && !isCentral()) {
@@ -387,7 +510,7 @@ function renderTop() {
     </div>
     <div class="top-switch">${switcher}</div>
     <div class="top-actions">
-      ${u && S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span class="${isAdmin() ? "lbl-wide" : ""}">${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
+      ${u && S.view !== "admin" && !inSetup && appRole() === "kiosk" ? `<button type="button" class="btn btn-plain btn-sm${inMenuSm}" data-go="${S.view === "history" ? "kiosk" : "history"}">${ic(S.view === "history" ? "usb" : "history", "ic-sm")}<span class="${isAdmin() ? "lbl-wide" : ""}">${S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers")}</span></button>` : ""}
       ${supportBtn}
       ${searchBtn}
       ${helpBtn}
@@ -408,8 +531,12 @@ function renderTop() {
   const chip = $("#user-chip", t);
   if (chip) chip.addEventListener("click", () => menu(chip, [
     u.provider === "local" ? { label: L("تغییر رمز عبور", "Change password"), icon: "key", run: () => openPasswordChange(false) } : null,
-    u.provider === "local" && !u.totp_enabled ? { label: L("فعال‌سازی ورود دومرحله‌ای", "Turn on two-step sign-in"), icon: "fingerprint", run: openTotpSetup } : null,
+    u.provider !== "local" && u.provider !== "ldap" ? null : u.totp_enabled ? { label: L("ورود دومرحله‌ای و کدهای بازیابی", "Two-step sign-in and recovery codes"), icon: "fingerprint", run: twoStepSheet }
+      : { label: L("فعال‌سازی ورود دومرحله‌ای", "Turn on two-step sign-in"), icon: "fingerprint", run: openTotpSetup },
+    inMenu && appRole() === "kiosk" && !inSetup && S.view !== "admin" ? { label: S.view === "history" ? L("انتقال جدید", "New transfer") : L("انتقال‌های من", "My transfers"), icon: S.view === "history" ? "usb" : "history", run: () => go(S.view === "history" ? "kiosk" : "history"), cls: "show-sm" } : null,
+    supportBtn && inMenu ? { label: L("درخواست پشتیبانی", "Request support"), icon: "lifebuoy", run: () => supportSheet(), cls: "show-sm" } : null,
     { label: L("راهنما", "Guide"), icon: "book", run: () => openGuide(null) },
+    inMenu ? { label: touchOn ? L("خاموش کردن حالت لمسی", "Turn touch mode off") : L("حالت لمسی", "Touch mode"), icon: "pointer", run: () => setTouch(!touchMode(), true), cls: "show-sm" } : null,
     { label: S.lang === "fa" ? "English" : "فارسی", icon: "globe", run: () => setLang(S.lang === "fa" ? "en" : "fa"), cls: inMenu ? "" : "show-sm" },
     { label: currentDark() ? L("ظاهر روشن", "Light look") : L("ظاهر تیره", "Dark look"), icon: currentDark() ? "sun" : "moon", run: () => setTheme(currentDark() ? "light" : "dark"), cls: inMenu ? "" : "show-sm" },
     "-",
@@ -491,6 +618,7 @@ async function pollRemote() {
 function stopTimers() { Object.values(S.timers).forEach((t) => clearInterval(t)); S.timers = {}; }
 function setupOpen() { return Boolean(S.setup && S.setup.open); }
 function go(view) {
+  if (formDirty()) { leaveForm(() => go(view)); return; }
   if (view === "admin" && !isAdmin()) view = "kiosk";
   if (isCentral() && isAdmin() && (view === "kiosk" || view === "history")) view = "admin"; // a console has no transfer screen
   if (isMav() && view === "history") view = "kiosk"; // the MAV scan page lists its own history
@@ -535,14 +663,15 @@ function renderLogin(main) {
         ${b.logo || b.logo_dark ? brandLogo("l-logo") : `<div class="l-mark">${ic("shield")}</div>`}
         <div><h1>${isCentral() ? L("ورود به کنسول مرکزی", "Sign in to the central console") : isMav() ? L("ورود به سامانه بررسی فایل", "Sign in to the file check service") : L("ورود به کیوسک", "Sign in to the kiosk")}</h1>
           <p class="muted" style="margin-top:6px">${isCentral() ? L("مدیریت یک‌جای کیوسک‌ها و سرورهای بررسی فایل سازمان. فقط مدیران.", "One place to manage the organisation's kiosks and file check servers. Administrators only.") : isMav() ? L("فایل را بفرستید تا چند آنتی‌ویروس هم‌زمان بررسی‌اش کنند.", "Send a file and several antivirus engines check it at once.") : L("پیش از انتقال، همه فایل‌ها با چند آنتی‌ویروس بررسی می‌شوند.", "Every file is checked by several antivirus engines before it is transferred.")}</p></div>
-        ${setupOpen() ? `<div class="banner info" id="login-setup-note">${ic("info")}<div class="b-body"><div class="b-title">${L("راه‌اندازی کیوسک هنوز تمام نشده", "The kiosk is still being set up")}</div>
+        ${setupOpen() ? `<div class="banner info" id="login-setup-note">${ic("info")}<div class="b-body"><div class="b-title">${LM("راه‌اندازی کیوسک هنوز تمام نشده", "The kiosk is still being set up")}</div>
           <div class="b-text">${L("فقط مدیر می‌تواند وارد شود تا راه‌اندازی را ادامه دهد. کاربران پس از پایان راه‌اندازی وارد می‌شوند.", "Only the administrator can sign in, to continue the setup. Users can sign in once setup is finished.")}</div></div></div>` : ""}
         ${field(L("نام کاربری", "User name"), `<input class="input input-lg ltr" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />`)}
         ${field(L("رمز عبور", "Password"), `<input class="input input-lg ltr" type="password" id="login-password" autocomplete="current-password" required />`)}
         <div class="field hidden" id="otp-field">
-          <label>${L("کد تأیید دومرحله‌ای", "Two-step code")}</label>
-          <input class="input input-lg ltr" id="login-otp" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="one-time-code" />
-          <div class="hint">${L("کد ۶ رقمی برنامه تأیید هویت گوشی‌تان", "The 6-digit code from your authenticator app")}</div>
+          <label for="login-otp" id="otp-label">${L("کد تأیید دومرحله‌ای", "Two-step code")}</label>
+          <input class="input input-lg ltr" id="login-otp" inputmode="numeric" maxlength="20" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" />
+          <div class="hint" id="otp-hint">${L("کد ۶ رقمی برنامه تأیید هویت گوشی‌تان", "The 6-digit code from your authenticator app")}</div>
+          <button type="button" class="btn btn-plain btn-sm" id="otp-other" style="align-self:flex-start">${L("گوشی همراهم نیست؛ کد بازیابی دارم", "No phone? Use a recovery code")}</button>
         </div>
         ${p.ldap_enabled && p.local_enabled !== false ? `<details class="small"><summary class="muted" style="cursor:pointer">${L("روش ورود", "Sign-in method")}</summary>
           <div class="seg" style="margin-top:8px" role="group" id="provider-seg">
@@ -552,8 +681,8 @@ function renderLogin(main) {
         ${p.breakglass ? `<div class="small muted" id="login-breakglass">${ic("key", "ic-sm")} ${L("ورود با حساب‌های محلی اینجا بسته است، ولی مدیرِ محلی می‌تواند از روی صفحه خود کیوسک وارد شود (مثلاً وقتی شبکه قطع است).", "Local accounts are off here, but a local admin can sign in at this kiosk screen (for example when the network is down).")}</div>` : ""}
         <div class="missing-line hidden" id="login-error" role="alert"></div>
         <button type="submit" class="btn btn-primary btn-lg btn-block" id="login-btn">${ic("login")}<span>${L("ورود", "Sign in")}</span></button>
-        ${p.oidc_enabled ? `<div class="divider">${L("یا", "or")}</div>
-          <a class="btn btn-secondary btn-lg btn-block" href="/api/auth/oidc/start">${ic("key")}<span>${esc(p.oidc_provider_name || L("ورود سازمانی (SSO)", "Company sign-in (SSO)"))}</span></a>` : ""}
+        ${p.oidc_enabled && ssoHere() ? `<div class="divider">${L("یا", "or")}</div>
+          <a class="btn btn-secondary btn-lg btn-block" href="/api/auth/oidc/start${SCREEN_FLAGS.length ? `?ui=${SCREEN_FLAGS.join(".")}` : ""}">${ic("key")}<span>${esc(p.oidc_provider_name || L("ورود سازمانی (SSO)", "Company sign-in (SSO)"))}</span></a>` : ""}
       </form>
     </div>`;
   let provider = "auto";
@@ -563,6 +692,15 @@ function renderLogin(main) {
   }));
   const form = $("#login-form");
   const errLine = $("#login-error");
+  if (S.ssoError) { errLine.textContent = ssoError(S.ssoError); errLine.classList.remove("hidden"); S.ssoError = ""; }
+  $("#otp-other").addEventListener("click", (e) => {
+    const rec = e.currentTarget.dataset.on !== "1"; const inp = $("#login-otp");
+    e.currentTarget.dataset.on = rec ? "1" : "";
+    e.currentTarget.textContent = rec ? L("کد ۶ رقمی گوشی را می‌نویسم", "Use the 6-digit code instead") : L("گوشی همراهم نیست؛ کد بازیابی دارم", "No phone? Use a recovery code");
+    $("#otp-label").textContent = rec ? L("کد بازیابی", "Recovery code") : L("کد تأیید دومرحله‌ای", "Two-step code");
+    $("#otp-hint").textContent = rec ? L("یکی از کدهایی که هنگام روشن کردن ورود دومرحله‌ای گرفتید؛ هر کد فقط یک بار کار می‌کند.", "One of the codes you got when you turned two-step sign-in on; each works once.") : L("کد ۶ رقمی برنامه تأیید هویت گوشی‌تان", "The 6-digit code from your authenticator app");
+    inp.value = ""; inp.blur(); inp.setAttribute("inputmode", rec ? "text" : "numeric"); inp.focus();
+  });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const username = val("login-username").trim();
@@ -589,18 +727,20 @@ function renderLogin(main) {
             if (code === "TOTP_REQUIRED") return;
           }
           if (res.status === 429) throw new Error(L("به‌خاطر چند تلاش ناموفق، ورود چند دقیقه قفل است.", "Too many failed attempts. Try again in a few minutes."));
-          throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || L("نام کاربری یا رمز عبور درست نیست.", "Wrong user name or password."));
+          throw data.detail ? apiError(res.status, data) : new Error(res.status === 401 ? L("نام کاربری یا رمز عبور درست نیست.", "Wrong user name or password.") : STATUS_TEXT(res.status));
         }
         $("#login-password").value = "";
         const me = await api("/api/auth/me");
         signedIn(me);
+        if (data.recovery_codes_left !== undefined && data.recovery_codes_left !== null) toast(data.recovery_codes_left ? L(`با کد بازیابی وارد شدید. ${num(data.recovery_codes_left)} کد دیگر دارید.`, `Signed in with a recovery code. ${data.recovery_codes_left} left.`) : L("آخرین کد بازیابی‌تان بود؛ از منوی زیر نامتان کد تازه بسازید.", "That was your last recovery code; make new ones in the menu under your name."), "warn");
       } catch (err) {
         errLine.textContent = err.message;
         errLine.classList.remove("hidden");
       }
     });
   });
-  setTimeout(() => { const u = $("#login-username"); if (u && !document.documentElement.classList.contains("kiosk-display")) u.focus(); }, 50);
+  // only while nothing has the focus: a quick visitor who is already typing the password must not land in the name field
+  setTimeout(() => { const u = $("#login-username"); if (u && (document.activeElement || document.body) === document.body && !document.documentElement.classList.contains("kiosk-display")) u.focus(); }, 50);
 }
 
 function signedIn(me) {
@@ -610,7 +750,7 @@ function signedIn(me) {
   loadAdminGuide();
   S.view = setupOpen() && isAdmin() ? "setup" : isCentral() && isAdmin() ? "admin" : "kiosk";
   // 2.8.9: the central console opens a device's panel at …/#support
-  if (location.hash === "#support" && isAdmin() && !isCentral() && S.view !== "setup") { S.view = "admin"; S.admin = "support"; history.replaceState(null, "", location.pathname); }
+  if (location.hash === "#support" && isAdmin() && !isCentral() && S.view !== "setup") { S.view = "admin"; S.admin = "support"; history.replaceState(null, "", location.pathname + location.search); }
   S.flow = null;
   render();
   if (me.must_change_password) setTimeout(() => openPasswordChange(true), 150);
@@ -634,6 +774,7 @@ function signedOut(msg) {
   if (msg) toast(msg, "info");
 }
 async function signOut() {
+  if (formDirty()) { leaveForm(signOut); return; }
   try { await api("/api/auth/logout", { method: "POST", allow401: true }); } catch { /* already gone */ }
   signedOut();
 }
@@ -718,9 +859,10 @@ async function openTotpSetup() {
     });
     $("#totp-ok", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال بررسی…", "Checking…"), async () => {
       try {
-        await api("/api/auth/totp/enable", { method: "POST", json: { code: val("totp-code").trim() } });
+        const r2 = await api("/api/auth/totp/enable", { method: "POST", json: { code: val("totp-code").trim() } });
         s.close();
-        S.user.totp_enabled = true;
+        S.user.totp_enabled = true; S.user.recovery_codes_left = r2.recovery_codes.length;
+        showRecoveryCodes(r2.recovery_codes);
         toast(L("ورود دومرحله‌ای فعال شد.", "Two-step sign-in is on."), "ok");
       } catch (ex) { const el = $("#totp-err", s.el); el.textContent = ex.message; el.classList.remove("hidden"); }
     }));
@@ -754,10 +896,23 @@ function renderKiosk(main) {
   if (body.bind) body.bind(main);
   startOrbs(main);
 }
-function rerenderFlow() { if (S.view === "kiosk" && S.user) { const m = $("#main"); renderKiosk(m); } }
+/* A drive that is plugged in or an engine that recovers redraws the step; what somebody is typing stays, with the caret. */
+function rerenderFlow() {
+  if (S.view !== "kiosk" || !S.user) return;
+  const el = document.activeElement; const m = $("#main");
+  const keep = el && el.id && m.contains(el) && /^(INPUT|TEXTAREA)$/.test(el.tagName) ? { id: el.id, value: el.value, at: [el.selectionStart, el.selectionEnd] } : null;
+  renderKiosk(m);
+  const now = keep && document.getElementById(keep.id);
+  if (!now || now === el || !/^(text|search|password|)$/.test(now.type || "")) return;
+  now.value = keep.value;
+  now.focus({ preventScroll: true });
+  try { now.setSelectionRange(...keep.at); } catch { /* not a text field */ }
+}
 
 function stepsBar(step) {
-  return `<div class="steps" aria-label="${L(`مرحله ${num(step)} از ۵`, `Step ${step} of 5`)}">${STEP_NAMES().map((n, i) =>
+  const names = S.flow?.check ? [STEP_NAMES()[0], STEP_NAMES()[1], L("فقط بررسی", "Check only")] : STEP_NAMES();
+  if (S.flow?.check) step = Math.min(step, 3);
+  return `<div class="steps" aria-label="${L(`مرحله ${num(step)} از ${num(names.length)}`, `Step ${step} of ${names.length}`)}">${names.map((n, i) =>
     `<div class="s ${i + 1 < step ? "done" : i + 1 === step ? "now" : ""}" ${i + 1 === step ? 'aria-current="step"' : ""}><div class="bar"></div><div class="lbl">${esc(n)}</div></div>`).join("")}</div>`;
 }
 function actionBar({ back, info = "", primary, primaryId = "next-btn", primaryDisabled = false, extra = "" }) {
@@ -813,6 +968,10 @@ async function loadDests() {
 
 /* ---- gate: transfers are blocked until the antivirus engines are healthy ---- */
 function gateBlocked(g) {
+  if (g.upgrading) return `<div class="flow"><div class="result warn" style="margin-top:24px"><div class="r-icon">${ic("refresh")}</div>
+      <div class="r-title">${L("کیوسک در حال ارتقاست", "The kiosk is being upgraded")}</div>
+      <div class="r-text">${L("چند دقیقه صبر کنید؛ خودش دوباره آماده می‌شود و لازم نیست کاری بکنید. کیوسک را خاموش نکنید.", "Wait a few minutes; it comes back by itself. Do not turn the kiosk off.")}</div>
+      <div class="r-actions"><button type="button" class="btn btn-secondary" id="gate-retry">${ic("refresh")}<span>${L("بررسی دوباره", "Check again")}</span></button></div></div></div>`;
   const sick = (g.engines || []).filter((e) => !e.healthy);
   return `<div class="flow"><div class="result warn" style="margin-top:24px">
       <div class="r-icon">${ic("shield-alert")}</div>
@@ -820,7 +979,7 @@ function gateBlocked(g) {
       <div class="r-text">${L("آنتی‌ویروس‌های کیوسک آماده نیستند و تا وقتی آماده نشوند هیچ فایلی منتقل نمی‌شود. لطفاً به مدیر سیستم خبر دهید.", "The kiosk's antivirus engines are not ready, so no file can be transferred until they are. Please tell your system administrator.")}</div>
       <div class="wait-line">${orb("solving", 20, L("بررسی دوباره", "Checking again"))}<span>${L("هر ۳۰ ثانیه دوباره بررسی می‌شود", "Checking again every 30 seconds")}</span></div>
       <details class="small" style="max-width:560px;text-align:start"><summary class="muted" style="cursor:pointer">${L("جزئیات برای مدیر سیستم", "Details for the administrator")}</summary>
-        <p style="margin-top:8px">${esc(g.message || "")}</p>
+        <p style="margin-top:8px">${esc(said(g.message))}</p>
         ${sick.length ? `<div class="row wrap" style="margin-top:8px">${sick.map((e) => stateChip("err", `${e.name}: ${e.status}`)).join("")}</div>` : ""}</details>
       <div class="r-actions"><button type="button" class="btn btn-secondary" id="gate-retry">${ic("refresh")}<span>${L("بررسی دوباره", "Check again")}</span></button></div>
     </div></div>`;
@@ -841,6 +1000,7 @@ const MEDIA_CAPS = () => ({
   luks: ["LUKS", L("حافظه‌های رمزگذاری‌شده لینوکس", "Encrypted Linux drives")],
   ext_xfs_btrfs: ["ext4, XFS, Btrfs", L("حافظه‌های لینوکسی", "Linux drives")],
   optical: ["CD / DVD / Blu-ray", L("دیسک‌های داده (ISO9660 و UDF)", "Data discs (ISO9660 and UDF)")],
+  phones: [L("گوشی و دوربین با کابل", "Phones and cameras by cable"), L("به طور پیش‌فرض خاموش است. روی خود دستگاه روشن می‌شود:", "Off by default. Turned on at the device itself:")],
   external_nvme: [L("NVMe تاندربولت / USB4", "Thunderbolt / USB4 NVMe"), L("برای امنیت، به طور پیش‌فرض کار نمی‌کند، چون این نوع اتصال می‌تواند مستقیم به حافظه داخلی کیوسک دسترسی پیدا کند. NVMe در قاب USB همیشه کار می‌کند.", "Off by default for security (these devices get direct memory access). NVMe in a USB enclosure always works.")],
 });
 /* ---- step 1: drive ---- */
@@ -851,6 +1011,8 @@ const DEVICE_KINDS = () => ({
   hdd: { icon: "drive", name: L("هارد بیرونی", "External hard disk") },
   card: { icon: "card", name: L("کارت حافظه", "Memory card") },
   optical: { icon: "disc", name: L("دیسک نوری", "Optical disc") },
+  phone: { icon: "phone", name: L("گوشی", "Phone") },
+  camera: { icon: "camera", name: L("دوربین", "Camera") },
   mock: { icon: "usb", name: L("حافظه آزمایشی", "Test drive") },
 });
 function deviceRow(d, f) {
@@ -858,14 +1020,14 @@ function deviceRow(d, f) {
   const locked = d.status === "locked";
   const org = d.org_drive;
   const unsupported = d.status === "unsupported" || !!org;
-  const meta = [kind.name, d.filesystem_label, bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
+  const meta = [kind.name, d.filesystem_label, d.size_bytes ? bytes(d.size_bytes) : "", [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
   const lockText = d.encryption === "bitlocker" ? L("رمزگذاری‌شده با BitLocker؛ برای باز کردن بزنید", "Encrypted with BitLocker. Tap to unlock")
     : L("رمزگذاری‌شده؛ برای باز کردن بزنید", "Encrypted. Tap to unlock");
   const status = org ? `<div class="d-state off">${ic("shield", "ic-sm")}<span>${org.mine
       ? L("حافظه امن سازمانی شما؛ فقط مقصد است. در قدم «مقصد» آن را انتخاب کنید.", "Your secure org storage. It is a destination only: choose it in the Destination step.")
       : L("حافظه امن سازمانی ثبت‌شده؛ فقط مقصد است، نه مبدأ.", "A registered secure org drive. It is a destination only, not a source.")}</span></div>`
     : locked ? `<div class="d-state">${ic("lock", "ic-sm")}<span>${lockText}</span></div>`
-    : unsupported ? `<div class="d-state off">${ic("info", "ic-sm")}<span>${esc(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."))}</span></div>` : "";
+    : unsupported ? `<div class="d-state off">${ic("info", "ic-sm")}<span>${esc(said(d.reason) || L("این بخش قابل خواندن نیست.", "This part cannot be read."))}</span></div>` : "";
   return `
         <div class="device ${unsupported ? "off" : ""}" ${unsupported ? 'aria-disabled="true"' : 'role="button" tabindex="0"'} data-dev="${esc(d.id)}" aria-pressed="${f.deviceId === d.id}">
           <div class="d-icon">${ic(org ? "shield" : locked ? "lock" : kind.icon, "ic-lg")}</div>
@@ -922,7 +1084,7 @@ function stepDrive() {
 function chooseDevice(id) {
   const f = S.flow;
   const d = (f.devices || []).find((x) => x.id === id);
-  if (d && d.status === "unsupported") { toast(d.reason || L("این بخش قابل خواندن نیست.", "This part cannot be read."), "warn"); return; }
+  if (d && d.status === "unsupported") { toast(said(d.reason) || L("این بخش قابل خواندن نیست.", "This part cannot be read."), "warn"); return; }
   if (d && d.status === "locked") { unlockSheet(d); return; }
   if (f.deviceId !== id) Object.assign(f, { deviceId: id, mode: null, path: "", entries: null, picked: new Set(), review: null });
   f.step = 2; f.missing = "";
@@ -982,7 +1144,7 @@ async function ejectDevice(id, btn) {
   await busy(btn, L("در حال جدا کردن…", "Ejecting…"), async () => {
     try {
       const r = await api(`/api/usb/devices/${encodeURIComponent(id)}/eject`, { method: "POST" });
-      if (r.ok === false) throw new Error(r.message);
+      if (r.ok === false) throw new Error(said(r.message));
       toast(L("حافظه آماده برداشتن است.", "You can remove the drive now."), "ok");
       if (S.flow) { S.flow.ejected = true; if (S.flow.deviceId === id && S.flow.step <= 4) Object.assign(S.flow, { deviceId: null, step: 1 }); }
       await loadDevices();
@@ -1043,6 +1205,8 @@ function stepFiles() {
         <span class="c-text" style="display:block">${L("پوشه‌ها یا فایل‌های مشخص را از هر جای حافظه انتخاب کنید.", "Pick folders or files from anywhere on the drive.")}</span></span></button>
     </div>`;
   if (f.mode === "pick") html += `<div style="margin-top:16px">${browserHtml()}</div>`;
+  if (f.gate?.check_only) html += `<div class="group" style="margin-top:16px"><button type="button" class="item" id="only-check"><span class="item-icon">${ic("scan", "ic-sm")}</span><span class="grow"><span class="item-title" style="display:block">${f.mode === "pick" && pickedN ? L("فقط بررسی انتخاب‌شده‌ها، بدون انتقال", "Only check what I picked, no transfer") : L("فقط بررسی کل حافظه، بدون انتقال", "Only check the whole drive, no transfer")}</span>
+      <span class="item-sub">${L("ببینید چیز خطرناکی روی این حافظه هست یا نه. چیزی جایی فرستاده نمی‌شود و حافظه تغییر نمی‌کند.", "See whether something dangerous is on this drive. Nothing is sent anywhere and the drive is not changed.")}</span></span>${ic("chev-left", "flip faint")}</button></div>`;
   html += formatsLine + missingLine(f);
   const info = f.mode === "pick"
     ? (pickedN ? L(`<strong>${num(pickedN)}</strong> مورد انتخاب شد`, `<strong>${pickedN}</strong> selected`) : L("هنوز چیزی انتخاب نشده", "Nothing selected yet"))
@@ -1057,6 +1221,7 @@ function stepFiles() {
         rerenderFlow();
       }));
       bindBrowser(root);
+      $("#only-check", root)?.addEventListener("click", (e) => startCheck(e.currentTarget));
       if ($("#op-fmt-q", root)) bindSearchField(root, "op-fmt-q", (v) => {
         const q = fold(v); let n = 0;
         $$("#op-fmt [data-x]", root).forEach((c) => { const ok = !q || c.dataset.x.includes(q); c.classList.toggle("hidden", !ok); if (ok) n++; });
@@ -1154,7 +1319,7 @@ function secureChoice(d, f) {
   const v = d.secure;
   const sub = v.available
     ? (v.kind === "drive" ? L(`روی حافظه سازمانی «${v.label}»`, `On the org drive “${v.label}”`) : L(`در پوشه شخصی شما: ${v.label}`, `In your personal folder: ${v.label}`))
-    : v.reason;
+    : said(v.reason);
   return `
       <button type="button" class="choice" role="radio" data-dest="${d.id}" aria-checked="${f.destId === d.id}" ${v.available ? "" : 'aria-disabled="true"'}>
         <span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("حافظه امن سازمانی من", "My secure org storage")}</span>
@@ -1183,7 +1348,7 @@ function stepDestination() {
       inp.addEventListener("input", () => { f.project = inp.value; });
       $$("[data-dest]", root).forEach((b) => b.addEventListener("click", () => {
         const d = f.dests.find((x) => x.id === Number(b.dataset.dest));
-        if (d?.secure && !d.secure.available) { toast(d.secure.reason, "warn"); loadDests(); return; }
+        if (d?.secure && !d.secure.available) { toast(said(d.secure.reason), "warn"); loadDests(); return; }
         f.destId = Number(b.dataset.dest); f.missing = ""; rerenderFlow();
       }));
       $("#back-btn").addEventListener("click", () => { f.step = 2; f.missing = ""; rerenderFlow(); });
@@ -1218,6 +1383,18 @@ function liveText(mode) {
       ["valid", L("مجاز", "allowed"), "tint"], ["blocked", L("منتقل نمی‌شود", "won't transfer"), "warn"],
       ["spoofed", L("جعلی", "disguised"), "err"],
     ],
+  } : mode === "check" ? {
+    phases: [
+      { id: "list", icon: "folder", t: L("فهرست فایل‌ها", "Listing files") },
+      { id: "precheck", icon: "file-type", t: L("بررسی محتوا", "Checking contents") },
+      { id: "scan", icon: "shield", t: L("بررسی با آنتی‌ویروس‌ها", "Antivirus check") },
+      { id: "done", icon: "check-circle", t: L("نتیجه", "Result") },
+    ],
+    bins: [L("سالم", "Clean"), L("سالم، برای شما غیرمجاز", "Clean, not allowed for you"), L("آلوده یا جعلی", "Infected or disguised")],
+    stats: [
+      ["clean", L("سالم", "clean"), "ok"], ["blocked", L("سالم ولی غیرمجاز", "clean, not allowed"), "warn"],
+      ["threat", L("آلوده یا جعلی", "infected or disguised"), "err"], ["missed", L("بررسی نشد", "not checked"), "warn"],
+    ],
   } : {
     phases: [
       { id: "list", icon: "folder", t: L("فهرست فایل‌ها", "Listing files") },
@@ -1237,6 +1414,9 @@ function liveKind(mode, k) {
   const map = mode === "review" ? {
     valid: ["ok", L("مجاز", "Allowed"), "tint"], blocked: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
     spoofed: ["err", L("جعلی", "Disguised"), "err"], archive: ["", L("فایل فشرده باز شد", "Archive opened"), ""],
+  } : mode === "check" ? {
+    clean: ["ok", L("سالم", "Clean"), "ok"], blocked_policy: ["warn", L("سالم، غیرمجاز", "Clean, not allowed"), "warn"], spoofed: ["err", L("جعلی", "Disguised"), "err"],
+    infected: ["err", L("آلوده", "Infected"), "err"], skipped_junk: ["", L("فایل سیستمی", "System file"), ""], scan_error: ["warn", L("بررسی نشد", "Not checked"), "warn"],
   } : {
     clean: ["ok", L("سالم، منتقل شد", "Clean, sent"), "ok"], blocked_policy: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
     spoofed: ["err", L("جعلی", "Disguised"), "err"], infected: ["err", L("آلوده", "Infected"), "err"],
@@ -1274,7 +1454,7 @@ function liveBuild(lv) {
       <div class="lv-feed-head"><span class="lv-feed-title">${L("نتیجهٔ هر فایل، همین لحظه", "Each file's result, as it happens")}</span>
         <div class="seg lv-tabs" role="tablist">
           <button type="button" role="tab" data-lt="all" aria-selected="true">${L("همه", "All")}</button>
-          <button type="button" role="tab" data-lt="out" aria-selected="false">${L("منتقل نمی‌شوند", "Left out")} <span data-ltn="out"></span></button>
+          <button type="button" role="tab" data-lt="out" aria-selected="false">${lv.mode === "check" ? L("بقیه", "Others") : L("منتقل نمی‌شوند", "Left out")} <span data-ltn="out"></span></button>
           <button type="button" role="tab" data-lt="threat" aria-selected="false">${L("خطرناک", "Threats")} <span data-ltn="threat"></span></button>
         </div></div>
       <div class="lv-list" data-k="list"></div>
@@ -1314,7 +1494,7 @@ function liveAddEvents(lv, events) {
     if (!e || e.seq <= lv.seq) continue;
     lv.seq = e.seq;
     const kind = e.kind || e.status;
-    lv.feed.push({ seq: e.seq, path: e.path, kind, reason: e.reason || (e.note ? contentNote(e.note) : ""), size: e.size || e.size_bytes || 0 });
+    lv.feed.push({ seq: e.seq, path: e.path, kind, reason: said(e.reason) || (e.note ? contentNote(e.note) : ""), size: e.size || e.size_bytes || 0 });
     const lane = liveKind(lv.mode, kind)[0];
     if (lane && lv.flow) lv.flow.push(lane);
   }
@@ -1338,6 +1518,7 @@ function liveDrawFeed(lv, force) {
     rows.push(`<div class="lv-row ${lane ? "l-" + lane : ""}${x.seq > (lv.shownSeq || 0) ? " fresh" : ""}"><span class="lv-dot"></span><span class="lv-row-main"><span class="lv-row-p mono">${esc(x.path)}</span>${x.reason ? `<span class="lv-why">${esc(x.reason)}</span>` : ""}</span><span class="chip ${chip}">${esc(label)}</span></div>`);
   }
   const empty = lv.tab === "all" ? (lv.mode === "review" ? L("هنوز فایلی بررسی نشده است.", "No file checked yet.") : L("هنوز فایلی تمام نشده است.", "No file finished yet."))
+    : lv.tab === "out" && lv.mode === "check" ? L("تا این لحظه همه فایل‌ها سالم و مجازند.", "So far every file is clean and allowed.")
     : lv.tab === "out" ? L("تا این لحظه همهٔ فایل‌ها قابل انتقال بوده‌اند.", "So far every file can be transferred.")
       : L("تا این لحظه فایل خطرناکی پیدا نشده است.", "No threat so far.");
   box.innerHTML = rows.join("") || `<div class="lv-empty">${esc(empty)}</div>`;
@@ -1463,8 +1644,9 @@ function liveRenderTransfer(lv) {
   }
   setText(lv.el, "[data-k=meter]", parts.join(" · "));
   const threat = (p.infected_files || 0);
-  liveStats(lv, { clean: p.clean_files || 0, blocked: p.blocked_policy_files || 0, threat, junk: p.skipped_junk_files || 0 });
-  setText(lv.el, '[data-ltn="out"]', p.blocked_policy_files ? `(${num(p.blocked_policy_files)})` : "");
+  liveStats(lv, { clean: p.clean_files || 0, blocked: p.blocked_policy_files || 0, threat, junk: p.skipped_junk_files || 0, missed: p.unchecked_files || 0 });
+  const others = (p.blocked_policy_files || 0) + (p.unchecked_files || 0);
+  setText(lv.el, '[data-ltn="out"]', others ? `(${num(others)})` : "");
   setText(lv.el, '[data-ltn="threat"]', threat ? `(${num(threat)})` : "");
 }
 
@@ -1539,8 +1721,7 @@ async function pollReview(id, fails) {
   }
   if (snap.phase === "failed") {
     const d = snap.error?.detail;
-    const err = new Error(typeof d === "string" ? d : d?.message || L("بررسی انجام نشد.", "The check did not work."));
-    err.status = snap.error?.status; err.payload = d;
+    const err = d ? apiError(snap.error.status, snap.error) : new Error(L("بررسی انجام نشد.", "The check did not work."));
     reviewFailed(err);
     return;
   }
@@ -1621,7 +1802,7 @@ function stepReview() {
   const problems = [...(r.spoofed_files || []).map((x) => ({ ...x, kind: "err", tag: L("جعلی", "disguised") })),
     ...(r.blocked_files || []).map((x) => ({ ...x, kind: "warn", tag: x.verdict === "damaged" ? L("خراب", "damaged") : x.verdict === "other" ? L("فرمت دیگر", "another format") : "" }))];
   const problemHtml = problems.length ? `<details class="fold"><summary><span class="item-icon warn">${ic("alert", "ic-sm")}</span><span class="grow item-title">${L(`فایل‌هایی که منتقل نمی‌شوند (${num(problems.length)})`, `Files that will not be transferred (${problems.length})`)}</span>${ic("chev-down", "chev")}</summary>
-    <div class="fold-body">${problems.slice(0, 500).map((x) => `<div class="file-row"><span class="dot ${x.kind}"></span><span class="grow" style="min-width:0"><span class="fr-name mono" style="display:block">${esc(x.path)}</span><span class="fr-why">${x.tag ? `<strong>${esc(x.tag)}:</strong> ` : ""}${esc(x.reason || "")}</span></span></div>`).join("")}</div></details>` : "";
+    <div class="fold-body">${problems.slice(0, 500).map((x) => `<div class="file-row"><span class="dot ${x.kind}"></span><span class="grow" style="min-width:0"><span class="fr-name mono" style="display:block">${esc(x.path)}</span><span class="fr-why">${x.tag ? `<strong>${esc(x.tag)}:</strong> ` : ""}${esc(said(x.reason))}</span></span></div>`).join("")}</div></details>` : "";
   const blockedReason = spoofBlocks ? L("به‌خاطر فایل جعلی، این انتقال مجاز نیست.", "This transfer is not allowed because of the disguised files.")
     : !kept.length ? L("دست‌کم یک فایل را علامت بزنید.", "Tick at least one file.") : over[0] || "";
   return {
@@ -1696,10 +1877,53 @@ async function startTransfer(btn) {
     } catch (err) {
       if (handleLocked(err)) return;
       const p = err.payload;
-      if (p?.code === "REVIEW_EXPIRED") { toast(p.message, "info"); runPreflight(); return; }
-      toast(p?.message || err.message, "err");
+      if (p?.code === "REVIEW_EXPIRED") { toast(err.message, "info"); runPreflight(); return; }
+      toast(err.message, "err");
     }
   });
+}
+
+/* 2.17: every antivirus looks at the drive and nothing is transferred (pipeline/check.py) */
+async function startCheck(btn) {
+  const f = S.flow;
+  btn.disabled = true;
+  try {
+    const t = await withPending(L("در حال شروع…", "Starting…"), () => api("/api/transfers/check", { method: "POST", json: { device_id: f.deviceId, selected_paths: f.mode === "pick" ? Array.from(f.picked) : [] } }));
+    Object.assign(f, { txId: t.id, step: 5, check: true, live: t, log: [], finished: false, missing: "", tv: newLive("check") });
+    stopTimers();
+    openLive(t.id);
+    rerenderFlow();
+  } catch (err) { btn.disabled = false; if (!handleLocked(err)) toast(err.message, "err"); }
+}
+function checkResult(p) {
+  const f = S.flow; const st = p.status;
+  const bad = p.infected_files || 0;
+  const missed = p.unchecked_files ?? Math.max(0, (p.total_files || 0) - (p.clean_files || 0) - (p.blocked_policy_files || 0) - (p.skipped_junk_files || 0) - bad);
+  let kind = "ok", icon = "check", title = L("فایل خطرناکی پیدا نشد", "Nothing dangerous was found"), text = L(`هر ${num(p.total_files)} فایل با آنتی‌ویروس‌ها بررسی شد.`, `All ${p.total_files} files were checked by the antivirus engines.`);
+  if (st === "aborted_user") { kind = "warn"; icon = "x"; title = L("بررسی لغو شد", "Check cancelled"); text = L("همه فایل‌ها بررسی نشده‌اند.", "Not every file was checked."); }
+  else if (st !== "completed") { kind = "err"; icon = "octagon"; title = L("بررسی انجام نشد", "The check failed"); text = esc(p.message || ""); }
+  if (bad) { kind = "err"; icon = "bug"; title = L("این حافظه فایل خطرناک دارد", "This drive has dangerous files"); text = L(`${num(bad)} فایل آلوده یا جعلی است. حافظه را به رایانه دیگری وصل نکنید و آن را به واحد فناوری اطلاعات تحویل دهید. کیوسک چیزی از روی حافظه پاک نکرده است.`, `${bad} file(s) are infected or disguised. Do not plug the drive into another computer; hand it to IT. The kiosk deleted nothing from it.`); }
+  else if (st === "completed" && missed) { kind = "warn"; icon = "alert"; title = L("بعضی فایل‌ها بررسی نشدند", "Some files were not checked"); text = L(`${num(missed)} فایل بررسی نشد (خوانده نشد یا برای کیوسک خیلی بزرگ بود)، پس نمی‌شود گفت همه حافظه سالم است. در بقیه چیز خطرناکی پیدا نشد.`, `${missed} file(s) could not be checked (unreadable, or too large for the kiosk), so the drive cannot be called clean. Nothing dangerous was found in the rest.`); }
+  if (st === "completed" && !bad && p.blocked_policy_files) text += " " + L(`نقش شما اجازه انتقال ${num(p.blocked_policy_files)} فایل را ندارد.`, `Your role may not transfer ${p.blocked_policy_files} of them.`);
+  const go = st === "completed" && !bad && p.clean_files > 0 && !f.ejected;
+  if (go) text += " " + L("هنوز چیزی منتقل نشده است.", "Nothing has been transferred yet.");
+  return {
+    html: `<div class="result ${kind}"><div class="r-icon">${ic(icon)}</div><div class="r-title">${title}</div><div class="r-text">${text}</div>
+        ${f.ejected ? `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("حافظه را بردارید", "You can remove the drive")}</div></div></div>` : ""}
+        <div class="r-actions">
+          ${go ? `<button type="button" class="btn btn-primary btn-lg" id="chk-send">${ic("send")}<span>${L("انتقال فایل‌ها", "Transfer the files")}</span></button>` : ""}
+          ${!f.ejected ? `<button type="button" class="btn ${go ? "btn-secondary" : "btn-primary"} btn-lg" id="res-eject">${ic("eject")}<span>${L("جدا کردن امن حافظه", "Eject the drive")}</span></button>` : ""}
+          <button type="button" class="btn ${f.ejected ? "btn-primary" : "btn-quiet"} btn-lg" id="res-new">${L("بازگشت به شروع", "Back to the start")}</button>
+          <button type="button" class="btn btn-quiet btn-lg" id="res-out">${ic("logout")}<span>${L("خروج", "Sign out")}</span></button></div></div>
+      ${transferFilesLink(f.txId)}`,
+    bind() {
+      $("#chk-send")?.addEventListener("click", () => { Object.assign(f, { check: false, txId: null, live: null, tv: null, finished: false, step: 2, review: null }); rerenderFlow(); loadGate(true); });
+      $("#res-eject")?.addEventListener("click", (e) => ejectDevice(f.deviceId, e.currentTarget).then(() => rerenderFlow()));
+      $("#res-new").addEventListener("click", () => { S.flow = null; rerenderFlow(); });
+      $("#res-out").addEventListener("click", signOut);
+      $("#res-details")?.addEventListener("click", () => showTransfer(f.txId));
+    },
+  };
 }
 
 /* ---- step 5: live progress and result ---- */
@@ -1713,7 +1937,7 @@ function openLive(id) {
   ws.onmessage = (ev) => {
     const p = JSON.parse(ev.data);
     if (p.type === "heartbeat") return;
-    if (p.type === "snapshot") p.message = p.message || p.status_message;
+    p.message = said(p.message || (p.type === "snapshot" ? p.status_message : ""));
     onLive(p);
   };
   ws.onerror = () => { if (!f.finished) pollLive(id); };
@@ -1723,14 +1947,14 @@ async function pollLive(id) {
   const f = S.flow; if (!f || f.txId !== id || f.finished) return;
   try {
     const t = await api(`/api/transfers/${encodeURIComponent(id)}`);
-    onLive({ ...t, message: t.status_message });
+    onLive({ ...t, message: said(t.status_message) });
     if (!TERMINAL.includes(t.status)) setTimeout(() => pollLive(id), 1500);
   } catch { setTimeout(() => pollLive(id), 3000); }
 }
 function onLive(p) {
   const f = S.flow; if (!f) return;
   f.live = Object.assign({}, f.live || {}, p);
-  if (!f.tv) f.tv = newLive("transfer");
+  if (!f.tv) f.tv = newLive(f.check ? "check" : "transfer");
   if (p.events) liveAddEvents(f.tv, p.events);
   else if (p.recent_event && !p.seq) liveAddEvents(f.tv, [Object.assign({ seq: f.tv.seq + 1 }, p.recent_event)]);
   f.tv.snap = f.live;
@@ -1740,7 +1964,7 @@ function onLive(p) {
     if (f.tv) f.tv.running = false;
     if (f.ws) { try { f.ws.close(1000); } catch { /* closed */ } }
     rerenderFlow();
-    if (p.status === "completed") loadHeldSoftware(f);
+    if (p.status === "completed" && !f.check) loadHeldSoftware(f);
     return;
   }
   if (S.view === "kiosk" && f.step === 5) updateLive();
@@ -1752,20 +1976,20 @@ function liveNumbers(p) {
 }
 function stepRun() {
   const f = S.flow; const p = f.live || {};
-  if (f.finished) return resultView(p);
+  if (f.finished) return f.check ? checkResult(p) : resultView(p);
   const { pct } = liveNumbers(p);
-  if (!f.tv) f.tv = newLive("transfer");
+  if (!f.tv) f.tv = newLive(f.check ? "check" : "transfer");
   return {
-    html: `${stepHead(L("در حال اسکن و انتقال", "Scanning and transferring"), L("هر فایل جدا کپی، بررسی و با همهٔ آنتی‌ویروس‌ها اسکن می‌شود و فقط اگر سالم بود، بدون هیچ تغییری در مقصد ذخیره می‌شود. تا پایان کار حافظه را بیرون نکشید.", "Each file is copied, checked and scanned by every antivirus engine, and only a clean file is saved, bit for bit. Do not remove the drive."))}
+    html: `${f.check ? stepHead(L("در حال بررسی حافظه", "Checking the drive"), L("همه آنتی‌ویروس‌ها تک‌تک فایل‌ها را بررسی می‌کنند. چیزی منتقل نمی‌شود. تا پایان کار حافظه را بیرون نکشید.", "Every antivirus checks each file. Nothing is transferred. Do not remove the drive until it is done.")) : stepHead(L("در حال اسکن و انتقال", "Scanning and transferring"), L("هر فایل جدا کپی، بررسی و با همهٔ آنتی‌ویروس‌ها اسکن می‌شود و فقط اگر سالم بود، بدون هیچ تغییری در مقصد ذخیره می‌شود. تا پایان کار حافظه را بیرون نکشید.", "Each file is copied, checked and scanned by every antivirus engine, and only a clean file is saved, bit for bit. Do not remove the drive."))}
       <div id="live-slot"></div>
       <details class="fold" style="margin-top:16px"><summary><span class="item-icon neutral">${ic("activity", "ic-sm")}</span><span class="grow item-title">${L("جزئیات فنی", "Technical details")}</span>${ic("chev-down", "chev")}</summary>
         <div class="fold-body" style="padding:12px 16px"><div class="small muted">${L("شماره انتقال", "Transfer ID")}: <span class="mono">${esc(f.txId)}</span></div>
           <div class="small muted" id="live-msg" style="margin-top:4px">${esc(p.message || "")}</div></div></details>`,
-    bar: { info: `<span class="num">${L(`${num(pct)}٪`, `${pct}%`)}</span>`, extra: `<button type="button" class="btn btn-danger-text" id="cancel-btn">${ic("x")}<span>${L("لغو انتقال", "Cancel transfer")}</span></button>` },
+    bar: { info: `<span class="num">${L(`${num(pct)}٪`, `${pct}%`)}</span>`, extra: `<button type="button" class="btn btn-danger-text" id="cancel-btn">${ic("x")}<span>${f.check ? L("لغو بررسی", "Cancel the check") : L("لغو انتقال", "Cancel transfer")}</span></button>` },
     bind(root) {
       liveMount(f.tv, $("#live-slot", root));
       $("#cancel-btn").addEventListener("click", async (e) => {
-        const ok = await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی هم که تا الان به مقصد رسیده‌اند پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
+        const ok = f.check || await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی هم که تا الان به مقصد رسیده‌اند پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
         if (!ok) return;
         await busy(e.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
           try { await api(`/api/transfers/${encodeURIComponent(f.txId)}/cancel`, { method: "POST" }); } catch (err) { toast(err.message, "err"); }
@@ -1886,7 +2110,8 @@ function transferFilesLink(id) {
 /* ==================================================================================== transfers (history) */
 function statusInfo(st, t = {}) {
   const map = {
-    completed: t.infected_files ? ["warn", L("با استثنا", "With exceptions"), "alert"] : ["ok", L("کامل شد", "Complete"), "check"],
+    completed: t.kind === "check" ? (t.infected_files ? ["err", L("فایل خطرناک دارد", "Has threats"), "bug"] : ["ok", L("بررسی شد", "Checked"), "scan"])
+      : t.infected_files ? ["warn", L("با استثنا", "With exceptions"), "alert"] : ["ok", L("کامل شد", "Complete"), "check"],
     running: ["tint", L("در حال انجام", "Running"), "activity"],
     queued: ["tint", L("در صف", "Queued"), "history"],
     pending: ["tint", L("در صف", "Queued"), "history"],
@@ -1901,7 +2126,7 @@ function statusInfo(st, t = {}) {
 function fileStatus(st) {
   return ({
     clean: ["ok", L("سالم", "Clean")], skipped_junk: ["", L("سیستمی", "System file")], blocked_policy: ["warn", L("غیرمجاز", "Not allowed")],
-    infected: ["err", L("آلوده", "Infected")], spoofed: ["err", L("جعلی", "Disguised")], error: ["err", L("خطا", "Error")],
+    infected: ["err", L("آلوده", "Infected")], spoofed: ["err", L("جعلی", "Disguised")], error: ["err", L("خطا", "Error")], scan_error: ["warn", L("بررسی نشد", "Not checked")],
     held_approval: ["warn", L("منتظر تأیید مدیر", "Waiting for approval")],
   })[st] || ["", st];
 }
@@ -1928,60 +2153,55 @@ function swRequestRow(r) {
 }
 
 function renderHistory(main) {
-  main.innerHTML = `<div class="page">
-    <div class="page-head"><div><h1>${L("انتقال‌های من", "My transfers")}</h1><p>${L("رسید هر انتقال و نتیجه بررسی تک‌تک فایل‌ها", "A receipt for every transfer with the result for each file")}</p></div></div>
-    <div id="hist">${loadingBlock("breathing", L("در حال بارگذاری…", "Loading…"))}</div></div>`;
-  startOrbs(main);
-  loadTransfersInto($("#hist"), { mine: true });
+  const list = listBlock(transferList(true));
+  main.innerHTML = `<div class="page">${pageHead(L("انتقال‌های من", "My transfers"), L("رسید هر انتقال و نتیجه بررسی تک‌تک فایل‌ها", "A receipt for every transfer with the result for each file"))}${list.html}</div>`;
+  list.bind(main);
 }
-async function loadTransfersInto(box, { mine }) {
-  try {
-    let list = await api("/api/transfers?limit=200");
-    if (mine) list = list.filter((t) => t.username === S.user.username); // admins get everyone's from the API
-    drawTransfers(box, list, mine);
-  } catch (err) { box.innerHTML = errorBlock(err); }
-}
-function drawTransfers(box, list, mine) {
-  if (!list.length) { box.innerHTML = emptyState("history", L("هنوز انتقالی انجام نشده", "No transfers yet")); return; }
-  box.innerHTML = `<div class="group">${list.map((t) => {
+function transferRows(list, mine) {
+  return `<div class="group">${list.map((t) => {
+    const check = t.kind === "check";
     const [k, label, icon] = statusInfo(t.status, t);
     return `<button type="button" class="item" data-tx="${esc(t.id)}">
-      <span class="item-icon ${k === "tint" ? "" : k || "neutral"}">${ic(icon, "ic-sm")}</span>
-      <span class="grow" style="min-width:0"><span class="item-title truncate" style="display:block">${esc(t.project_name)}</span>
-        <span class="item-sub">${[when(t.started_at), mine ? "" : esc(t.username), esc(t.destination_name), L(`${num(t.clean_files)} فایل · ${bytes(t.transferred_bytes)}`, `${t.clean_files} files · ${bytes(t.transferred_bytes)}`)].filter(Boolean).join(" · ")}</span></span>
+      <span class="item-icon ${k === "tint" ? "" : k || "neutral"}">${ic(check && k === "ok" ? "scan" : icon, "ic-sm")}</span>
+      <span class="grow" style="min-width:0"><span class="item-title truncate" style="display:block">${check ? L("فقط بررسی، بدون انتقال", "Check only, no transfer") : esc(t.project_name)}</span>
+        <span class="item-sub">${[when(t.started_at), mine ? "" : esc(t.username), esc(t.destination_name), check ? L(`${num(t.total_files)} فایل`, `${t.total_files} files`) : L(`${num(t.clean_files)} فایل · ${bytes(t.transferred_bytes)}`, `${t.clean_files} files · ${bytes(t.transferred_bytes)}`)].filter(Boolean).join(" · ")}</span></span>
       <span class="item-end">${stateChip(k, label)}${ic("chev-left", "flip faint")}</span></button>`;
   }).join("")}</div>`;
-  $$("[data-tx]", box).forEach((b) => b.addEventListener("click", () => showTransfer(b.dataset.tx)));
 }
+function bindTransferRows(box) { $$("[data-tx]", box).forEach((b) => b.addEventListener("click", () => showTransfer(b.dataset.tx))); }
 async function showTransfer(id) {
   try {
     const t = await withPending(L("در حال بارگذاری…", "Loading…"), () => api(`/api/transfers/${encodeURIComponent(id)}`));
     const [k, label] = statusInfo(t.status, t);
     const files = t.files || [];
     sheet({
-      title: t.project_name || L("انتقال", "Transfer"),
+      title: t.kind === "check" ? L("فقط بررسی، بدون انتقال", "Check only, no transfer") : t.project_name || L("انتقال", "Transfer"),
       sub: `${stateChip(k, label)} <span class="muted">${esc(when(t.started_at))}</span>`,
       wide: true,
       body: `
         <dl class="kv">
           <dt>${L("کاربر", "User")}</dt><dd>${esc(t.username)}</dd>
-          <dt>${L("مقصد", "Destination")}</dt><dd>${esc(t.destination_name)}${t.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(t.destination_path)}</div>` : ""}</dd>
+          ${t.kind === "check" ? "" : `<dt>${L("مقصد", "Destination")}</dt><dd>${esc(t.destination_name)}${t.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(t.destination_path)}</div>` : ""}</dd>`}
           <dt>${L("حافظه", "Drive")}</dt><dd>${esc([t.usb_vendor, t.usb_model].filter(Boolean).join(" "))} <span class="mono faint">${esc(t.usb_serial || "")}</span></dd>
-          <dt>${L("نتیجه", "Result")}</dt><dd>${esc(t.status_message || "")}</dd>
+          <dt>${L("نتیجه", "Result")}</dt><dd>${esc(said(t.status_message))}</dd>
           ${t.has_receipt && isAdmin() ? `<dt>${L("رسید امضاشده", "Signed receipt")}</dt><dd>${t.receipt_in_folder ? L("در پوشه مقصد هم ذخیره شده است.", "Also saved in the destination folder.") : L("فقط در کیوسک نگه داشته شده است (کنار فایل‌ها نیست).", "Kept on the kiosk only (not next to the files).")}
             <div style="margin-top:6px"><button type="button" class="btn btn-secondary btn-sm" id="tx-receipt">${ic("download", "ic-sm")}<span>${L("دریافت رسید امضاشده", "Download signed receipt")}</span></button></div></dd>` : ""}
           <dt>${L("شناسه", "ID")}</dt><dd class="mono">${esc(t.id)}</dd>
         </dl>
+        ${(t.released_files || []).length ? `<div class="group" style="margin-bottom:12px">${t.released_files.map((r) => `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow" style="min-width:0"><div class="item-title">${L("بعداً از قرنطینه آزاد شد و به مقصد رسید", "Released from quarantine later and delivered")}</div><div class="item-sub mono ltr" style="overflow-wrap:anywhere">${esc(r.path)}</div>${r.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(r.destination_path)}</div>` : ""}</div></div>`).join("")}</div>` : ""}
         ${(t.software_requests || []).length ? `<div class="group" style="margin-bottom:12px">${t.software_requests.map(swRequestRow).join("")}</div>` : ""}
         <div class="table-card" style="box-shadow:none;border:0.5px solid var(--line)"><div class="table-scroll"><table class="table">
           <thead><tr><th>${L("فایل", "File")}</th><th>${L("وضعیت", "Status")}</th><th>${L("نتیجه بررسی", "Check result")}</th></tr></thead>
           <tbody>${files.map((x) => {
             const [fk, fl] = fileStatus(x.status);
-            const eng = (x.scan_results || []).map((r) => `${r.engine_name}: ${r.verdict}${r.threat_name ? ` (${r.threat_name})` : ""}`).join(" · ");
-            const cnote = x.status === "clean" && (x.reason || "").includes(" | ") ? x.reason.split(" | ").slice(1).join(" | ") : "";  // 2.12: content note
-            return `<tr><td class="mono small" style="max-width:320px;overflow-wrap:anywhere">${esc(x.relative_path)}</td><td>${stateChip(fk, fl)}</td><td class="small muted">${esc(eng || x.reason || "")}${cnote ? `<div>${ic("info", "ic-sm")} ${esc(cnote)}</div>` : ""}</td></tr>`;
-          }).join("") || `<tr><td colspan="3" class="muted">${L("فایلی ثبت نشده", "No files recorded")}</td></tr>`}</tbody></table></div></div>`,
+            const eng = (x.scan_results || []).map((r) => `${r.engine_name}: ${ftEngLabel(r.verdict)}${r.threat_name ? ` (${r.threat_name})` : ""}`).join(" · ");
+            const cnote = x.status === "clean" && (x.reason || "").includes(" | ") ? x.reason.split(" | ").slice(1).map(said).join(" | ") : "";  // 2.12: content note
+            return `<tr><td class="mono small" style="max-width:320px;overflow-wrap:anywhere">${esc(x.relative_path)}</td><td>${stateChip(fk, fl)}</td><td class="small muted">${esc(x.status === "clean" ? eng || said(x.reason) : [said(x.reason), eng].filter(Boolean).join(" · "))}${cnote ? `<div>${ic("info", "ic-sm")} ${esc(cnote)}</div>` : ""}</td></tr>`;
+          }).join("") || `<tr><td colspan="3" class="muted">${L("فایلی ثبت نشده", "No files recorded")}</td></tr>`}</tbody></table></div></div>
+        ${t.files_total > files.length ? `<p class="small muted">${L(`${num(files.length)} فایل اول از ${num(t.files_total)} فایل.`, `The first ${files.length} of ${t.files_total} files.`)}</p>` : ""}`,
+      foot: OWN_SCREEN || !TERMINAL.includes(t.status) ? "" : `<button type="button" class="btn btn-secondary" id="tx-print">${ic("file-text", "ic-sm")}<span>${L("چاپ یا ذخیره PDF", "Print or save as PDF")}</span></button>`,
     });
+    $("#tx-print")?.addEventListener("click", () => printReceipt(t));
     const rb = $("#tx-receipt");
     if (rb) rb.addEventListener("click", (e) => busy(e.currentTarget, L("در حال دریافت…", "Downloading…"), async () => {
       try { await downloadCsv(`/api/transfers/${encodeURIComponent(t.id)}/receipt.zip`, `receipt-${t.id}.zip`); } catch (err) { toast(err.message, "err"); }
@@ -2224,7 +2444,7 @@ async function setupTotp(box) {
   if (S.user.provider !== "local") { box.innerHTML = `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-text">${L("ورود دومرحله‌ای شما را سیستم ورود سازمان کنترل می‌کند، نه این دستگاه.", "Your company sign-in server handles your two-step sign-in.")}</div></div></div>`; return; }
   if (S.user.totp_enabled) {
     box.innerHTML = `<div class="banner ok" style="max-width:720px">${ic("check-circle")}<div class="b-body"><div class="b-title">${L("ورود دومرحله‌ای فعال است", "Two-step sign-in is on")}</div>
-      <div class="b-text">${L("از این به بعد هنگام ورود، کد ۶ رقمی گوشی هم پرسیده می‌شود. اگر گوشی را گم کردید، مدیر دیگری می‌تواند ورود دومرحله‌ای شما را از نو تنظیم کند، یا با دستور sudo kiosk-mav-ctl create-admin حساب مدیر تازه‌ای بسازید.", "From now on, signing in also asks for the 6-digit code from the phone. Lost the phone? Use another administrator or sudo kiosk-mav-ctl create-admin to make a new account.")}</div></div></div>`;
+      <div class="b-text">${L("از این به بعد هنگام ورود، کد ۶ رقمی گوشی هم پرسیده می‌شود. اگر گوشی را گم کردید، با یکی از کدهای بازیابی وارد شوید؛ اگر آن را هم ندارید، مدیر دیگری از «کاربران» ورود دومرحله‌ای شما را برمی‌دارد.", "From now on, signing in also asks for the 6-digit code from the phone. Lost the phone? Sign in with a recovery code; without one, another administrator resets it under “Users”.")}</div></div></div>`;
     return;
   }
   const r = await api("/api/auth/totp/setup", { method: "POST" });
@@ -2232,11 +2452,11 @@ async function setupTotp(box) {
     <div><button type="button" class="btn btn-primary btn-lg" id="stp-ok">${ic("fingerprint")}<span>${L("فعال کن و ادامه", "Turn on and continue")}</span></button></div></div>`;
   const ok = (e) => busy($("#stp-ok"), L("در حال بررسی…", "Checking…"), async () => {
     try {
-      await api("/api/auth/totp/enable", { method: "POST", json: { code: val("stp-code").trim() } });
-      S.user.totp_enabled = true;
+      const r2 = await api("/api/auth/totp/enable", { method: "POST", json: { code: val("stp-code").trim() } });
+      S.user.totp_enabled = true; S.user.recovery_codes_left = r2.recovery_codes.length;
       loadAdminGuide(); // refused until now: during setup the admin API needs the second factor first
       toast(L("ورود دومرحله‌ای فعال شد.", "Two-step sign-in is on."), "ok");
-      setupGo("access");
+      showRecoveryCodes(r2.recovery_codes, () => setupGo("access"));
     } catch (ex) { const el = $("#stp-err"); el.textContent = ex.message; el.classList.remove("hidden"); }
   });
   $("#stp-ok", box).addEventListener("click", ok);
@@ -2338,7 +2558,7 @@ const KIOSK_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
   { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["filetest", "flask", L("آزمایش فایل", "File test")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("تأیید نرم‌افزار", "Software approval")]] },
   { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
-  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
+  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["report", "book", L("گزارش ماهانه", "Monthly report")], ["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const PAGES = {};
@@ -2360,7 +2580,30 @@ function renderAdmin(main) {
   $("#mnav").addEventListener("click", (e) => menu(e.currentTarget, nav.flatMap((g) => g.items).map(([id, icon, label]) => ({ label, icon, run: () => openPage(id) }))));
   drawPage();
 }
+/* 2.17: a settings page with a Save bar remembers how it looked after it was drawn. While something differs, the bar
+ * says so, and leaving the page (menu, tab, search, guide, sign-out, closing the browser) asks first. */
+function formState() {
+  const box = $("#page");
+  if (!box || !$(".actionbar", box)) return null;
+  return JSON.stringify([...$$("input, select, textarea", box).filter((x) => !["file", "search"].includes(x.type) && !x.closest("[data-no-guard]")).map((x) => [x.id, x.type === "checkbox" || x.type === "radio" ? x.checked : x.value]),
+    ...$$("[role=radio], .swatch[aria-pressed]", box).map((x) => x.getAttribute("aria-checked") || x.getAttribute("aria-pressed"))]);
+}
+function formClean() { S.formBase = formState(); S.formEl = $("#page")?.firstElementChild || null; formNote(); }
+function formDirty() { const el = $("#page")?.firstElementChild; return Boolean(S.formBase && el && el === S.formEl && formState() !== S.formBase); }
+function formNote() {
+  const info = $("#page .actionbar:not([id]) .ab-info");
+  if (info && S.formBase) info.textContent = formDirty() ? L("تغییرات ذخیره نشده", "Unsaved changes") : "";
+}
+async function leaveForm(run) {
+  if (formDirty() && !(await confirmSheet({ title: L("تغییرات ذخیره نشده را رها می‌کنید؟", "Leave without saving?"), text: L("در این صفحه چیزی عوض کرده‌اید که هنوز ذخیره نشده است.", "You changed something on this page that is not saved yet."), confirm: L("رها کن", "Leave"), danger: true }))) return;
+  S.formBase = null;
+  run();
+}
+["input", "change", "click"].forEach((ev) => document.addEventListener(ev, () => { if (S.formBase) setTimeout(formNote, 0); }));
+addEventListener("beforeunload", (e) => { if (S.user && formDirty()) e.preventDefault(); });
+
 function openPage(id) {
+  if (formDirty()) { leaveForm(() => openPage(id)); return; }
   if (S.view === "setup") { // a link inside an embedded admin page goes to the setup step that holds that page
     const st = SETUP_STEPS().find((x) => x.page === id);
     if (st) { setupGo(st.id); return; }
@@ -2372,7 +2615,8 @@ function drawPage() {
   const fn = PAGES[S.admin] || PAGES.overview;
   box.innerHTML = loadingBlock("breathing", L("در حال بارگذاری…", "Loading…"));
   startOrbs(box);
-  Promise.resolve(fn(box)).then(() => managedBanner(box)).catch((err) => {
+  S.formBase = null;
+  Promise.resolve(fn(box)).then(() => { formClean(); return managedBanner(box); }).catch((err) => {
     if (/^LOCKDOWN_/.test(err.payload?.code || "")) { lockdownScreen(box, err.payload.code); return; } // 2.5
     box.innerHTML = errorBlock(err, "page-retry"); const r = $("#page-retry"); if (r) r.addEventListener("click", drawPage);
   }).finally(() => startOrbs(box));
@@ -2385,11 +2629,21 @@ function tabs(page, list) {
   return { cur, html: `<div class="tabs" role="tablist">${list.map(([id, label]) => `<button type="button" data-tab="${id}" ${cur === id ? 'aria-current="page"' : ""}>${esc(label)}</button>`).join("")}</div>` };
 }
 function bindTabs(box, page) {
-  $$("[data-tab]", box).forEach((b) => b.addEventListener("click", () => { S.adminTab[page] = b.dataset.tab; drawPage(); }));
+  $$("[data-tab]", box).forEach((b) => b.addEventListener("click", () => leaveForm(() => { S.adminTab[page] = b.dataset.tab; drawPage(); })));
 }
 const manageBtn = (attr) => `<button type="button" class="btn btn-secondary btn-sm" ${attr}>${L("مدیریت", "Manage")}${ic("chev-down", "ic-sm")}</button>`;
 
 /* ---------------------------------------------------------------- overview */
+/* 2.17: things that went wrong while nobody was looking (admin_router._notices) */
+function noticeBanner(n) {
+  const [title, text, tab] = {
+    backup_failed: [L("آخرین پشتیبان گرفته نشد", "The last backup failed"), codeText(n.reason), "backup"],
+    certificate: [n.days < 0 ? L("گواهی HTTPS تمام شده است", "The HTTPS certificate has ended") : L(`گواهی HTTPS ${num(n.days)} روز دیگر تمام می‌شود`, `The HTTPS certificate ends in ${n.days} days`), L("گواهی تازه سازمان را نصب کنید؛ وگرنه مرورگرها هشدار می‌دهند.", "Install a new certificate, or browsers will show warnings."), "host"],
+    restore_failed: [L("بازیابی انجام نشد و وضع قبلی برگشت", "The restore failed and was undone"), codeText(n.reason), "backup"],
+    upgrade_failed: [L("ارتقا انجام نشد و نسخه قبلی برگشت", "The upgrade failed and was undone"), codeText(n.reason), "status"],
+  }[n.code] || [n.code, "", "status"];
+  return `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sys-tab="${tab}">${L("دیدن", "Open")}${ic("chev-left", "ic-sm flip")}</button></div></div></div>`;
+}
 const HEALTH = () => ({
   database: [L("پایگاه داده", "Database"), L("جای نگه‌داری سوابق و تنظیمات", "Records and settings")],
   engines: [L("آنتی‌ویروس‌ها", "Antivirus engines"), L("تعداد آنتی‌ویروس آماده کافی است", "Enough healthy engines")],
@@ -2427,6 +2681,7 @@ PAGES.overview = async (box) => {
   box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("وضعیت کیوسک در یک نگاه", "The kiosk at a glance"))}
     <div class="stack">
       ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت سیستم مشکل نشان داده است.", "A health check failed.")}</div>${firstFix ? `<div class="b-actions">${fixBtn(firstFix)}</div>` : ""}</div></div>` : ""}
+      ${(o.notices || []).map(noticeBanner).join("")}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`وصله امنیتی هسته لینوکس (${esc(k.kernel)}) نصب نیست`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
         <div class="b-text">${esc((k.findings || []).filter((x) => x.state === "vulnerable").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله همان لحظه وصل کردن حافظه انجام می‌شود، پیش از آنکه اسکنی شروع شود. هسته را به‌روز کنید و دستگاه را دوباره راه‌اندازی کنید؛ تا آن موقع حالت «فقط حافظه‌های تأییدشده» (USBGuard) را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده، ولی دستگاه هنوز دوباره راه‌اندازی نشده است.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
       ${k && k.ok && k.verified === false && !k.not_applicable ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L(`نمی‌شود فهمید وصله امنیتی هسته (${esc(k.kernel)}) نصب است یا نه`, `Whether kernel ${esc(k.kernel)} is patched cannot be checked`)}</div>
@@ -2439,7 +2694,7 @@ PAGES.overview = async (box) => {
       <div class="kpis">
         <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس آماده", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
         <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد برای بررسی", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
-        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div><div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر فایل خطرناک متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
+        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div>${o.checks_total ? `<div class="k-hint">${L(`و ${num(o.checks_total)} بار فقط بررسی`, `and ${o.checks_total} check(s) only`)}</div>` : ""}<div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر فایل خطرناک متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
         <button type="button" class="kpi kpi-link ${o.quarantine_count ? "err" : ""}" data-open-page="quarantine"><div class="k-label">${L("در قرنطینه", "In quarantine")}</div><div class="k-value">${num(o.quarantine_count)}</div><div class="k-hint">${o.quarantine_count ? L("باید بررسی شوند", "Needs a look") : L("خالی", "Empty")}</div></button>
       </div>
       <div class="cols">
@@ -2447,7 +2702,7 @@ PAGES.overview = async (box) => {
           <div class="group">${checks.map(([key, v]) => `<div class="item"><span class="item-icon ${v.ok ? "ok" : "err"}">${ic(v.ok ? "check" : "x", "ic-sm")}</span>
             <div class="grow"><div class="item-title">${esc((H[key] || [key])[0])}</div><div class="item-sub">${esc((H[key] || ["", ""])[1])}</div></div>
             <span class="item-end">${v.ok ? "" : fixBtn(key)}${stateChip(v.ok ? "ok" : "err", v.ok ? L("سالم", "OK") : L("مشکل", "Problem"))}</span></div>`).join("")}
-            <div class="item"><span class="item-icon ${o.usbguard.active ? "ok" : "warn"}">${ic("usb", "ic-sm")}</span><div class="grow"><div class="item-title">USBGuard</div><div class="item-sub">${esc(o.usbguard.message || "")}</div></div>
+            <div class="item"><span class="item-icon ${o.usbguard.active ? "ok" : "warn"}">${ic("usb", "ic-sm")}</span><div class="grow"><div class="item-title">USBGuard</div><div class="item-sub">${esc(said(o.usbguard.message))}</div></div>
               <span class="item-end">${stateChip(o.usbguard.active ? "ok" : "warn", o.usbguard.active ? L("فعال", "On") : L("غیرفعال", "Off"))}</span></div>
           </div></div>
         ${(o.media_capabilities || []).length ? `<div><div class="section-title" id="ov-media">${L("حافظه‌هایی که کیوسک می‌خواند", "Drives this kiosk can read")}</div>
@@ -2464,12 +2719,11 @@ PAGES.overview = async (box) => {
     </div>`;
   $("#ov-ref").addEventListener("click", drawPage);
   $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
+  $$("[data-sys-tab]", box).forEach((b) => b.addEventListener("click", () => { S.adminTab.system = b.dataset.sysTab; openPage("system"); }));
   if ($("#ov-harden-show", box)) $("#ov-harden-show", box).addEventListener("click", () => localHardeningSheet());
   $("#ov-audit").addEventListener("click", async () => {
     try {
-      const r = await withPending(L("در حال بررسی سوابق…", "Verifying…"), () => api("/api/admin/audit-verify"));
-      if (r.ok) toast(L(`سوابق دست‌نخورده‌اند (${num(r.checked)} مورد بررسی شد).`, `The chain is intact (${r.checked} records).`), "ok");
-      else toast(L(`سوابق از مورد شماره ${num(r.broken_at_id)} به بعد دست‌کاری شده‌اند: ${r.reason}`, `The chain breaks at record ${r.broken_at_id}: ${r.reason}`), "err");
+      showAuditCheck(await withPending(L("در حال بررسی سوابق…", "Verifying…"), () => api("/api/admin/audit-verify")));
     } catch (err) { toast(err.message, "err"); }
   });
   $("#ov-key").addEventListener("click", async () => {
@@ -2484,7 +2738,7 @@ PAGES.overview = async (box) => {
 };
 
 /* ---------------------------------------------------------------- dynamic config fields (engines, destinations) */
-function dynFields(fields, values = {}, prefix = "cfg") {
+function dynFields(fields, values = {}, prefix = "cfg", saved = []) {
   return (fields || []).map((f) => {
     const v = values[f.key] !== undefined ? values[f.key] : f.default;
     const id = `${prefix}-${f.key}`;
@@ -2497,8 +2751,8 @@ function dynFields(fields, values = {}, prefix = "cfg") {
     if (f.type === "boolean") return wrap(`<div class="group">${toggleRow(id, label, hint, Boolean(v))}</div>`);
     if (f.type === "select") return wrap(field(label, `<select class="select" id="${id}">${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(optName(o))}</option>`).join("")}</select>`, hint));
     const shown = Array.isArray(v) ? v.join(", ") : v ?? "";
-    const type = f.type === "password" ? "password" : f.type === "number" ? "number" : "text";
-    return wrap(field(label, `<input class="input ltr" id="${id}" type="${type}" value="${f.type === "password" ? "" : esc(shown)}" ${f.type === "password" ? `placeholder="${L("خالی بگذارید تا عوض نشود", "empty = keep")}" autocomplete="new-password"` : ""} />`, hint));
+    if (f.type === "password") return wrap(secretField(id, label, saved.includes(f.key), hint));
+    return wrap(field(label, `<input class="input ltr" id="${id}" type="${f.type === "number" ? "number" : "text"}" value="${esc(shown)}" />`, hint));
   }).join("");
 }
 /* 2.8.5: hides the fields whose "show_if" condition is not met; re-run on every change inside root */
@@ -2519,7 +2773,7 @@ function readDynFields(fields, prefix = "cfg") {
     else if (f.type === "number") out[f.key] = Number(val(id));
     else if (f.type === "list") out[f.key] = val(id).split(",").map((x) => x.trim()).filter(Boolean);
     else if (f.type === "int_list") out[f.key] = val(id).split(",").map((x) => Number(x.trim())).filter((x) => !Number.isNaN(x));
-    else if (f.type === "password") { if (val(id)) out[f.key] = val(id); }
+    else if (f.type === "password") { const v = readSecret(id); if (v !== null) out[f.key] = v; }
     else out[f.key] = val(id).trim();
   });
   return out;
@@ -2542,8 +2796,8 @@ function engineHealthText(e) {
   if (/signature age could not be determined/i.test(m)) return L("معلوم نیست بانک ویروس چقدر قدیمی است؛ ClamAV تاریخ آن را گزارش نمی‌کند و فایل‌هایش روی همین دستگاه نیستند.", "The database age is unknown: clamd does not report its version and the database files are not on this machine.");
   if (/clamd unreachable/i.test(m)) return L(`سرویس ClamAV (clamd) پاسخ نمی‌دهد: ${m.replace(/^clamd unreachable:\s*/i, "")}`, m);
   // 2.8.2: ESET for Linux
-  if (/ESET real-time protection does not exclude/i.test(m)) return L("محافظت بلادرنگ ESET محل کار کیوسک را مستثنا نکرده است، پس ESET فایل‌ها را پیش از آنکه Kiosk-MAV بررسی، قرنطینه و گزارش کند پاک می‌کند (مثلاً فایل آزمایشی EICAR). در منوی همین آنتی‌ویروس «مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET» را بزنید.", m);
-  if (/ESET could not open the file/i.test(m)) return L("ESET نتوانست فایل را باز کند؛ معمولاً یعنی محافظت بلادرنگ ESET فایل را پاک کرده است. در منوی آنتی‌ویروس ESET «مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET» را بزنید.", m);
+  if (/ESET real-time protection does not exclude/i.test(m)) return LM("محافظت بلادرنگ ESET محل کار کیوسک را مستثنا نکرده است، پس ESET فایل‌ها را پیش از آنکه Kiosk-MAV بررسی، قرنطینه و گزارش کند پاک می‌کند (مثلاً فایل آزمایشی EICAR). در منوی همین آنتی‌ویروس «مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET» را بزنید.", m);
+  if (/ESET could not open the file/i.test(m)) return LM("ESET نتوانست فایل را باز کند؛ معمولاً یعنی محافظت بلادرنگ ESET فایل را پاک کرده است. در منوی آنتی‌ویروس ESET «مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET» را بزنید.", m);
   if (/ESET is not activated/i.test(m)) return L(`ESET فعال (Activate) نشده است؛ ESET را با کد مجوز یا از کنسول ESET PROTECT فعال کنید. ${m.replace(/^.*\(/, "(")}`, m);
   if (/ESET licence expired/i.test(m)) return L(`مجوز ESET تمام شده است ${m.replace(/^.*\(/, "(")}؛ مجوز را تمدید کنید.`, m);
   if (/ESET for Linux is not installed/i.test(m)) return L("ESET برای لینوکس روی این دستگاه نصب نیست (ESET Server Security یا ESET Endpoint Antivirus).", m);
@@ -2555,8 +2809,8 @@ function engineHealthText(e) {
 function esetNeedsExclusion(e) { return e.engine_type === "eset" && /ESET real-time protection does not exclude|ESET could not open the file/i.test(String(e.last_health_message || "")); }
 async function esetExclusions(e) {
   if (!(await confirmSheet({
-    title: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET؟", "Exclude the kiosk work area from ESET real-time protection?"),
-    text: L("پوشه‌های کار کیوسک (فضای موقت بررسی، پوشه آماده‌سازی و محل اتصال فلش‌ها) به «استثناهای کارایی» محافظت بلادرنگ ESET اضافه می‌شوند تا ESET فایل‌ها را پیش از بررسی پاک نکند. این پوشه‌ها بی‌بررسی نمی‌مانند: Kiosk-MAV هر فایل را با خود ESET (اسکنر خط فرمان، که این استثناها را نادیده می‌گیرد) و با آنتی‌ویروس‌های دیگر بررسی، قرنطینه و گزارش می‌کند. بقیه تنظیمات ESET دست نمی‌خورد و نسخه‌ای از تنظیمات قبلی ESET در /var/backups/kiosk-mav ذخیره می‌شود.",
+    title: LM("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET؟", "Exclude the kiosk work area from ESET real-time protection?"),
+    text: LM("پوشه‌های کار کیوسک (فضای موقت بررسی، پوشه آماده‌سازی و محل اتصال فلش‌ها) به «استثناهای کارایی» محافظت بلادرنگ ESET اضافه می‌شوند تا ESET فایل‌ها را پیش از بررسی پاک نکند. این پوشه‌ها بی‌بررسی نمی‌مانند: Kiosk-MAV هر فایل را با خود ESET (اسکنر خط فرمان، که این استثناها را نادیده می‌گیرد) و با آنتی‌ویروس‌های دیگر بررسی، قرنطینه و گزارش می‌کند. بقیه تنظیمات ESET دست نمی‌خورد و نسخه‌ای از تنظیمات قبلی ESET در /var/backups/kiosk-mav ذخیره می‌شود.",
       "The kiosk work folders (scan scratch area, staging folder and USB mount point) are added to ESET real-time protection's performance exclusions, so ESET stops deleting files before they are scanned. They are not left unscanned: Kiosk-MAV scans every file with ESET itself (its command-line scanner ignores these exclusions) and with the other engines, then quarantines and reports. No other ESET setting changes; a copy of ESET's previous settings is kept in /var/backups/kiosk-mav."),
     confirm: L("مستثنا کردن", "Exclude"),
   }))) return;
@@ -2564,8 +2818,8 @@ async function esetExclusions(e) {
   try {
     const r = await api(`/api/scanners/${e.id}/eset-exclusions`, { method: "POST", json: { action: "apply" } });
     const paths = (r.exclusions?.wanted || []).map((p) => `<li class="mono ltr">${esc(p)}</li>`).join("");
-    $(".sheet-body", s.el).innerHTML = `<div class="banner ${r.ok ? "ok" : "err"}">${ic(r.ok ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.ok ? L("محل کار کیوسک از محافظت بلادرنگ ESET مستثنا شد", "The kiosk work area is excluded from ESET real-time protection") : L("تنظیمات ESET تغییر نکرد", "ESET settings were not changed")}</div>
-      <div class="b-text">${r.ok ? L("حالا «آزمایش با فایل EICAR» را بزنید؛ باید فایل آزمایشی را ویروس تشخیص دهد.", "Now run “Test with EICAR”: it must catch the test file.") : esc(r.message || "")}</div></div></div>
+    $(".sheet-body", s.el).innerHTML = `<div class="banner ${r.ok ? "ok" : "err"}">${ic(r.ok ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.ok ? LM("محل کار کیوسک از محافظت بلادرنگ ESET مستثنا شد", "The kiosk work area is excluded from ESET real-time protection") : L("تنظیمات ESET تغییر نکرد", "ESET settings were not changed")}</div>
+      <div class="b-text">${r.ok ? L("حالا «آزمایش با فایل EICAR» را بزنید؛ باید فایل آزمایشی را ویروس تشخیص دهد.", "Now run “Test with EICAR”: it must catch the test file.") : esc(said(r.message))}</div></div></div>
       ${paths ? `<p class="muted small" style="margin-top:12px">${L("استثناها", "Exclusions")}:</p><ul>${paths}</ul>` : ""}
       ${r.health?.extra?.managed ? `<div class="banner warn" style="margin-top:12px">${ic("alert")}<div class="b-body"><div class="b-text">${L("این دستگاه با کنسول ESET PROTECT مدیریت می‌شود: همین استثناها را در سیاست (Policy) ESET PROTECT هم اضافه کنید، وگرنه سیاست ممکن است آن‌ها را برگرداند.", "This machine is managed by ESET PROTECT: add the same exclusions to its policy, or the policy may undo them.")}</div></div></div>` : ""}`;
     drawPage();
@@ -2573,7 +2827,7 @@ async function esetExclusions(e) {
 }
 function isStale(e) { return /database is stale|signature files not found/i.test(String(e.last_health_message || "")); }
 function cdnBlockedText(until) {
-  return L(`سرورهای ClamAV (CDN) بانک ویروس را به این کیوسک نمی‌دهند (HTTP 403 یا 429). این سرورها دسترسی برخی کشورها، از جمله ایران، را بسته‌اند و تلاش دوباره فایده‌ای ندارد. «منبع به‌روزرسانی» را روی «سرور به‌روزرسانی داخلی سازمان (آینه)» بگذارید، یا «بسته آفلاین» را انتخاب کنید و فایل‌های رسمی .cvd را بارگذاری کنید.${until ? ` freshclam تا ${until} (به وقت کیوسک) دوباره تلاش نمی‌کند.` : ""}`,
+  return LM(`سرورهای ClamAV (CDN) بانک ویروس را به این کیوسک نمی‌دهند (HTTP 403 یا 429). این سرورها دسترسی برخی کشورها، از جمله ایران، را بسته‌اند و تلاش دوباره فایده‌ای ندارد. «منبع به‌روزرسانی» را روی «سرور به‌روزرسانی داخلی سازمان (آینه)» بگذارید، یا «بسته آفلاین» را انتخاب کنید و فایل‌های رسمی .cvd را بارگذاری کنید.${until ? ` freshclam تا ${until} (به وقت کیوسک) دوباره تلاش نمی‌کند.` : ""}`,
     `The ClamAV servers (CDN) refuse to give this kiosk the database (HTTP 403 or 429). They block some countries, Iran among them, and trying again does not help. Set “Update source…” to “Company mirror”, or choose “Offline package” and upload the official .cvd files.${until ? ` freshclam will not try again before ${until} (kiosk time).` : ""}`);
 }
 /* 2.6: where an engine runs (this machine, a container, the network), which build scans, and the ClamAV database slots. */
@@ -2586,7 +2840,7 @@ function engineRuntimeLine(e) {
   const src = kind ? `${esc(kind)} <span class="mono">${esc(r.source_detail || "")}</span>${r.source === "pack" && r.serial ? ` ${esc(L(`سریال ${num(r.serial)}`, `serial ${r.serial}`))}` : ""}` : "";
   const icon = { host: "monitor", container: "package", network: "server" }[r.runtime] || "monitor";
   return `<div class="item-sub">${ic(icon, "ic-sm")} ${esc(RUNTIME_LABEL()[r.runtime] || r.runtime)}${src ? ` · ${L("منبع", "source")}: ${src}` : ""}${r.version ? ` · ${L("نسخه", "version")} <span class="mono">${esc(r.version)}</span>` : ""}${r.digest ? ` · <span class="mono" title="${esc(r.digest)}">${esc(shortDigest(r.digest))}</span>` : ""}</div>
-    ${r.source === "pack" && !r.verified ? `<div class="item-sub" style="color:var(--err)">${ic("octagon", "ic-sm")} ${esc(L(`این بسته آنتی‌ویروس قابل استفاده نیست و فایل‌ها با آن بررسی نمی‌شوند: ${r.message || ""}`, `This Engine Pack cannot be used; files are not checked with it: ${r.message || ""}`))}</div>` : ""}
+    ${r.source === "pack" && !r.verified ? `<div class="item-sub" style="color:var(--err)">${ic("octagon", "ic-sm")} ${esc(L(`این بسته آنتی‌ویروس قابل استفاده نیست و فایل‌ها با آن بررسی نمی‌شوند: ${said(r.message)}`, `This Engine Pack cannot be used; files are not checked with it: ${said(r.message)}`))}</div>` : ""}
     ${engineSlotsLine(e)}`;
 }
 const SLOT_NAME = (k) => (k === "slot-b" ? "B" : "A");
@@ -2632,7 +2886,7 @@ function engineBundleSheet() {
       const r = await uploadForm("/api/scanners/containers/upload", f);
       s.close();
       toast(r.ok ? L(`«${r.engine} ${r.version}» نصب شد و با فایل آزمایشی درست کار کرد.`, `“${r.engine} ${r.version}” installed and passed its test.`)
-        : L(`نصب نشد و نسخه قبلی سر جایش ماند: ${r.message}`, `Not installed; the current version stays: ${r.message}`), r.ok ? "ok" : "warn");
+        : L(`نصب نشد و نسخه قبلی سر جایش ماند: ${said(r.message)}`, `Not installed; the current version stays: ${said(r.message)}`), r.ok ? "ok" : "warn");
       drawPage();
     } catch (ex) { err(ex.message); }
   }));
@@ -2646,7 +2900,7 @@ async function containerAction(p, op) {
     if (op === "selftest") {
       const st = r.selftest || {};
       toast(st.ok ? L(`آزمایش موفق: فایل سالم سالم و EICAR شناخته شد (${st.eicar?.threat || ""}).`, `Test passed: the clean file passed and EICAR was caught (${st.eicar?.threat || ""}).`) : L("آزمایش رد شد؛ آنتی‌ویروس فایل آزمایشی را درست تشخیص نداد.", "The test failed; the engine did not classify the test file correctly."), st.ok ? "ok" : "err");
-    } else toast(r.ok ? L("انجام شد.", "Done.") : (r.message || L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err");
+    } else toast(r.ok ? L("انجام شد.", "Done.") : (said(r.message) || L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err");
     drawPage();
   } catch (err) { toast(err.message, "err"); }
 }
@@ -2666,12 +2920,12 @@ async function engineDiagSheet(p) {
   s.el.querySelector(".sheet-body").innerHTML = `
     <div class="row wrap" style="gap:8px;margin-bottom:10px">${h.healthy ? stateChip("ok", L("سالم", "Healthy")) : stateChip("err", L("آماده نیست", "Not ready"))}
       ${stateChip(d.status === "Running" ? "ok" : "warn", esc(d.status || ""))}${net.length ? stateChip("err", L("کارت شبکه دارد!", "Has a network card!")) : stateChip("ok", L("بدون شبکه", "No network"))}</div>
-    <div class="item-sub">${esc(h.message || "")}</div>
+    <div class="item-sub">${esc(said(h.message))}</div>
     <div class="item-sub">${L("کانتینر", "Container")} <span class="mono">${esc(d.name)}</span> · ${L("سریال", "Serial")} ${num(d.serial)} · ${L("رم", "RAM")} ${num(d.memory_mb)} MB / ${esc(d.limits?.["limits.memory"] || "")} · CPU ${esc(String(d.cpu_seconds))} s · ${L("پردازه", "processes")} ${num(d.processes)}</div>
-    ${web ? `<div class="item-sub">${ic("globe", "ic-sm")} ${L(`این آنتی‌ویروس رابط وب دارد (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). باز کردن آن از پنل در نسخه بعدی می‌آید؛ تا آن زمان از ترمینال داخل کانتینر استفاده کنید.`, `This engine has a web UI (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). Opening it from the panel comes in the next version; until then use the terminal inside the container.`)}</div>` : ""}
+    ${web ? `<div class="item-sub">${ic("globe", "ic-sm")} ${L(`این آنتی‌ویروس رابط وب دارد (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). این رابط از بیرون باز نمی‌شود، چون کانتینر عمداً هیچ کارت شبکه‌ای ندارد؛ کارهای لازم با دستورهای وضعیت همین صفحه و ترمینال داخل کانتینر انجام می‌شود.`, `This engine has a web UI (${esc(web.scheme)}://…:${esc(String(web.port))}${esc(web.path || "/")}). It cannot be opened from outside, because the container deliberately has no network card; use the status commands on this page and the terminal inside the container.`)}</div>` : ""}
     <div class="section-title" style="margin-top:14px">${L("دستورهای وضعیت", "Status commands")}${d.own_commands ? ` <span class="chip">${L("فهرست خودتان", "your own list")}</span>` : ""}</div>
     ${(d.commands || []).map((c) => `<div class="item-sub mono" dir="ltr">$ ${esc(c.command)} ${c.rc ? `<span style="color:var(--warn)">(rc ${c.rc})</span>` : ""}</div>${pre(c.output)}`).join("") || `<p class="muted small">${L("دستوری تعریف نشده.", "No command defined.")}</p>`}
-    <div class="section-title" style="margin-top:14px">${L("سرویس رابط کیوسک (kmav-shim)", "Kiosk adapter service (kmav-shim)")}</div>${pre(d.shim?.output)}
+    <div class="section-title" style="margin-top:14px">${LM("سرویس رابط کیوسک (kmav-shim)", "Kiosk adapter service (kmav-shim)")}</div>${pre(d.shim?.output)}
     <div class="section-title" style="margin-top:14px">${L("۲۰۰ خط آخر گزارش داخل کانتینر", "Last 200 log lines inside the container")}</div>${pre(d.journal?.output)}`;
 }
 function engineShell(p) { shellReauthSheet(p.pack_id); }
@@ -2714,9 +2968,9 @@ function engineWhere(e, p) {
 function engineProblem(e, p) {
   // the one thing to fix, most important first: [text, button-html]
   if (p && !p.verified) return [L("امضای بسته این آنتی‌ویروس نامعتبر است؛ فایل‌ها با آن بررسی نمی‌شوند.", "This engine's bundle signature is invalid; files are not checked with it."), ""];
-  if (e.runtime?.source === "pack" && e.runtime && !e.runtime.verified) return [L(`این بسته آنتی‌ویروس قابل استفاده نیست: ${e.runtime.message || ""}`, `This Engine Pack cannot be used: ${e.runtime.message || ""}`), ""];
+  if (e.runtime?.source === "pack" && e.runtime && !e.runtime.verified) return [L(`این بسته آنتی‌ویروس قابل استفاده نیست: ${said(e.runtime.message)}`, `This Engine Pack cannot be used: ${said(e.runtime.message)}`), ""];
   if (!e.enabled) return null;
-  if (esetNeedsExclusion(e)) return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eset-ex="${e.id}">${ic("shield", "ic-sm")}<span>${L("مستثنا کردن محل کار کیوسک", "Exclude the kiosk work area")}</span></button>`];
+  if (esetNeedsExclusion(e)) return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eset-ex="${e.id}">${ic("shield", "ic-sm")}<span>${LM("مستثنا کردن محل کار کیوسک", "Exclude the kiosk work area")}</span></button>`];
   if (e.update?.last_result?.code === "cdn_blocked" && !e.update?.last_result?.ok && e.update?.source === "vendor") return [cdnBlockedText(e.update.last_result.until), `<button type="button" class="btn btn-secondary btn-sm" data-eng-src="${e.id}">${ic("download", "ic-sm")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button>`];
   if (isStale(e)) return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eng-upd="${e.id}">${ic("refresh", "ic-sm")}<span>${L("به‌روزرسانی بانک ویروس", "Update database")}</span></button>`];
   if (e.last_health_message && e.last_health_status !== "healthy") return [engineHealthText(e), `<button type="button" class="btn btn-secondary btn-sm" data-eng-chk="${e.id}">${ic("activity", "ic-sm")}<span>${L("بررسی دوباره", "Check again")}</span></button>`];
@@ -2788,6 +3042,7 @@ PAGES.engines = async (box) => {
     `<button type="button" class="btn btn-secondary" id="ctr-upload">${ic("arrow-up")}<span>${L("نصب بسته (.kmavengine)", "Install a bundle (.kmavengine)")}</span></button><button type="button" class="btn btn-primary" id="add-engine">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}
     ${active.length && healthy.length < active.length ? `<div class="banner warn" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L(`${num(active.length - healthy.length)} آنتی‌ویروس آماده نیست؛ انتقال‌ها متوقف می‌مانند`, `${active.length - healthy.length} engine(s) not healthy; transfers wait`)}</div><div class="b-text">${L("کنار هر آنتی‌ویروسِ ناآماده، علت و دکمه رفع آن آمده است.", "Each engine that is not ready shows why, with a button to fix it.")}</div></div></div>` : ""}
     ${res && res.over ? memoryBanner(res) : ""}
+    ${ctr && !ctr.helper_ok && ctr.packs.length ? `<div class="banner warn" id="eng-nohelper" style="margin-bottom:16px">${ic("alert")}<div class="b-body"><div class="b-title">${L("وضعیت کانتینرها معلوم نیست", "The state of the containers is unknown")}</div><div class="b-text">${L("برنامه کمکی سیستم جواب نمی‌دهد، پس روشن یا خاموش بودن کانتینرها دیده نمی‌شود و کارهای کانتینر هم انجام نمی‌شود. در «سیستم و شبکه › سرویس‌ها» سرویس kiosk-mav-helper را ببینید یا دستگاه را راه‌اندازی مجدد کنید.", "The system helper does not answer, so this page cannot see whether the containers run and container actions do not work. Check the kiosk-mav-helper service under “System & network › Services” or restart the device.")}</div></div></div>` : ""}
     ${engines.length ? `<div class="group">${engines.map((e) => engineRow(e, packOf(e), presets)).join("")}${orphans.map(orphanPackRow).join("")}</div>`
     : `<div class="card">${emptyState("bug", L("هنوز آنتی‌ویروسی اضافه نشده", "No engine yet"), L("تا آنتی‌ویروسی اضافه نشود، هیچ انتقالی انجام نمی‌شود.", "No transfer can run without an engine."), `<button type="button" class="btn btn-primary" id="add-engine-2">${ic("plus")}<span>${L("افزودن آنتی‌ویروس", "Add engine")}</span></button>`)}</div>`}
     <p class="muted small" style="margin-top:12px">${active.length ? L(`${num(healthy.length)} از ${num(active.length)} آنتی‌ویروس روشن آماده است.`, `${healthy.length} of ${active.length} active engines ready.`) : ""}${res && !res.over && res.total_mb ? ` ${L(`رم آزاد برای آنتی‌ویروس‌ها کافی است (${num(Math.round(res.engines_mb / 1024 * 10) / 10)} از ${num(Math.round(res.available_mb / 1024 * 10) / 10)} گیگابایت).`, `Enough memory for the engines (${Math.round(res.engines_mb / 1024 * 10) / 10} of ${Math.round(res.available_mb / 1024 * 10) / 10} GB).`)}` : ""}${ctr && !ctr.incus ? ` ${L("Incus نصب نیست؛ آنتی‌ویروس کانتینری نمی‌شود نصب کرد.", "Incus is not installed; engine containers cannot be installed.")}` : ""}</p>`;
@@ -2835,7 +3090,7 @@ PAGES.engines = async (box) => {
       ...(p ? ["-", ...containerMenuItems(p)] : []),
       "-",
       { label: L("تنظیمات", "Settings"), icon: "sliders", run: () => engineSheet(e) },
-      ...(e.engine_type === "eset" ? [{ label: L("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection"), icon: "shield", run: () => esetExclusions(e) }] : []),
+      ...(e.engine_type === "eset" ? [{ label: LM("مستثنا کردن محل کار کیوسک از محافظت بلادرنگ ESET", "Exclude the kiosk work area from ESET real-time protection"), icon: "shield", run: () => esetExclusions(e) }] : []),
       toggle,
       "-",
       del,
@@ -2851,26 +3106,26 @@ async function engineAction(e, kind) {
     if (kind === "selftest") {
       body = `<div class="banner ${r.passed ? "ok" : "err"}">${ic(r.passed ? "check" : "octagon")}<div class="b-body"><div class="b-title">${r.passed ? L("آزمایش موفق بود", "The test passed") : L("آزمایش رد شد", "The test failed")}</div>
         <div class="b-text">${r.passed ? L("فایل سالم، سالم شناخته شد و فایل آزمایشی ویروس (EICAR) هم شناخته شد.", "The clean file passed and the EICAR test file was caught.") : L("آنتی‌ویروس فایل آزمایشی را درست تشخیص نداد؛ به نتیجه‌اش نمی‌شود اعتماد کرد.", "The engine did not classify the test file correctly.")}</div></div></div>
-        <dl class="kv"><dt>${L("سلامت", "Health")}</dt><dd>${esc(r.health?.status)} — ${esc(r.health?.message)}</dd>
-        <dt>${L("فایل سالم", "Clean file")}</dt><dd>${esc(r.clean_test?.verdict)} (${num(r.clean_test?.duration_ms)} ms)</dd>
-        <dt>EICAR</dt><dd>${esc(r.eicar_test?.verdict)} <span class="mono">${esc(r.eicar_test?.threat_name || "")}</span> (${num(r.eicar_test?.duration_ms)} ms)</dd></dl>`;
+        <dl class="kv"><dt>${L("سلامت", "Health")}</dt><dd>${esc(healthLabel(r.health?.status))} · ${esc(engineHealthText({ last_health_message: r.health?.message }))}</dd>
+        <dt>${L("فایل سالم", "Clean file")}</dt><dd>${esc(ftEngLabel(r.clean_test?.verdict))} (${num(r.clean_test?.duration_ms)} ms)</dd>
+        <dt>EICAR</dt><dd>${esc(ftEngLabel(r.eicar_test?.verdict))} <span class="mono">${esc(r.eicar_test?.threat_name || "")}</span> (${num(r.eicar_test?.duration_ms)} ms)</dd></dl>`;
     } else if (kind === "update-db") {
       // 2.3.3: four outcomes, each with its own title: updated; refused by the ClamAV CDN; the run failed;
       // the run worked but the engine is still not healthy (e.g. the source itself has an old database).
       const blocked = r.code === "cdn_blocked" || r.code === "mirror_refused" || r.code === "rolled_back" || r.code === "config_error";
       const ran = r.ran !== undefined ? r.ran : r.ok;
       const title = r.ok ? L("بانک ویروس به‌روز شد", "Database updated")
-        : r.code === "cdn_blocked" ? L("سرورهای ClamAV به این کیوسک به‌روزرسانی نمی‌دهند", "The ClamAV servers refuse the download")
+        : r.code === "cdn_blocked" ? LM("سرورهای ClamAV به این کیوسک به‌روزرسانی نمی‌دهند", "The ClamAV servers refuse the download")
         : r.code === "mirror_refused" ? L("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد", "The company mirror refused the request")
         : r.code === "rolled_back" ? L("بانک ویروس جدید پذیرفته نشد و بانک ویروس قبلی سر جایش ماند", "The new database was refused; the previous one stays")
         : r.code === "config_error" ? L("به‌روزرسانی شروع نشد: freshclam فایل تنظیماتش را نخواند", "The update did not start: freshclam could not read its settings file")
         : ran ? L("به‌روزرسانی انجام شد ولی آنتی‌ویروس هنوز آماده نیست", "The update ran but the engine is still not healthy")
         : L("به‌روزرسانی انجام نشد", "Update failed");
       const text = r.code === "cdn_blocked" ? cdnBlockedText(r.cooldown_until)
-        : r.code === "mirror_refused" ? L("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد (پاسخ HTTP 403 یا 429). نشانی آن سرور و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
-        : r.code === "rolled_back" ? L(`بانک ویروس جدید در آزمایش رد شد (فایلش خراب بود، ClamAV نتوانست آن را بخواند، یا فایل آزمایشی ویروس EICAR را نشناخت). برای همین ClamAV خودکار با بانک ویروس قبلی کار می‌کند و اسکن‌ها بدون وقفه ادامه دارند. علت:  ${String(r.message || "").replace(/^.*علت:\s*/, "")}`, `The new database failed its test (a damaged file, ClamAV did not load it, or it missed the EICAR test file), so ClamAV stayed on the previous database and scanning goes on. Reason: ${String(r.output || "").match(/KMAV-ROLLED-BACK (.*)/)?.[1] || ""}`)
+        : r.code === "mirror_refused" ? LM("سرور به‌روزرسانی داخلی سازمان درخواست را رد کرد (پاسخ HTTP 403 یا 429). نشانی آن سرور و اجازه دسترسی این کیوسک به آن را بررسی کنید.", "The company mirror answered HTTP 403 or 429. Check the mirror address and that this kiosk may reach it.")
+        : r.code === "rolled_back" ? L(`بانک ویروس جدید در آزمایش رد شد (فایلش خراب بود، ClamAV نتوانست آن را بخواند، یا فایل آزمایشی ویروس EICAR را نشناخت). برای همین ClamAV خودکار با بانک ویروس قبلی کار می‌کند و اسکن‌ها بدون وقفه ادامه دارند. علت:  ${Stringsaid((r.message || "").replace(/^.*علت:\s*/, ""))}`, `The new database failed its test (a damaged file, ClamAV did not load it, or it missed the EICAR test file), so ClamAV stayed on the previous database and scanning goes on. Reason: ${String(r.output || "").match(/KMAV-ROLLED-BACK (.*)/)?.[1] || ""}`)
         : r.code === "config_error" ? L(`برنامه دانلود بانک ویروس (freshclam) نتوانست فایل تنظیماتی را که Kiosk-MAV برایش ساخته بود بخواند، پس چیزی دانلود نشد. بانک ویروس فعلی سر جایش است و بررسی فایل‌ها ادامه دارد. راه حل در راهنما، بخش «مشکلات رایج»، آمده است؛ اگر حل نشد «خروجی کامل» را برای پشتیبانی بفرستید. علت: ${configErrorReason(r.output)}`, `freshclam could not read the settings file Kiosk-MAV made for it, so nothing was downloaded. The current database stays and scanning goes on. The guide’s “Common problems” section has the fix; if it does not help, send the “Full output” to support. Reason: ${configErrorReason(r.output)}`)
-        : ran && !r.ok ? engineHealthText({ last_health_message: r.health?.message || "" }) : (r.message || "");
+        : ran && !r.ok ? engineHealthText({ last_health_message: r.health?.message || "" }) : said(r.message);
       body = `<div class="banner ${r.ok ? "ok" : blocked || ran ? "warn" : "err"}">${ic(r.ok ? "check" : blocked || ran ? "alert" : "octagon")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div></div></div>
         ${!r.ok && (e.update?.sources || []).length > 1 ? `<div style="margin:12px 0"><button type="button" class="btn btn-secondary" id="ea-src">${ic("download")}<span>${L("منبع به‌روزرسانی…", "Update source…")}</span></button></div>` : ""}
         <dl class="kv"><dt>${L("نسخه", "Version")}</dt><dd class="mono">${esc(r.last_db_version || "—")}</dd><dt>${L("زمان", "Time")}</dt><dd>${esc(when(r.last_db_updated_at))}</dd></dl>
@@ -2889,23 +3144,18 @@ async function engineAction(e, kind) {
 function configErrorReason(output) { return String(output || "").match(/KMAV-FC-CONFIG (.*)/)?.[1] || ""; }
 // 2.9.2: the console source is the vendor's own management server: Kaspersky Security Center or ESET PROTECT
 const UPDATE_SOURCES = (type) => ({
-  vendor: [L("سرورهای سازنده", "Vendor servers"), L("کیوسک از راه اینترنت، مستقیم از سرورهای ClamAV، کسپرسکی یا ESET به‌روز می‌شود، پس باید به اینترنت دسترسی داشته باشد. سرورهای ClamAV به نشانی‌های ایران و چند کشور دیگر سرویس نمی‌دهند؛ در این کشورها «سرور داخلی سازمان» یا «بسته آفلاین» را انتخاب کنید.", "The kiosk updates straight from ClamAV's, Kaspersky's or ESET's servers. The kiosk needs internet access. The ClamAV servers block Iran and some other countries; there, choose a company mirror or an offline package.")],
+  vendor: [L("سرورهای سازنده", "Vendor servers"), LM("کیوسک از راه اینترنت، مستقیم از سرورهای ClamAV، کسپرسکی یا ESET به‌روز می‌شود، پس باید به اینترنت دسترسی داشته باشد. سرورهای ClamAV به نشانی‌های ایران و چند کشور دیگر سرویس نمی‌دهند؛ در این کشورها «سرور داخلی سازمان» یا «بسته آفلاین» را انتخاب کنید.", "The kiosk updates straight from ClamAV's, Kaspersky's or ESET's servers. The kiosk needs internet access. The ClamAV servers block Iran and some other countries; there, choose a company mirror or an offline package.")],
   mirror: [L("سرور به‌روزرسانی داخلی سازمان (آینه)", "Company mirror"), L("سروری در شبکه خود سازمان که یک نسخه از به‌روزرسانی‌های آنتی‌ویروس‌ها را نگه می‌دارد (مثلاً آینه ClamAV، پوشه به‌روزرسانی کسپرسکی روی یک وب‌سرور داخلی، یا آینه ESET ساخته‌شده با ESET Mirror Tool).", "An internal server that keeps a copy of the databases (for example a ClamAV mirror, a Kaspersky update folder on an internal web server or an ESET Mirror Tool mirror).")],
   console: type === "eset"
-    ? [L("کنسول مدیریت ESET (ESET PROTECT)", "ESET PROTECT"), L("ESET طبق سیاست سرور ESET PROTECT که کیوسک در آن ثبت شده به‌روز می‌شود. Kiosk-MAV فقط تنظیم سرور به‌روزرسانی‌ای را که خودش عوض کرده بود به حالت قبل ESET برمی‌گرداند.", "ESET updates as the policy of the ESET PROTECT server this kiosk is registered with says. Kiosk-MAV only gives back the update server setting it had changed.")]
-    : [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), L("کیوسک به‌روزرسانی را از سرور مدیریت کسپرسکی (Kaspersky Security Center) می‌گیرد که در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
+    ? [L("کنسول مدیریت ESET (ESET PROTECT)", "ESET PROTECT"), LM("ESET طبق سیاست سرور ESET PROTECT که کیوسک در آن ثبت شده به‌روز می‌شود. Kiosk-MAV فقط تنظیم سرور به‌روزرسانی‌ای را که خودش عوض کرده بود به حالت قبل ESET برمی‌گرداند.", "ESET updates as the policy of the ESET PROTECT server this kiosk is registered with says. Kiosk-MAV only gives back the update server setting it had changed.")]
+    : [L("کنسول مدیریت کسپرسکی (KSC)", "Kaspersky Security Center (KSC)"), LM("کیوسک به‌روزرسانی را از سرور مدیریت کسپرسکی (Kaspersky Security Center) می‌گیرد که در آن ثبت شده است.", "Updates come from the Kaspersky Security Center administration server this kiosk is registered with.")],
   offline: [L("بسته آفلاین", "Offline package"), L("برای شبکه‌ای که اینترنت ندارد: بسته‌ای را که با ابزار kiosk-mav-avpack ساخته و با کلید سازمان امضا شده همین‌جا بارگذاری کنید؛ یا برای ClamAV، فایل‌های رسمی main.cvd و daily.cvd و bytecode.cvd را.", "For networks without internet: upload a package built with kiosk-mav-avpack and signed with the organisation's key or, for ClamAV, the official main.cvd, daily.cvd and bytecode.cvd files.")],
-  central: [L("از مدیریت متمرکز", "From central management"), L("کیوسک بسته امضاشده را خودش از سرور مدیریت متمرکز می‌گیرد؛ کافی است بسته یک بار روی آن سرور گذاشته شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
+  central: [L("از مدیریت متمرکز", "From central management"), LM("کیوسک بسته امضاشده را خودش از سرور مدیریت متمرکز می‌گیرد؛ کافی است بسته یک بار روی آن سرور گذاشته شود.", "The kiosk fetches the same signed package from the central management server itself; publish it once on the server.")],
 });
 async function uploadForm(url, file) {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
-  const text = await res.text();
-  let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
-  if (!res.ok) { const d = data.detail; const err = new Error(typeof d === "string" ? d : d?.message || `HTTP ${res.status}`); err.status = res.status; throw err; }
-  return data;
+  return sendFile(url, fd);
 }
 function updateSourceSheet(e) {
   const u = e.update || {};
@@ -2932,10 +3182,10 @@ function updateSourceSheet(e) {
           <div><button type="button" class="btn btn-secondary" id="us-cvd-upload">${ic("download")}<span>${L("بارگذاری و نصب فایل‌ها", "Upload and install files")}</span></button></div>
           ${u.last_cvd ? `<p class="muted small" style="margin-top:8px">${L("آخرین نصب", "Last install")}: ${esc((u.last_cvd.files || []).map((f) => `${f.file} v${f.version}`).join("، "))} (${esc(when(u.last_cvd.applied_at))})</p>` : ""}
         </div>` : ""}</div>
-      <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? L("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز وارد نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
-      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید امضای سازمان هنوز تعریف نشده", "No organisation public key")}</div><div class="b-text">${L("بسته‌های آفلاین و مرکزی فقط وقتی پذیرفته می‌شوند که با کلیدی امضا شده باشند که کیوسک به آن اعتماد دارد. برای امنیت، این کلید فقط روی خود کیوسک و در فایل config.yaml (fleet.trusted_public_keys) وارد می‌شود؛ همان کلیدی که تنظیمات ارسالی مدیریت متمرکز را هم امضا می‌کند.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys): the same key that signs central management policies.")}</div></div></div>` : ""}
+      <div id="us-central" style="margin-top:16px"><div class="banner info">${ic("link")}<div class="b-body"><div class="b-text">${u.central_url ? LM("کیوسک بسته را از این نشانی می‌گیرد:", "The kiosk fetches the package from:") + ` <span class="mono ltr" style="display:block;margin-top:4px;word-break:break-all">${esc(u.central_url)}</span>` : L("نشانی سرور مدیریت متمرکز هنوز وارد نشده است (تنظیمات › مدیریت متمرکز).", "The central management server is not set yet (Settings › Central management).")}</div></div></div></div>
+      ${!u.trusted_keys ? `<div class="banner warn" id="us-nokey" style="margin-top:12px">${ic("key")}<div class="b-body"><div class="b-title">${L("کلید امضای سازمان هنوز تعریف نشده", "No organisation public key")}</div><div class="b-text">${LM("بسته‌های آفلاین و مرکزی فقط وقتی پذیرفته می‌شوند که با کلیدی امضا شده باشند که کیوسک به آن اعتماد دارد. برای امنیت، این کلید فقط روی خود کیوسک و در فایل config.yaml (fleet.trusted_public_keys) وارد می‌شود. کلید را با kiosk-mav-avpack keygen بسازید.", "Offline and central packages are accepted only with a trusted public key. For security it is set only on the kiosk itself, in config.yaml (fleet.trusted_public_keys). Make the key with kiosk-mav-avpack keygen.")}</div></div></div>` : ""}
       ${lastPack ? `<p class="muted small" style="margin-top:12px">${esc(lastPack)}</p>` : ""}
-      ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.code === "cdn_blocked" ? cdnBlockedText(u.last_result.until) : u.last_result.message || "")} (${esc(when(u.last_result.at))})</p>` : ""}
+      ${u.last_result ? `<p class="muted small">${L("آخرین نتیجه", "Last result")}: ${esc(u.last_result.code === "cdn_blocked" ? cdnBlockedText(u.last_result.until) : said(u.last_result.message))} (${esc(when(u.last_result.at))})</p>` : ""}
       <div class="missing-line hidden" id="us-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button>
            <button type="button" class="btn btn-secondary" id="us-save">${L("ذخیره", "Save")}</button>
@@ -2970,13 +3220,9 @@ function updateSourceSheet(e) {
       if (pick() !== u.source) await save();
       const fd = new FormData();
       fl.forEach((f) => fd.append("files", f));
-      const res = await fetch(`/api/scanners/${e.id}/update-cvd`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
-      const txt = await res.text();
-      let data = {};
-      try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
-      if (!res.ok) { const d = data.detail; throw new Error(typeof d === "string" ? d : d?.message || (res.status === 413 ? L("این فایل برای بارگذاری بیش از حد بزرگ است.", "The file is too large for the web server.") : `HTTP ${res.status}`)); }
+      const data = await sendFile(`/api/scanners/${e.id}/update-cvd`, fd);
       s.close();
-      toast(data.ok ? L("فایل‌های ClamAV نصب شد و آنتی‌ویروس آماده است.", "The ClamAV files were installed and the engine is healthy.") : L(`فایل‌ها نصب شد ولی آنتی‌ویروس هنوز آماده نیست:  ${engineHealthText({ last_health_message: data.health?.message || "" })}`, `The files were installed but the engine is still not healthy: ${data.health?.message || ""}`), data.ok ? "ok" : "warn");
+      toast(data.ok ? L("فایل‌های ClamAV نصب شد و آنتی‌ویروس آماده است.", "The ClamAV files were installed and the engine is healthy.") : L(`فایل‌ها نصب شد ولی آنتی‌ویروس هنوز آماده نیست:  ${engineHealthText({ last_health_message: data.health?.message || "" })}`, `The files were installed but the engine is still not healthy: ${engineHealthText({ last_health_message: data.health?.message || "" })}`), data.ok ? "ok" : "warn");
       drawPage();
     } catch (ex) { err(ex.message); }
   }));
@@ -3023,7 +3269,7 @@ function engineSheet(existing = null) {
           ${field(L("بزرگ‌ترین فایل قابل بررسی", "Largest file it checks"), `<div class="input-row"><input class="input ltr" type="number" min="0" id="eng-max" value="${existing?.max_file_size_mb ?? 0}" /><span class="input-suffix">MB</span></div>`, L("صفر یعنی بدون محدودیت.", "0 means no limit."))}
           ${field(L("فایل بزرگ‌تر از این حد", "A bigger file"), `<select class="select" id="eng-oversize"><option value="skip_with_log" ${(existing?.oversize_policy || "skip_with_log") === "skip_with_log" ? "selected" : ""}>${L("به آنتی‌ویروس‌های دیگر سپرده شود (ثبت در گزارش)", "Left to the other engines (logged)")}</option><option value="block" ${existing?.oversize_policy === "block" ? "selected" : ""}>${L("خطای بررسی حساب شود (اگر این آنتی‌ویروس الزامی است، فایل منتقل نمی‌شود)", "Counted as a scan error (a required engine then stops the file)")}</option></select>`, L("اگر هیچ آنتی‌ویروس دیگری فایل را بررسی نکند، فایل در هر حال منتقل نمی‌شود.", "If no other engine checks the file, it is not transferred anyway."))}
         </div>
-        ${existing && (existing.update?.sources || []).length > 1 ? `<div class="group"><div class="item"><span class="item-icon neutral">${ic("download", "ic-sm")}</span><div class="grow"><div class="item-title">${L("منبع به‌روزرسانی بانک ویروس", "Database update source")}</div><div class="item-sub">${esc((UPDATE_SOURCES()[existing.update.source] || [existing.update.source])[0])}</div></div><span class="item-end"><button type="button" class="btn btn-secondary btn-sm" id="eng-src">${L("تغییر…", "Change…")}</button></span></div></div>` : ""}
+        ${existing && (existing.update?.sources || []).length > 1 ? `<div class="group"><div class="item"><span class="item-icon neutral">${ic("download", "ic-sm")}</span><div class="grow"><div class="item-title">${L("منبع به‌روزرسانی بانک ویروس", "Database update source")}</div><div class="item-sub">${esc((UPDATE_SOURCES(existing.engine_type)[existing.update.source] || [existing.update.source])[0])}</div></div><span class="item-end"><button type="button" class="btn btn-secondary btn-sm" id="eng-src">${L("تغییر…", "Change…")}</button></span></div></div>` : ""}
       </div>
       <div data-etpane="vendor" class="stack hidden">
         <div class="stack" id="eng-fields"></div>
@@ -3046,9 +3292,9 @@ function engineSheet(existing = null) {
     const adv = (p.fields || []).filter((f) => f.advanced);
     const short = String(S.lang === "fa" ? p.label_fa || p.label || "" : p.label || "").split("(")[0].trim();
     $("#eng-vendor-tab", s.el).textContent = L(`تنظیمات اختصاصی ${short}`, `${short} settings`);
-    $("#eng-fields", s.el).innerHTML = basic.length ? dynFields(basic, existing?.config || {}, "cfg")
+    $("#eng-fields", s.el).innerHTML = basic.length ? dynFields(basic, existing?.config || {}, "cfg", existing?.has_secret || [])
       : `<div class="small muted">${L("این آنتی‌ویروس تنظیم اختصاصی لازم ندارد؛ مقدارهای پیش‌فرض برای نصب معمولی درست‌اند.", "This engine needs no settings of its own; the defaults fit a standard installation.")}</div>`;
-    $("#eng-adv", s.el).innerHTML = dynFields(adv, existing?.config || {}, "cfg");
+    $("#eng-adv", s.el).innerHTML = dynFields(adv, existing?.config || {}, "cfg", existing?.has_secret || []);
     $("#eng-adv-sum", s.el).textContent = L(`تنظیمات پیشرفته (${num(adv.length)})`, `Advanced settings (${adv.length})`);
     $("#eng-adv-box", s.el).classList.toggle("hidden", !adv.length);
     bindShowIf($("[data-etpane=vendor]", s.el), p.fields, "cfg");
@@ -3096,7 +3342,7 @@ PAGES.policy = async (box) => {
   const choice = (name, value, title, text, current) => `<button type="button" class="choice" role="radio" data-choice="${name}" data-value="${value}" aria-checked="${current === value}">
     <span><span class="c-title" style="font-size:16px">${title}</span><span class="c-text" style="display:block">${text}</span></span></button>`;
   const draft = { ...p };
-  box.innerHTML = `${pageHead(L("تنظیمات بررسی", "Scan policy"), L("کیوسک با فایل آلوده، جعلی یا غیرمجاز چه کند، و چند آنتی‌ویروس باید یک فایل را بررسی کنند.", "What the kiosk does with infected, disguised or disallowed files."))}
+  box.innerHTML = `${pageHead(L("تنظیمات بررسی", "Scan policy"), LM("کیوسک با فایل آلوده، جعلی یا غیرمجاز چه کند، و چند آنتی‌ویروس باید یک فایل را بررسی کنند.", "What the kiosk does with infected, disguised or disallowed files."))}
     <div class="stack">
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("فرمت‌های مجاز برای هر نقش جداگانه تعیین می‌شود", "Allowed formats are set per role")}</div>
         <div class="b-text">${L("فهرست کلی فرمت‌ها دیگر وجود ندارد؛ کاربران هر نقش فقط فرمت‌هایی را منتقل می‌کنند که در «نقش‌ها و فرمت‌ها» برای آن نقش انتخاب شده است.", "There is no global format list any more: each role transfers only the formats chosen for it in “Roles & formats”.")}</div></div>
@@ -3125,6 +3371,7 @@ PAGES.policy = async (box) => {
           ${toggleRow("pol-trailing", L("دادهٔ ناشناختهٔ بزرگ در انتهای فایل رد شود", "Reject large unknown data after a file's end"), L("برنامه، فایل فشرده یا اسکریپتی که پشت یک فایل چسبانده شده همیشه «جعلی» است. این گزینه بیش از ۶۴ کیلوبایت دادهٔ ناشناخته را هم رد می‌کند (فایل خراب). داده‌های شناخته‌شدهٔ دوربین، مثل ویدیوی «عکس زنده»، همیشه پذیرفته می‌شوند.", "A program, archive or script glued after a file is always disguised. This also refuses more than 64 KB of unknown data (damaged file). Known camera data, such as a motion-photo clip, is always accepted."), p.reject_trailing_data)}
           ${toggleRow("pol-sha", L("اطمینان از یکی بودن فایل مقصد با فایل اصلی (SHA-256)", "End-to-end SHA-256 check"), "", p.verify_end_to_end_sha256)}
           ${toggleRow("pol-cdr", L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), L("عکس‌ها از نو ساخته می‌شوند و اطلاعات همراهشان (متادیتا) پاک می‌شود؛ پس فایل مقصد دیگر دقیقاً همان فایل اصلی نیست.", "Photos are re-encoded and their metadata removed, so the file is no longer bit-identical."), p.cdr_images)}
+          ${toggleRow("pol-check", L("کاربران بتوانند فقط بررسی کنند، بدون انتقال", "Let users only check a drive, without a transfer"), L("کاربر می‌بیند روی حافظه‌اش چیز خطرناکی هست یا نه؛ چیزی منتقل نمی‌شود.", "People see whether their drive has something dangerous; nothing is transferred."), p.allow_check_only)}
         </div>
         <div class="hint" style="margin:8px 16px 0">${ic("lock", "ic-sm")} ${L("محافظت‌های اصلی را فقط روی خود دستگاه (در فایل config.yaml) می‌شود خاموش کرد.", "The main protections can only be turned off on the appliance itself (config.yaml).")}</div></div>
       <details class="fold"><summary><span class="item-icon neutral">${ic("sliders", "ic-sm")}</span><span class="grow item-title">${L("پیشرفته", "Advanced")}</span>${ic("chev-down", "chev")}</summary>
@@ -3134,13 +3381,15 @@ PAGES.policy = async (box) => {
             ${field(L("انتقال هم‌زمان", "Transfers at the same time"), `<input class="input ltr" type="number" min="1" max="16" id="pol-workers" value="${p.max_concurrent_workers}" />`)}
             ${field(L("حداکثر پر شدن فضای موقت", "Scratch space limit"), `<div class="input-row"><input class="input ltr" type="number" min="50" max="98" id="pol-scratch" value="${p.scratch_max_usage_percent}" /><span class="input-suffix">%</span></div>`)}
             ${field(L("نگه‌داری قرنطینه", "Keep quarantine for"), `<div class="input-row"><input class="input ltr" type="number" min="1" id="pol-qdays" value="${p.quarantine_retention_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+            ${field(L("حداکثر حجم قرنطینه", "Largest size of the quarantine"), `<div class="input-row"><input class="input ltr" type="number" min="0" max="100000" id="pol-qgb" value="${p.quarantine_max_gb}" /><span class="input-suffix">GB</span></div>`, L("صفر یعنی یک‌چهارم دیسک. وقتی پر شود، قدیمی‌ترین فایل‌ها پاک می‌شوند.", "0 means a quarter of the disk. When it is full, the oldest files are deleted."))}
+            ${field(L("حداکثر حجم نرم‌افزارهای منتظر تأیید", "Largest size of software waiting for approval"), `<div class="input-row"><input class="input ltr" type="number" min="0" max="100000" id="pol-hgb" value="${p.software_hold_max_gb}" /><span class="input-suffix">GB</span></div>`, L("صفر یعنی یک‌چهارم دیسک. وقتی پر شود، نرم‌افزار تازه‌ای نگه داشته نمی‌شود.", "0 means a quarter of the disk. When it is full, no more software is kept."))}
             ${field(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), `<div class="input-row"><input class="input ltr" type="number" min="7" id="pol-tdays" value="${p.transfer_retention_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
           </div></div></div></details>
     </div>
     <div class="actionbar hidden" id="pol-bar"><div class="actionbar-inner"><div class="ab-info">${L("تغییرات ذخیره نشده", "Unsaved changes")}</div>
       <button type="button" class="btn btn-quiet" id="pol-undo">${L("برگرداندن", "Undo")}</button><button type="button" class="btn btn-primary btn-lg" id="pol-save">${L("ذخیره تغییرات", "Save changes")}</button></div></div>`;
-  const ids = { "pol-min": "min_required_engines", "pol-votes": "min_clean_verdicts_per_file", "pol-workers": "max_concurrent_workers", "pol-scratch": "scratch_max_usage_percent", "pol-qdays": "quarantine_retention_days", "pol-tdays": "transfer_retention_days" };
-  const toggles = { "pol-fc-err": "fail_closed_on_av_error", "pol-fc-db": "fail_closed_on_stale_db", "pol-ffprobe": "verify_ffprobe_media", "pol-deep": "require_deep_validation", "pol-trailing": "reject_trailing_data", "pol-sha": "verify_end_to_end_sha256", "pol-cdr": "cdr_images" };
+  const ids = { "pol-min": "min_required_engines", "pol-votes": "min_clean_verdicts_per_file", "pol-workers": "max_concurrent_workers", "pol-scratch": "scratch_max_usage_percent", "pol-qdays": "quarantine_retention_days", "pol-qgb": "quarantine_max_gb", "pol-hgb": "software_hold_max_gb", "pol-tdays": "transfer_retention_days" };
+  const toggles = { "pol-fc-err": "fail_closed_on_av_error", "pol-fc-db": "fail_closed_on_stale_db", "pol-ffprobe": "verify_ffprobe_media", "pol-deep": "require_deep_validation", "pol-trailing": "reject_trailing_data", "pol-sha": "verify_end_to_end_sha256", "pol-cdr": "cdr_images", "pol-check": "allow_check_only" };
   const changes = () => {
     const out = {};
     ["malware_action", "spoof_action", "unsupported_action"].forEach((k) => { if (draft[k] !== p[k]) out[k] = draft[k]; });
@@ -3212,7 +3461,7 @@ PAGES.roles = async (box) => {
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
             ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
-            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", r.software_approvals >= 2 ? L("نرم‌افزار با تأیید دو مدیر", "Software, 2 approvals") : L("نرم‌افزار با تأیید مدیر", "Software, admin approval")) : ""}</div>
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : r.active_content_action === "clean" ? stateChip("tint", L("ماکرو حذف می‌شود", "Macros removed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", r.software_approvals >= 2 ? L("نرم‌افزار با تأیید دو مدیر", "Software, 2 approvals") : L("نرم‌افزار با تأیید مدیر", "Software, admin approval")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی ندارد؛ کاربران این نقش هیچ فایلی منتقل نمی‌کنند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -3281,6 +3530,7 @@ function roleSheet(existing) {
       <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
         <div class="choices" role="radiogroup" id="role-active">
           <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که کد خودکار (ماکرو یا JavaScript)، شیء جاسازی‌شده، الگویی که از اینترنت خوانده می‌شود یا رمز داشته باشد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-act="clean" aria-checked="${act === "clean"}"><span class="c-icon">${ic("refresh")}</span><span><span class="c-title">${L("حذف شود و بقیه سند برود", "Remove it and send the rest")}</span><span class="c-text" style="display:block">${L("کیوسک نسخه‌ای بدون ماکرو، کد و شیء جاسازی‌شده می‌سازد، دوباره با آنتی‌ویروس‌ها بررسی می‌کند و همان را می‌فرستد. اگر نشود پاکش کرد (مثل Word و Excel قدیمی یا سند رمزدار)، سند منتقل نمی‌شود.", "The kiosk makes a copy without macros, code and embedded objects, checks it with every antivirus again and sends that copy. A document that cannot be cleaned (old Word and Excel files, or one with a password) is not transferred.")}</span></span></button>
           <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند بعد از اسکن منتقل می‌شود و آنچه در آن پیدا شده در رویدادها و فهرست امضاشده انتقال ثبت می‌شود.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
         </div></div>
       <div><div class="section-title">${L("فایل‌های فشرده (zip، 7z، rar، tar)", "Archives (zip, 7z, rar, tar)")}</div>
@@ -3462,49 +3712,7 @@ function customFormatSheet() {
   }));
 }
 
-/* ---------------------------------------------------------------- users & sessions */
-PAGES.users = async (box) => {
-  const t = tabs("users", [["users", L("کاربران", "Users")], ["sessions", L("نشست‌های باز", "Signed-in sessions")]]);
-  if (t.cur === "sessions") return drawSessions(box, t.html);
-  const [users, roles] = await Promise.all([api("/api/auth/users"), api("/api/admin/roles")]);
-  S.cache.roles = roles;
-  const roleLabel = (n) => (roles.find((r) => r.name === n) || {}).display_name || n;
-  box.innerHTML = `${pageHead(L("کاربران", "Users"), L("حساب‌هایی که روی خود کیوسک ساخته شده‌اند. کاربران LDAP و SSO بعد از اولین ورودشان در این فهرست می‌آیند.", "Local kiosk accounts. LDAP and SSO users appear on their first sign-in."),
-    `<button type="button" class="btn btn-primary" id="add-user">${ic("plus")}<span>${L("کاربر تازه", "New user")}</span></button>`)}
-    ${t.html}
-    <div class="group">${users.map((u) => `<div class="item">
-      <span class="avatar" aria-hidden="true">${esc(initials(u.display_name || u.username))}</span>
-      <div class="grow" style="min-width:0">
-        <div class="row wrap"><span class="item-title">${esc(u.display_name || u.username)}</span><span class="mono faint small">${esc(u.username)}</span>
-          ${u.is_active ? "" : stateChip("warn", L("غیرفعال", "Inactive"))}${u.username === S.user.username ? stateChip("tint", L("شما", "You")) : ""}</div>
-        <div class="item-sub">${esc(roleLabel(u.role))} · ${u.last_login_at ? L("آخرین ورود ", "last sign-in ") + esc(when(u.last_login_at)) : L("هنوز وارد نشده", "never signed in")}</div>
-      </div>
-      <span class="item-end">${manageBtn(`data-user="${u.id}"`)}</span></div>`).join("")}</div>`;
-  bindTabs(box, "users");
-  $("#add-user").addEventListener("click", () => userSheet(roles));
-  $$("[data-user]", box).forEach((b) => b.addEventListener("click", () => {
-    const u = users.find((x) => x.id === Number(b.dataset.user));
-    const me = u.username === S.user.username;
-    menu(b, [
-      me ? null : { label: L("تغییر نقش", "Change role"), icon: "key", run: () => userRoleSheet(u, roles) },
-      { label: L("رمز تازه", "Set a new password"), icon: "lock", run: () => userPasswordSheet(u) },
-      { label: L("حافظه امن سازمانی…", "Secure org storage…"), icon: "shield", run: async () => {
-        try { const ov = await withPending(L("در حال بارگذاری…", "Loading…"), () => api("/api/admin/secure-storage")); assignSecureSheet(ov, u.username); } catch (err) { toast(err.message, "err"); }
-      } },
-      me ? null : { label: u.is_active ? L("غیرفعال کردن", "Deactivate") : L("فعال کردن", "Activate"), icon: "power", run: async () => {
-        try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/auth/users/${u.id}`, { method: "PUT", json: { is_active: !u.is_active } })); toast(u.is_active ? L("حساب غیرفعال شد و کاربر از همه جا خارج شد.", "Account deactivated and signed out.") : L("حساب فعال شد.", "Account activated."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
-      } },
-      me ? null : { label: L("خارج کردن کاربر از همه جا", "Sign out everywhere"), icon: "logout", run: async () => {
-        try { const r = await api(`/api/admin/sessions/revoke-user/${encodeURIComponent(u.username)}`, { method: "POST" }); toast(L(`کاربر از ${num(r.revoked)} جا خارج شد.`, `${r.revoked} session(s) closed.`), "ok"); } catch (err) { toast(err.message, "err"); }
-      } },
-      me ? null : "-",
-      me ? null : { label: L("حذف", "Delete"), icon: "trash", danger: true, run: async () => {
-        if (!(await confirmSheet({ title: L(`حساب «${u.username}» حذف شود؟`, `Delete the account “${u.username}”?`), text: L("سوابق انتقال‌های این کاربر پاک نمی‌شود.", "This user's transfer records are kept."), confirm: L("حذف حساب", "Delete account"), danger: true }))) return;
-        try { await api(`/api/auth/users/${u.id}`, { method: "DELETE" }); toast(L("حساب حذف شد.", "Account deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
-      } },
-    ]);
-  }));
-};
+/* Users and sign-in sessions: account.js. */
 /* ---------------------------------------------------------------- support & remote sessions (2.2) */
 PAGES.support = async (box) => {
   const d = await api("/api/admin/support");
@@ -3810,12 +4018,12 @@ function assignSecureSheet(ov, username) {
   }));
   const tb = $("#as-test", s.el);
   if (tb) tb.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال آزمایش…", "Testing…"), async () => {
-    try { const r = await api(`/api/admin/secure-storage/${encodeURIComponent(who())}/test`, { method: "POST" }); toast(r.message || (r.ok ? "OK" : "Error"), r.ok ? "ok" : "err"); } catch (ex) { err(ex.message); }
+    try { const r = await api(`/api/admin/secure-storage/${encodeURIComponent(who())}/test`, { method: "POST" }); toast(said(r.message) || (r.ok ? L("انجام شد.", "Done.") : L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err"); } catch (ex) { err(ex.message); }
   }));
 }
 function pwErrors(err) {
   const d = err.detail;
-  if (d && typeof d === "object" && Array.isArray(d.errors)) return d.errors.join(" ");
+  if (d && typeof d === "object" && Array.isArray(d.errors)) return d.errors.map(said).join(" ");
   return err.message;
 }
 const PW_HINT = () => L("دست‌کم ۱۲ حرف، با سه نوع از حروف کوچک، بزرگ، عدد و نماد، و متفاوت با نام کاربری.", "At least 12 characters using three of lower case, upper case, digits and symbols, and not the user name.");
@@ -3883,8 +4091,7 @@ async function drawSessions(box, tabsHtml) {
  * The form edits a copy of the loaded config, so fields this page does not show (group_role_map, filters,
  * attributes…) are sent back unchanged instead of being reset. */
 PAGES.auth = async (box) => {
-  const [cfg, roles] = await Promise.all([api("/api/auth/config"), S.cache.roles ? Promise.resolve(S.cache.roles) : api("/api/admin/roles")]);
-  S.cache.roles = roles;
+  const [cfg, roles] = await Promise.all([api("/api/auth/config"), api("/api/admin/roles")]);
   const t = tabs("auth", [["general", L("عمومی", "General")], ["ldap", "LDAP / Active Directory"], ["oidc", "SSO (OIDC)"]]);
   const ld = cfg.ldap; const oi = cfg.oidc;
   const mapText = (m) => Object.entries(m || {}).map(([k, v]) => `${k} = ${v}`).join("\n");
@@ -3893,11 +4100,11 @@ PAGES.auth = async (box) => {
   let body = "";
   if (t.cur === "general") {
     body = `<div class="group">${toggleRow("au-local", L("ورود با حساب محلی", "Local accounts"), L("حساب‌هایی که در «کاربران» روی همین دستگاه ساخته می‌شوند.", "User names and passwords made under “Users”."), cfg.local_enabled)}
-      ${toggleRow("au-breakglass", L("ورود اضطراری مدیر محلی از روی صفحه کیوسک", "Emergency local admin sign-in at the kiosk screen"), L("اگر ورود با حساب محلی بسته باشد (فقط LDAP یا SSO) و شبکه قطع شود، مدیر محلی باز هم می‌تواند از روی صفحه خود کیوسک وارد شود؛ ولی هیچ‌وقت از راه شبکه. پیشنهاد: روشن.", "If local accounts are off (LDAP or SSO only) and the network is down, a local admin can still sign in at the kiosk's own screen; never from the network. Suggested: on."), cfg.local_admin_breakglass !== false)}
-      ${toggleRow("au-totp", L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), L("مدیری که ورود دومرحله‌ای را روشن نکرده باشد نمی‌تواند وارد پنل مدیریت شود. مدیرانی که با Active Directory وارد می‌شوند کد دومرحله‌ای ندارند؛ برای آن‌ها SSO یا حساب محلی بسازید.", "An administrator who has not given a two-step code cannot reach the admin panel. Active Directory administrators have no code; give them SSO or a local account."), cfg.require_totp_for_admins)}</div>
+      ${toggleRow("au-breakglass", LM("ورود اضطراری مدیر محلی از روی صفحه کیوسک", "Emergency local admin sign-in at the kiosk screen"), LM("اگر ورود با حساب محلی بسته باشد (فقط LDAP یا SSO) و شبکه قطع شود، مدیر محلی باز هم می‌تواند از روی صفحه خود کیوسک وارد شود؛ ولی هیچ‌وقت از راه شبکه. پیشنهاد: روشن.", "If local accounts are off (LDAP or SSO only) and the network is down, a local admin can still sign in at the kiosk's own screen; never from the network. Suggested: on."), cfg.local_admin_breakglass !== false)}
+      ${toggleRow("au-totp", L("ورود دومرحله‌ای برای مدیران اجباری", "Two-step sign-in required for administrators"), L("مدیری که ورود دومرحله‌ای را روشن نکرده باشد نمی‌تواند وارد پنل مدیریت شود. مدیر محلی و مدیرِ Active Directory آن را از منوی زیر نام خودشان روشن می‌کنند؛ برای کسی که با SSO وارد می‌شود، همان سامانه سازمان کد را می‌پرسد.", "An administrator who has not given a two-step code cannot reach the admin panel. Local and Active Directory administrators turn it on in the menu under their name; for single sign-on, the organisation's own server asks for it."), cfg.require_totp_for_admins)}</div>
       <div class="card"><div class="form-grid">
         ${field(L("حداکثر مدت ماندن در حساب", "Longest session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="1440" id="au-ttl" value="${cfg.session_ttl_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
-        ${field(L("خروج خودکار اگر کاری انجام نشود", "Sign out after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="240" id="au-idle" value="${cfg.idle_timeout_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, L("روی کیوسکی که چند نفر از آن استفاده می‌کنند کوتاه نگه دارید. وسط انتقال هیچ‌وقت کسی خودکار خارج نمی‌شود.", "Keep it short on a shared kiosk. It never happens during a transfer."))}
+        ${field(L("خروج خودکار اگر کاری انجام نشود", "Sign out after idle"), `<div class="input-row"><input class="input ltr" type="number" min="1" max="240" id="au-idle" value="${cfg.idle_timeout_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`, LM("روی کیوسکی که چند نفر از آن استفاده می‌کنند کوتاه نگه دارید. وسط انتقال هیچ‌وقت کسی خودکار خارج نمی‌شود.", "Keep it short on a shared kiosk. It never happens during a transfer."))}
       </div></div>`;
   } else if (t.cur === "ldap") {
     body = `<div class="group">${toggleRow("ld-on", L("ورود با LDAP روشن باشد", "LDAP sign-in on"), "", ld.enabled)}</div>
@@ -3905,7 +4112,7 @@ PAGES.auth = async (box) => {
         <div class="span-2">${field(L("نشانی سرور", "Server URL"), `<input class="input ltr" id="ld-url" value="${esc(ld.server_url)}" placeholder="ldaps://dc.example.local:636" />`)}</div>
         ${field("Base DN", `<input class="input ltr" id="ld-base" value="${esc(ld.base_dn)}" />`)}
         ${field("Bind DN", `<input class="input ltr" id="ld-bind" value="${esc(ld.bind_dn)}" />`)}
-        ${field(L("رمز Bind", "Bind password"), `<input class="input ltr" id="ld-pw" type="password" autocomplete="new-password" placeholder="${cfg.ldap_has_bind_password ? L("ذخیره شده؛ خالی بگذارید تا عوض نشود", "saved; empty = keep") : ""}" />`)}
+        ${secretField("ld-pw", L("رمز Bind", "Bind password"), cfg.ldap_has_bind_password)}
         ${field(L("نقش پیش‌فرض", "Default role"), roleSel("ld-role", ld.default_role))}
         ${field(L("گروه مدیران (DN)", "Admin group (DN)"), `<input class="input ltr" id="ld-admin" value="${esc(ld.admin_group_dn)}" />`)}
         ${field(L("مهلت اتصال", "Timeout"), `<div class="input-row"><input class="input ltr" type="number" min="1" id="ld-timeout" value="${ld.timeout_seconds}" /><span class="input-suffix">${L("ثانیه", "s")}</span></div>`)}
@@ -3922,17 +4129,18 @@ PAGES.auth = async (box) => {
         ${field(L("نام روی دکمه ورود", "Name on the sign-in button"), `<input class="input" id="oi-name" value="${esc(oi.provider_name)}" />`)}
         ${field("Issuer URL", `<input class="input ltr" id="oi-issuer" value="${esc(oi.issuer_url)}" />`)}
         ${field("Client ID", `<input class="input ltr" id="oi-client" value="${esc(oi.client_id)}" />`)}
-        ${field("Client secret", `<input class="input ltr" id="oi-secret" type="password" autocomplete="new-password" placeholder="${cfg.oidc_has_client_secret ? L("ذخیره شده؛ خالی بگذارید تا عوض نشود", "saved; empty = keep") : ""}" />`)}
+        ${secretField("oi-secret", "Client secret", cfg.oidc_has_client_secret)}
         ${field("Redirect URI", `<input class="input ltr" id="oi-redirect" value="${esc(oi.redirect_uri)}" placeholder="${L("خالی = خودکار", "empty = automatic")}" />`)}
         ${field("Scopes", `<input class="input ltr" id="oi-scopes" value="${esc(oi.scopes)}" />`)}
         ${field(L("نقش پیش‌فرض", "Default role"), roleSel("oi-role", oi.default_role))}
         ${field(L("گروه‌های مدیر", "Admin groups"), `<input class="input ltr" id="oi-admins" value="${esc((oi.admin_groups || []).join(", "))}" />`)}
         <div class="span-2">${field(L("گروه به نقش", "Group to role"), `<textarea class="textarea mono ltr" id="oi-map" rows="4" placeholder="editors = editor">${esc(mapText(oi.group_role_map))}</textarea>`, L("هر خط: نام گروه = نام فنی نقش", "One per line: group = role name"))}</div>
       </div></div>
-      <div class="group">${toggleRow("oi-verify", L("بررسی گواهی سرور", "Verify the server certificate"), "", oi.verify_tls)}</div>
+      <div class="group">${toggleRow("oi-verify", L("بررسی گواهی سرور", "Verify the server certificate"), "", oi.verify_tls)}
+        ${toggleRow("oi-mfa", L("ورود دومرحله‌ای سامانه سازمان کافی است", "The organisation's two-step sign-in is enough"), L("روشن: کسی که با SSO وارد شده، مرحله دوم را در همان سامانه گذرانده حساب می‌شود. اگر آن سامانه کد نمی‌پرسد، خاموش کنید؛ در این صورت وقتی ورود دومرحله‌ای برای مدیران اجباری است، مدیر باید با حساب محلی یا LDAP وارد شود.", "On: anyone signed in with SSO counts as having passed the second step there. Turn it off if that server asks for no code; administrators then have to use a local or LDAP account while two-step sign-in is required."), oi.trust_provider_mfa !== false)}</div>
       <div><button type="button" class="btn btn-secondary" id="oi-test">${ic("activity")}<span>${L("آزمایش تنظیمات", "Test settings")}</span></button></div>`;
   }
-  box.innerHTML = `${pageHead(L("روش‌های ورود", "Sign-in methods"), L("کاربران با چه حسابی وارد کیوسک شوند.", "Which accounts can sign in to the kiosk."))}${t.html}
+  box.innerHTML = `${pageHead(L("روش‌های ورود", "Sign-in methods"), LM("کاربران با چه حسابی وارد کیوسک شوند.", "Which accounts can sign in to the kiosk."))}${t.html}
     <div class="stack">${body}</div>
     <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="au-save">${L("ذخیره", "Save")}</button></div></div>`;
   bindTabs(box, "auth");
@@ -3944,15 +4152,15 @@ PAGES.auth = async (box) => {
   const oidc = () => !$("#oi-on") ? oi : Object.assign({}, oi, {
     enabled: checked("oi-on"), provider_name: val("oi-name").trim(), issuer_url: val("oi-issuer").trim(), client_id: val("oi-client").trim(), redirect_uri: val("oi-redirect").trim(),
     scopes: val("oi-scopes").trim(), default_role: val("oi-role"), admin_groups: val("oi-admins").split(",").map((x) => x.trim()).filter(Boolean),
-    group_role_map: parseMap(val("oi-map")), verify_tls: checked("oi-verify"),
+    group_role_map: parseMap(val("oi-map")), verify_tls: checked("oi-verify"), trust_provider_mfa: checked("oi-mfa"),
   });
   const lt = $("#ld-test");
   if (lt) lt.addEventListener("click", (e) => busy(e.currentTarget, L("در حال آزمایش…", "Testing…"), async () => {
-    try { const r = await api("/api/auth/test-ldap", { method: "POST", json: { ldap: ldap(), bind_password: val("ld-pw") || null } }); toast(r.message || (r.ok ? "OK" : "Error"), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
+    try { const r = await api("/api/auth/test-ldap", { method: "POST", json: { ldap: ldap(), bind_password: val("ld-pw") || null } }); toast(said(r.message) || (r.ok ? L("انجام شد.", "Done.") : L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
   }));
   const ot = $("#oi-test");
   if (ot) ot.addEventListener("click", (e) => busy(e.currentTarget, L("در حال آزمایش…", "Testing…"), async () => {
-    try { const r = await api("/api/auth/test-oidc", { method: "POST", json: { oidc: oidc() } }); toast(r.message || (r.ok ? "OK" : "Error"), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
+    try { const r = await api("/api/auth/test-oidc", { method: "POST", json: { oidc: oidc() } }); toast(said(r.message) || (r.ok ? L("انجام شد.", "Done.") : L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
   }));
   $("#au-save").addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
     const body = {
@@ -3962,7 +4170,7 @@ PAGES.auth = async (box) => {
       local_admin_breakglass: $("#au-breakglass") ? checked("au-breakglass") : null,
       require_totp_for_admins: $("#au-totp") ? checked("au-totp") : cfg.require_totp_for_admins,
       ldap: ldap(), oidc: oidc(),
-      ldap_bind_password: val("ld-pw") || null, oidc_client_secret: val("oi-secret") || null,
+      ldap_bind_password: readSecret("ld-pw"), oidc_client_secret: readSecret("oi-secret"),
     };
     try { await api("/api/auth/config", { method: "PUT", json: body }); toast(L("روش‌های ورود ذخیره شد.", "Sign-in methods saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
@@ -3979,7 +4187,7 @@ PAGES.destinations = async (box) => {
       <span class="item-icon ${d.enabled ? (d.last_test_status === "error" ? "err" : d.last_test_status === "ok" ? "ok" : "neutral") : "neutral"}">${ic("server", "ic-sm")}</span>
       <div class="grow" style="min-width:0">
         <div class="row wrap"><span class="item-title">${esc(d.name)}</span>${d.is_default ? stateChip("tint", L("پیش‌فرض", "Default")) : ""}${d.enabled ? "" : stateChip("", L("خاموش", "Off"))}
-          ${d.last_test_status ? stateChip(d.last_test_status === "ok" ? "ok" : "err", d.last_test_status === "ok" ? L("اتصال سالم", "Connected") : L("اتصال ناموفق", "Connection failed")) : ""}
+          ${d.last_test_status === "ok" ? stateChip("ok", L("اتصال سالم", "Connected")) : d.last_test_status === "error" ? stateChip("err", L("اتصال ناموفق", "Connection failed")) : stateChip("off", L("هنوز آزمایش نشده", "Not tested yet"))}
           ${d.write_manifest ? stateChip("", L("رسید امضاشده در پوشه", "Signed receipt in folder")) : ""}</div>
         <div class="item-sub">${esc(dLabel(d.driver))} · <span class="mono">${esc(d.path_template)}</span></div>
         ${d.last_test_status === "error" && d.last_test_message ? `<div class="item-sub" style="color:var(--err)">${esc(d.last_test_message)}</div>` : ""}
@@ -3991,7 +4199,7 @@ PAGES.destinations = async (box) => {
     const put = async (json, msg) => { try { await withPending(L("در حال ذخیره…", "Saving…"), () => api(`/api/destinations/${d.id}`, { method: "PUT", json })); toast(msg, "ok"); drawPage(); } catch (err) { toast(err.message, "err"); } };
     menu(b, [
       { label: L("آزمایش اتصال", "Test connection"), icon: "activity", run: async () => {
-        try { const r = await withPending(L("در حال آزمایش اتصال…", "Testing the connection…"), () => api(`/api/destinations/${d.id}/test`, { method: "POST" })); toast(r.message || (r.ok ? "OK" : "Error"), r.ok ? "ok" : "err"); drawPage(); } catch (err) { toast(err.message, "err"); }
+        try { const r = await withPending(L("در حال آزمایش اتصال…", "Testing the connection…"), () => api(`/api/destinations/${d.id}/test`, { method: "POST" })); toast(said(r.message) || (r.ok ? L("انجام شد.", "Done.") : L("انجام نشد.", "Failed.")), r.ok ? "ok" : "err"); drawPage(); } catch (err) { toast(err.message, "err"); }
       } },
       { label: L("ویرایش", "Edit"), icon: "sliders", run: () => destSheet(d) },
       d.is_default ? null : { label: L("پیش‌فرض شود", "Make default"), icon: "check", run: () => put({ is_default: true }, L("مقصد پیش‌فرض تغییر کرد.", "Default changed.")) },
@@ -4024,7 +4232,7 @@ function destSheet(existing = null) {
       <div class="missing-line hidden" id="ds-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="ds-save">${existing ? L("ذخیره تغییرات", "Save changes") : L("افزودن", "Add")}</button>`,
   });
-  const draw = () => { const d = drivers.find((x) => x.driver === drv) || { fields: [] }; $("#ds-fields", s.el).innerHTML = dynFields(d.fields, existing?.config || {}, "dcfg"); };
+  const draw = () => { const d = drivers.find((x) => x.driver === drv) || { fields: [] }; $("#ds-fields", s.el).innerHTML = dynFields(d.fields, existing?.config || {}, "dcfg", existing?.config?.has_password ? ["password"] : []); };
   $$("[data-drv]", s.el).forEach((b) => b.addEventListener("click", () => { drv = b.dataset.drv; $$("[data-drv]", s.el).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); }));
   draw();
   $("#ds-save", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -4043,92 +4251,48 @@ function destSheet(existing = null) {
   }));
 }
 
-/* ---------------------------------------------------------------- reports */
-PAGES.transfers = async (box) => {
-  const list = await api("/api/transfers?limit=200");
-  const st = S.cache.txFilter || "";
-  const q = (S.cache.txSearch || "").toLowerCase();
-  const shown = list.filter((t) => (!st || (st === "threat" ? ["aborted_malware", "aborted_spoof"].includes(t.status) || t.infected_files : t.status === st))
-    && (!q || [t.project_name, t.username, t.destination_name, t.usb_serial].join(" ").toLowerCase().includes(q)));
-  box.innerHTML = `${pageHead(L("انتقال‌ها", "Transfers"), L("همه انتقال‌ها، با رسید و نتیجه تک‌تک فایل‌ها.", "Every transfer with its receipt and the result for each file."))}
-    <div class="toolbar"><input class="input search" id="tx-q" placeholder="${L("جستجوی پروژه، کاربر، مقصد…", "Search project, user, destination…")}" value="${esc(S.cache.txSearch || "")}" />
-      <select class="select" id="tx-st"><option value="">${L("همه", "All")}</option><option value="completed" ${st === "completed" ? "selected" : ""}>${L("کامل شده", "Completed")}</option>
-        <option value="threat" ${st === "threat" ? "selected" : ""}>${L("با فایل خطرناک", "With a threat")}</option><option value="failed" ${st === "failed" ? "selected" : ""}>${L("ناموفق", "Failed")}</option>
-        <option value="aborted_user" ${st === "aborted_user" ? "selected" : ""}>${L("لغو شده", "Cancelled")}</option></select>
-      <span class="count">${L(`${num(shown.length)} انتقال`, `${shown.length} transfers`)}</span></div>
-    <div id="tx-list"></div>`;
-  drawTransfers($("#tx-list"), shown, false);
-  let tmr;
-  $("#tx-q").addEventListener("input", (e) => { clearTimeout(tmr); tmr = setTimeout(() => { S.cache.txSearch = e.target.value; drawPage(); setTimeout(() => { const i = $("#tx-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); }, 350); });
-  $("#tx-st").addEventListener("change", (e) => { S.cache.txFilter = e.target.value; drawPage(); });
-};
-
-function reportToolbar(key, statuses, placeholder) {
-  const f = S.cache[key] || { q: "", st: "" };
-  return `<div class="toolbar"><input class="input search" id="rp-q" placeholder="${placeholder}" value="${esc(f.q)}" />
-    <select class="select" id="rp-st">${statuses.map(([v, l]) => `<option value="${v}" ${f.st === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-    <button type="button" class="btn btn-secondary" id="rp-go">${ic("search")}<span>${L("جستجو", "Search")}</span></button><span class="count" id="rp-count"></span></div>`;
-}
-function bindReportToolbar(key) {
-  const run = () => { S.cache[key] = { q: val("rp-q").trim(), st: val("rp-st") }; drawPage(); };
-  $("#rp-go").addEventListener("click", run);
-  $("#rp-q").addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
-  $("#rp-st").addEventListener("change", run);
-}
-function qs(params) { return Object.entries(params).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&"); }
-
-PAGES.scanlogs = async (box) => {
-  const f = S.cache.scanF || { q: "", st: "" };
-  const rows = await api(`/api/admin/scan-logs?${qs({ limit: 300, search: f.q, status: f.st })}`);
-  box.innerHTML = `${pageHead(L("بررسی فایل‌ها", "File checks"), L("همه فایل‌های بررسی‌شده، با نظر تک‌تک آنتی‌ویروس‌ها درباره هر کدام.", "Every file with each engine's verdict."))}
-    ${reportToolbar("scanF", [["", L("همه وضعیت‌ها", "All results")], ["clean", L("سالم", "Clean")], ["infected", L("آلوده", "Infected")], ["spoofed", L("جعلی", "Disguised")], ["blocked_policy", L("غیرمجاز", "Not allowed")], ["error", L("خطا", "Error")]], L("نام فایل، کاربر، پروژه یا SHA-256…", "File name, user, project or SHA-256…"))}
-    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
-      <thead><tr><th>${L("زمان", "Time")}</th><th>${L("فایل", "File")}</th><th>${L("کاربر", "User")}</th><th>${L("نتیجه", "Result")}</th><th>${L("آنتی‌ویروس‌ها", "Engines")}</th></tr></thead>
-      <tbody>${rows.map((r, i) => { const [k, l] = fileStatus(r.status); return `<tr class="clickable" data-row="${i}"><td class="small nowrap">${esc(when(r.processed_at))}</td>
-        <td class="mono small" style="max-width:340px;overflow-wrap:anywhere">${esc(r.relative_path)}</td><td class="small">${esc(r.username)}</td><td>${stateChip(k, l)}</td>
-        <td class="small muted">${num((r.scan_results || []).length)}</td></tr>`; }).join("")}</tbody></table></div></div>`
-    : `<div class="card">${emptyState("scan", L("چیزی پیدا نشد", "Nothing found"))}</div>`}`;
-  $("#rp-count").textContent = L(`${num(rows.length)} فایل`, `${rows.length} files`);
-  bindReportToolbar("scanF");
-  $$("[data-row]", box).forEach((tr) => tr.addEventListener("click", () => {
-    const r = rows[Number(tr.dataset.row)];
-    const [k, l] = fileStatus(r.status);
-    sheet({ title: r.relative_path.split("/").pop(), sub: stateChip(k, l), wide: true, body: `
-      <dl class="kv"><dt>${L("مسیر", "Path")}</dt><dd class="mono small">${esc(r.relative_path)}</dd><dt>${L("اندازه", "Size")}</dt><dd>${esc(bytes(r.size_bytes))}</dd>
-        <dt>${L("نوع واقعی", "Real type")}</dt><dd class="mono">${esc(r.detected_mime || "—")}</dd><dt>SHA-256</dt><dd class="mono small">${esc(r.sha256 || "—")}</dd>
-        <dt>${L("دلیل", "Reason")}</dt><dd>${esc(r.reason || "—")}</dd><dt>${L("انتقال", "Transfer")}</dt><dd>${esc(r.project_name)} · ${esc(r.username)} · ${esc(r.destination_name || "")}</dd></dl>
-      <div class="group">${(r.scan_results || []).map((x) => `<div class="item"><span class="item-icon ${x.verdict === "clean" ? "ok" : x.verdict === "infected" ? "err" : "warn"}">${ic(x.verdict === "clean" ? "check" : "alert", "ic-sm")}</span>
-        <div class="grow"><div class="item-title">${esc(x.engine_name)}</div><div class="item-sub">${esc(x.verdict)}${x.threat_name ? " · " + esc(x.threat_name) : ""}${x.duration_ms != null ? ` · ${num(x.duration_ms)} ms` : ""}${x.details ? `<br><span class="small muted">${esc(String(x.details).slice(0, 300))}</span>` : ""}</div></div></div>`).join("") || `<div class="item no-icon"><div class="grow muted">${L("هیچ آنتی‌ویروسی این فایل را بررسی نکرده.", "No engine checked this file.")}</div></div>`}</div>`,
-      foot: `<button type="button" class="btn btn-secondary" id="open-tx">${L("رسید انتقال", "Transfer receipt")}</button>` });
-    $("#open-tx").addEventListener("click", () => showTransfer(r.session_id));
-  }));
-};
-
-PAGES.audit = async (box) => {
-  const f = S.cache.auditF || { q: "", st: "" };
-  const rows = await api(`/api/admin/audit-logs?${qs({ limit: 300, search: f.q, severity: f.st })}`);
-  const sevKind = (s) => ({ CRITICAL: "err", ERROR: "err", WARNING: "warn" })[s] || "";
-  box.innerHTML = `${pageHead(L("رویدادهای سیستم", "System events"), L("گزارش همه کارهای مهم (ورود، تغییر تنظیمات، انتقال، قرنطینه)، طوری که کسی نتواند پنهانی آن را تغییر دهد یا پاک کند.", "A chained, tamper-evident record of every important action: sign-ins, setting changes, transfers, quarantine."),
-    `<button type="button" class="btn btn-secondary" id="au-verify">${ic("link")}<span>${L("بررسی دست‌نخوردگی سوابق", "Verify chain")}</span></button>`)}
-    ${reportToolbar("auditF", [["", L("همه سطح‌ها", "All levels")], ["INFO", "INFO"], ["WARNING", "WARNING"], ["ERROR", "ERROR"], ["CRITICAL", "CRITICAL"]], L("کاربر، کار یا شماره…", "User, action or ID…"))}
-    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
-      <thead><tr><th>${L("زمان", "Time")}</th><th>${L("سطح", "Level")}</th><th>${L("کاربر", "User")}</th><th>${L("کار", "Action")}</th><th>${L("موضوع", "Subject")}</th></tr></thead>
-      <tbody>${rows.map((r, i) => `<tr class="clickable" data-row="${i}"><td class="small nowrap">${esc(when(r.timestamp))}</td><td>${stateChip(sevKind(r.severity), r.severity)}</td>
-        <td class="small">${esc(r.actor)}</td><td class="mono small">${esc(r.action)}</td><td class="small muted" style="overflow-wrap:anywhere">${esc([r.resource_type, r.resource_id].filter(Boolean).join(" · "))}</td></tr>`).join("")}</tbody></table></div></div>`
-    : `<div class="card">${emptyState("file-text", L("چیزی پیدا نشد", "Nothing found"))}</div>`}`;
-  $("#rp-count").textContent = L(`${num(rows.length)} رویداد`, `${rows.length} events`);
-  bindReportToolbar("auditF");
-  $("#au-verify").addEventListener("click", async () => {
-    try { const r = await withPending(L("در حال بررسی سوابق…", "Verifying…"), () => api("/api/admin/audit-verify")); toast(r.ok ? L(`سوابق دست‌نخورده‌اند (${num(r.checked)} مورد بررسی شد).`, `The chain is intact (${r.checked} records).`) : L(`سوابق از مورد شماره ${num(r.broken_at_id)} به بعد دست‌کاری شده‌اند.`, `The chain breaks at record ${r.broken_at_id}.`), r.ok ? "ok" : "err"); } catch (err) { toast(err.message, "err"); }
+/* 2.17: on a phone every table row is a card (styles.css), so each cell carries the name of its column. */
+function labelTables() {
+  $$("table.table:not([data-cards])").forEach((t) => {
+    const names = $$("thead th", t).map((th) => th.textContent.trim());
+    if (!names.length) return;
+    t.dataset.cards = "1";
+    $$("tbody tr", t).forEach((tr) => { let i = 0; [...tr.children].forEach((td) => { if (names[i] && td.colSpan === 1) td.dataset.label = names[i]; i += td.colSpan; }); });
   });
-  $$("[data-row]", box).forEach((tr) => tr.addEventListener("click", () => {
-    const r = rows[Number(tr.dataset.row)];
-    sheet({ title: r.action, sub: `${stateChip(sevKind(r.severity), r.severity)} <span class="muted">${esc(when(r.timestamp))}</span>`, wide: true,
-      body: `<dl class="kv"><dt>${L("کاربر", "User")}</dt><dd>${esc(r.actor)}</dd><dt>${L("نشانی", "Address")}</dt><dd class="mono">${esc(r.source_ip || "—")}</dd>
-        <dt>${L("موضوع", "Subject")}</dt><dd>${esc([r.resource_type, r.resource_id].filter(Boolean).join(" · ") || "—")}</dd><dt>${L("شماره", "Record")}</dt><dd class="mono">${num(r.id)}</dd></dl>
-        <pre class="pre ltr">${esc(JSON.stringify(r.details || {}, null, 2))}</pre>` });
-  }));
-};
+}
+/* 2.17: the browser's own file button speaks the browser's language and has no name for a screen reader; every plain
+ * file field gets a button in the page's language that also shows what was chosen. */
+function dressFileInputs() {
+  $$('input[type="file"]:not([hidden]):not(.sr-only)').forEach((inp) => {
+    if (inp.disabled && !inp.id) return;
+    const name = (inp.closest(".field")?.querySelector("label")?.textContent || "").trim();
+    inp.classList.add("sr-only"); inp.classList.remove("input");
+    if (!inp.id) inp.id = `file-${Math.random().toString(36).slice(2, 8)}`;
+    if (name) inp.setAttribute("aria-label", name);
+    const w = document.createElement("div"); w.className = "file-pick";
+    w.innerHTML = `<label class="btn btn-secondary btn-sm file-btn" for="${inp.id}">${ic("folder", "ic-sm")}<span>${inp.multiple ? L("انتخاب فایل‌ها…", "Choose files…") : L("انتخاب فایل…", "Choose a file…")}</span></label><span class="small muted fp-names" role="status">${OWN_SCREEN ? esc(ownScreenText()) : L("فایلی انتخاب نشده", "No file chosen")}</span>`;
+    inp.after(w); w.prepend(inp);
+    inp.addEventListener("change", () => {
+      const f = [...inp.files];
+      $(".fp-names", w).textContent = !f.length ? L("فایلی انتخاب نشده", "No file chosen") : f.length === 1 ? `${f[0].name} · ${bytes(f[0].size)}` : L(`${num(f.length)} فایل · ${bytes(f.reduce((a, x) => a + x.size, 0))}`, `${f.length} files · ${bytes(f.reduce((a, x) => a + x.size, 0))}`);
+    });
+  });
+}
+/* The kiosk's own screen (kiosk-session opens it with ?kiosk=1): its browser can neither open a file nor save one. */
+const ownScreenText = () => L("روی صفحه خود کیوسک نمی‌شود فایل انتخاب یا دانلود کرد. پنل مدیریت را در رایانه‌ای از شبکه مدیریت باز کنید.", "Files cannot be chosen or downloaded on the kiosk's own screen. Open the admin panel on a computer in the management network.");
+if (OWN_SCREEN) document.addEventListener("click", (e) => {
+  const lab = e.target.closest("label");
+  const file = e.target.closest('input[type="file"]') || (lab && (lab.control?.type === "file" || lab.querySelector('input[type="file"]')));
+  if (file || e.target.closest("a[download]")) { e.preventDefault(); e.stopPropagation(); toast(ownScreenText(), "warn"); }
+}, true);
+function saveBlob(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+new MutationObserver(() => { labelTables(); dressFileInputs(); }).observe(document.documentElement, { childList: true, subtree: true });
+document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("tr.clickable")) { e.preventDefault(); e.target.click(); } });
+
+/* ---------------------------------------------------------------- reports: lists.js */
+function qs(params) { return Object.entries(params).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&"); }
 
 /* ---------------------------------------------------------------- file test (2.13)
  * File protection › File test: an administrator drops one file, picks a role and a destination, and sees what the
@@ -4193,6 +4357,7 @@ function ftEmpty() {
   const { opts } = S.cache.ft;
   const noDest = !opts.destinations.length;
   body.innerHTML = `
+    ${OWN_SCREEN ? `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-text">${ownScreenText()}</div></div></div>` : ""}
     ${opts.busy_by ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("آزمایش دیگری در حال اجراست", "Another test is running")}</div><div class="b-text">${esc(L(`«${opts.busy_by}» همین حالا فایلی را می‌آزماید. کیوسک هر بار فقط یک آزمایش انجام می‌دهد؛ چند ثانیه بعد دوباره امتحان کنید.`, `“${opts.busy_by}” is testing a file right now. The kiosk runs one test at a time; try again in a few seconds.`))}</div></div></div>` : ""}
     ${noDest ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("هنوز مقصدی ساخته نشده است", "No destination yet")}</div><div class="b-text">${L("برای آزمایش، دست‌کم یک مقصد در «مقصدها» بسازید.", "Create at least one destination in “Destinations” first.")}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-open-page="destinations">${L("رفتن به مقصدها", "Go to Destinations")}</button></div></div></div>` : ""}
     <div class="card">${ftSelects()}</div>
@@ -4286,7 +4451,7 @@ function ftStart(files) {
           : d.code === "EMPTY" ? L(`«${file.name}» خالی است.`, `“${file.name}” is empty.`)
           : d.code === "GONE" ? L("آزمایش نیمه‌کاره ماند و کیوسک آن را بست؛ دوباره بفرستید.", "The test was left half way and the kiosk closed it; send the files again.")
           : xhr.status === 413 ? L(`فایل‌ها روی هم بزرگ‌تر از ${num(ft.opts.max_mb)} مگابایت‌اند.`, `The files are larger than ${ft.opts.max_mb} MB together.`)
-          : d.message || (typeof d === "string" ? d : `HTTP ${xhr.status}`));
+          : apiError(xhr.status, data).message);
         return;
       }
       ft.id = data.id; ft.done += file.size; ft.sent = ft.done;
@@ -4311,7 +4476,7 @@ function ftPoll() {
     if (snap.phase === "done") { ft.running = false; if ($("#ft-body")) ftResult(); return; }
     if (snap.phase === "failed" || snap.phase === "cancelled") {
       ft.running = false;
-      if ($("#ft-body")) { ftEmpty(); if (snap.phase === "failed") toast(L(`آزمایش انجام نشد: ${snap.error || ""}`, `The test did not finish: ${snap.error || ""}`), "err"); }
+      if ($("#ft-body")) { ftEmpty(); if (snap.phase === "failed") toast(L(`آزمایش انجام نشد: ${said(snap.error)}`, `The test did not finish: ${said(snap.error)}`), "err"); }
       return;
     }
     if ($("#ft-body")) ftLiveUpdate();
@@ -4402,7 +4567,8 @@ function ftRule(res, f) {
     other: ["key", "warn", L(`محتوای واقعی فرمتی است که نقش «${role}» اجازه نمی‌دهد`, `The real content is a format role “${role}” does not allow`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
     archive: ["key", "warn", L("فایل فشرده باز نشد (رمز دارد، خراب است یا بیش از حد تودرتوست)", "The archive could not be opened (password, damaged or nested too deep)"), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role} › ${L("فایل‌های فشرده", "Archives")}`, L("رفتن به نقش", "Go to the role"), roleGo],
     size: ["key", "warn", L(`حجم فایل از سقف نقش «${role}» بیشتر است`, `The file is bigger than role “${role}” allows`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
-    active_content: ["key", "warn", L(`ماکرو و محتوای فعال در نقش «${role}» مجاز نیست`, `Macros and active content are not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    cdr: ["image", "warn", L("عکس بازسازی نشد، پس منتقل نمی‌شود", "The photo could not be rebuilt, so it is not transferred"), POL(PR, L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", text: L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)") }],
+    active_content: ["key", "warn", res.role.active_content_action === "clean" ? L("ماکرو و محتوای فعال این سند را نمی‌شود حذف کرد", "This document's macros and active content cannot be removed") : L(`ماکرو و محتوای فعال در نقش «${role}» مجاز نیست`, `Macros and active content are not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
 software: ["package", "warn", v === "held" ? L("نرم‌افزار سالم تا تأیید مدیر در کیوسک نگه داشته می‌شود", "Clean software waits on the kiosk for an administrator") : L("نرم‌افزار فقط وقتی منتقل می‌شود که همهٔ آنتی‌ویروس‌ها آن را سالم بدانند", "Software goes through only when every antivirus says clean"), L("تأیید نرم‌افزار", "Software approval"), L("رفتن به تأیید نرم‌افزار", "Go to software approval"), { page: "software" }],
     spoof_action: ["shield", "err", v === "strict_abort_rollback" ? L("فایل جعلی: کل انتقال متوقف شود", "Disguised file: stop the whole transfer") : L("فایل جعلی: فقط همان فایل قرنطینه شود", "Disguised file: quarantine only that file"), POL(T, L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="spoof_action"]' }],
     malware_action: ["bug", "err", v === "strict_abort_rollback" ? L("اگر حتی یک آنتی‌ویروس ویروس بیابد: کل انتقال متوقف شود", "If any engine finds a threat: stop the whole transfer") : L("اگر حتی یک آنتی‌ویروس ویروس بیابد: فقط همان فایل قرنطینه شود", "If any engine finds a threat: quarantine only that file"), POL(T, L("وقتی بدافزار پیدا شد", "When malware is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="malware_action"]' }],
@@ -4431,7 +4597,9 @@ function ftActions(res, f) {
   if (v === "pass") return [
     L(`کاری لازم نیست. کاربری با نقش «${role}» می‌تواند این فایل را به «${dest}» منتقل کند.`, `Nothing to do. A user with role “${role}” can transfer this file to “${dest}”.`),
     ...(f?.note ? [L("فایل با یک یادداشت منتقل می‌شود (پایین‌تر آمده است)؛ این یادداشت در گزارش انتقال هم ثبت می‌شود.", "The file goes through with a note (shown below); the note is also written to the transfer report.")] : []),
-    ...(f?.cdr ? [L("عکس پیش از رفتن به مقصد بازسازی می‌شود (CDR)؛ پس فایل مقصد بایت‌به‌بایت همان فایل اصلی نیست.", "The photo is rebuilt (CDR) before it is sent, so the copy is not byte-identical.")] : []),
+    ...(f?.rebuilt ? [L(`سند بدون محتوای فعال فرستاده می‌شود (حذف‌شده: ${f.rebuilt.removed.join("، ")}) و نامش در مقصد «${f.rebuilt.saved_as}» است.`, `The document is sent without its active content (removed: ${f.rebuilt.removed.join(", ")}) and is saved as “${f.rebuilt.saved_as}”.`)] : []),
+    ...(f?.trusted_publisher ? [L(`چون ناشر «${f.trusted_publisher}» مورد اعتماد است و امضا درست است، بدون انتظار می‌رود.`, `It goes through without waiting because its publisher “${f.trusted_publisher}” is trusted and the signature is correct.`)] : []),
+    ...(f?.cdr && !f?.rebuilt ? [L("عکس پیش از رفتن به مقصد بازسازی می‌شود (CDR)؛ پس فایل مقصد بایت‌به‌بایت همان فایل اصلی نیست.", "The photo is rebuilt (CDR) before it is sent, so the copy is not byte-identical.")] : []),
     L("اگر انتظار داشتید رد شود، فرمت‌های این نقش را در «نقش‌ها و فرمت‌ها» ببینید.", "If you expected it to be refused, check this role's formats in “Roles & formats”."),
   ];
   if (v === "infected") return [
@@ -4527,13 +4695,13 @@ function ftResult() {
     : top?.note ? (S.lang === "en" && top.note.real ? `Note: really ${top.note.real}; checked as what it is.` : top.note.text) : "";
   const engRows = engs.map((e) => `<div class="item"><span class="item-icon ${ftEngKind(e.verdict)}">${ic(ftEngIcon(e.verdict), "ic-sm")}</span>
       <div class="grow"><div class="item-title">${esc(e.name)}${e.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([e.db_version ? L(`بانک ویروس ${e.db_version}`, `database ${e.db_version}`) : "", e.ms ? ftSecs(e.ms) : ""].filter(Boolean).join(" · "))}</div>
-      ${e.threat ? `<div class="item-sub"><span class="mono ltr ft-threat">${esc(e.threat)}</span></div>` : ""}${e.details && e.verdict !== "clean" ? `<div class="item-sub">${esc(e.details)}</div>` : ""}</div>
+      ${e.threat ? `<div class="item-sub"><span class="mono ltr ft-threat">${esc(e.threat)}</span></div>` : ""}${e.details && e.verdict !== "clean" ? `<div class="item-sub">${esc(said(e.details))}</div>` : ""}</div>
       <span class="item-end">${stateChip(ftEngKind(e.verdict), ftEngLabel(e.verdict))}</span></div>`).join("")
     || `<div class="item no-icon"><div class="grow muted">${L("هیچ آنتی‌ویروسی روشن نیست؛ در انتقال واقعی هیچ فایلی منتقل نمی‌شود.", "No engine is enabled; a real transfer would send nothing.")}</div></div>`;
   const notInTransfer = f && f.in_transfer === false && f.scanned && engs.length;
   const filesList = res.files.length > 1 ? `<div><div class="ft-sec-head"><div class="section-title">${L("فایل‌های داخل فایل فشرده", "Files inside the archive")}</div><span class="ft-eng-sum muted small">${esc(L(`${num(res.files.length)} فایل`, `${res.files.length} files`))}</span></div>
     <div class="group ft-files">${res.files.slice(0, 200).map((x) => { const [kk, ll] = FT_OUTCOME()[x.outcome] || ["", x.outcome]; return `<div class="item"><span class="item-icon ${kk || "neutral"}">${ic(x.outcome === "pass" ? "check" : x.outcome === "infected" ? "bug" : x.outcome === "disguised" ? "shield-alert" : "alert", "ic-sm")}</span>
-      <div class="grow" style="min-width:0"><div class="item-title ltr truncate" dir="auto">${esc(x.path)}</div><div class="item-sub">${esc([bytes(x.size), x.outcome !== "pass" ? x.reason : (x.note?.text || "")].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow" style="min-width:0"><div class="item-title ltr truncate" dir="auto">${esc(x.path)}</div><div class="item-sub">${esc([bytes(x.size), x.outcome !== "pass" ? said(x.reason) : contentNote(x.note)].filter(Boolean).join(" · "))}</div></div>
       <span class="item-end">${stateChip(kk, ll)}</span></div>`; }).join("")}</div></div>` : "";
   const media = top?.media ? `<dt>${L("ساختار رسانه", "Media")}</dt><dd class="small ltr">${esc(JSON.stringify(top.media).slice(0, 300))}</dd>` : "";
   const tech = `<div class="group"><details class="ft-tech"><summary>${ic("chev-down", "ic-sm")}${L("جزئیات فنی (SHA-256، زمان، نسخه‌ها)", "Technical details (SHA-256, time, versions)")}</summary>
@@ -4541,12 +4709,12 @@ function ftResult() {
       <dt>${L("اندازه", "Size")}</dt><dd>${esc(bytes(res.size))}</dd>
       <dt>${L("مدت آزمایش", "Test time")}</dt><dd>${esc(duration(res.seconds))}</dd>
       <dt>${L("محتوای واقعی", "Real content")}</dt><dd class="ltr small">${esc((res.real || {}).label || "")} <span class="muted">(${esc((res.real || {}).id || "")})</span></dd>
-      ${f?.reason ? `<dt>${L("دلیل ثبت‌شده", "Recorded reason")}</dt><dd class="small" dir="auto">${esc(f.reason)}</dd>` : ""}
+      ${f?.reason ? `<dt>${L("دلیل ثبت‌شده", "Recorded reason")}</dt><dd class="small" dir="auto">${esc(said(f.reason))}</dd>` : ""}
       ${f?.active_content ? `<dt>${L("محتوای فعال", "Active content")}</dt><dd class="small ltr">${esc(f.active_content.join(", "))}</dd>` : ""}
       ${media}
       <dt>${L("تنظیمات بررسی", "Scan policy")}</dt><dd class="small ltr">malware_action=${esc(res.policy.malware_action)} · spoof_action=${esc(res.policy.spoof_action)} · unsupported_action=${esc(res.policy.unsupported_action)} · min_clean=${esc(res.policy.min_clean_verdicts_per_file)} · reject_trailing_data=${res.policy.reject_trailing_data} · cdr_images=${res.policy.cdr_images}</dd>
       <dt>${L("نقش", "Role")}</dt><dd class="small ltr">${esc(res.role.name)} · archives=${esc(res.role.archive_action)} · active_content=${esc(res.role.active_content_action)} · software=${esc(res.role.software_action)}</dd>
-      ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(p.reason)}</dd>`).join("")}
+      ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(said(p.reason))}</dd>`).join("")}
     </dl></details></div>`;
   const backBtn = many ? `<button type="button" class="btn btn-secondary btn-sm" id="ft-back">${ic("chev-right", "ic-sm flip")}<span>${L(`همهٔ ${num(ups.length)} فایل`, `All ${ups.length} files`)}</span></button>` : "";
   const manyNote = many ? `<div class="ft-note">${esc(all.start_problems.length ? L("این فایل با بقیهٔ فایل‌ها یک انتقال است و آن انتقال اصلاً شروع نمی‌شود؛ دلیلش در فهرست همهٔ فایل‌ها آمده است. این صفحه نشان می‌دهد خود این فایل چه حکمی می‌گرفت.", "This file is one transfer with the other files, and that transfer would not start; the reason is on the list of all files. This page shows the verdict this file itself would get.") : L(`این فایل با ${num(ups.length - 1)} فایل دیگر یک انتقال است؛ اینکه کل انتقال متوقف می‌شود یا ادامه می‌یابد به همهٔ آن‌ها بستگی دارد.`, `This file is one transfer with ${ups.length - 1} other file(s); whether the whole transfer stops or goes on depends on all of them.`))}</div>` : "";
@@ -4597,7 +4765,7 @@ function ftUpWhy(u, worst) {
   if (u.verdict === "disguised" && !u.match) return L(`در واقع ${ftRealName(u.real)}`, `really ${ftRealName(u.real)}`);
   if (u.verdict === "ignored") return L("فایل سیستمی؛ همیشه کنار گذاشته می‌شود", "a system file; always left out");
   if (u.verdict === "pass") return u.archive?.opened ? "" : ftRealName(u.real);
-  return worst?.reason || "";
+  return said(worst?.reason);
 }
 function ftResultMany() {
   const body = $("#ft-body"); if (!body) return;
@@ -4649,7 +4817,7 @@ function ftResultMany() {
       <dt>${L("مدت آزمایش", "Test time")}</dt><dd>${esc(duration(res.seconds))}</dd>
       <dt>${L("تنظیمات بررسی", "Scan policy")}</dt><dd class="small ltr">malware_action=${esc(res.policy.malware_action)} · spoof_action=${esc(res.policy.spoof_action)} · min_clean=${esc(res.policy.min_clean_verdicts_per_file)}</dd>
       <dt>${L("نقش", "Role")}</dt><dd class="small ltr">${esc(res.role.name)} · max_files=${esc(res.role.max_files_per_session || "∞")} · max_total_mb=${esc(res.role.max_session_size_mb || "∞")}</dd>
-      ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(p.reason)}</dd>`).join("")}
+      ${(res.start_problems || []).map((p) => `<dt>${L("مانع شروع", "Start problem")}</dt><dd class="small" dir="auto">${esc(p.code)}: ${esc(said(p.reason))}</dd>`).join("")}
     </dl></details></div>`;
   body.innerHTML = `${ftFileBar(ftBarFile(), `<button type="button" class="btn btn-secondary btn-sm" id="ft-change">${ic("sliders", "ic-sm")}<span>${L("تغییر نقش یا مقصد", "Change role or destination")}</span></button><button type="button" class="btn btn-primary btn-sm" id="ft-again">${ic("arrow-up", "ic-sm")}<span>${L("آزمایش فایل‌های دیگر", "Test other files")}</span></button>`)}
     <div class="ft-hero ${k}" role="status"><span class="h-icon">${ic(icon)}</span><div>
@@ -4693,28 +4861,6 @@ function ftChangeSheet() {
   $("#ft-rerun", root).addEventListener("click", () => { if (s?.close) s.close(); else $$("[data-close]", root).forEach((b) => b.click()); ftStart(ft.files); });
 }
 
-PAGES.quarantine = async (box) => {
-  const rows = await api("/api/admin/quarantine?limit=300");
-  const live = rows.filter((r) => r.status !== "purged");
-  box.innerHTML = `${pageHead(L("قرنطینه", "Quarantine"), L("فایل‌های آلوده یا جعلی، رمزگذاری‌شده و جدا از همه‌چیز نگه داشته می‌شوند و بعد از مدتی که تعیین کرده‌اید خودکار پاک می‌شوند.", "Infected or disguised files are kept encrypted and isolated, and deleted automatically after the set time."))}
-    ${rows.length ? `<div class="group">${rows.map((r) => `<div class="item">
-      <span class="item-icon ${r.status === "purged" ? "neutral" : "err"}">${ic(r.threat_type === "spoof" ? "octagon" : "bug", "ic-sm")}</span>
-      <div class="grow" style="min-width:0">
-        <div class="row wrap"><span class="item-title truncate">${esc(r.original_path.split("/").pop())}</span>${r.status === "purged" ? stateChip("", L("پاک شده", "Deleted")) : stateChip("err", r.threat_name || r.threat_type)}${r.encrypted ? stateChip("", L("رمزنگاری شده", "Encrypted")) : ""}</div>
-        <div class="item-sub">${esc(r.username)} · ${esc(when(r.created_at))} · ${L("یافته", "found by")} ${esc(r.detected_by || "—")} · ${esc(bytes(r.size_bytes))}</div>
-        <div class="item-sub mono small" style="overflow-wrap:anywhere">${esc(r.sha256)}</div>
-        ${r.status !== "purged" && r.purge_after ? `<div class="item-sub">${L("پاک شدن خودکار", "Deleted automatically")} ${esc(when(r.purge_after))}</div>` : ""}
-      </div>
-      <span class="item-end">${r.status === "purged" ? "" : `<button type="button" class="btn btn-danger-text btn-sm" data-purge="${r.id}">${ic("trash", "ic-sm")}<span>${L("پاک کردن", "Delete")}</span></button>`}</span></div>`).join("")}</div>`
-    : `<div class="card">${emptyState("check-circle", L("قرنطینه خالی است", "Quarantine is empty"), L("تا حالا هیچ فایل آلوده یا جعلی‌ای پیدا نشده است.", "No infected or disguised file has been found."))}</div>`}
-    ${live.length ? `<p class="hint" style="margin-top:12px">${ic("lock", "ic-sm")} ${L("بیرون آوردن فایل از قرنطینه فقط روی خود دستگاه و با تأیید یک نفر دوم ممکن است.", "Taking a file out of quarantine needs a second confirmation on the appliance itself.")}</p>` : ""}`;
-  $$("[data-purge]", box).forEach((b) => b.addEventListener("click", async () => {
-    const r = rows.find((x) => x.id === Number(b.dataset.purge));
-    if (!(await confirmSheet({ title: L("این فایل برای همیشه پاک شود؟", "Delete this file for good?"), text: L("کلید رمز این فایل هم از بین می‌رود، پس حتی اگر نسخه پشتیبانی از آن باشد، دیگر باز نمی‌شود.", "Its encryption key is destroyed too, so even a backup copy can no longer be opened."), details: esc(r.original_path), confirm: L("پاک کردن", "Delete"), danger: true }))) return;
-    try { await api(`/api/admin/quarantine/${r.id}`, { method: "DELETE" }); toast(L("فایل پاک شد.", "File deleted."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
-  }));
-};
-
 /* ---------------------------------------------------------------- software approval (2.15, "hold and release")
  * A software file (program, installer, script, disk image, firmware) that every antivirus called clean is kept on
  * the kiosk, encrypted, until an administrator decides. The card shows what is needed to decide: who brought it,
@@ -4746,12 +4892,25 @@ function swKindText(info) {
 function swSignText(info) {
   if (info?.kind !== "pe") return `<span class="muted">${L("برای این نوع فایل بررسی نمی‌شود", "Not checked for this kind of file")}</span>`;
   const sg = info.signature || {};
+  if (sg.check?.state) return swCheckedSign(sg.check);
   if (sg.state === "named" && sg.publisher) {
     return `${stateChip("tint", L("امضا دارد", "Signed"))} <bdi dir="ltr">${esc(sg.publisher)}</bdi>${sg.issuer ? ` <span class="muted small">(${L("صادرکننده", "issuer")}: <bdi dir="ltr">${esc(sg.issuer)}</bdi>${sg.valid_until ? ` · ${L("تا", "until")} ${esc(sg.valid_until)}` : ""})</span>` : ""}
       <div class="small muted">${L("این نام از خود امضا خوانده شده است. کیوسک بدون اینترنت درستی امضا را بررسی نمی‌کند؛ اگر نام ناشر برایتان مهم است، کد فایل را با کدی که سازنده منتشر کرده مقایسه کنید.", "This name is read from the signature itself. Offline, the kiosk does not verify the signature; if the publisher matters, compare the file code with the one the vendor published.")}</div>`;
   }
   if (sg.state === "unreadable") return stateChip("warn", L("امضا دارد ولی خوانده نشد", "Has a signature that could not be read"));
   return stateChip("warn", L("امضای دیجیتال ندارد", "Not signed"));
+}
+/* 2.17: the signature is checked on the kiosk itself (scanners/authenticode.py) */
+function swCheckedSign(c) {
+  const [kind, label, note] = {
+    valid: ["ok", L("امضا درست است", "Correct signature"), c.known ? L("فایل بعد از امضا تغییر نکرده و صادرکننده گواهی شناخته‌شده است.", "The file was not changed after signing and the certificate comes from a known authority.") : L("فایل بعد از امضا تغییر نکرده است، ولی صادرکننده گواهی در فهرست این دستگاه نیست؛ نام ناشر را با سایت سازنده مقایسه کنید.", "The file was not changed after signing, but the certificate's authority is not in this device's list; compare the publisher with the vendor's site.")],
+    changed: ["err", L("فایل بعد از امضا تغییر کرده", "Changed after signing"), L("تأییدش نکنید؛ این فایل همانی نیست که سازنده امضا کرده است.", "Do not approve it: this is not the file the vendor signed.")],
+    damaged: ["err", L("امضا خراب است", "Damaged signature"), ""], certificate: ["warn", L("گواهی امضا معتبر نیست", "The signing certificate is not valid"), ""],
+    weak: ["warn", L("امضا با روش قدیمی و ناامن", "Signed with an old, unsafe method"), ""], unsupported: ["warn", L("نوع این امضا را کیوسک نمی‌تواند بررسی کند", "The kiosk cannot check this kind of signature"), ""],
+    none: ["warn", L("امضای دیجیتال ندارد", "Not signed"), ""],
+  }[c.state] || ["warn", c.state, ""];
+  const who = c.publisher && c.state !== "none" ? ` <bdi dir="ltr">${esc(c.publisher)}</bdi>${c.issuer ? ` <span class="muted small">(${L("صادرکننده", "issuer")}: <bdi dir="ltr">${esc(c.issuer)}</bdi>${c.signed_at ? ` · ${L("زمان امضا", "signed")} ${esc(when(c.signed_at))}` : ""})</span>` : ""}` : "";
+  return `${stateChip(kind, label)}${who}${note ? `<div class="small muted">${note}</div>` : ""}`;
 }
 function swHistoryText(h) {
   if (!h) return "";
@@ -4799,6 +4958,7 @@ function swRequestCard(r, me, admins) {
       ${blockedSelf ? `<div class="small" style="color:var(--warn);margin-top:10px">${L("این فایل را خودتان آورده‌اید؛ یک مدیر دیگر باید تأییدش کند.", "You brought this file; another administrator must approve it.")}</div>` : ""}
       <div class="row wrap" style="gap:8px;margin-top:12px">
         ${canApprove ? `<button type="button" class="btn btn-primary" data-sw-approve="${r.id}">${ic("check", "ic-sm")}<span>${last ? L("تأیید و ارسال به مقصد", "Approve and send") : L(`تأیید (${num(got + 1)} از ${num(r.approvals_needed)})`, `Approve (${got + 1} of ${r.approvals_needed})`)}</span></button>` : ""}
+        ${info.signature?.check?.state === "valid" ? `<button type="button" class="btn btn-secondary" data-sw-trust="${r.id}">${ic("shield", "ic-sm")}<span>${L("اعتماد به این ناشر…", "Trust this publisher…")}</span></button>` : ""}
         <button type="button" class="btn btn-danger-text" data-sw-reject="${r.id}">${ic("x", "ic-sm")}<span>${L("رد و پاک کردن", "Turn down and delete")}</span></button>
       </div>` : ""}
   </div>`;
@@ -4836,6 +4996,7 @@ PAGES.software = async (box) => {
         ${r.status === "rejected" || r.status === "revoked" ? "" : `<button type="button" class="btn btn-danger-text btn-sm" data-sreject="${r.id}">${ic("x", "ic-sm")}<span>${r.status === "approved" ? L("لغو تأیید", "Revoke") : L("رد", "Turn down")}</span></button>`}</span></div>`;
     }).join("")}</div>`
     : `<div class="card">${emptyState("package", L("فهرست خالی است", "The list is empty"), L("با «فقط همین یک بار» چیزی به این فهرست اضافه نمی‌شود. برای فایلی که مرتب لازم است، هنگام تأیید گزینه «از این به بعد هم مجاز باشد» را بزنید یا با «افزودن با کد فایل» از قبل اضافه‌اش کنید.", "“This once” adds nothing here. For a file needed often, choose “from now on” when approving, or add it in advance with “Add by file code”."))}</div>`}
+    ${publishersHtml(data, roleNames, me)}
     ${(data.closed || []).length ? `<details class="fold" style="margin-top:18px"><summary><span class="item-icon neutral">${ic("history", "ic-sm")}</span><span class="grow item-title">${L("درخواست‌های بسته‌شده", "Closed requests")} (${num(data.closed.length)})</span>${ic("chev-down", "chev")}</summary>
       <div class="fold-body"><div class="group">${data.closed.map((r) => {
         const [k, label] = SW_REQ_STATUS()[r.status] || ["", r.status];
@@ -4844,6 +5005,7 @@ PAGES.software = async (box) => {
           <span class="item-end">${stateChip(k, label)}</span></div>`;
       }).join("")}</div></div></details>` : ""}`;
   $("#add-soft").addEventListener("click", () => softwareSheet(data.software_roles || []));
+  bindPublishers(box, data);
   const find = (id) => reqs.find((x) => x.id === Number(id));
   $$("[data-sw-scope]", box).forEach((g) => $$("[data-scope]", g).forEach((b) => b.addEventListener("click", () => $$("[data-scope]", g).forEach((x) => x.setAttribute("aria-checked", String(x === b))))));
   $$("[data-sw-approve]", box).forEach((b) => b.addEventListener("click", (e) => {
@@ -4885,6 +5047,45 @@ PAGES.software = async (box) => {
     try { await api(`/api/admin/software/${r.id}/reject`, { method: "POST", json: {} }); toast(L("ثبت شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 };
+/* 2.17: every program with a correct signature of a trusted publisher goes through without waiting */
+function publishersHtml(data, roleNames, me) {
+  const list = data.publishers || [];
+  return `<div class="section-title" style="margin-top:18px" id="sw-publishers">${L("ناشران مورد اعتماد", "Trusted publishers")}</div>
+    <div class="small muted" style="margin-bottom:8px">${L("هر برنامه ویندوز که امضای درست یکی از این ناشران را داشته باشد بدون انتظار منتقل می‌شود، به شرط این‌که همه آنتی‌ویروس‌ها سالم بدانند. ناشر را از روی درخواست یک فایل اضافه کنید.", "Any Windows program with a correct signature of one of these publishers goes through without waiting, as long as every antivirus says clean. Add a publisher from the request of a file.")}</div>
+    ${list.length ? `<div class="group">${list.map((p) => `<div class="item"><span class="item-icon ${p.status === "approved" ? "ok" : "warn"}">${ic("shield", "ic-sm")}</span><div class="grow" style="min-width:0">
+      <div class="row wrap"><span class="item-title"><bdi dir="ltr">${esc(p.publisher)}</bdi></span>${p.status === "approved" ? stateChip("ok", L("مورد اعتماد", "Trusted")) : stateChip("tint", L("منتظر تأیید دوم", "Waiting for a second approval"))}</div>
+      <div class="item-sub">${L("برای", "For")}: ${esc(roleNames(p.roles))} · ${p.used_count ? L(`${num(p.used_count)} فایل تا حالا، آخرین بار ${when(p.last_used_at)}`, `${p.used_count} file(s) so far, last ${when(p.last_used_at)}`) : L("هنوز به کار نرفته", "not used yet")}</div>
+      <div class="item-sub">${L("صادرکننده گواهی", "Certificate from")}: <bdi dir="ltr">${esc(p.pin?.issuer || "")}</bdi> · ${L("ثبت: ", "Added by: ")}<bdi>${esc(p.proposed_by)}</bdi>${p.approved_by && p.approved_by !== p.proposed_by ? ` · ${L("تأیید: ", "approved by: ")}<bdi>${esc(p.approved_by)}</bdi>` : ""}</div></div>
+      <span class="item-end row" style="gap:6px">${p.status === "pending" && p.proposed_by !== me ? `<button type="button" class="btn btn-secondary btn-sm" data-pub-ok="${p.id}">${ic("check", "ic-sm")}<span>${L("تأیید دوم", "Second approval")}</span></button>` : ""}<button type="button" class="btn btn-danger-text btn-sm" data-pub-off="${p.id}">${ic("x", "ic-sm")}<span>${L("پایان اعتماد", "Stop trusting")}</span></button></span></div>`).join("")}</div>`
+      : `<div class="card">${emptyState("shield", L("هنوز ناشری نیست", "No publisher yet"), L("وقتی برنامه‌ای با امضای درست منتظر تأیید باشد، دکمه «اعتماد به این ناشر» را کنارش می‌بینید.", "When a program with a correct signature waits for approval, it has a “Trust this publisher” button."))}</div>`}`;
+}
+function bindPublishers(box, data) {
+  const act = async (fn, done) => { try { await fn(); toast(done, "ok"); drawPage(); } catch (err) { toast(err.message, "err"); } };
+  $$("[data-pub-ok]", box).forEach((b) => b.addEventListener("click", () => act(() => api(`/api/admin/software/publishers/${b.dataset.pubOk}/approve`, { method: "POST" }), L("ثبت شد؛ ناشر از همین حالا مورد اعتماد است.", "Saved; the publisher is trusted from now on."))));
+  $$("[data-pub-off]", box).forEach((b) => b.addEventListener("click", async () => {
+    const p = data.publishers.find((x) => x.id === Number(b.dataset.pubOff));
+    if (await confirmSheet({ title: L(`اعتماد به «${p.publisher}» تمام شود؟`, `Stop trusting “${p.publisher}”?`), text: L("از همین حالا برنامه‌های این ناشر هم منتظر تأیید می‌مانند. فایل‌هایی که قبلاً رفته‌اند دست نمی‌خورند.", "From now on this publisher's programs wait for approval too. Files already sent are not affected."), confirm: L("پایان اعتماد", "Stop trusting"), danger: true }))
+      await act(() => api(`/api/admin/software/publishers/${p.id}`, { method: "DELETE" }), L("ثبت شد.", "Saved."));
+  }));
+  $$("[data-sw-trust]", box).forEach((b) => b.addEventListener("click", () => trustSheet(data.requests.find((x) => x.id === Number(b.dataset.swTrust)), data.software_roles || [])));
+}
+function trustSheet(r, roles) {
+  const c = r.info.signature.check;
+  const s = sheet({ title: L("اعتماد به این ناشر", "Trust this publisher"), sub: `<bdi dir="ltr">${esc(c.publisher)}</bdi>`,
+    body: `<p class="muted">${L("از این به بعد هر برنامه ویندوز با امضای درست همین ناشر، بدون انتظار منتقل می‌شود؛ نه فقط این فایل. آنتی‌ویروس‌ها همچنان همه را بررسی می‌کنند.", "From now on every Windows program with a correct signature of this publisher goes through without waiting, not only this file. The antivirus engines still check them all.")}</p>
+      ${c.known ? "" : `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${L("صادرکننده گواهی این ناشر در فهرست این دستگاه نیست. فقط اگر مطمئنید گواهی مال خود سازنده است (مثلاً برنامه داخلی سازمان) ادامه دهید.", "The authority of this certificate is not in this device's list. Go on only if you are sure it belongs to the vendor (for example your organisation's own program).")}</div></div></div>`}
+      <div class="section-title">${L("برای کدام نقش‌ها", "For which roles")}</div>
+      <div class="group">${roles.map((x) => toggleRow(`tp-${x.name}`, esc(x.label), x.approvals >= 2 ? L("دو مدیر لازم است", "needs two administrators") : "", x.name === r.user_role)).join("")}</div>${errLine("tp-err")}`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="tp-ok">${L("اعتماد", "Trust")}</button>` });
+  $("#tp-ok", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ثبت…", "Saving…"), async () => {
+    const pick = roles.filter((x) => checked(`tp-${x.name}`)).map((x) => x.name);
+    if (!pick.length) { showErr("tp-err", s.el, L("دست‌کم یک نقش را انتخاب کنید.", "Choose at least one role.")); return; }
+    try {
+      const p = await api("/api/admin/software/publishers", { method: "POST", json: { request_id: r.id, roles: pick } });
+      s.close(); toast(p.status === "approved" ? L("ناشر مورد اعتماد شد. همین فایل را هم جدا تأیید کنید.", "The publisher is trusted. Approve this waiting file too.") : L("ثبت شد؛ یک مدیر دیگر هم باید تأیید کند.", "Saved; another administrator must approve too."), "ok"); drawPage();
+    } catch (ex) { showErr("tp-err", s.el, ex.message); }
+  }));
+}
 function softwareSheet(roles) {
   const strict = roles.some((r) => r.approvals >= 2);
   const s = sheet({
@@ -4915,7 +5116,7 @@ function softwareSheet(roles) {
  * The local administrator's console for a kiosk that is cut off: health, network (with automatic undo),
  * ping / traceroute, reachability of everything the kiosk depends on, diagnostic export, restart / shut down
  * and the admin terminal. Everything works without the network; every action is audited on the server. */
-const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["tools", L("عیب‌یابی", "Troubleshoot")],
+const SYS_TABS = () => [["status", L("وضعیت", "Status")], ["network", L("شبکه", "Network")], ["host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS")], ["backup", L("پشتیبان", "Backups")], ["tools", L("عیب‌یابی", "Troubleshoot")],
   ["maint", L("نگه‌داری", "Maintenance")], ["terminal", L("ترمینال", "Terminal")], ["sysset", L("قواعد ایمنی", "Safety rules")]];
 const SERVICE_NAMES = () => ({
   "kiosk-mav": L("برنامه اصلی Kiosk-MAV", "Kiosk-MAV service"), "kiosk-mav-helperd": L("برنامه کمکی سیستم", "System helper"),
@@ -4958,9 +5159,9 @@ function bindPending(box) {
 }
 PAGES.system = async (box) => {
   const t = tabs("system", SYS_TABS());
-  const head = pageHead(L("سیستم و شبکه", "System & network"), appRole() === "kiosk" ? L("وضعیت، شبکه و عیب‌یابی همین کیوسک. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود کیوسک به این بخش دسترسی دارد.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin.")
+  const head = pageHead(L("سیستم و شبکه", "System & network"), appRole() === "kiosk" ? LM("وضعیت، شبکه و عیب‌یابی همین کیوسک. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود کیوسک به این بخش دسترسی دارد.", "Health, network and troubleshooting for this kiosk; works even when the network is down, at the kiosk's own screen with a local admin.")
     : L("وضعیت، شبکه و عیب‌یابی همین سرور. حتی وقتی شبکه قطع است، مدیر محلی از روی صفحه خود سرور به این بخش دسترسی دارد.", "Health, network and troubleshooting for this server; works even when the network is down, at the server's own screen with a local admin."));
-  const draw = { status: sysStatus, network: sysNetwork, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
+  const draw = { status: sysStatus, network: sysNetwork, host: sysHost, backup: sysBackups, tools: sysTools, maint: sysMaint, terminal: sysTerminal, sysset: sysSettings }[t.cur] || sysStatus;
   await draw(box, head + t.html);
   bindTabs(box, "system");
   bindPending(box);
@@ -4989,7 +5190,7 @@ async function sysStatus(box, top) {
       <div class="kpi ${h.cpu.percent > 90 ? "warn" : ""}"><div class="k-label">${L("پردازنده", "CPU")}</div><div class="k-value">${pct(h.cpu.percent)}</div><div class="k-hint">${L(`${num(h.cpu.count)} هسته · میزان مشغولی ${num(h.cpu.load[0] || 0, { maximumFractionDigits: 2 })}`, `${h.cpu.count} cores · load ${(h.cpu.load[0] || 0).toFixed(2)}`)}</div></div>
       <div class="kpi ${mem.used_percent > 90 ? "warn" : ""}"><div class="k-label">${L("حافظه (RAM)", "Memory (RAM)")}</div><div class="k-value">${pct(mem.used_percent)}</div><div class="k-hint">${L(`${bytes(mem.available)} آزاد از ${bytes(mem.total)}`, `${bytes(mem.available)} free of ${bytes(mem.total)}`)}</div></div>
       <div class="kpi ${disk.used_percent > 90 ? "err" : disk.used_percent > 80 ? "warn" : ""}"><div class="k-label">${L("دیسک داده", "Data disk")}</div><div class="k-value">${pct(disk.used_percent)}</div><div class="k-hint">${L(`${bytes(disk.free)} آزاد`, `${bytes(disk.free)} free`)}</div></div>
-      <div class="kpi"><div class="k-label">${L("روشن از", "Up for")}</div><div class="k-value" style="font-size:20px">${h.uptime_seconds != null ? duration(h.uptime_seconds) : "—"}</div><div class="k-hint">${temp > -999 ? L(`دما ${num(temp)}°`, `${temp}°C`) : esc(h.kernel)}</div></div>
+      <div class="kpi"><div class="k-label">${L("روشن از", "Up for")}</div><div class="k-value" style="font-size:20px">${h.uptime_seconds != null ? duration(h.uptime_seconds) : "—"}</div><div class="k-hint">${temp > -999 ? L(`دما ${num(temp)}°`, `${temp}°C`) : `<bdi dir="ltr">${esc(h.kernel)}</bdi>`}</div></div>
     </div>
     <div class="cols">
       <div><div class="section-title">${L("سرویس‌ها", "Services")}${badSvc.length ? ` · ${num(badSvc.length)} ${L("مشکل", "problem(s)")}` : ""}</div>
@@ -4998,10 +5199,10 @@ async function sysStatus(box, top) {
           <span class="item-end">${stateChip(ok ? "ok" : s.state === "failed" || s.essential ? "err" : "off", ok ? L("در حال اجرا", "Running") : s.state === "failed" ? L("خطا", "Failed") : s.state === "missing" ? L("نصب نیست", "Not installed") : s.state === "unknown" ? L("نامعلوم", "Unknown") : L("متوقف", "Stopped"))}</span></div>`; }).join("")}</div></div>
       <div><div class="section-title">${L("ساعت و سیستم", "Time and system")}</div>
         <div class="card"><dl class="kv">
-          <dt>${L("ساعت کیوسک", "Kiosk time")}</dt><dd>${esc(when(tm.utc))} <span class="faint small">(${esc(tm.timezone || "")})</span></dd>
+          <dt>${LM("ساعت کیوسک", "Kiosk time")}</dt><dd>${esc(when(tm.utc))} <span class="faint small">(${esc(tm.timezone || "")})</span></dd>
           <dt>${L("همگام با ساعت شبکه (NTP)", "In sync with network time (NTP)")}</dt><dd>${tm.ntp_synced == null ? "—" : tm.ntp_synced ? stateChip("ok", L("بله", "Yes")) : stateChip("warn", L("خیر", "No"))}</dd>
           <dt>${L("نام دستگاه", "Host name")}</dt><dd class="mono">${esc(h.hostname)}</dd>
-          <dt>${L("سیستم‌عامل", "Operating system")}</dt><dd>${esc(h.os || "—")} · <span class="mono">${esc(h.kernel)}</span></dd>
+          <dt>${L("سیستم‌عامل", "Operating system")}</dt><dd><bdi dir="ltr">${esc(h.os || "—")}</bdi> · <bdi class="mono" dir="ltr">${esc(h.kernel)}</bdi></dd>
           <dt>Kiosk-MAV</dt><dd class="mono">${esc(h.version)}</dd>
           ${appRole() === "kiosk" ? `<dt>${L("انتقال در حال اجرا", "Transfers running")}</dt><dd>${num(h.active_transfers)}</dd>` : ""}
         </dl>
@@ -5023,19 +5224,19 @@ function ifaceRow(i, n) {
     <span class="item-icon ${kind}">${ic(i.kind === "wifi" ? "globe" : "server", "ic-sm")}</span>
     <div class="grow" style="min-width:0">
       <div class="row wrap"><span class="item-title mono">${esc(i.name)}</span>
-        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل است، ولی نشانی IP ندارد", "Cable in, no address")) : stateChip("off", L("کابل وصل نیست", "No cable"))}
+        ${i.carrier && i.ipv4.length ? stateChip("ok", L("وصل", "Connected")) : i.carrier ? stateChip("warn", L("کابل وصل است، ولی نشانی IP ندارد", "Cable in, no address")) : stateChip("off", i.kind === "wifi" ? L("به Wi-Fi وصل نیست", "Not on a network") : L("کابل وصل نیست", "No cable"))}${i.configured?.ssid ? stateChip("", i.configured.ssid) : ""}
         ${mode ? stateChip("", mode) : ""}${i.speed_mbps ? `<span class="faint small">${num(i.speed_mbps)} Mb/s</span>` : ""}</div>
       <div class="item-sub">IP <bdi class="mono">${esc(i.ipv4.join(", ") || "—")}</bdi> · ${L("دروازه", "Gateway")} <bdi class="mono">${esc(i.gateway || c.gateway || "—")}</bdi> · DNS <bdi class="mono">${esc(((n.dns.per_link || {})[i.name] || c.dns || n.dns.servers || []).join(", ") || "—")}</bdi></div>
       <div class="item-sub faint">MAC <bdi class="mono">${esc(i.mac || "—")}</bdi>${i.ipv6.length ? ` · IPv6 <bdi class="mono">${esc(i.ipv6.join(", "))}</bdi>` : ""}${c.backend ? ` · ${esc(c.backend)}` : ""}</div>
-      ${c.error ? `<div class="item-sub" style="color:var(--warn)">${esc(c.error)}</div>` : ""}
+      ${c.error ? `<div class="item-sub" style="color:var(--warn)">${esc(said(c.error))}</div>` : ""}
     </div>
-    <span class="item-end">${n.can_change && !n.pending ? `<button type="button" class="btn btn-secondary btn-sm" data-iface="${esc(i.name)}">${ic("sliders", "ic-sm")}<span>${L("تغییر", "Change")}</span></button>` : ""}</span></div>`;
+    <span class="item-end">${n.can_change && !n.pending ? `${i.kind === "wifi" ? `<button type="button" class="btn btn-secondary btn-sm" data-wifi="${esc(i.name)}">${ic("globe", "ic-sm")}<span>${L("Wi-Fi…", "Wi-Fi…")}</span></button> ` : ""}<button type="button" class="btn btn-secondary btn-sm" data-iface="${esc(i.name)}">${ic("sliders", "ic-sm")}<span>${L("تغییر", "Change")}</span></button>` : ""}</span></div>`;
 }
 async function sysNetwork(box, top) {
   const n = await api("/api/admin/system/network");
   sysPending = n.pending;
-  const blocked = !n.can_change ? `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("تغییر شبکه فقط روی صفحه خود کیوسک", "Network changes only at the kiosk's own screen")}</div><div class="b-text">${L("شما از رایانه دیگری وصل هستید. برای امنیت، تغییر IP و DNS از راه دور بسته است (این را می‌شود در «قواعد ایمنی» همین صفحه عوض کرد).", "You are connected from another computer. For safety, changing IP and DNS remotely is off (it can be changed under “Settings” on this page).")}</div></div></div>` : "";
-  const nohelper = !n.helper ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("برنامه کمکی سیستم در دسترس نیست", "The system helper is not available")}</div><div class="b-text">${L("وضعیت را می‌بینید، ولی تغییر شبکه، پینگ، خاموش و روشن کردن و گزارش سیستم کار نمی‌کند. روی خود کیوسک این دستور را اجرا کنید: sudo systemctl restart kiosk-mav-helperd", "You can see the status, but changing the network, power actions and the system journal need it. On the kiosk: sudo systemctl restart kiosk-mav-helperd")}</div></div></div>` : n.backend === "none" ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("برنامه مدیریت شبکه‌ای که کیوسک بشناسد پیدا نشد", "No supported network manager found")}</div><div class="b-text">${L("برای تغییر شبکه، NetworkManager یا netplan باید روی دستگاه باشد.", "Changing the network needs NetworkManager or netplan.")}</div></div></div>` : "";
+  const blocked = !n.can_change ? `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${LM("تغییر شبکه فقط روی صفحه خود کیوسک", "Network changes only at the kiosk's own screen")}</div><div class="b-text">${L("شما از رایانه دیگری وصل هستید. برای امنیت، تغییر IP و DNS از راه دور بسته است (این را می‌شود در «قواعد ایمنی» همین صفحه عوض کرد).", "You are connected from another computer. For safety, changing IP and DNS remotely is off (it can be changed under “Settings” on this page).")}</div></div></div>` : "";
+  const nohelper = !n.helper ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("برنامه کمکی سیستم در دسترس نیست", "The system helper is not available")}</div><div class="b-text">${LM("وضعیت را می‌بینید، ولی تغییر شبکه، پینگ، خاموش و روشن کردن و گزارش سیستم کار نمی‌کند. روی خود کیوسک این دستور را اجرا کنید: sudo systemctl restart kiosk-mav-helperd", "You can see the status, but changing the network, power actions and the system journal need it. On the kiosk: sudo systemctl restart kiosk-mav-helperd")}</div></div></div>` : n.backend === "none" ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${LM("برنامه مدیریت شبکه‌ای که کیوسک بشناسد پیدا نشد", "No supported network manager found")}</div><div class="b-text">${L("برای تغییر شبکه، NetworkManager یا netplan باید روی دستگاه باشد.", "Changing the network needs NetworkManager or netplan.")}</div></div></div>` : "";
   const lr = n.last_rollback;
   box.innerHTML = `${top}<div class="stack">
     ${pendingBanner(n.pending)}${blocked}${nohelper}
@@ -5050,6 +5251,7 @@ async function sysNetwork(box, top) {
     </dl></div>
   </div>`;
   $$("[data-iface]", box).forEach((b) => b.addEventListener("click", () => networkSheet(n.interfaces.find((i) => i.name === b.dataset.iface), n)));
+  $$("[data-wifi]", box).forEach((b) => b.addEventListener("click", () => wifiSheet(n.interfaces.find((i) => i.name === b.dataset.wifi))));
 }
 function networkSheet(i, n) {
   const c = i.configured || {};
@@ -5067,15 +5269,17 @@ function networkSheet(i, n) {
       </div>
       <div id="nw-dhcp" class="banner info" ${mode === "dhcp" ? "" : "hidden"}>${ic("info")}<div class="b-body"><div class="b-text">${L("نشانی IP، ماسک و دروازه را شبکه خودکار (با DHCP) می‌دهد و اینجا نمی‌شود عوضشان کرد. برای نوشتن دستی نشانی، «دستی (IP ثابت)» را انتخاب کنید.", "The IP address, mask and gateway come from the network's DHCP server and cannot be typed here. To type an address, choose “Manual (static IP)”.")}${i.ipv4[0] ? ` ${L("نشانی فعلی:", "Current address:")} <bdi class="mono">${esc(i.ipv4[0])}</bdi>` : ""}</div></div></div>
       ${field(L("سرورهای DNS (اختیاری)", "DNS servers (optional)"), `<input class="input ltr" id="nw-dns" value="${esc(dns0)}" placeholder="192.168.10.1, 10.0.0.53" />`, L("حداکثر سه نشانی، که با کاما جدا شده باشند. در حالت خودکار اگر خالی بماند، همان DNS که شبکه می‌دهد به کار می‌رود.", "Up to three addresses, comma separated. Empty with automatic means the DNS the network hands out."))}
-      <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${L(`بعد از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شده)، تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک در این فاصله دوباره راه‌اندازی شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
+      ${v6Fields(i)}
+      <div class="banner info" style="margin-top:4px">${ic("undo")}<div class="b-body"><div class="b-text">${LM(`بعد از اعمال، ${num(n.rollback_seconds)} ثانیه فرصت دارید «نگه‌داشتن» را بزنید؛ اگر نزنید (مثلاً چون ارتباط قطع شده)، تنظیمات قبلی خودکار برمی‌گردد، حتی اگر کیوسک در این فاصله دوباره راه‌اندازی شود.`, `After applying you have ${n.rollback_seconds} seconds to tap “Keep”; if you don't (for example because the connection dropped), the previous settings come back by themselves, even across a restart.`)}</div></div></div>
       <div class="missing-line hidden" id="nw-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="nw-apply">${L("اعمال", "Apply")}</button>`,
   });
   $$("[data-m]", s.el).forEach((b) => b.addEventListener("click", () => { mode = b.dataset.m; $$("[data-m]", s.el).forEach((x) => x.setAttribute("aria-checked", String(x === b))); $("#nw-static", s.el).hidden = mode !== "static"; $("#nw-dhcp", s.el).hidden = mode !== "dhcp"; }));
+  bindV6(s.el);
   $("#nw-apply", s.el).addEventListener("click", async (e) => {
     const err = $("#nw-err", s.el);
     const st = mode === "static";
-    const body = { iface: i.name, mode, address: st ? val("nw-addr").trim() : "", prefix: st ? val("nw-prefix").trim() : "", gateway: st ? val("nw-gw").trim() : "", dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean) };
+    const body = { iface: i.name, mode, address: st ? val("nw-addr").trim() : "", prefix: st ? val("nw-prefix").trim() : "", gateway: st ? val("nw-gw").trim() : "", dns: val("nw-dns").split(/[\s,،]+/).map((x) => x.trim()).filter(Boolean), ...readV6() };
     if (mode === "static" && (!body.address || !body.prefix)) { err.textContent = L("برای IP ثابت، نشانی IP و ماسک لازم است.", "A static IP needs the address and the mask."); err.classList.remove("hidden"); return; }
     if (!(await confirmSheet({ title: L("تنظیمات شبکه اعمال شود؟", "Apply the network settings?"), text: L("شبکه چند ثانیه قطع می‌شود. اگر از رایانه دیگری وصل هستید، شاید لازم باشد با نشانی تازه دوباره وصل شوید.", "The network drops for a few seconds. If you are connected from another computer, you may need to reconnect at the new address."), confirm: L("اعمال", "Apply") }))) return;
     await busy(e.currentTarget, L("در حال اعمال…", "Applying…"), async () => {
@@ -5095,13 +5299,13 @@ function reachReason(x) {
   if (x.step === "config") return x.note === "ksc" ? L("نشانی کنسول کسپرسکی (KSC) را در «تنظیمات › مقصدهای دیگر» بنویسید، مثلاً ksc.example.local:13000", "Add the Kaspersky Security Center address under “Settings › Other targets”, e.g. ksc.example.local:13000") : L("نشانی تنظیم نشده", "No address set");
   if (x.step === "dns") return L("نام پیدا نشد (DNS کار نمی‌کند یا نام غلط است)", "Name not found (DNS is not working or the name is wrong)");
   if (x.step === "tcp") return L(`سرور جواب نداد یا پورت ${num(x.port, { useGrouping: false })} بسته است (شاید فایروال جلویش را گرفته)`, `The server did not answer or port ${x.port} is closed (firewall?)`) + (x.error ? ` · ${x.error}` : "");
-  if (x.step === "tls") return L("اتصال امن (TLS) برقرار نشد؛ گواهی یا ساعت کیوسک را بررسی کنید", "The secure connection (TLS) failed; check the certificate or the kiosk clock") + ` · ${x.error}`;
+  if (x.step === "tls") return LM("اتصال امن (TLS) برقرار نشد؛ گواهی یا ساعت کیوسک را بررسی کنید", "The secure connection (TLS) failed; check the certificate or the kiosk clock") + ` · ${x.error}`;
   if (x.step === "file") return L("فایل پیدا نشد", "File not found");
-  return x.error || L("ناموفق", "Failed");
+  return said(x.error) || L("ناموفق", "Failed");
 }
 /* One sentence that says where the chain breaks, from the cable outwards. */
 function reachVerdict(r) {
-  if (!r.link_up) return ["err", L("کابل شبکه وصل نیست یا کارت شبکه نشانی ندارد", "No network cable, or the network card has no address"), L("کابل و چراغ پورت شبکه را ببینید. در حالت خودکار، شبکه باید به کیوسک نشانی بدهد (DHCP).", "Check the cable and the port light; with automatic settings the network's DHCP server must answer.")];
+  if (!r.link_up) return ["err", L("کابل شبکه وصل نیست یا کارت شبکه نشانی ندارد", "No network cable, or the network card has no address"), LM("کابل و چراغ پورت شبکه را ببینید. در حالت خودکار، شبکه باید به کیوسک نشانی بدهد (DHCP).", "Check the cable and the port light; with automatic settings the network's DHCP server must answer.")];
   if (!r.has_default_route) return ["err", L("دروازه شبکه (Gateway) تنظیم نشده", "No gateway is set"), L("در «شبکه» دروازه را وارد کنید یا روش خودکار را انتخاب کنید.", "Enter the gateway under “Network” or choose automatic.")];
   if (r.gateway && !r.gateway.ok) return ["warn", L("دروازه به پینگ جواب نمی‌دهد", "The gateway does not answer ping"), L("شاید دروازه فقط به پینگ جواب نمی‌دهد و مشکلی ندارد؛ ولی اگر بقیه بررسی‌ها هم ناموفق‌اند، مشکل از شبکه داخلی است.", "It may only block ping; if everything else fails too, the local network is the problem.")];
   const res = r.results.filter((x) => x.step !== "config");
@@ -5175,7 +5379,7 @@ async function sysMaint(box, top) {
   const [x, h] = await Promise.all([api("/api/admin/system/export"), api("/api/admin/system/health")]);
   const sec = x.secure;
   const secLine = !sec ? L("برای حساب شما حافظه امن سازمانی تعیین نشده است («انتقال › حافظه امن سازمانی»).", "No secure org storage is assigned to your account (“Transfer › Secure org storage”).")
-    : sec.available ? L(`مقصد: ${sec.label}`, `Destination: ${sec.label}`) : sec.reason;
+    : sec.available ? L(`مقصد: ${sec.label}`, `Destination: ${sec.label}`) : said(sec.reason);
   box.innerHTML = `${top}<div class="stack">
     <div class="card"><div class="row wrap" style="justify-content:space-between;align-items:flex-start">
       <div class="grow" style="min-width:240px"><div class="item-title">${L("خروجی گزارش عیب‌یابی", "Export a diagnostic report")}</div>
@@ -5189,7 +5393,7 @@ async function sysMaint(box, top) {
       <div class="item-sub">${h.active_transfers ? L(`${num(h.active_transfers)} انتقال در حال انجام است؛ پیش از ادامه از شما پرسیده می‌شود.`, `${h.active_transfers} transfer(s) running; you will be asked before going on.`) : L("هیچ انتقالی در حال انجام نیست.", "No transfer is running.")}</div>
       <div class="row wrap" style="margin-top:12px"><button type="button" class="btn btn-secondary" id="pw-reboot">${ic("refresh")}<span>${L("راه‌اندازی مجدد", "Restart")}</span></button>
         <button type="button" class="btn btn-danger" id="pw-off">${ic("power")}<span>${L("خاموش کردن", "Shut down")}</span></button></div>
-      <p class="small muted" style="margin-top:10px">${L("پس از خاموش کردن، کیوسک فقط با دکمه پاور خود دستگاه روشن می‌شود.", "After shutting down, the kiosk only comes back with its own power button.")}</p></div>
+      <p class="small muted" style="margin-top:10px">${LM("پس از خاموش کردن، کیوسک فقط با دکمه پاور خود دستگاه روشن می‌شود.", "After shutting down, the kiosk only comes back with its own power button.")}</p></div>
   </div>`;
   const out = $("#dx-out");
   const exp = (target) => async (e) => {
@@ -5197,11 +5401,12 @@ async function sysMaint(box, top) {
     await busy(e.currentTarget, L("در حال آماده‌سازی…", "Preparing…"), async () => {
       try {
         if (target === "download") {
+          if (OWN_SCREEN) throw new Error(ownScreenText());
           const res = await fetch("/api/admin/system/export", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": getCookie("kiosk_mav_csrf") }, body: JSON.stringify({ target, reachability: checked("dx-reach") }) });
-          if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(typeof d.detail === "string" ? d.detail : d.detail?.message || `HTTP ${res.status}`); }
+          if (!res.ok) throw apiError(res.status, await res.text());
           const blob = await res.blob();
           const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "kiosk-mav-diag.tar.gz";
-          const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          saveBlob(blob, name);
           out.innerHTML = `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("دانلود شد", "Downloaded")}</div><div class="b-text mono">${esc(name)} · SHA-256 ${esc((res.headers.get("X-Content-SHA256") || "").slice(0, 16))}…</div></div></div>`;
         } else {
           const r = await api("/api/admin/system/export", { method: "POST", json: { target, reachability: checked("dx-reach") } });
@@ -5214,8 +5419,8 @@ async function sysMaint(box, top) {
   $("#dx-download").addEventListener("click", exp("download"));
   const power = (action) => async () => {
     const reboot = action === "reboot";
-    if (!(await confirmSheet({ title: reboot ? L("کیوسک راه‌اندازی مجدد شود؟", "Restart the kiosk?") : L("کیوسک خاموش شود؟", "Shut the kiosk down?"),
-      text: reboot ? L("کیوسک حدود یک تا سه دقیقه در دسترس نیست و همه کاربران خارج می‌شوند.", "The kiosk is unavailable for about one to three minutes and everyone is signed out.") : L("کیوسک خاموش می‌شود و فقط با دکمه پاور خود دستگاه دوباره روشن می‌شود.", "The kiosk turns off and only comes back with its own power button."),
+    if (!(await confirmSheet({ title: reboot ? LM("کیوسک راه‌اندازی مجدد شود؟", "Restart the kiosk?") : LM("کیوسک خاموش شود؟", "Shut the kiosk down?"),
+      text: reboot ? LM("کیوسک حدود یک تا سه دقیقه در دسترس نیست و همه کاربران خارج می‌شوند.", "The kiosk is unavailable for about one to three minutes and everyone is signed out.") : LM("کیوسک خاموش می‌شود و فقط با دکمه پاور خود دستگاه دوباره روشن می‌شود.", "The kiosk turns off and only comes back with its own power button."),
       confirm: reboot ? L("راه‌اندازی مجدد", "Restart") : L("خاموش کردن", "Shut down"), danger: !reboot }))) return;
     const go2 = async (force) => {
       try {
@@ -5236,7 +5441,7 @@ function powerScreen(reboot) {
   stopTimers(); stopIdleWatch();
   const ov = document.createElement("div");
   ov.className = "rv-overlay power-overlay"; ov.setAttribute("role", "status");
-  ov.innerHTML = `<div class="wait-block" style="margin:auto;color:#fff">${orb(reboot ? "connecting" : "breathing", 96, "", true)}<div style="font-size:20px;font-weight:700">${reboot ? L("کیوسک در حال راه‌اندازی مجدد است…", "The kiosk is restarting…") : L("کیوسک در حال خاموش شدن است…", "The kiosk is shutting down…")}</div><div class="small" style="opacity:.8">${reboot ? L("این صفحه پس از بالا آمدن خودش دوباره باز می‌شود.", "This page opens again by itself when it is back.") : L("وقتی چراغ دستگاه خاموش شد، می‌توانید برق را قطع کنید.", "You can remove power once the device light is off.")}</div></div>`;
+  ov.innerHTML = `<div class="wait-block" style="margin:auto;color:#fff">${orb(reboot ? "connecting" : "breathing", 96, "", true)}<div style="font-size:20px;font-weight:700">${reboot ? LM("کیوسک در حال راه‌اندازی مجدد است…", "The kiosk is restarting…") : LM("کیوسک در حال خاموش شدن است…", "The kiosk is shutting down…")}</div><div class="small" style="opacity:.8">${reboot ? L("این صفحه پس از بالا آمدن خودش دوباره باز می‌شود.", "This page opens again by itself when it is back.") : L("وقتی چراغ دستگاه خاموش شد، می‌توانید برق را قطع کنید.", "You can remove power once the device light is off.")}</div></div>`;
   document.body.appendChild(ov); startOrbs(ov);
   if (reboot) setTimeout(function poll() { fetch("/api/health", { cache: "no-store" }).then((r) => { if (r.ok) location.reload(); else setTimeout(poll, 5000); }).catch(() => setTimeout(poll, 5000)); }, 30000);
 }
@@ -5245,8 +5450,8 @@ function powerScreen(reboot) {
 async function sysTerminal(box, top) {
   const st = await api("/api/admin/system/shell");
   let state;
-  if (!st.enabled) state = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl admin-shell on</span></div></div></div>`;
-  else if (!st.local) state = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${L("فقط روی صفحه خود کیوسک", "Only at the kiosk's own screen")}</div><div class="b-text">${L("ترمینال هیچ‌وقت از راه شبکه باز نمی‌شود. برای کار از راه دور، از SSH سازمان استفاده کنید.", "The terminal never opens over the network. For remote work use your company's SSH.")}</div></div></div>`;
+  if (!st.enabled) state = `<div class="banner info">${ic("lock")}<div class="b-body"><div class="b-title">${L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${LM("برای امنیت، فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند آن را روشن کند:", "For security, only someone with root on the kiosk itself can turn it on:")} <span class="mono ltr" style="display:block;margin-top:4px">sudo kiosk-mav-ctl admin-shell on</span></div></div></div>`;
+  else if (!st.local) state = `<div class="banner info">${ic("monitor")}<div class="b-body"><div class="b-title">${LM("فقط روی صفحه خود کیوسک", "Only at the kiosk's own screen")}</div><div class="b-text">${L("ترمینال هیچ‌وقت از راه شبکه باز نمی‌شود. برای کار از راه دور، از SSH سازمان استفاده کنید.", "The terminal never opens over the network. For remote work use your company's SSH.")}</div></div></div>`;
   else if (!st.can_reauth) state = `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("با این حساب ممکن نیست", "Not possible with this account")}</div><div class="b-text">${L("برای باز کردن ترمینال باید رمزتان را دوباره وارد کنید، که با ورود سازمانی (SSO) ممکن نیست؛ با حساب محلی یا Active Directory وارد شوید.", "The terminal needs your password again; sign in with a local or Active Directory account.")}</div></div></div>`;
   else state = `<div class="banner ${st.active ? "warn" : "ok"}">${ic(st.active ? "alert" : "check")}<div class="b-body"><div class="b-title">${st.active ? L("یک ترمینال باز است", "A terminal is open") : L("ترمینال آماده است", "The terminal is ready")}</div><div class="b-text">${L(`اگر ${num(st.idle_minutes)} دقیقه با آن کاری نشود بسته می‌شود، و در هر حال حداکثر پس از ${num(st.max_minutes)} دقیقه.`, `It closes after ${st.idle_minutes} idle minutes and after ${st.max_minutes} minutes at most.`)}</div>
       <div style="margin-top:10px"><button type="button" class="btn btn-primary btn-sm" id="sh-open" ${st.active ? "disabled" : ""}>${ic("terminal", "ic-sm")}<span>${L("باز کردن ترمینال", "Open the terminal")}</span></button></div></div></div>`;
@@ -5255,7 +5460,7 @@ async function sysTerminal(box, top) {
       <li>${L("اول رمز حساب مدیریتی خودتان را دوباره وارد می‌کنید.", "First you enter your admin password again.")}</li>
       <li>${L("بعد صفحه ورود خود لینوکس (login) باز می‌شود: با یک حساب کاربری لینوکس وارد شوید و برای کارهای مدیریتی sudo را به کار ببرید.", "Then Linux's own login prompt opens: sign in with a Linux user account and use sudo for administrative work.")}</li>
       <li>${L("زمان باز و بسته شدن ترمینال ثبت می‌شود، ولی دستورهایی که می‌زنید را این برنامه ثبت نمی‌کند (برای ثبت آن‌ها auditd سیستم‌عامل را روشن کنید).", "Opening and closing are logged; the app does not record the commands themselves (turn on the OS's auditd for that).")}</li>
-      <li>${L("یک صفحه‌کلید واقعی باید به کیوسک وصل باشد.", "It needs a physical keyboard.")}</li></ul></div></div>`;
+      <li>${LM("یک صفحه‌کلید واقعی باید به کیوسک وصل باشد.", "It needs a physical keyboard.")}</li></ul></div></div>`;
   const o = $("#sh-open", box);
   if (o) o.addEventListener("click", () => shellReauthSheet());
 }
@@ -5315,7 +5520,7 @@ async function openTerminal(ticket, engine) {
   ws.onopen = () => { state(L("وصل است", "Connected")); term.focus(); };
   ws.onmessage = (ev) => {
     if (typeof ev.data === "string") {
-      try { const m = JSON.parse(ev.data); if (m.t === "error") state(m.m); if (m.t === "closed") state(L(`بسته شد (${m.reason})`, `Closed (${m.reason})`)); } catch { /* ignore */ }
+      try { const m = JSON.parse(ev.data); if (m.t === "error") state(said(m.m)); if (m.t === "closed") state(L(`بسته شد (${said(m.reason)})`, `Closed (${said(m.reason)})`)); } catch { /* ignore */ }
       return;
     }
     term.write(new Uint8Array(ev.data));
@@ -5335,11 +5540,11 @@ async function sysSettings(box, top) {
       ${field(L("حداکثر مدت باز ماندن ترمینال", "Longest terminal session"), `<div class="input-row"><input class="input ltr" type="number" min="5" max="480" id="sc-max" value="${c.shell_max_minutes}" /><span class="input-suffix">${L("دقیقه", "min")}</span></div>`)}
     </div></div>
     <div class="group">
-      ${toggleRow("sc-remote", L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), L("پیشنهاد: خاموش. روی صفحه خود کیوسک همیشه ممکن است. اگر روشنش کنید، برگشت خودکار تنظیمات باز هم نمی‌گذارد ارتباط برای همیشه قطع شود.", "Suggested: off. Always possible at the kiosk's own screen. If on, the automatic undo still prevents a permanent lock-out."), c.allow_remote_network_changes)}
-      ${toggleRow("sc-power", L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), L("از روی صفحه خود کیوسک و از رایانه‌هایی که در شبکه‌های مجاز مدیر هستند.", "From the kiosk's own screen and from the admin networks."), c.allow_power_actions)}
+      ${toggleRow("sc-remote", L("تغییر شبکه از رایانه دیگر", "Network changes from another computer"), LM("پیشنهاد: خاموش. روی صفحه خود کیوسک همیشه ممکن است. اگر روشنش کنید، برگشت خودکار تنظیمات باز هم نمی‌گذارد ارتباط برای همیشه قطع شود.", "Suggested: off. Always possible at the kiosk's own screen. If on, the automatic undo still prevents a permanent lock-out."), c.allow_remote_network_changes)}
+      ${toggleRow("sc-power", L("راه‌اندازی مجدد و خاموش کردن از پنل", "Restart and shut down from the panel"), LM("از روی صفحه خود کیوسک و از رایانه‌هایی که در شبکه‌های مجاز مدیر هستند.", "From the kiosk's own screen and from the admin networks."), c.allow_power_actions)}
     </div>
     <div class="card">${field(L("سرورهای دیگر برای بررسی دسترسی", "Other targets for the reachability check"), `<textarea class="textarea ltr" id="sc-targets" rows="4" placeholder="ksc.example.local:13000\nhttps://mirror.example.local/\n10.0.0.20:443">${esc((c.extra_targets || []).join("\n"))}</textarea>`, L("هر خط یک سرور: به شکل host:port یا یک نشانی https://…؛ مثل کنسول کسپرسکی (Kaspersky Security Center) یا سرور زمان. حداکثر ۳۰ مورد.", "One per line: host:port or an https://… address, such as the Kaspersky Security Center console or a time server. At most 30."))}</div>
-    <div class="banner ${c.shell_enabled ? "warn" : "info"}">${ic(c.shell_enabled ? "alert" : "lock")}<div class="b-body"><div class="b-title">${c.shell_enabled ? L("ترمینال مدیر روشن است", "The admin terminal is on") : L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${L("این تنظیم عمداً اینجا نیست؛ فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند عوضش کند:", "This switch is deliberately not here; only root on the kiosk itself:")} <span class="mono ltr">sudo kiosk-mav-ctl admin-shell ${c.shell_enabled ? "off" : "on"}</span></div></div></div>
+    <div class="banner ${c.shell_enabled ? "warn" : "info"}">${ic(c.shell_enabled ? "alert" : "lock")}<div class="b-body"><div class="b-title">${c.shell_enabled ? L("ترمینال مدیر روشن است", "The admin terminal is on") : L("ترمینال مدیر خاموش است", "The admin terminal is off")}</div><div class="b-text">${LM("این تنظیم عمداً اینجا نیست؛ فقط کسی که روی خود کیوسک دسترسی root دارد می‌تواند عوضش کند:", "This switch is deliberately not here; only root on the kiosk itself:")} <span class="mono ltr">sudo kiosk-mav-ctl admin-shell ${c.shell_enabled ? "off" : "on"}</span></div></div></div>
   </div>
   <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="sc-save">${L("ذخیره", "Save")}</button></div></div>`;
   $("#sc-save", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
@@ -5373,6 +5578,8 @@ PAGES.settings = async (box) => {
           <div class="span-2">${field(L("فایل CA برای TLS", "CA file for TLS"), `<input class="input ltr" id="si-ca" value="${esc(s.tls_ca_file)}" placeholder="/etc/kiosk-mav/siem-ca.pem" />`)}</div>
         </div></div>
         <div class="group">${toggleRow("si-verify", L("بررسی گواهی سرور", "Verify the server certificate"), "", s.tls_verify)}</div>
+        <div><button type="button" class="btn btn-secondary" id="si-test">${ic("check-circle", "ic-sm")}<span>${L("فرستادن رویداد آزمایشی", "Send a test event")}</span></button></div>
+        <div role="status" id="si-res"></div>
       </div>
       <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="si-save">${L("ذخیره", "Save")}</button></div></div>`;
     bindTabs(box, "settings");
@@ -5384,9 +5591,18 @@ PAGES.settings = async (box) => {
       if (proto === "tls" && port.value === "514") port.value = "6514";
       if (prev === "tls" && proto !== "tls" && port.value === "6514") port.value = "514";
     }));
+    const siem = () => ({ enabled: checked("si-on"), protocol: proto, host: val("si-host").trim(), port: intVal("si-port"), facility: val("si-fac").trim(), tls_ca_file: val("si-ca").trim(), tls_verify: checked("si-verify") });
+    $("#si-test").addEventListener("click", (e) => busy(e.currentTarget, L("در حال فرستادن…", "Sending…"), async () => {
+      const out = $("#si-res"); out.innerHTML = "";
+      try {
+        const r = await api("/api/admin/siem/test", { method: "POST", json: siem() });
+        const title = !r.ok ? TEST_RESULT()[r.kind] || TEST_RESULT().other : r.confirmed ? L("رویداد آزمایشی به سرور رسید؛ در SIEM ببینید ثبت شده باشد.", "The test event reached the server; check that the SIEM shows it.") : L("رویداد آزمایشی فرستاده شد. UDP خبر رسیدن نمی‌دهد؛ حتماً در SIEM ببینید رسیده است یا نه.", "The test event was sent. UDP gives no confirmation, so check in the SIEM that it arrived.");
+        out.innerHTML = `<div class="banner ${!r.ok ? "err" : r.confirmed ? "ok" : "info"}">${ic(r.ok ? "check-circle" : "alert")}<div class="b-body"><div class="b-title">${title}</div>${r.error ? `<div class="b-text ltr mono small">${esc(r.error)}</div>` : ""}</div></div>`;
+      } catch (err) { toast(err.message, "err"); }
+    }));
     $("#si-save").addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
       try {
-        await api("/api/admin/siem", { method: "PUT", json: { enabled: checked("si-on"), protocol: proto, host: val("si-host").trim(), port: intVal("si-port"), facility: val("si-fac").trim(), tls_ca_file: val("si-ca").trim(), tls_verify: checked("si-verify") } });
+        await api("/api/admin/siem", { method: "PUT", json: siem() });
         toast(L("تنظیمات SIEM ذخیره شد.", "SIEM settings saved."), "ok"); drawPage();
       } catch (err) { toast(err.message, "err"); }
     }));
@@ -5396,7 +5612,7 @@ PAGES.settings = async (box) => {
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${t.html}
     <div class="stack">
       <div class="card"><div class="form-grid">
-        ${field(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, L("این نام در درخواست‌های پشتیبانی و گزارش‌ها نشان داده می‌شود. اگر در «ظاهر سازمان» نام دیگری نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
+        ${field(isCentral() ? L("نام کنسول", "Console name") : isMav() ? L("نام سرور", "Server name") : L("نام کیوسک", "Kiosk name"), `<input class="input" id="ui-name" value="${esc(u.site_name)}" />`, isCentral() ? L("این نام در صفحه ورود کنسول و در پیام‌هایی که کنسول می‌فرستد دیده می‌شود.", "Shown on the console's sign-in page and in the messages it sends.") : L("این نام در درخواست‌های پشتیبانی و گزارش‌ها نشان داده می‌شود. اگر در «ظاهر سازمان» نام دیگری نگذاشته باشید، در صفحه ورود و نوار بالا هم دیده می‌شود.", "This device's name in support requests and reports. If no display name is set under “Branding”, it also shows on the sign-in screen and top bar."))}
         ${field(L("زبان پیش‌فرض", "Default language"), `<div class="seg" role="radiogroup" id="ui-lang"><button type="button" role="radio" data-ul="fa" aria-checked="${u.default_language === "fa"}">فارسی</button><button type="button" role="radio" data-ul="en" aria-checked="${u.default_language === "en"}">English</button></div>`)}
       </div></div>
       <div class="group">${toggleRow("ui-kiosk", L("شروع در حالت لمسی", "Start in touch mode"), L("دکمه‌های بزرگ‌تر و صفحه‌کلید روی صفحه، از همان صفحه ورود. هر کاربر می‌تواند با دکمه دست در نوار بالا آن را برای خودش خاموش یا روشن کند.", "Bigger buttons and an on-screen keyboard from the sign-in screen on. Anyone can switch it for the session with the hand button in the top bar."), u.kiosk_mode)}</div>
@@ -5436,7 +5652,7 @@ async function drawBranding(box, tabsHtml) {
         <div><div class="bp-name">${esc(st.name || d.site_name)}</div><div class="bp-sub">${esc(st.tagline || L("انتقال امن فایل از حافظه‌های بیرونی", "Secure file transfer from external drives"))}</div></div></div>
       <div class="bp-body" style="${b.background ? `background-image:url('${esc(b.background)}')` : ""}">
         <div class="bp-card">${logo ? `<img src="${esc(logo)}" alt="" style="height:44px;max-width:180px;object-fit:contain" />` : `<div class="brand-mark" style="width:44px;height:44px;border-radius:14px">${ic("shield")}</div>`}
-          <div style="font-weight:700">${L("ورود به کیوسک", "Sign in to the kiosk")}</div><div class="bp-field"></div><div class="bp-field"></div>
+          <div style="font-weight:700">${(isMav() ? L("ورود به سامانه بررسی فایل", "Sign in to the file check service") : L("ورود به کیوسک", "Sign in to the kiosk"))}</div><div class="bp-field"></div><div class="bp-field"></div>
           <div class="bp-btn">${L("ورود", "Sign in")}</div><span class="bp-chip">${L("انتخاب‌شده", "Selected")}</span></div></div></div>`;
   };
   const imgRow = (slot) => {
@@ -5446,8 +5662,8 @@ async function drawBranding(box, tabsHtml) {
     return `<div class="item" style="align-items:flex-start"><div class="img-slot grow" style="min-width:0">
       <div class="thumb ${slot === "logo_dark" ? "dark" : ""}">${has ? `<img src="${esc(src)}" alt="" />` : `<span class="faint small">${L("ندارد", "None")}</span>`}</div>
       <div class="grow" style="min-width:0"><div class="item-title">${esc(title)}</div><div class="item-sub">${esc(help)}</div>
-        <div class="row wrap" style="margin-top:8px"><input type="file" class="input" style="max-width:260px" data-file="${slot}" accept="${slot === "background" ? ".jpg,.jpeg,.png,.webp" : ".svg,.png,.jpg,.jpeg,.webp"}" />
-          <button type="button" class="btn btn-secondary btn-sm" data-up="${slot}">${ic("download", "ic-sm")}<span>${L("بارگذاری", "Upload")}</span></button>
+        <div class="row wrap" style="margin-top:8px"><label class="btn btn-secondary btn-sm file-btn">${ic("arrow-up", "ic-sm")}<span>${has ? L("عوض کردن…", "Replace…") : L("انتخاب تصویر…", "Choose an image…")}</span>
+            <input type="file" class="sr-only" data-up="${slot}" aria-label="${esc(title)}" accept="${slot === "background" ? ".jpg,.jpeg,.png,.webp" : ".svg,.png,.jpg,.jpeg,.webp"}" /></label>
           ${has ? `<button type="button" class="btn btn-quiet btn-sm" data-rm="${slot}">${ic("trash", "ic-sm")}<span>${L("حذف", "Remove")}</span></button>` : ""}</div></div></div></div>`;
   };
   const draw = () => {
@@ -5476,6 +5692,7 @@ async function drawBranding(box, tabsHtml) {
         <button type="button" class="btn btn-primary btn-lg" id="br-save">${L("ذخیره", "Save")}</button></div></div>`;
     bindTabs(box, "settings");
     bind();
+    formClean();
   };
   const setMsg = () => {
     const el = $("#br-msg", box);
@@ -5493,7 +5710,7 @@ async function drawBranding(box, tabsHtml) {
     timer = setTimeout(async () => {
       try {
         const r = await api("/api/admin/branding/check-accent", { method: "POST", json: { accent: hex } });
-        if (r.ok) { st.pal = r; st.error = ""; } else { st.error = r.message; }
+        if (r.ok) { st.pal = r; st.error = ""; } else { st.error = said(r.message); }
         $("#bp", box).setAttribute("style", st.error ? "" : vars()); setMsg();
       } catch (err) { st.error = err.message; setMsg(); }
     }, 200);
@@ -5506,9 +5723,9 @@ async function drawBranding(box, tabsHtml) {
     $("#br-color", box).addEventListener("input", (e) => { $("#br-hex", box).value = e.target.value; checkAccent(e.target.value); });
     $("#br-hex", box).addEventListener("input", (e) => { const v = e.target.value.trim(); if (!v || /^#[0-9a-fA-F]{6}$/.test(v)) { if (v) $("#br-color", box).value = v; checkAccent(v.toLowerCase()); } });
     $$("[data-sw]", box).forEach((b) => b.addEventListener("click", () => { $("#br-hex", box).value = b.dataset.sw; $("#br-color", box).value = b.dataset.sw; checkAccent(b.dataset.sw); }));
-    $$("[data-up]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال بررسی و بارگذاری…", "Checking and uploading…"), async () => {
-      const f = $(`[data-file="${b.dataset.up}"]`, box).files[0];
-      if (!f) { toast(L("ابتدا فایل را انتخاب کنید.", "Choose the file first."), "warn"); return; }
+    $$("[data-up]", box).forEach((b) => b.addEventListener("change", async () => {
+      const f = b.files[0]; b.value = "";
+      if (!f) return;
       try {
         const r = await uploadForm(`/api/admin/branding/${b.dataset.up}`, f);
         d = { ...d, ...r }; await refreshBrand();
@@ -5516,7 +5733,7 @@ async function drawBranding(box, tabsHtml) {
         if (!(r.warnings || []).length) toast(L("تصویر بررسی و ذخیره شد.", "Image checked and saved."), "ok");
         draw(); renderTop();
       } catch (err) { toast(err.message, "err"); }
-    })));
+    }));
     $$("[data-rm]", box).forEach((b) => b.addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال حذف…", "Removing…"), async () => {
       try { d = await api(`/api/admin/branding/${b.dataset.rm}`, { method: "DELETE" }); await refreshBrand(); draw(); renderTop(); } catch (err) { toast(err.message, "err"); }
     })));
@@ -5549,12 +5766,12 @@ function isCentral() { return appRole() === "central"; }
 function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
-  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")], ["enginectr", "server", L("آنتی‌ویروس‌های کانتینری", "Engine containers")]] },
-  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["notify", "send", L("اطلاع‌رسانی", "Messages")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["rollout", "arrow-up", L("ارتقای دستگاه‌ها", "Upgrade devices")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")], ["enginectr", "server", L("آنتی‌ویروس‌های کانتینری", "Engine containers")]] },
+  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["report", "book", L("گزارش ماهانه", "Monthly report")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
-  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")], ["report", "book", L("گزارش ماهانه", "Monthly report")]] },
   { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
@@ -5594,10 +5811,10 @@ function alertText(a) {
     unexpected_shutdown: [L("دستگاه ناگهانی خاموش شده بود (قطع برق، ری‌ست سخت یا هنگ)", "The device went down unexpectedly (power cut, hard reset or freeze)"), [d.down_from ? L(`از ${when(d.down_from)}`, `from ${when(d.down_from)}`) : "", d.boot_time ? L(`تا ${when(d.boot_time)}`, `to ${when(d.boot_time)}`) : "", d.down_seconds != null ? durText(d.down_seconds) : ""].filter(Boolean).join(" · ")],
     service_crash: [L("سرویس Kiosk-MAV روی دستگاه ناگهان متوقف شد", "The Kiosk-MAV service stopped unexpectedly on the device"), d.down_seconds != null ? L(`پس از ${durText(d.down_seconds)} دوباره بالا آمد`, `back after ${durText(d.down_seconds)}`) : ""],
     not_ready: [L("دستگاه آماده کار نیست", "The device is not ready"), list((d.problems || []).map((k) => (HEALTH()[k] || [k])[0]))],
-    profile_rejected: [L("دستگاه تنظیمات گروه را نپذیرفت", "The device refused the profile"), d.reason || ""],
+    profile_rejected: [L("دستگاه تنظیمات گروه را نپذیرفت", "The device refused the profile"), said(d.reason)],
     stale_db: [L("بانک ویروس قدیمی است", "Antivirus database is old"), list((d.engines || []).map((e) => L(`${e.name} (${num(e.hours)} ساعت)`, `${e.name} (${e.hours} h)`)))],
     engine_problem: [L("یک آنتی‌ویروس آماده نیست", "An antivirus engine is not healthy"), list((d.engines || []).map((e) => e.name))],
-    not_compliant: [L("متفاوت با تنظیمات گروه", "Not compliant with the group profile"), list(d.settings)],
+    not_compliant: [L("متفاوت با تنظیمات گروه", "Not compliant with the group profile"), list((d.settings || []).map((k) => managedName(k, d.labels?.[S.lang])))],
     emergency_open: [L("پنل دستگاه با کد اضطراری باز است", "The device panel was opened with an emergency code"), d.until ? L(`تا ${when(d.until)}`, `until ${when(d.until)}`) : ""],
     cert_expiring: [L("گواهی امنیتی دستگاه به‌زودی منقضی می‌شود", "The device certificate expires soon"), d.not_after ? when(d.not_after) : ""],
     kernel_usb: [L("وصله امنیتی USB روی هسته لینوکس دستگاه نصب نیست", "The device's Linux kernel lacks the USB patches"), ""],
@@ -5611,7 +5828,11 @@ function alertText(a) {
     support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), [d.user || "", d.message ? `«${d.message}»` : "", d.count > 1 ? L(`${num(d.count)} درخواست`, `${d.count} requests`) : "", d.at ? when(d.at) : ""].filter(Boolean).join(" · ")],
     drift_corrected: [L("تغییری که روی خود دستگاه داده شده بود به تنظیمات گروه برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
     threats_blocked: [L("فایل خطرناک پیدا و جلویش گرفته شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
-    device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : d.reason || ""],
+    audit_cut: [L("بخشی از گزارش رویدادهای دستگاه کم شده یا دست خورده است", "The device's event log was cut or changed"), d.reason === "restored" ? L(`یک پشتیبان روی دستگاه بازیابی شده است؛ شماره آخرین رویداد از ${num(d.before)} به ${num(d.now)} برگشته است`, `a backup was restored on the device; the last event number went back from ${d.before} to ${d.now}`) : d.reason === "shorter" && Number.isInteger(d.now) ? L(`شماره آخرین رویداد از ${num(d.before)} به ${num(d.now)} برگشته است`, `the last event number went back from ${d.before} to ${d.now}`) : L("زنجیره رویدادها با آخرین نشانه ثبت‌شده در کنسول نمی‌خواند", "the event chain does not match the last mark the console kept")],
+    engine_build_failed: [L("ساخت زمان‌بندی‌شده آنتی‌ویروس ناموفق بود", "A scheduled antivirus build failed"), (d.engines || []).map((e) => `${AV_NAMES[e.name] || e.name}${e.message ? ` (${codeText(e.message)})` : ""}`).join(L("، ", ", "))],
+    backup_failed: [L("پشتیبان‌گیری زمان‌بندی‌شده ناموفق بود", "A scheduled backup failed"), codeText(d.reason || d.error || "")],
+    rollout_stopped: [L("ارتقای دستگاه‌ها متوقف شد", "The upgrade of the devices stopped"), [d.device || "", d.reason ? rolloutError({ error: d.reason }) : ""].filter(Boolean).join(": ")],
+    device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : said(d.reason)],
   })[a.kind] || [a.kind, ""];
 }
 const HARDENING_NAMES = () => ({
@@ -5731,7 +5952,7 @@ async function transferSheet(id) {
   sheet({
     title: L("گزارش انتقال", "Transfer report"), sub: esc(`${x.device} · ${when(x.finished_at)}`),
     body: `<dl class="kv">
-      <dt>${L("نتیجه", "Result")}</dt><dd>${stateChip(k, l)}${x.message ? `<div class="small muted">${esc(x.message)}</div>` : ""}</dd>
+      <dt>${L("نتیجه", "Result")}</dt><dd>${stateChip(k, l)}${x.message ? `<div class="small muted">${esc(said(x.message))}</div>` : ""}</dd>
       ${x.level === "full" ? `<dt>${L("کاربر", "User")}</dt><dd>${esc(x.user || "—")}</dd><dt>${L("پروژه", "Project")}</dt><dd>${esc(x.project || "—")}</dd>` : `<dt>${L("کاربر", "User")}</dt><dd class="muted">${L("بی‌نام (تنظیمات کنسول)", "anonymous (console settings)")}</dd>`}
       <dt>${L("مقصد", "Destination")}</dt><dd>${esc(x.destination || "—")}</dd><dt>${L("حافظه USB", "USB drive")}</dt><dd>${esc(x.usb || "—")}</dd>
       <dt>${L("شروع و پایان", "Started and finished")}</dt><dd>${esc(when(x.started_at))} → ${esc(when(x.finished_at))}</dd>
@@ -5746,52 +5967,11 @@ async function transferSheet(id) {
   });
 }
 async function downloadCsv(url, name) {
+  if (OWN_SCREEN) throw new Error(ownScreenText());
   const res = await fetch(url, { credentials: "same-origin" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw apiError(res.status, await res.text());
   const blob = await res.blob();
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
-/* the transfers list with its filters: the Monitoring tab, and the device page (dev = its id) */
-async function transfersBlock(box, dev) {
-  const f = S.cache.trF || (S.cache.trF = { status: "", q: "", days: 30 });
-  const qs = new URLSearchParams({ status: f.status, q: f.q, days: String(f.days), limit: "200" });
-  if (dev) qs.set("device", String(dev));
-  const r = await api(`/api/central/transfers?${qs}`);
-  return {
-    html: `<div class="toolbar"><input class="input search" id="tr-q" placeholder="${L("کاربر، پروژه، مقصد، حافظه یا نام ویروس…", "User, project, destination, drive or threat…")}" value="${esc(f.q)}" />
-      <select class="select" id="tr-st">${[["", L("همه نتیجه‌ها", "All results")], ["threats", L("فقط با فایل خطرناک", "With threats only")], ["completed", L("انجام‌شده بدون مشکل", "Completed clean")], ["failed", L("خطا یا لغو", "Failed or cancelled")]].map(([k, l]) => `<option value="${k}" ${f.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <select class="select" id="tr-days">${[[1, L("۲۴ ساعت", "24 hours")], [7, L("۷ روز", "7 days")], [30, L("۳۰ روز", "30 days")], [90, L("۹۰ روز", "90 days")], [365, L("یک سال", "1 year")]].map(([k, l]) => `<option value="${k}" ${Number(f.days) === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <span class="count">${L(`${num(r.total)} انتقال`, `${r.total} transfers`)}</span>
-      <button type="button" class="btn btn-quiet btn-sm" id="tr-csv">${ic("download", "ic-sm")}<span>${L("خروجی CSV", "Export CSV")}</span></button></div>
-      ${r.total > r.rows.length ? `<p class="muted small">${L(`${num(r.rows.length)} انتقال آخر نشان داده می‌شود؛ برای همه، خروجی CSV بگیرید.`, `Showing the latest ${r.rows.length}; export CSV for all.`)}</p>` : ""}
-      ${transfersTable(r, !dev)}`,
-    bind: () => {
-      const re = () => drawPage();
-      $("#tr-q", box).addEventListener("change", () => { f.q = val("tr-q"); re(); });
-      $("#tr-st", box).addEventListener("change", () => { f.status = val("tr-st"); re(); });
-      $("#tr-days", box).addEventListener("change", () => { f.days = Number(val("tr-days")); re(); });
-      $("#tr-csv", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال آماده‌سازی…", "Preparing…"), async () => {
-        try { qs.set("format", "csv"); qs.set("limit", "50000"); await downloadCsv(`/api/central/transfers?${qs}`, "kiosk-mav-transfers.csv"); } catch (err) { toast(err.message, "err"); }
-      }));
-      $$("[data-tr]", box).forEach((b) => b.addEventListener("click", () => transferSheet(Number(b.dataset.tr))));
-    },
-  };
-}
-async function eventsBlock(box, dev) {
-  const f = S.cache.evF || (S.cache.evF = { kind: "", days: 7 });
-  const qs = new URLSearchParams({ kind: f.kind, days: String(f.days), limit: "500" });
-  if (dev) qs.set("device", String(dev));
-  const list = await api(`/api/central/events?${qs}`);
-  return {
-    html: `<div class="toolbar"><select class="select" id="ev-kind">${EVENT_KIND_FILTER().map(([k, l]) => `<option value="${k}" ${f.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <select class="select" id="ev-days">${[[1, L("۲۴ ساعت", "24 hours")], [7, L("۷ روز", "7 days")], [30, L("۳۰ روز", "30 days")], [180, L("۶ ماه", "6 months")]].map(([k, l]) => `<option value="${k}" ${Number(f.days) === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <span class="count">${L(`${num(list.length)} رویداد`, `${list.length} events`)}</span></div>${eventsTable(list, !dev)}`,
-    bind: () => {
-      $("#ev-kind", box).addEventListener("change", () => { f.kind = val("ev-kind"); drawPage(); });
-      $("#ev-days", box).addEventListener("change", () => { f.days = Number(val("ev-days")); drawPage(); });
-      $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
-    },
-  };
+  saveBlob(blob, name);
 }
 /* ---------------------------------------------------------------- 2.8.9: support requests and commands (console) */
 function supportCtxText(c) {
@@ -5807,19 +5987,19 @@ const CMD_ERRORS = () => ({
 /* Sends a command and waits (up to ~45 s) for the device's answer over its open connection. */
 async function runDeviceCommand(devId, payload, label) {
   const c = await api(`/api/central/devices/${devId}/commands`, { method: "POST", json: payload });
-  return withPending(label, async () => {
-    const end = Date.now() + 45000;
-    while (Date.now() < end) {
-      await new Promise((r) => setTimeout(r, 1000));
-      const s = await api(`/api/central/commands/${c.id}`);
-      if (s.status === "done") return s;
-      if (s.status === "failed" || s.status === "expired") {
-        const e = new Error(CMD_ERRORS()[s.error] || (s.status === "expired" ? L("دستگاه جواب نداد. اگر خاموش یا قطع است، یا نسخه‌اش قدیمی‌تر از ۲.۸.۹ است، فرمان به آن نمی‌رسد.", "The device did not answer. A device that is off, offline or older than 2.8.9 does not get commands.") : s.error));
-        throw e;
-      }
+  return withPending(label, () => commandResult(c.id));
+}
+async function commandResult(id) {
+  const end = Date.now() + 45000;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const s = await api(`/api/central/commands/${id}`);
+    if (s.status === "done") return s;
+    if (s.status === "failed" || s.status === "expired") {
+      throw new Error(CMD_ERRORS()[s.error] || (s.status === "expired" ? L("دستگاه جواب نداد. اگر خاموش یا قطع است، یا نسخه‌اش قدیمی‌تر از ۲.۸.۹ است، فرمان به آن نمی‌رسد.", "The device did not answer. A device that is off, offline or older than 2.8.9 does not get commands.") : said(s.error)));
     }
-    throw new Error(L("دستگاه هنوز جواب نداده است؛ کمی بعد وضعیت را ببینید.", "No answer from the device yet; check again in a moment."));
-  });
+  }
+  throw new Error(L("دستگاه هنوز جواب نداده است؛ کمی بعد وضعیت را ببینید.", "No answer from the device yet; check again in a moment."));
 }
 function consoleRemoteSheet(dev, requestId) {
   const s = sheet({
@@ -6118,9 +6298,9 @@ PAGES.monitoring = async (box) => {
   const t = tabs("monitoring", [["dashboard", L("داشبورد", "Dashboard")], ["events", L("رویدادها", "Events")], ["transfers", L("گزارش انتقال‌ها", "Transfer reports")]]);
   const head = pageHead(L("پایش", "Monitoring"), L("روشن و خاموش شدن، قطع برق، قطع ارتباط و انتقال‌های همه دستگاه‌ها در یک جا", "Power, outages, contact and transfers of every device in one place"));
   if (t.cur === "events" || t.cur === "transfers") {
-    const b = t.cur === "events" ? await eventsBlock(box) : await transfersBlock(box);
+    const b = t.cur === "events" ? eventsBlock() : transfersBlock();
     box.innerHTML = `${head}${t.html}<div class="stack">${b.html}</div>`;
-    bindTabs(box, "monitoring"); b.bind();
+    bindTabs(box, "monitoring"); await b.bind(box);
     return;
   }
   await monitoringDashboard(box, head, t.html);
@@ -6184,7 +6364,7 @@ PAGES.devices = async (box) => {
   const stale = S.cache.staleHours || 48;
   box.innerHTML = `${head}${t.html}
     <div class="toolbar"><input class="input search" id="dv-q" placeholder="${L("نام، نشانی یا شماره دستگاه…", "Name, address or ID…")}" value="${esc(f.q)}" />
-      ${removed ? "" : `<select class="select" id="dv-g"><option value="">${L("همه گروه‌ها", "All groups")}</option><option value="none" ${f.g === "none" ? "selected" : ""}>${L("بدون گروه", "No group")}</option>${groups.map((g) => `<option value="${g.id}" ${f.g === String(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`}
+      ${removed ? "" : `<select class="select" id="dv-g" aria-label="${L("گروه", "Group")}"><option value="">${L("همه گروه‌ها", "All groups")}</option><option value="none" ${f.g === "none" ? "selected" : ""}>${L("بدون گروه", "No group")}</option>${groups.map((g) => `<option value="${g.id}" ${f.g === String(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`}
       <span class="count">${L(`${num(rows.length)} دستگاه`, `${rows.length} devices`)}</span></div>
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
       <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("گروه", "Group")}</th><th>${L("آنتی‌ویروس", "Antivirus")}</th><th>${L("تنظیمات گروه", "Profile")}</th><th>${L("نسخه", "Version")}</th><th>${L("آخرین ارتباط", "Last seen")}</th></tr></thead>
@@ -6283,7 +6463,7 @@ PAGES.device = async (box) => {
   if (t.cur === "summary") {
     body = `${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("متفاوت با تنظیمات کنسول", "Not compliant with the console's settings")}</div>
         <div class="b-text">${L("روی خود دستگاه عوض شده‌اند:", "Changed on the device itself:")}</div>
-        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("کنسول", "console")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
+        <ul class="plain-list small">${d.compliance.map((c) => `<li><b>${esc(managedName(c.key, d.compliance_labels?.[S.lang]))}</b>: ${L("روی دستگاه", "on the device")} «${esc(plainValue(c.device))}» · ${L("در کنسول", "on the console")} «${esc(plainValue(c.profile))}»</li>`).join("")}</ul>
         ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="dp-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به تنظیمات کنسول", "Put back to the console's settings")}</span></button>` : ""}</div></div>` : ""}
       <div class="cols">
         <div class="card"><div class="section-title" style="margin-top:0">${L("مشخصات", "Details")}</div>
@@ -6309,7 +6489,7 @@ PAGES.device = async (box) => {
   } else if (t.cur === "settings") {
     body = await deviceSettingsHtml(d);
   } else if (t.cur === "events" || t.cur === "transfers" || t.cur === "support") {
-    extra = t.cur === "events" ? await eventsBlock(box, id) : t.cur === "support" ? await deviceSupportBlock(box, d) : await transfersBlock(box, id);
+    extra = t.cur === "events" ? eventsBlock(id) : t.cur === "support" ? await deviceSupportBlock(box, d) : transfersBlock(id);
     body = extra.html;
   } else if (t.cur === "engines") {
     body = engines.length ? `<div class="group">${engines.map((e) => `<div class="item"><span class="item-icon ${!e.enabled ? "neutral" : healthKind(e.health) || "neutral"}">${ic("bug", "ic-sm")}</span>
@@ -6386,7 +6566,7 @@ async function deviceSettingsHtml(d) {
         <td class="small">${r.source === "local" || r.source === "none" ? `<span class="muted">${L("هرچه روی خود دستگاه تنظیم شده", "Whatever is set on the device")}</span>` : esc(settingValueText(r, r.value))}
           ${r.source === "device" && r.group_manages ? `<div class="muted">${L("در گروه", "In the group")}: ${esc(settingValueText(r, r.group_value))}</div>` : ""}
           ${r.source === "local" && r.group_manages ? `<div class="muted">${L("در گروه", "In the group")}: ${esc(settingValueText(r, r.group_value))}</div>` : ""}
-          ${cmp ? `<div style="color:var(--warn)">${ic("alert", "ic-sm")} ${L("روی دستگاه عوض شده", "Changed on the device")}: <span class="mono">${esc(JSON.stringify(cmp.device))}</span></div>` : ""}</td>
+          ${cmp ? `<div style="color:var(--warn)">${ic("alert", "ic-sm")} ${L("روی دستگاه عوض شده", "Changed on the device")}: ${esc(settingValueText(r, cmp.device))}</div>` : ""}</td>
         <td>${stateChip(k, r.source === "group" ? L(`از گروه «${v.group}»`, `From group “${v.group}”`) : l)}</td>
         <td class="nowrap">${active ? `<button type="button" class="btn btn-secondary btn-sm" data-ds-edit="${esc(r.id)}">${L("تغییر…", "Change…")}</button>
           ${["device", "local"].includes(r.source) ? `<button type="button" class="btn btn-quiet btn-sm" data-ds-inherit="${esc(r.id)}">${ic("undo", "ic-sm")}<span>${r.group_manages ? L("برگشت به مقدار گروه", "Use the group's value") : L("حذف تنظیم مخصوص", "Remove own setting")}</span></button>` : ""}` : ""}</td></tr>`; }).join("")}
@@ -6486,7 +6666,7 @@ PAGES.groups = async (box) => {
   box.innerHTML = `${pageHead(L("گروه‌ها و تنظیماتشان", "Groups & profiles"), L("هر گروه مجموعه‌ای از تنظیمات دارد که روی همه دستگاه‌هایش اعمال می‌شود، و می‌تواند قفل هم داشته باشد تا کسی روی خود دستگاه‌ها آن تنظیمات را عوض نکند.", "Each group has a settings profile applied to all its devices, and an optional lockdown level (like ESXi lockdown)."),
     `<button type="button" class="btn btn-primary" id="gr-add">${ic("plus")}<span>${L("گروه تازه", "New group")}</span></button>`)}
     ${groups.length ? `<div class="group">${groups.map((g) => `<button type="button" class="item" data-g="${g.id}"><span class="item-icon">${ic(g.lockdown === "off" ? "sliders" : "lock", "ic-sm")}</span>
-      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", (g.devices_with_own_settings || []).length ? L(`${num(g.devices_with_own_settings.length)} دستگاه با تنظیم مخصوص`, `${g.devices_with_own_settings.length} device(s) with own settings`) : "", g.description].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", setupTotal(g.shared) ? L(`${num(setupTotal(g.shared))} مورد مشترک`, `${setupTotal(g.shared)} shared item(s)`) : "", (g.devices_with_own_settings || []).length ? L(`${num(g.devices_with_own_settings.length)} دستگاه با تنظیم مخصوص`, `${g.devices_with_own_settings.length} device(s) with own settings`) : "", g.description].filter(Boolean).join(" · "))}</div></div>
       <span class="item-end">${lockdownChip(g.lockdown)}${ic("chev-left", "flip faint")}</span></button>`).join("")}</div>`
       : `<div class="card">${emptyState("sliders", L("هنوز گروهی نیست", "No group yet"), L("دستگاهی که گروه ندارد فقط زیر نظر است و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."))}</div>`}
     <div class="banner info" style="margin-top:16px">${ic("info")}<div class="b-body"><div class="b-text">${L("این تنظیم‌ها عمداً روی خود هر دستگاه می‌مانند و کنسول نمی‌تواند عوضشان کند: اتصال Active Directory و SSO، ورود اضطراری مدیر محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "What a profile can never change stays local on purpose: Active Directory and SSO wiring, the local admin's break-glass sign-in, remote network changes, the antivirus engines' details, roles and destinations.")}</div></div></div>`;
@@ -6546,6 +6726,7 @@ async function groupSheet(g) {
             <div class="grow"><div class="item-title">${esc(L(f.fa, f.en))}</div>${f.hint_fa ? `<div class="item-sub">${esc(L(f.hint_fa, f.hint_en))}</div>` : ""}</div>
             <span class="item-end">${profileInput(f, v, on)}</span></div>`; }).join("")}</div></details>`).join("")}
       </div>
+      ${g ? groupSetupHtml(g) : `<div class="hint">${L("نقش‌ها، مقصدها و آنتی‌ویروس‌های مشترک را بعد از ساختن گروه می‌توانید از یک دستگاه بردارید.", "After the group exists you can take shared roles, destinations and antivirus choices from a device.")}</div>`}
       <div class="missing-line hidden" id="gp-err" role="alert"></div>
     </div>`,
     foot: `${g ? `<button type="button" class="btn btn-quiet" id="gp-del">${ic("trash")}<span>${L("حذف گروه", "Delete group")}</span></button>` : ""}<span class="grow"></span>
@@ -6553,6 +6734,15 @@ async function groupSheet(g) {
   });
   const counts = () => Object.keys(bySection).forEach((sec) => { const n = $$(`[data-pf^="${sec}."]:checked`, s.el).length; const el = $(`[data-count="${sec}"]`, s.el); if (el) el.textContent = n ? L(`(${num(n)} تنظیم از کنسول)`, `(${n} managed)`) : ""; });
   counts();
+  const redrawSetup = async () => {
+    const fresh = (await api("/api/central/groups")).find((x) => x.id === g.id);
+    if (S.view === "admin") drawPage();
+    if (!fresh) { s.close(); return; }
+    Object.assign(g, { shared: fresh.shared, shared_draft: fresh.shared_draft });  // the rest of this form may hold unsaved typing
+    const old = $("#gp-take", s.el).parentElement.parentElement; const el = document.createElement("div");
+    el.innerHTML = groupSetupHtml(g); old.replaceWith(el.firstElementChild); bindGroupSetup(s.el, g, redrawSetup);
+  };
+  if (g) bindGroupSetup(s.el, g, redrawSetup);
   $$("[data-lock]", s.el).forEach((b) => b.addEventListener("click", () => {
     st.lockdown = b.dataset.lock;
     $$("[data-lock]", s.el).forEach((x) => { const on = x === b; x.setAttribute("aria-checked", String(on)); x.querySelector(".item-icon").classList.toggle("neutral", !on); x.querySelector(".item-end").innerHTML = on ? ic("check") : ""; });
@@ -6585,26 +6775,6 @@ async function groupSheet(g) {
     try { await api(`/api/central/groups/${g.id}`, { method: "DELETE" }); s.close(); toast(L("گروه حذف شد.", "Group deleted."), "ok"); if (S.view === "admin") drawPage(); } catch (err) { toast(err.message, "err"); }
   });
 }
-
-/* ---------------------------------------------------------------- central: alerts */
-PAGES.alerts = async (box) => {
-  const f = S.cache.alertF || "active";
-  const rows = await api(`/api/central/alerts?status=${f}`);
-  box.innerHTML = `${pageHead(L("هشدارها", "Alerts"), L("هر هشدار به سامانه رویدادها (SIEM) هم فرستاده می‌شود. هشدارهایی که درباره وضعیت دستگاه‌اند، وقتی مشکل برطرف شود خودشان بسته می‌شوند؛ هشدارهای مربوط به یک اتفاق را با «دیدم» ببندید.", "Every alert is also sent to the event system (SIEM). A state alert closes itself when the problem is gone; events close with “Seen”."))}
-    <div class="toolbar"><select class="select" id="al-f"><option value="active" ${f === "active" ? "selected" : ""}>${L("باز", "Open")}</option><option value="resolved" ${f === "resolved" ? "selected" : ""}>${L("برطرف‌شده", "Resolved")}</option><option value="all" ${f === "all" ? "selected" : ""}>${L("همه", "All")}</option></select>
-      <span class="count">${L(`${num(rows.length)} هشدار`, `${rows.length} alerts`)}</span></div>
-    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Time")}</th><th>${L("سطح", "Level")}</th><th>${L("دستگاه", "Device")}</th><th>${L("هشدار", "Alert")}</th><th></th></tr></thead>
-      <tbody>${rows.map((a) => { const [t, sub] = alertText(a); const [k, l] = SEV()[a.severity] || ["", a.severity]; return `<tr><td class="small nowrap">${esc(when(a.opened_at))}</td><td>${stateChip(a.status === "resolved" ? "off" : k, l)}</td>
-        <td class="small">${a.device_id ? `<button type="button" class="btn btn-plain btn-sm" data-dev="${a.device_id}">${esc(a.device)}</button>` : "—"}</td>
-        <td><div class="item-title">${esc(t)}</div><div class="small muted">${esc(sub)}${a.acknowledged_by ? ` · ${L("دید", "seen by")} ${esc(a.acknowledged_by)}` : ""}</div></td>
-        <td>${a.status === "open" ? `<button type="button" class="btn btn-secondary btn-sm" data-ack="${a.id}">${L("دیدم", "Seen")}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div></div>`
-      : `<div class="card">${emptyState("bell", f === "active" ? L("هیچ هشدار رسیدگی‌نشده‌ای نیست", "No open alerts") : L("چیزی نیست", "Nothing here"))}</div>`}`;
-  $("#al-f", box).addEventListener("change", (e) => { S.cache.alertF = e.target.value; drawPage(); });
-  $$("[data-dev]", box).forEach((b) => b.addEventListener("click", () => deviceSheet(Number(b.dataset.dev))));
-  $$("[data-ack]", box).forEach((b) => b.addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
-    try { await api(`/api/central/alerts/${b.dataset.ack}/ack`, { method: "POST" }); drawPage(); } catch (err) { toast(err.message, "err"); }
-  })));
-};
 
 /* ---------------------------------------------------------------- central: device security (2.5.3)
  * Hardening baseline each device reports in its check-ins (hardening.py) and the vulnerabilities the console finds
@@ -6711,8 +6881,8 @@ function feedJobHtml(j) {
   const kind = j.state === "done" ? "ok" : j.state === "cancelled" ? "warn" : "err";
   return `<div class="banner ${kind === "ok" ? "info" : kind}">${ic(kind === "ok" ? "check" : "alert")}<div class="b-body">
     <div class="b-title">${L("آخرین دریافت بانک آسیب‌پذیری", "Last vulnerability database download")}: ${esc(S_[j.state] || j.state)} · ${esc(when(j.finished_at))}</div>
-    <ul class="plain-list small">${res.map((r) => `<li><b>${esc(r.name)}</b>: ${r.ok ? (r.unchanged ? L("فایل روی کنسول به‌روز است؛ دوباره دانلود نشد (برای دانلود اجباری، «دریافت» همان ردیف را بزنید)", "the console's file is up to date; not downloaded again (press that row's “Download” to force it)") : L(`${num(r.records)} مورد بارگذاری شد (${bytes(r.bytes || 0)})`, `${r.records} records loaded (${bytes(r.bytes || 0)})`)) : esc(r.error)}</li>`).join("")}</ul>
-    ${!res.length && j.error ? `<div class="b-text">${esc(j.error)}</div>` : ""}</div></div>`;
+    <ul class="plain-list small">${res.map((r) => `<li><b>${esc(r.name)}</b>: ${r.ok ? (r.unchanged ? L("فایل روی کنسول به‌روز است؛ دوباره دانلود نشد (برای دانلود اجباری، «دریافت» همان ردیف را بزنید)", "the console's file is up to date; not downloaded again (press that row's “Download” to force it)") : L(`${num(r.records)} مورد بارگذاری شد (${bytes(r.bytes || 0)})`, `${r.records} records loaded (${bytes(r.bytes || 0)})`)) : esc(said(r.error))}</li>`).join("")}</ul>
+    ${!res.length && j.error ? `<div class="b-text">${esc(said(j.error))}</div>` : ""}</div></div>`;
 }
 function feedOnlineCard(on, feeds) {
   const local = (u) => feeds.find((f) => f.url === u.url) || feeds.find((f) => Object.keys(f.families || {}).includes(String(u.name).toLowerCase()));
@@ -6724,7 +6894,7 @@ function feedOnlineCard(on, feeds) {
     return `<tr><td class="small"><b>${esc(u.name)}</b><div class="muted mono ltr" style="overflow-wrap:anywhere">${esc(u.url)}</div></td>
       <td class="small">${f ? `${L("تازه‌ترین تغییر", "Newest change")}: ${esc(f.newest ? when(f.newest) : "—")}<div class="muted">${L("بارگذاری", "Loaded")}: ${esc(when(f.imported_at))} · ${bytes(f.size)} · ${num(f.records)} ${L("مورد", "records")}</div>` : "—"}</td>
       <td class="small">${rm.last_modified ? `${esc(when(rm.last_modified))}${rm.size ? `<div class="muted">${bytes(rm.size)}</div>` : ""}` : "—"}${u.checked_at ? `<div class="muted">${L("بررسی", "Checked")}: ${esc(when(u.checked_at))}</div>` : ""}</td>
-      <td>${chip}${failedLast || u.check_error ? `<div class="small" style="color:var(--err-text,inherit);max-width:280px">${esc(failedLast ? u.last_error : u.check_error)}</div>` : ""}</td>
+      <td>${chip}${failedLast || u.check_error ? `<div class="small" style="color:var(--err-text,inherit);max-width:280px">${esc(said(failedLast ? u.last_error : u.check_error))}</div>` : ""}</td>
       <td><button type="button" class="btn btn-quiet btn-sm" data-dl-url="${esc(u.url)}">${ic("download", "ic-sm")}<span>${L("دریافت", "Download")}</span></button></td></tr>`;
   };
   return `<div class="card stack-sm">
@@ -6772,32 +6942,16 @@ function pollFeedJob(box) {
   };
   setTimeout(tick, 1000);
 }
-function uploadFeed(file, btn, box) {
+async function uploadFeed(file, btn, box) {
   const panel = $("#sec-up-progress", box);
   const show = (html) => { if (panel) panel.innerHTML = html; };
-  btn.disabled = true;
-  const t0 = Date.now();
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/central/security/feeds");
-  xhr.setRequestHeader("Content-Type", "application/octet-stream");
-  xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
-  xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
-  xhr.withCredentials = true;
-  const bar = (pct, line, indet = false) => show(`<div class="stack-sm" role="status" aria-live="polite" style="margin-top:8px"><div class="small"><b>${esc(file.name)}</b> · ${bytes(file.size)}</div>
-    <div class="progress ${indet ? "indet" : ""}"><span style="width:${indet ? 30 : pct}%"></span></div><div class="small muted">${esc(line)}</div></div>`);
-  bar(0, L("در حال شروع بارگذاری…", "Starting the upload…"));
-  xhr.upload.onprogress = (ev) => { if (!ev.lengthComputable) return; const pct = Math.round((100 * ev.loaded) / ev.total); const sp = ev.loaded / Math.max((Date.now() - t0) / 1000, 0.1);
-    bar(pct, [L(`بارگذاری: ${bytes(ev.loaded)} از ${bytes(ev.total)} (${num(pct)}٪)`, `Uploading: ${bytes(ev.loaded)} of ${bytes(ev.total)} (${pct}%)`), rateText(sp), etaText((ev.total - ev.loaded) / sp)].filter(Boolean).join(" · ")); };
-  xhr.upload.onload = () => bar(100, L("فایل رسید. کنسول در حال بررسی و خواندن آن است؛ برای فایل Ubuntu ممکن است یک تا چند دقیقه طول بکشد. صفحه را نبندید.", "The file arrived. The console is checking and reading it; for the Ubuntu file this can take a few minutes. Keep this page open."), true);
-  const fail = (msg) => { btn.disabled = false; show(`<div class="banner err" style="margin-top:8px">${ic("octagon")}<div class="b-body"><div class="b-title">${L("فایل بارگذاری نشد", "The file was not loaded")}</div><div class="b-text">${esc(msg)}</div></div></div>`); };
-  xhr.onerror = () => fail(L("ارتباط با کنسول قطع شد. شبکه را بررسی کنید و دوباره بفرستید.", "The connection to the console broke. Check the network and send it again."));
-  xhr.onload = () => {
-    let data = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
-    if (xhr.status >= 200 && xhr.status < 300) { btn.disabled = false; show(""); toast(L(`${num(data.records)} مورد بارگذاری شد. دستگاه‌ها تا یک دقیقه دیگر بررسی می‌شوند.`, `${data.records} records loaded. Devices are checked within a minute.`), "ok"); drawPage(); return; }
-    const det = typeof data.detail === "string" ? data.detail : data.detail?.message;
-    fail(det || (xhr.status === 413 ? L("حجم فایل بیشتر از حدی است که وب‌سرور (nginx) این کنسول اجازه می‌دهد؛ تنظیمات nginx آن قدیمی است. کنسول را با بسته نسخه 2.8.4 یا بالاتر ارتقا دهید (sudo kiosk-mav-ctl upgrade …)، یا فایل را روی خود سرور کپی کنید و با دستور sudo kiosk-mav-ctl vuln-import FILE وارد کنید.", "The file is larger than this console's web server (nginx) allows; its nginx settings are old. Upgrade the console to 2.8.4 or later (sudo kiosk-mav-ctl upgrade …), or copy the file to the server and run sudo kiosk-mav-ctl vuln-import FILE.") : `HTTP ${xhr.status}`));
-  };
-  xhr.send(file);
+  btn.disabled = true; show("");
+  try {
+    const data = await sendFile("/api/central/security/feeds", file, { checking: L("فایل رسید. کنسول در حال بررسی و خواندن آن است؛ برای فایل Ubuntu ممکن است یک تا چند دقیقه طول بکشد. صفحه را نبندید.", "The file arrived. The console is checking and reading it; for the Ubuntu file this can take a few minutes. Keep this page open.") });
+    toast(L(`${num(data.records)} مورد بارگذاری شد. دستگاه‌ها تا یک دقیقه دیگر بررسی می‌شوند.`, `${data.records} records loaded. Devices are checked within a minute.`), "ok"); drawPage();
+  } catch (err) {
+    show(`<div class="banner ${err.name === "AbortError" ? "warn" : "err"}" style="margin-top:8px">${ic("octagon")}<div class="b-body"><div class="b-title">${L("فایل بارگذاری نشد", "The file was not loaded")}</div><div class="b-text">${esc(err.message)}</div></div></div>`);
+  } finally { btn.disabled = false; }
 }
 
 PAGES.security = async (box) => {
@@ -6944,9 +7098,9 @@ function scheduleLine(e, tz) {
   const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(s.hour) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
   return `<div class="stack-sm" style="border-top:1px solid var(--border);padding-top:8px">
     <label class="row" style="gap:8px"><input type="checkbox" data-es-on="${esc(e.pack_id)}" ${s.enabled ? "checked" : ""} ${!auto && !(e.kept_inputs || []).length ? "disabled" : ""}><span>${L("ساخت خودکار با بانک ویروس تازه", "Rebuild automatically with a fresh database")}</span></label>
-    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}">${hrs}</select>${tz ? `<span class="small muted">${L(`به ساعت کنسول، ${esc(tz)}`, `console time, ${esc(tz)}`)}</span>` : ""}
-      <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, `${n} day(s)`)}</option>`).join("")}</select>
-      ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}" aria-label="${L("ساعت ساخت", "Build hour")}">${hrs}</select>${tz ? `<span class="small muted">${L(`به ساعت کنسول، ${esc(tz)}`, `console time, ${esc(tz)}`)}</span>` : ""}
+      <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}" aria-label="${L("هر چند روز", "Every how many days")}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, n === 1 ? "day" : `${n} days`)}</option>`).join("")}</select>
+      ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav" aria-label="${L("منبع", "Source")}"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
     <div class="small muted">${e.pack_id === "clamav" ? L("اگر بانک ویروس عوض نشده باشد نسخه جدیدی منتشر نمی‌شود.", "Nothing is published when the database did not change.") : auto ? "" : (e.kept_inputs || []).length ? L(`با فایل‌های آخرین ساخت: ${(e.kept_inputs || []).join("، ")}`, `Uses the files of the last build: ${(e.kept_inputs || []).join(", ")}`) : L("یک بار دستی بسازید؛ ساخت خودکار فایل‌های همان ساخت را دوباره به کار می‌برد.", "Build it once by hand; the automatic build reuses that build's files.")}${s.last_run ? ` · ${L("آخرین اجرای خودکار", "last automatic run")} ${esc(when(s.last_run))}` : ""}</div></div>`;
 }
 /* 2.14: licences and installers of the container engines: nothing to hand over again */
@@ -7007,7 +7161,7 @@ function installerJobHtml(j, pid) {
       <div class="small muted">${L("می‌توانید از این صفحه بروید؛ دانلود روی خود کنسول ادامه پیدا می‌کند. با لغو، فایل نیمه‌کاره پاک می‌شود و فایل نصب قبلی سر جایش می‌ماند.", "You can leave this page; the download continues on the console. Cancelling deletes the partial file and keeps the previous installer.")}</div></div>`;
   }
   const kind = j.state === "done" ? "info" : j.state === "cancelled" ? "warn" : "err";
-  const msg = j.state === "done" ? (j.unchanged ? L("سازنده نسخه تازه‌ای منتشر نکرده است؛ فایل نصب کنسول همان آخرین نسخه است.", "The vendor has published nothing newer; the console's installer is the latest.") : L("فایل نصب تازه گرفته شد.", "A new installer was downloaded.")) : j.state === "cancelled" ? L("دانلود لغو شد؛ فایل نصب قبلی سر جایش است.", "The download was cancelled; the previous installer stays.") : esc(j.error || "");
+  const msg = j.state === "done" ? (j.unchanged ? L("سازنده نسخه تازه‌ای منتشر نکرده است؛ فایل نصب کنسول همان آخرین نسخه است.", "The vendor has published nothing newer; the console's installer is the latest.") : L("فایل نصب تازه گرفته شد.", "A new installer was downloaded.")) : j.state === "cancelled" ? L("دانلود لغو شد؛ فایل نصب قبلی سر جایش است.", "The download was cancelled; the previous installer stays.") : esc(said(j.error));
   return `<div class="banner ${kind}">${ic(kind === "info" ? "check" : "alert")}<div class="b-body"><div class="b-text">${msg} · ${esc(when(j.finished_at))}</div></div></div>`;
 }
 function installerBlock(e) {
@@ -7024,7 +7178,7 @@ function installerBlock(e) {
         <button type="button" class="btn btn-quiet btn-sm" data-isrc="${esc(e.pack_id)}">${ic("sliders", "ic-sm")}<span>${L("نشانی", "Address")}</span></button></div></div>
     <div class="small muted mono ltr" style="overflow-wrap:anywhere">${esc(i.url || L("بدون نشانی؛ فایل نصب را با «ساختن» بدهید.", "No address; give the installer with “Build”."))}</div>
     <div class="small muted">${[i.downloaded_at ? L(`آخرین دانلود: ${when(i.downloaded_at)}${i.size ? ` (${bytes(i.size)})` : ""}`, `Last download: ${when(i.downloaded_at)}${i.size ? ` (${bytes(i.size)})` : ""}`) : "", i.checked_at ? L(`آخرین بررسی: ${when(i.checked_at)}`, `Last check: ${when(i.checked_at)}`) : "", i.url && i.auto ? L("پیش از هر ساخت خودکار بررسی می‌شود", "checked before every automatic build") : ""].filter(Boolean).map(esc).join(" · ")}</div>
-    ${failedLast || i.check_error ? `<div class="small" style="color:var(--danger)">${esc(failedLast ? i.last_error : i.check_error)}</div>` : ""}
+    ${failedLast || i.check_error ? `<div class="small" style="color:var(--danger)">${esc(said(failedLast ? i.last_error : i.check_error))}</div>` : ""}
     <div data-ijob="${esc(e.pack_id)}">${installerJobHtml(i.job, e.pack_id)}</div></div>`;
 }
 function bindBuildCancel(box) {
@@ -7084,9 +7238,7 @@ function licenceSheet(e, which) {
     if (code) fd.append("code", code);
     if (file) fd.append("files", file);
     try {
-      const res = await fetch(`/api/central/engines/${encodeURIComponent(e.pack_id)}/licence`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
-      const txt = await res.text(); let data = {}; try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
-      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+      const data = await sendFile(`/api/central/engines/${encodeURIComponent(e.pack_id)}/licence`, fd);
       s.close();
       const m = { refresh: L("لایسنس ذخیره شد و به‌روزرسانی برای فعال کردنش شروع شد.", "Saved; an update that activates it has started."), full: L("لایسنس ذخیره شد و ساخت شروع شد.", "Saved; the build has started."), download: L("لایسنس ذخیره شد؛ فایل نصب دانلود و بعد ساخته می‌شود.", "Saved; the installer is being downloaded, then the build starts."), queued: L("لایسنس ذخیره شد؛ بعد از ساختی که در جریان است به کار می‌رود.", "Saved; it is used after the build that is running."), stored: isNext ? L("لایسنس بعدی ذخیره شد.", "The next licence is saved.") : L("لایسنس ذخیره شد؛ برای ساختن، فایل نصب هم لازم است.", "Saved; a build also needs the installer.") }[data.build] || L("ذخیره شد.", "Saved.");
       toast(m, "ok"); drawPage();
@@ -7098,12 +7250,13 @@ function installerSourceSheet(e) {
   const s = sheet({ title: L("نشانی دانلود فایل نصب", "Installer download address"),
     body: `<p class="muted small">${L("کنسول فایل نصب را از این نشانی می‌گیرد: پیش از هر ساخت خودکار بررسی می‌کند سازنده نسخه تازه‌ای منتشر کرده یا نه و فقط در آن صورت دانلود و از نو می‌سازد. اگر کنسول به اینترنت دسترسی ندارد، نشانی آینه داخلی سازمان را بدهید یا خالی بگذارید و فایل نصب را با «ساختن» بدهید.", "The console takes the installer from this address: before every automatic build it checks whether the vendor published a newer one, and only then downloads it and builds from scratch. Without internet on the console, give your internal mirror's address, or leave it empty and give the installer with “Build”.")}</p>
       ${field(L("نشانی", "Address"), `<input class="input ltr mono" id="is-url" maxlength="500" value="${esc(i.url || "")}" placeholder="https://">`, i.default_url ? L(`نشانی رسمی سازنده: ${esc(i.default_url)}`, `The vendor's official address: ${esc(i.default_url)}`) : L("این سازنده نشانی عمومی ثابتی ندارد؛ نشانی آینه داخلی یا نشانی‌ای که سازنده به شما داده را بنویسید.", "This vendor has no fixed public address; give your internal mirror or the address the vendor gave you."))}
+      ${field(L("اثر انگشت فایل، SHA-256 (اختیاری)", "File fingerprint, SHA-256 (optional)"), `<input class="input ltr mono" id="is-sha" maxlength="100" value="${esc(i.want_sha256 || "")}" autocapitalize="none" spellcheck="false" />`, L("اگر نوشته شود، فقط همان فایل پذیرفته می‌شود. برای نشانی http (بدون رمزگذاری) لازم است.", "When given, only exactly that file is accepted. An http address (without encryption) needs it."))}
       <div class="group">${toggleRow("is-auto", L("پیش از هر ساخت خودکار بررسی شود", "Check before every automatic build"), L("اگر خاموش باشد، فقط با دکمه «دریافت و ساختن» دانلود می‌شود.", "When off, it downloads only with “Download and build”."), i.auto !== false)}</div>
       <div class="field-error" id="is-err" hidden></div>`,
     foot: `${i.default_url ? `<button type="button" class="btn btn-quiet" id="is-default">${L("نشانی رسمی", "Official address")}</button>` : ""}<button type="button" class="btn btn-primary" id="is-go">${L("ذخیره", "Save")}</button>` });
   if ($("#is-default", s.el)) $("#is-default", s.el).addEventListener("click", () => { $("#is-url", s.el).value = i.default_url; });
   $("#is-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
-    try { await api(`/api/central/engines/${encodeURIComponent(e.pack_id)}/installer`, { method: "PUT", json: { url: $("#is-url", s.el).value.trim(), auto: $("#is-auto", s.el).checked } }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); drawPage(); }
+    try { await api(`/api/central/engines/${encodeURIComponent(e.pack_id)}/installer`, { method: "PUT", json: { url: $("#is-url", s.el).value.trim(), sha256: $("#is-sha", s.el).value.trim(), auto: $("#is-auto", s.el).checked } }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); drawPage(); }
     catch (err) { const el = $("#is-err", s.el); el.textContent = err.message; el.hidden = false; }
   }));
 }
@@ -7118,7 +7271,7 @@ PAGES.enginectr = async (box) => {
         <div class="row wrap"><span class="item-title">${esc(nm(e))}</span>${state(b)}</div>
         <div class="small muted">${p ? esc(`${L("سریال", "Serial")} ${p.serial} · ${p.engine?.version || ""} · ${L("بانک", "db")} ${p.db?.version || "—"} · ${when(p.published_at)} · ${bytes(p.size)} · ${p.actor}`) : L("هنوز ساخته نشده", "Not built yet")}</div>
         <div class="small muted">${L(`${num(e.devices.length)} دستگاه این آنتی‌ویروس را در کانتینر اجرا می‌کنند`, `${e.devices.length} device(s) run this engine in a container`)}${e.devices.length ? ": " + esc(e.devices.map((x) => `${x.device} (${x.serial ?? "?"})`).join("، ")) : ""}</div>
-        ${b && b.state === "failed" ? `<div class="small" style="color:var(--danger)">${esc(b.message)}</div>` : ""}
+        ${b && b.state === "failed" ? `<div class="small" style="color:var(--danger)">${esc(said(b.message))}</div>` : ""}
         ${b && b.state === "cancelled" ? `<div class="small muted">${L("ساخت لغو شد؛ چیزی منتشر نشد و دستگاه‌ها همان نسخه قبلی را دارند.", "The build was cancelled; nothing was published and the devices keep their version.")}</div>` : ""}
         ${inputsLine(e)}
         ${b && b.state === "done" && b.unchanged ? `<div class="small muted">${L("ساخت خودکار: بانک ویروس عوض نشده بود؛ چیزی منتشر نشد.", "Automatic build: the database had not changed; nothing was published.")}</div>` : ""}
@@ -7206,9 +7359,7 @@ function engineBuildSheet(e) {
     fd.append("source", source);
     if (source === "upload") files.forEach((f) => fd.append("files", f));
     try {
-      const res = await fetch(`/api/central/engines/${encodeURIComponent(e.pack_id)}/build`, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
-      const txt = await res.text(); let data = {}; try { data = txt ? JSON.parse(txt) : {}; } catch { data = { detail: txt }; }
-      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+      await sendFile(`/api/central/engines/${encodeURIComponent(e.pack_id)}/build`, fd);
       s.close(); toast(L("ساخت شروع شد؛ وضعیتش همین‌جا به‌روز می‌شود.", "The build started; its state updates here."), "ok"); drawPage();
     } catch (ex) { err(ex.message); }
   }));
@@ -7235,10 +7386,7 @@ PAGES.avupdates = async (box) => {
   const send = async (url, files, key) => {
     const fd = new FormData();
     files.forEach((f) => fd.append(key, f));
-    const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin", headers: { "X-CSRF-Token": getCookie("kiosk_mav_csrf") } });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${res.status}`);
-    return data;
+    return sendFile(url, fd);
   };
   $$("[data-cvd]", box).forEach((b) => b.addEventListener("click", () => pick(".cvd", true, (files) => busy(b, L("در حال بارگذاری و بررسی…", "Uploading and checking…"), async () => {
     try { const r = await send("/api/central/updates/clamav/cvd", files, "files"); toast(L(`بسته ساخته شد: ${r.label}`, `Package ready: ${r.label}`), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
@@ -7292,7 +7440,6 @@ function packBuilderSheet(engine) {
       ${field(L("نام بسته", "Package name"), `<input class="input" id="pb-label" maxlength="120" placeholder="${isE ? "ESET 2026-12-12" : isK ? "KESL 2026-12-12" : "ClamAV 2026-12-12"}" />`, L("اختیاری؛ در صفحه دستگاه‌ها و رویدادها دیده می‌شود.", "Optional; shown on device pages and in the events."))}
       <div class="group">${toggleRow("pb-publish", L("فرستادن به دستگاه‌های وصل", "Send to the connected devices"), L("دستگاه‌های گروه‌هایی که «به‌روزرسانی آنتی‌ویروس از این کنسول» دارند، در نوبت بعدی به‌روزرسانی‌شان آن را می‌گیرند.", "Devices of groups with “updates from this console” take it at their next update."), true)}
         ${toggleRow("pb-keep", L("نگه‌داشتن برای دانلود", "Keep for download"), L("برای کیوسک یا سروری که به این کنسول وصل نیست.", "For a kiosk or server not connected to this console."), true)}</div>
-      <div class="hidden" id="pb-prog"><div class="progress"><span style="width:0%"></span></div><div class="small muted" id="pb-prog-t"></div></div>
       <div class="banner info">${ic("shield")}<div class="b-body"><div class="b-text">${L("بسته با کلید خود کنسول امضا می‌شود. نام، تعداد و حجم فایل‌ها همین‌جا با همان قواعد کیوسک بررسی می‌شود و امضای خود سازنده آنتی‌ویروس (Talos، Kaspersky یا ESET) هنگام نصب روی دستگاه دوباره بررسی می‌شود. سقف یک بسته ۳ گیگابایت است.", "The package is signed with the console's own key. File names, count and size are checked here by the kiosk's own rules, and the antivirus vendor's own signature (Talos, Kaspersky or ESET) is checked again when the device installs it. A package holds at most 3 GB.")}</div></div></div>
       <div class="missing-line hidden" id="pb-err" role="alert"></div>`,
     foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="pb-go" disabled>${ic("package")}<span>${L("ساختن و امضا", "Build and sign")}</span></button>`,
@@ -7311,28 +7458,19 @@ function packBuilderSheet(engine) {
   };
   $("#pb-folder", s.el).addEventListener("click", () => choose(true));
   $("#pb-files", s.el).addEventListener("click", () => choose(false));
-  $("#pb-go", s.el).addEventListener("click", (ev) => {
+  $("#pb-go", s.el).addEventListener("click", async (ev) => {
     const btn = ev.currentTarget; const err = $("#pb-err", s.el); err.classList.add("hidden");
     const fd = new FormData();
     fd.append("engine", engine); fd.append("label", val("pb-label").trim());
     fd.append("publish", checked("pb-publish") ? "1" : "0"); fd.append("keep", checked("pb-keep") ? "1" : "0");
     picked.forEach((x) => { fd.append("paths", x.path); fd.append("files", x.file, x.file.name); });
-    const xhr = new XMLHttpRequest();
-    const prog = $("#pb-prog", s.el); const bar = $("#pb-prog span", s.el); const pt = $("#pb-prog-t", s.el);
-    prog.classList.remove("hidden"); btn.disabled = true;
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) { const p = Math.round((e.loaded / e.total) * 100); bar.style.width = `${p}%`; pt.textContent = p < 100 ? L(`در حال فرستادن… ${num(p)}٪`, `Uploading… ${p}%`) : L("در حال بررسی و امضا…", "Checking and signing…"); } };
-    xhr.onload = () => {
-      let data = {}; try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      if (xhr.status === 200) {
-        s.close();
-        toast(L(`بسته «${data.label}» ساخته شد${data.published ? " و به دستگاه‌ها فرستاده می‌شود" : ""}.`, `Package “${data.label}” built${data.published ? " and offered to the devices" : ""}.`), "ok");
-        drawPage();
-      } else { err.textContent = typeof data.detail === "string" ? data.detail : data.detail?.message || `HTTP ${xhr.status}`; err.classList.remove("hidden"); prog.classList.add("hidden"); btn.disabled = false; }
-    };
-    xhr.onerror = () => { err.textContent = L("ارتباط قطع شد؛ دوباره امتحان کنید.", "The connection dropped; try again."); err.classList.remove("hidden"); prog.classList.add("hidden"); btn.disabled = false; };
-    xhr.open("POST", "/api/central/updates/build");
-    xhr.setRequestHeader("X-CSRF-Token", getCookie("kiosk_mav_csrf"));
-    xhr.send(fd);
+    btn.disabled = true;
+    try {
+      const data = await sendFile("/api/central/updates/build", fd, { name: val("pb-label").trim() || L(`${num(picked.length)} فایل`, `${picked.length} files`), checking: L("در حال بررسی و امضا…", "Checking and signing…") });
+      s.close();
+      toast(L(`بسته «${data.label}» ساخته شد${data.published ? " و به دستگاه‌ها فرستاده می‌شود" : ""}.`, `Package “${data.label}” built${data.published ? " and offered to the devices" : ""}.`), "ok");
+      drawPage();
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); btn.disabled = false; }
   });
 }
 
@@ -7383,11 +7521,8 @@ async function setupConsole(box) {
 /* ---------------------------------------------------------------- device side: connection to a central console */
 async function agentStatus() { try { return await api("/api/admin/agent"); } catch { return null; } }
 async function drawAgent(box, tabsHtml) {
-  const [a, fl] = await Promise.all([api("/api/admin/agent"), api("/api/admin/fleet").catch(() => null)]);
+  const a = await api("/api/admin/agent");
   const head = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}`;
-  const legacy = fl && fl.enabled ? `<details class="card"><summary class="muted">${L("تنظیمات امضاشده روش قدیمی (config.yaml، نسخه ۲٫۰)", "Older signed policy (config.yaml, version 2.0)")}</summary>
-    <dl class="kv" style="margin-top:8px"><dt>${L("نشانی تنظیمات امضاشده", "Policy URL")}</dt><dd class="mono small">${esc(fl.policy_url || "—")}</dd><dt>${L("تنظیمات امضاشده فعلی", "Applied policy")}</dt><dd class="mono">${esc(fl.state?.serial != null ? "#" + fl.state.serial : "—")}</dd>
-    <dt>${L("آخرین دریافت", "Last poll")}</dt><dd>${esc(fl.last_poll ? `${fl.last_poll.status || ""} ${fl.last_poll.message || ""}` : "—")}</dd></dl></details>` : "";
   if (!a.enrolled) {
     box.innerHTML = `${head}<div class="stack">
       <div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L("این دستگاه به کنسول مرکزی وصل نیست", "This device is not connected to a central console")}</div><div class="b-text">${L("همه تنظیمات روی خود دستگاه است. وصل کردن به کنسول اختیاری است، و بعد از آن هم پنل مدیریت خود دستگاه کار می‌کند، مگر گروهی که دستگاه در آن است قفل داشته باشد.", "Every setting is local. Connecting is optional and, like adding a host to vCenter, keeps the local panel unless its group has lockdown.")}</div></div></div>
@@ -7395,7 +7530,7 @@ async function drawAgent(box, tabsHtml) {
         ${field(L("کد اتصال", "Connect code"), `<textarea class="textarea ltr mono" id="ag-code" rows="2" placeholder="kmav://console.example.local:8443/XXXX-XXXX-XXXX-XXXX#…" spellcheck="false"></textarea>`, L("کد را در کنسول مرکزی از «دستگاه‌ها › افزودن دستگاه» بگیرید. کد یک‌بارمصرف است و اثر انگشت گواهی کنسول را دارد، پس دستگاه فقط به همان کنسول وصل می‌شود.", "In the central console: “Devices › Add device”. The code works once and carries the console's certificate fingerprint, so the device connects only to that console."))}
         <div class="missing-line hidden" id="ag-err" role="alert"></div>
         <div><button type="button" class="btn btn-primary" id="ag-connect">${ic("link")}<span>${L("وصل شدن", "Connect")}</span></button></div>
-      </div>${legacy}</div>`;
+      </div></div>`;
     bindTabs(box, "settings");
     $("#ag-connect", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال اتصال…", "Connecting…"), async () => {
       const err = $("#ag-err");
@@ -7410,7 +7545,7 @@ async function drawAgent(box, tabsHtml) {
   const labels = Object.fromEntries((a.managed_labels || []).map((x) => [x.key, L(x.fa, x.en)]));
   box.innerHTML = `${head}<div class="stack">
     <div class="banner ${a.last_error ? "warn" : "ok"}">${ic(a.last_error ? "alert" : "check-circle")}<div class="b-body"><div class="b-title">${L(`وصل به کنسول مرکزی ${a.console}`, `Connected to the central console ${a.console}`)}</div>
-      <div class="b-text">${a.last_error ? esc(a.last_error) : L(`آخرین ارتباط: ${when(a.last_checkin) || "—"}. هر ${num(a.checkin_minutes)} دقیقه یک بار به کنسول وصل می‌شود.`, `Last check-in: ${when(a.last_checkin) || "—"}. Checks in every ${a.checkin_minutes} minutes.`)}</div></div></div>
+      <div class="b-text">${a.last_error ? esc(said(a.last_error)) : L(`آخرین ارتباط: ${when(a.last_checkin) || "—"}. هر ${num(a.checkin_minutes)} دقیقه یک بار به کنسول وصل می‌شود.`, `Last check-in: ${when(a.last_checkin) || "—"}. Checks in every ${a.checkin_minutes} minutes.`)}</div></div></div>
     ${a.override_until ? `<div class="banner warn">${ic("unlock")}<div class="b-body"><div class="b-title">${L(`پنل با کد اضطراری باز است تا ${when(a.override_until)}`, `The panel is open with an emergency code until ${when(a.override_until)}`)}</div>
       <div class="b-text">${L("پس از این زمان قفل گروه دوباره برقرار می‌شود.", "After this the group's lockdown applies again.")} <button type="button" class="btn btn-secondary btn-sm" id="ag-close">${L("بستن همین حالا", "Close it now")}</button></div></div></div>` : ""}
     <div class="card"><dl class="kv">
@@ -7426,16 +7561,17 @@ async function drawAgent(box, tabsHtml) {
     </dl></div>
     ${a.managed.length ? `<div><div class="section-title">${L("تنظیم‌هایی که کنسول مدیریت می‌کند", "Settings the console manages")}</div>
       <div class="group">${a.managed.map((k) => { const c = a.compliance.find((x) => x.key === k); return `<div class="item"><span class="item-icon ${c ? "warn" : "ok"}">${ic(c ? "alert" : "check", "ic-sm")}</span>
-        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? L(`اینجا: ${JSON.stringify(c.device)} · در تنظیمات گروه: ${JSON.stringify(c.profile)}`, `Changed here: ${JSON.stringify(c.device)} · profile: ${JSON.stringify(c.profile)}`) : L("مطابق تنظیمات گروه", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
+        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? esc(L(`اینجا: ${plainValue(c.device)} · در تنظیمات گروه: ${plainValue(c.profile)}`, `Changed here: ${plainValue(c.device)} · profile: ${plainValue(c.profile)}`)) : L("مطابق تنظیمات گروه", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
+    ${managedObjectsHtml(a)}
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <button type="button" class="btn btn-secondary" id="ag-checkin">${ic("refresh")}<span>${L("همین حالا به کنسول وصل شو", "Check in now")}</span></button>
       <button type="button" class="btn btn-secondary" id="ag-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>
       <button type="button" class="btn btn-quiet" id="ag-leave">${ic("logout")}<span>${L("جدا شدن از کنسول", "Leave the console")}</span></button>
     </div>
-    ${legacy}</div>`;
+    </div>`;
   bindTabs(box, "settings");
   $("#ag-checkin", box).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ارتباط با کنسول…", "Checking in…"), async () => {
-    try { const r = await api("/api/admin/agent/checkin", { method: "POST" }); toast(r.status.last_error ? r.status.last_error : L("ارتباط با کنسول برقرار شد.", "Checked in with the console."), r.status.last_error ? "warn" : "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
+    try { const r = await api("/api/admin/agent/checkin", { method: "POST" }); toast(r.status.last_error ? said(r.status.last_error) : L("ارتباط با کنسول برقرار شد.", "Checked in with the console."), r.status.last_error ? "warn" : "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
   $("#ag-emerg", box).addEventListener("click", () => emergencyDeviceSheet(a));
   if ($("#ag-close", box)) $("#ag-close", box).addEventListener("click", (e) => busy(e.currentTarget, "…", async () => {
@@ -7577,7 +7713,7 @@ function mavUpload(files) {
       if (xhr.status >= 400) {
         const d = data.detail;
         row.className = "banner warn";
-        row.innerHTML = `${ic("alert")}<div class="b-body"><div class="b-title">${esc(file.name)}</div><div class="b-text">${esc(xhr.status === 413 ? L("فایل از حد مجاز بزرگ‌تر است.", "The file is larger than allowed.") : d?.code === "BUSY" ? L("سه فایل شما در حال بررسی است؛ کمی صبر کنید.", "Three of your files are being checked; wait a moment.") : typeof d === "string" ? d : d?.message || `HTTP ${xhr.status}`)}</div></div>`;
+        row.innerHTML = `${ic("alert")}<div class="b-body"><div class="b-title">${esc(file.name)}</div><div class="b-text">${esc(xhr.status === 413 ? L("فایل از حد مجاز بزرگ‌تر است.", "The file is larger than allowed.") : d?.code === "BUSY" ? L("سه فایل شما در حال بررسی است؛ کمی صبر کنید.", "Three of your files are being checked; wait a moment.") : apiError(xhr.status, data).message)}</div></div>`;
         setTimeout(() => row.remove(), 8000);
         return;
       }
@@ -7614,7 +7750,7 @@ function mavScanSheet(r) {
       ${r.status === "scanning" ? "" : `<div class="banner ${k}">${ic(icon)}<div class="b-body"><div class="b-title">${esc(l)}</div><div class="b-text">${esc(text)}</div></div></div>`}
       <dl class="kv"><dt>${L("اندازه", "Size")}</dt><dd>${esc(bytes(r.size_bytes))}</dd><dt>SHA-256</dt><dd class="mono small" style="overflow-wrap:anywhere;user-select:all">${esc(r.sha256)}</dd>
         <dt>${L("زمان", "Time")}</dt><dd>${esc(when(r.created_at))}${r.duration_ms ? ` · ${duration(r.duration_ms / 1000)}` : ""}</dd>${r.username ? `<dt>${L("کاربر", "User")}</dt><dd>${esc(r.username)} <span class="mono small muted">${esc(r.source_ip || "")}</span></dd>` : ""}
-        ${r.reason && r.verdict !== "clean" ? `<dt>${L("توضیح", "Details")}</dt><dd class="small">${esc(r.reason)}</dd>` : ""}</dl>
+        ${r.reason && r.verdict !== "clean" ? `<dt>${L("توضیح", "Details")}</dt><dd class="small">${esc(said(r.reason))}</dd>` : ""}</dl>
       <div class="group">${(r.engines || []).map((x) => `<div class="item"><span class="item-icon ${x.verdict === "clean" ? "ok" : x.verdict === "infected" ? "err" : "warn"}">${ic(x.verdict === "clean" ? "check" : "alert", "ic-sm")}</span>
         <div class="grow"><div class="item-title">${esc(x.engine)}${x.required ? ` <span class="chip tint">${L("الزامی", "Required")}</span>` : ""}</div><div class="item-sub">${esc([x.verdict === "clean" ? L("پاک", "clean") : x.verdict === "infected" ? L("آلوده", "infected") : L("خطا", "error"), x.threat, x.db_version, x.duration_ms != null ? `${num(x.duration_ms)} ms` : ""].filter(Boolean).join(" · "))}</div></div></div>`).join("")
         || `<div class="item no-icon"><div class="grow muted">${r.status === "scanning" ? L("در حال بررسی…", "Checking…") : L("هیچ آنتی‌ویروسی این فایل را بررسی نکرد.", "No engine checked this file.")}</div></div>`}</div>
@@ -7639,19 +7775,6 @@ async function mavOverview(box) {
     </div>`;
   $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
 }
-PAGES.mavscans = async (box) => {
-  const f = S.cache.mavF || { q: "", st: "" };
-  let rows = await api(`/api/mav/scans?${qs({ all_users: true, q: f.q, limit: 500 })}`);
-  if (f.st) rows = rows.filter((r) => (r.status === "scanning" ? "scanning" : r.verdict) === f.st);
-  box.innerHTML = `${pageHead(L("فایل‌های بررسی‌شده", "Checked files"), L("همه فایل‌هایی که کاربران فرستاده‌اند، با نظر هر آنتی‌ویروس درباره آن‌ها. خود فایل‌ها نگه داشته نمی‌شوند.", "Every file users sent, with each engine's verdict. The files themselves are not kept."))}
-    ${reportToolbar("mavF", [["", L("همه نتیجه‌ها", "All results")], ["clean", L("پاک", "Clean")], ["infected", L("آلوده", "Infected")], ["error", L("نامشخص", "Undecided")], ["insufficient", L("ناکافی", "Not enough")], ["scanning", L("در حال بررسی", "Checking")]], L("نام فایل یا SHA-256…", "File name or SHA-256…"))}
-    ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table"><thead><tr><th>${L("زمان", "Time")}</th><th>${L("فایل", "File")}</th><th>${L("کاربر", "User")}</th><th>${L("نتیجه", "Result")}</th><th>${L("اندازه", "Size")}</th></tr></thead>
-      <tbody>${rows.map((r) => { const [k, , l] = mavVerdict(r); return `<tr class="clickable" data-scan="${esc(r.id)}"><td class="small nowrap">${esc(when(r.created_at))}</td><td class="small" style="max-width:340px;overflow-wrap:anywhere">${esc(r.filename)}</td><td class="small">${esc(r.username)}</td><td>${stateChip(k, l)}</td><td class="small nowrap">${esc(bytes(r.size_bytes))}</td></tr>`; }).join("")}</tbody></table></div></div>`
-      : `<div class="card">${emptyState("scan", L("چیزی پیدا نشد", "Nothing found"))}</div>`}`;
-  $("#rp-count").textContent = L(`${num(rows.length)} فایل`, `${rows.length} files`);
-  bindReportToolbar("mavF");
-  $$("[data-scan]", box).forEach((tr) => tr.addEventListener("click", () => mavScanSheet(rows.find((r) => r.id === tr.dataset.scan))));
-};
 async function drawMavSettings(box, tabsHtml) {
   const m = await api("/api/mav/settings");
   box.innerHTML = `${pageHead(L("تنظیمات", "Settings"), "")}${tabsHtml}<div class="stack"><div class="card"><div class="form-grid">
@@ -7753,6 +7876,7 @@ function guideContext() {
   return null;
 }
 function openGuide(id) {
+  if (formDirty()) { leaveForm(() => openGuide(id)); return; }
   if (S.view !== "guide") S.guideFrom = S.view;
   S.guide = { id: id || null, q: S.guide?.q || "" };
   S.guideBack = null;
@@ -7959,6 +8083,7 @@ const SEARCH_INDEX = () => {
   const POL = (sec) => L("تنظیمات بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
+    ["users", "external", L("کاربران LDAP و SSO", "LDAP and SSO users"), "ldap sso external directory outside phone authenticator reset کاربر بیرونی سازمانی دامنه"],
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
@@ -7973,6 +8098,8 @@ const SEARCH_INDEX = () => {
     ["monitoring", "transfers", L("گزارش انتقال‌ها", "Transfer reports"), "transfer report csv export user project threat گزارش انتقال خروجی کاربر پروژه"],
     ["security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "osv cve vulnerability database feed all.zip ubuntu debian pypi بانک آسیب پذیری فید"],
     ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
+    ["system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "hostname clock time ntp timezone certificate https tls csr نام دستگاه ساعت تاریخ گواهی منطقه زمانی"],
+    ["system", "backup", L("پشتیبان‌گیری و بازیابی", "Backups and restore"), "backup restore kmavbak بکاپ پشتیبان بازیابی ریستور"],
     ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
     ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
     ["system", "terminal", L("ترمینال مدیر", "Admin terminal"), "shell terminal bash console ssh linux شل ترمینال لینوکس"],
@@ -8014,7 +8141,7 @@ const SEARCH_INDEX = () => {
     set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
     set(L("نام نمایشی و لوگوی سازمان", "Organisation name and logo"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-name", "branding logo brand name white label لوگو نام سازمان برند"),
     set(L("رنگ سازمان", "Organisation colour"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-color", "colour color theme accent رنگ تم"),
-    set(L("پس‌زمینه صفحه ورود", "Sign-in background"), "settings", "branding", L("ظاهر سازمان", "Branding"), '[data-file="background"]', "background login image پس زمینه ورود تصویر"),
+    set(L("پس‌زمینه صفحه ورود", "Sign-in background"), "settings", "branding", L("ظاهر سازمان", "Branding"), '[data-up="background"]', "background login image پس زمینه ورود تصویر"),
     set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
@@ -8069,6 +8196,27 @@ const SEARCH_INDEX = () => {
     set(L("رسید امضاشده کنار فایل‌ها (فایل‌های json در مقصد)", "Signed receipt next to the files (.json files in the destination)"), "destinations", null, null, "#add-dest", "receipt manifest _SCAN_MANIFEST json sig kiosk-mav-verify audit رسید مانیفست فهرست امضا فایل json اضافه مقصد ممیزی"),
     set(L("رسید امضاشده روی حافظه‌های سازمانی", "Signed receipt on org drives"), "securestore", null, null, "#ss-receipt", "receipt manifest _SCAN_MANIFEST json org drive رسید مانیفست حافظه سازمانی فایل json"),
     set(L("بررسی دست‌نخوردگی سوابق", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
+    // 2.17
+    { ...set(L("کاربران بتوانند فقط بررسی کنند، بدون انتقال", "Let users only check a drive, without a transfer"), "policy", null, null, "#pol-check", "check only scan without copy فقط بررسی بدون انتقال"), sub: POL(PR) },
+    { ...set(L("حداکثر حجم قرنطینه", "Largest size of the quarantine"), "policy", null, null, "#pol-qgb", "quarantine size limit disk full حجم قرنطینه پر شدن دیسک"), sub: POL(A) },
+    { ...set(L("حداکثر حجم نرم‌افزارهای منتظر تأیید", "Largest size of software waiting for approval"), "policy", null, null, "#pol-hgb", "held software size limit disk نرم افزار نگه داشته حجم"), sub: POL(A) },
+    set(L("آزاد کردن فایل قرنطینه با تأیید دو مدیر", "Release a quarantined file (two administrators)"), "quarantine", null, null, "[data-q]", "release false positive approve two admins recover آزاد کردن بازگرداندن تأیید دو مدیر اشتباه"),
+    set(L("ناشران مورد اعتماد نرم‌افزار", "Trusted software publishers"), "software", null, null, "#sw-publishers", "trusted publisher signature authenticode automatic ناشر امضا مورد اعتماد خودکار"),
+    set(L("آزمایش ارسال به SIEM", "Test the SIEM connection"), "settings", "siem", "SIEM", "#si-test", "test siem syslog connection آزمایش"),
+    set(L("ورود دومرحله‌ای سامانه سازمان کافی است", "The organisation's two-step sign-in is enough"), "auth", "oidc", "SSO", "#oi-mfa", "mfa two-step sso amr acr دومرحله ای"),
+    set(L("بازنشانی ورود دومرحله‌ای یک کاربر", "Reset a user's two-step sign-in"), "users", "users", null, "#add-user", "reset two-step 2fa totp lost phone recovery code گوشی گم شده دومرحله ای بازنشانی کد بازیابی"),
+    set(L("گزارش چاپی یا PDF یک دوره", "Printable or PDF report of a period"), "report", null, null, "#rp-print", "monthly report pdf print period management ماهانه گزارش مدیریت چاپ"),
+    set("Wi-Fi", "system", "network", L("شبکه", "Network"), "[data-wifi]", "wifi wireless ssid وای فای بی سیم"),
+    set(L("نشانی IPv6", "IPv6 address"), "system", "network", L("شبکه", "Network"), "[data-iface]", "ipv6 prefix gateway"),
+    set(L("ساعت و سرور زمان (NTP)", "Clock and time server (NTP)"), "system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "#ho-clock", "ntp clock time zone date ساعت تاریخ منطقه زمانی سرور زمان"),
+    set(L("نام دستگاه در شبکه", "Name on the network"), "system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "#ho-name", "hostname computer name نام رایانه"),
+    set(L("نصب گواهی HTTPS سازمان", "Install your HTTPS certificate"), "system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "#ho-inst", "certificate https tls ssl csr pem browser warning گواهی هشدار مرورگر"),
+    set(L("پشتیبان خودکار", "Automatic backup"), "system", "backup", L("پشتیبان", "Backups"), "#bk-set", "automatic backup schedule copy passphrase زمان بندی کپی عبارت رمز"),
+    set(L("بازیابی از فایل پشتیبان", "Restore from a backup file"), "system", "backup", L("پشتیبان", "Backups"), "#bk-file", "restore backup file kmavbak new computer بازیابی دستگاه تازه"),
+    set(L("ارسال هشدارها با ایمیل، پیامک یا وب‌هوک", "Send alerts by e-mail, SMS or webhook"), "notify", null, null, "#nt-sev", "email smtp sms webhook message notification ایمیل پیامک وب هوک خبر"),
+    set(L("ارتقای Kiosk-MAV روی همه دستگاه‌ها", "Upgrade Kiosk-MAV on every device"), "rollout", null, null, "#ro-file, #ro-new", "upgrade update version release rollout trial package ارتقا نسخه بسته آزمایشی آپدیت"),
+    set(L("نقش‌ها، مقصدها و آنتی‌ویروس‌های مشترک گروه", "A group's shared roles, destinations and antivirus choices"), "groups", null, null, "#gr-add", "shared template copy roles destinations group مشترک الگو کپی"),
+    set(L("اثر انگشت فایل نصب آنتی‌ویروس (SHA-256)", "Installer fingerprint (SHA-256)"), "enginectr", null, null, "[data-isrc]", "installer sha256 fingerprint verify اثر انگشت فایل نصب"),
     set(L("کلید بررسی امضای فهرست فایل‌ها (مانیفست)", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
   ];
   // 2.4: while first-run setup is open its steps are searchable too
@@ -8134,6 +8282,7 @@ function searchAll(q, rec) {
   return out;
 }
 function searchGo(it) {
+  if (formDirty()) { leaveForm(() => searchGo(it)); return; }
   if (it.run) { it.run(); return; }
   const g = it.go;
   if (g.setup || setupOpen()) { // 2.4: while first-run setup is open everything is reached through its steps
@@ -8198,6 +8347,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function boot() {
+  const query = new URLSearchParams(location.search);
+  if (query.has("sso_error")) { S.ssoError = query.get("sso_error"); query.delete("sso_error"); history.replaceState(null, "", location.pathname + (query.size ? `?${query}` : "")); }
   try {
     const p = await api("/api/auth/providers", { allow401: true });
     S.providers = p;

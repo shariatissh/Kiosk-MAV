@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
@@ -30,6 +31,23 @@ from backend.app.db import OidcState, get_session_factory
 
 STATE_TTL = timedelta(minutes=10)
 ALLOWED_ALGS = {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
+
+
+# ``amr`` values that mean a second factor was really used (RFC 8176) and what common servers put in ``acr``
+_MFA_AMR = {"mfa", "otp", "hwk", "swk", "sms", "fpt", "face", "iris", "pop", "sc", "fido", "webauthn", "ngcmfa"}
+
+
+def second_step_done(claims: dict[str, Any], cfg: OidcConfig) -> bool:
+    if cfg.trust_provider_mfa:
+        return True
+    amr = claims.get("amr") or []
+    methods = {str(x).lower() for x in ([amr] if isinstance(amr, str) else amr)}
+    acr = str(claims.get("acr") or "").lower()
+    return bool(methods & _MFA_AMR) or "mfa" in acr or "multifactor" in acr or acr.endswith("loa:3")
+
+
+def browser_hash(browser: str) -> str:
+    return hashlib.sha256(browser.encode("utf-8")).hexdigest() if browser else ""
 
 
 def _discovery_url(cfg: OidcConfig) -> str:
@@ -71,12 +89,38 @@ def test_oidc_discovery(cfg: OidcConfig | None = None) -> dict[str, Any]:
         return {"ok": False, "message": f"OIDC discovery failed: {exc}"}
 
 
+class KioskSso:
+    """2.17: the kiosk's own browser is on the SSO server's page, where nothing of ours runs. When nobody comes back in
+    time, the display session (``kiosk-session``) starts the browser again, so the screen is never left there."""
+
+    LIMIT_S = 300
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+
+    def left(self) -> None:
+        self._since = time.monotonic()
+
+    def came_back(self) -> None:
+        self._since = None
+
+    def overdue(self) -> bool:
+        """True once: the browser is started again right after."""
+        if self._since is None or time.monotonic() - self._since < self.LIMIT_S:
+            return False
+        self._since = None
+        return True
+
+
+kiosk_sso = KioskSso()
+
+
 def _purge_expired(db) -> None:
     cutoff = datetime.now(timezone.utc) - STATE_TTL
     db.query(OidcState).filter(OidcState.created_at < cutoff).delete(synchronize_session=False)
 
 
-def build_authorization_url(redirect_uri_override: str = "") -> str:
+def build_authorization_url(redirect_uri: str, browser: str = "", ask_again: bool = False) -> str:
     cfg = get_config_manager().config.auth.oidc
     if not cfg.enabled:
         raise ValueError("OIDC authentication is disabled")
@@ -86,12 +130,12 @@ def build_authorization_url(redirect_uri_override: str = "") -> str:
     nonce = secrets.token_urlsafe(32)
     code_verifier = secrets.token_urlsafe(64)
     code_challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
-    redirect_uri = cfg.redirect_uri or redirect_uri_override
 
     db = get_session_factory()()
     try:
         _purge_expired(db)
-        db.add(OidcState(state=state, nonce=nonce, code_verifier=code_verifier, redirect_uri=redirect_uri))
+        db.add(OidcState(state=state, nonce=nonce, code_verifier=code_verifier, redirect_uri=redirect_uri,
+                         browser_hash=browser_hash(browser)))
         db.commit()
     finally:
         db.close()
@@ -106,6 +150,8 @@ def build_authorization_url(redirect_uri_override: str = "") -> str:
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
     }
+    if ask_again:
+        params["prompt"] = "login"
     return f"{doc['authorization_endpoint']}?{urlencode(params)}"
 
 
@@ -163,8 +209,11 @@ def map_claims_to_role(claims: dict[str, Any], cfg: OidcConfig) -> str:
     return cfg.default_role or "user"
 
 
-def complete_oidc_callback(code: str, state: str) -> CurrentUser:
+def complete_oidc_callback(code: str, state: str, browser: str = "") -> CurrentUser:
     entry = _consume_state(state)
+    if entry.browser_hash and not secrets.compare_digest(entry.browser_hash, browser_hash(browser)):
+        # 2.17: somebody else's sign-in link opened here would sign this person in as that somebody
+        raise ValueError("this sign-in was started in another browser")
     cm = get_config_manager()
     cfg = cm.config.auth.oidc
     doc = fetch_discovery(cfg)
@@ -207,4 +256,5 @@ def complete_oidc_callback(code: str, state: str) -> CurrentUser:
         role=map_claims_to_role(claims, cfg),
         provider="oidc",
         is_admin=False,
+        mfa_verified=second_step_done(claims, cfg),
     )

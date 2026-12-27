@@ -5,18 +5,21 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Literal
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from backend.app.usb.monitor import media_capabilities
-from backend.app.audit import record_audit, verify_audit_chain
+from backend.app import listing, quarantine_release
+from backend.app.audit import changed_values, record_audit, siem_test, verify_audit_chain
 from backend.app.auth.security import CurrentUser, client_ip, require_admin, revoke_sessions
 from backend.app.config import SecurityPolicyConfig, SiemConfig, UiConfig, get_config_manager
 from backend.app.db import (
@@ -35,6 +38,11 @@ from backend.app.db import (
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+def _exported(admin: CurrentUser, request: Request, what: str) -> None:
+    record_audit(action="admin.report_exported", actor=admin.username, resource_type="report", resource_id=what,
+                 source_ip=client_ip(request), details={"query": str(request.url.query)[:500]})
 
 
 def _usbguard_status() -> dict[str, Any]:
@@ -58,6 +66,24 @@ def _usbguard_status() -> dict[str, Any]:
         return {"installed": True, "active": False, "message": str(exc)}
 
 
+def _notices() -> list[dict[str, Any]]:
+    from backend.app.backups import load_state, ops_state
+    from backend.app.system_router import certificate_status
+
+    out: list[dict[str, Any]] = []
+    last = load_state().get("last") or {}
+    if last and not last.get("ok"):
+        out.append({"code": "backup_failed", "at": last.get("at", ""), "reason": last.get("code") or last.get("error", "")[:200]})
+    tls = certificate_status()
+    if tls.get("days_left") is not None and not tls.get("self_signed") and tls["days_left"] < 30:
+        out.append({"code": "certificate", "days": tls["days_left"], "until": tls.get("not_after", "")})
+    for kind in ("restore", "upgrade"):
+        doc = ops_state(kind)
+        if doc.get("state") == "failed" and time.time() - int(doc.get("at") or 0) < 7 * 86400:
+            out.append({"code": f"{kind}_failed", "at": int(doc.get("at") or 0), "reason": str(doc.get("message") or "")[:200]})
+    return out
+
+
 @router.get("/overview")
 def api_admin_overview(
     _admin: CurrentUser = Depends(require_admin),
@@ -70,10 +96,11 @@ def api_admin_overview(
 
     engines = db.query(ScannerEngine).all()
     destinations = db.query(StorageDestination).all()
-    total_transfers = db.query(TransferSession).count()
-    completed_transfers = db.query(TransferSession).filter(TransferSession.status == "completed").count()
+    transfers = db.query(TransferSession).filter(TransferSession.kind == "transfer")
+    total_transfers = transfers.count()
+    completed_transfers = transfers.filter(TransferSession.status == "completed").count()
     aborted_threats = (
-        db.query(TransferSession)
+        transfers
         .filter(TransferSession.status.in_(["aborted_malware", "aborted_spoof"]))
         .count()
     )
@@ -101,9 +128,11 @@ def api_admin_overview(
         "transfers_total": total_transfers,
         "transfers_completed": completed_transfers,
         "transfers_blocked_threats": aborted_threats,
+        "checks_total": db.query(TransferSession).filter(TransferSession.kind == "check").count(),
         "quarantine_count": active_quarantine,
         "support_open": db.query(SupportRequest).filter(SupportRequest.status == "open").count(),
         "software_waiting": _software_waiting(db),
+        "notices": _notices(),  # 2.17: a failed backup, a certificate that ends, a restore or upgrade that was undone
         "policy_mode": cfg.policy.malware_action,
         "media_capabilities": media_capabilities(),
     }
@@ -134,6 +163,7 @@ def api_update_policy(
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
+    before = cm.config.policy.model_dump()
     try:
         cm.update_section("policy", payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -144,10 +174,8 @@ def api_update_policy(
         severity="WARNING",
         resource_type="security_policy",
         details={
-            "malware_action": payload.malware_action,
-            "spoof_action": payload.spoof_action,
-            "min_required_engines": payload.min_required_engines,
-            "changed": sorted(payload.model_fields_set),
+            # 2.17: each changed setting with its value before and after
+            "changes": changed_values(before, cm.config.policy.model_dump()),
         },
         db=db,
     )
@@ -161,6 +189,7 @@ def api_update_siem(
     db: Session = Depends(get_db),
 ):
     cm = get_config_manager()
+    before = cm.config.siem.model_dump()
     try:  # partial: fields the client does not send keep their value
         cm.update_section("siem", payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -169,10 +198,22 @@ def api_update_siem(
         action="admin.siem_updated",
         actor=admin.username,
         resource_type="siem",
-        details=payload.model_dump(),
+        details={"changes": changed_values(before, cm.config.siem.model_dump())},
         db=db,
     )
     return {"ok": True, "siem": cm.config.siem.model_dump()}
+
+
+@router.post("/siem/test")
+def api_test_siem(payload: SiemConfig, admin: CurrentUser = Depends(require_admin)):
+    """2.17: one test event with the settings on the page (saved or not), and what the collector answered."""
+    cfg = get_config_manager().config.siem.model_copy(update=payload.model_dump(exclude_unset=True))
+    if not cfg.host.strip():
+        raise HTTPException(status_code=400, detail="نشانی سرور SIEM خالی است.")
+    res = siem_test(cfg, admin.username)
+    record_audit(action="admin.siem_tested", actor=admin.username, severity="INFO" if res["ok"] else "WARNING",
+                 resource_type="siem", details={"host": cfg.host, "port": cfg.port, **res})
+    return res
 
 
 @router.put("/ui")
@@ -198,16 +239,32 @@ def api_update_ui(
 
 @router.get("/quarantine")
 def api_list_quarantine(
-    limit: int = 100,
-    _admin: CurrentUser = Depends(require_admin),
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
+    status: str = "",
+    search: str = "",
+    admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    rows = (
-        db.query(QuarantineRecord)
-        .order_by(QuarantineRecord.created_at.desc())
-        .limit(min(limit, 500))
-        .all()
-    )
+    q = page.period(db.query(QuarantineRecord), QuarantineRecord.created_at)
+    if status:
+        q = q.filter(QuarantineRecord.status == status)
+    if search.strip():
+        pat = listing.like(search)
+        q = q.filter(or_(*[c.ilike(pat, escape="\\") for c in (
+            QuarantineRecord.original_path, QuarantineRecord.username, QuarantineRecord.threat_name, QuarantineRecord.sha256,
+            QuarantineRecord.detected_by, QuarantineRecord.session_id)]))
+    q = q.order_by(QuarantineRecord.created_at.desc(), QuarantineRecord.id.desc())
+    if page.csv:
+        _exported(admin, request, "quarantine")
+        return listing.csv_file(
+            "kiosk-mav-quarantine.csv",
+            ["time", "file", "size", "sha256", "kind", "threat", "detected_by", "user", "transfer", "usb", "status", "delete_after"],
+            q.limit(listing.CSV_MAX),
+            lambda r: [r.created_at, r.original_path, r.size_bytes, r.sha256, r.threat_type, r.threat_name, r.detected_by,
+                       r.username, r.session_id, r.usb_serial, r.status, r.purge_after])
+    rows = page.page(q, response)
     return [
         {
             "id": r.id,
@@ -225,9 +282,31 @@ def api_list_quarantine(
             "created_at": r.created_at,
             "encrypted": bool(r.encrypted),
             "purge_after": r.purge_after,
+            "release": quarantine_release.state(r),
         }
         for r in rows
     ]
+
+
+class QuarantineReleaseIn(BaseModel):
+    action: Literal["approve", "withdraw", "again"]
+    reason: str = Field(default="", max_length=500)
+
+
+@router.post("/quarantine/{record_id}/release")
+def api_quarantine_release(record_id: int, payload: QuarantineReleaseIn, admin: CurrentUser = Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    """2.17: a false alarm: two administrators, then every check again, then to the transfer's destination."""
+    try:
+        if payload.action == "approve":
+            out = quarantine_release.approve(db, record_id, admin.username, admin.provider, payload.reason)
+        elif payload.action == "again":
+            out = quarantine_release.again(db, record_id, admin.username)
+        else:
+            out = quarantine_release.withdraw(db, record_id, admin.username)
+    except quarantine_release.ReleaseRefused as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message}) from exc
+    return {"ok": True, "release": out}
 
 
 @router.get("/quarantine/{record_id}/download")
@@ -281,29 +360,6 @@ def api_signing_key(_admin: CurrentUser = Depends(require_admin)):
     return {"alg": "Ed25519", "key_id": signing.key_id(key), "public_key_pem": signing.public_key_pem()}
 
 
-@router.get("/fleet")
-def api_fleet_status(_admin: CurrentUser = Depends(require_admin)):
-    """Phase 4: centrally managed policy – applied serial, signer, last poll/heartbeat result."""
-    from backend.app import fleet
-
-    cfg = get_config_manager().config.fleet
-    return {"enabled": cfg.enabled, "kiosk_id": cfg.kiosk_id, "policy_url": cfg.policy_url,
-            "trusted_keys": len(cfg.trusted_public_keys), "state": fleet.load_state(),
-            "avpack_url": cfg.avpack_url or (cfg.policy_url.rsplit("/", 1)[0] + "/avpacks/{engine}.kmavpack" if cfg.policy_url else ""),
-            "last_poll": fleet.fleet_agent.last_poll, "last_heartbeat": fleet.fleet_agent.last_heartbeat}
-
-
-@router.post("/fleet/poll")
-def api_fleet_poll(admin: CurrentUser = Depends(require_admin)):
-    from backend.app import fleet
-
-    res = fleet.poll_once()
-    fleet.fleet_agent.last_poll = res
-    record_audit(action="fleet.manual_poll", actor=admin.username, resource_type="fleet_policy",
-                 details={"status": res.get("status")})
-    return res
-
-
 @router.get("/sessions")
 def api_list_auth_sessions(_admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
@@ -331,6 +387,8 @@ def api_purge_quarantine(
     rec = db.query(QuarantineRecord).filter(QuarantineRecord.id == record_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Quarantine record not found")
+    if quarantine_release.state(rec).get("running"):
+        raise HTTPException(status_code=409, detail="همین الان دارد دوباره بررسی می‌شود؛ چند دقیقه دیگر پاک کنید.")
     qp = Path(rec.quarantine_path)
     if qp.exists():
         try:
@@ -355,24 +413,33 @@ def api_purge_quarantine(
 
 @router.get("/audit-logs")
 def api_list_audit_logs(
-    limit: int = 150,
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
     severity: str | None = None,
     search: str | None = None,
-    _admin: CurrentUser = Depends(require_admin),
+    actions: str = "",
+    admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    q = db.query(AuditLog)
+    """``actions``: comma-separated action codes the page found for the typed words (their names are on the page)."""
+    q = page.period(db.query(AuditLog), AuditLog.timestamp)
     if severity:
         q = q.filter(AuditLog.severity == severity.upper())
-    if search:
-        pat = f"%{search.strip()}%"
-        q = q.filter(
-            (AuditLog.actor.ilike(pat))
-            | (AuditLog.action.ilike(pat))
-            | (AuditLog.resource_id.ilike(pat))
-            | (AuditLog.details_json.ilike(pat))
-        )
-    rows = q.order_by(AuditLog.timestamp.desc()).limit(min(limit, 500)).all()
+    if search and search.strip():
+        pat = listing.like(search)
+        found = [c.ilike(pat, escape="\\") for c in (AuditLog.actor, AuditLog.action, AuditLog.resource_id,
+                                                     AuditLog.source_ip, AuditLog.details_json)]
+        named = [a for a in actions.split(",") if a][:300]
+        q = q.filter(or_(*found, AuditLog.action.in_(named)))
+    q = q.order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
+    if page.csv:
+        _exported(admin, request, "events")
+        return listing.csv_file("kiosk-mav-events.csv", ["id", "time", "severity", "actor", "action", "resource_type", "resource_id",
+                                                         "source_ip", "details"], q.limit(listing.CSV_MAX),
+                                lambda r: [r.id, r.timestamp, r.severity, r.actor, r.action, r.resource_type, r.resource_id,
+                                           r.source_ip, r.details_json])
+    rows = page.page(q, response)
     return [
         {
             "id": r.id,
@@ -391,31 +458,41 @@ def api_list_audit_logs(
 
 @router.get("/scan-logs")
 def api_list_file_scan_logs(
-    limit: int = 200,
+    request: Request,
+    response: Response,
+    page: listing.Listing = Depends(),
     status: str | None = None,
     search: str | None = None,
     session_id: str | None = None,
-    _admin: CurrentUser = Depends(require_admin),
+    admin: CurrentUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Detailed per-file scan log across all sessions with every AV engine's verdict & timing."""
-    q = db.query(TransferFile, TransferSession).join(
+    q: Any = db.query(TransferFile, TransferSession).join(
         TransferSession, TransferFile.session_id == TransferSession.id
     )
+    q = page.period(q, TransferFile.processed_at)
     if status:
         q = q.filter(TransferFile.status == status)
     if session_id:
         q = q.filter(TransferFile.session_id == session_id)
-    if search:
-        pat = f"%{search.strip()}%"
-        q = q.filter(
-            (TransferFile.relative_path.ilike(pat))
-            | (TransferSession.username.ilike(pat))
-            | (TransferSession.project_name.ilike(pat))
-            | (TransferFile.reason.ilike(pat))
-            | (TransferFile.sha256.ilike(pat))
-        )
-    rows = q.order_by(TransferFile.processed_at.desc(), TransferFile.id.desc()).limit(min(limit, 500)).all()
+    if search and search.strip():
+        pat = listing.like(search)
+        q = q.filter(or_(*[c.ilike(pat, escape="\\") for c in (
+            TransferFile.relative_path, TransferSession.username, TransferSession.project_name, TransferFile.reason,
+            TransferFile.sha256, TransferFile.scan_results_json)]))
+    q = q.order_by(TransferFile.processed_at.desc(), TransferFile.id.desc())
+    if page.csv:
+        _exported(admin, request, "file_checks")
+        return listing.csv_file(
+            "kiosk-mav-file-checks.csv",
+            ["time", "file", "size", "sha256", "result", "reason", "engines", "user", "project", "destination", "transfer", "usb"],
+            q.limit(listing.CSV_MAX),
+            lambda r: [r[0].processed_at, r[0].relative_path, r[0].size_bytes, r[0].sha256, r[0].status, r[0].reason,
+                       "; ".join(f"{x.get('engine_name')}: {x.get('verdict')} {x.get('threat_name') or ''}".strip()
+                                 for x in json.loads(r[0].scan_results_json or "[]")),
+                       r[1].username, r[1].project_name, r[1].destination_name, r[1].id, r[1].usb_serial])
+    rows = page.page(q, response)
     out = []
     for tf, ts in rows:
         out.append(
@@ -423,6 +500,7 @@ def api_list_file_scan_logs(
                 "id": tf.id,
                 "processed_at": tf.processed_at,
                 "session_id": tf.session_id,
+                "session_kind": ts.kind or "transfer",
                 "session_status": ts.status,
                 "username": ts.username,
                 "project_name": ts.project_name,
@@ -451,7 +529,7 @@ class RoleProfileCreate(BaseModel):
     max_files_per_session: int = Field(default=0, ge=0, le=1000000)
     allowed_extensions: list[str] | None = None  # None = the default media formats
     allowed_destination_ids: list[int] = Field(default_factory=list)
-    active_content_action: Literal["block", "allow"] = "block"
+    active_content_action: Literal["block", "allow", "clean"] = "block"
     archive_action: Literal["extract", "block"] = "extract"
     software_action: Literal["block", "approved"] = "block"
     software_approvals: int = Field(default=1, ge=1, le=2)  # 2.15: administrators who must approve a held file
@@ -466,7 +544,7 @@ class RoleProfileUpdate(BaseModel):
     max_files_per_session: int | None = Field(default=None, ge=0, le=1000000)
     allowed_extensions: list[str] | None = None
     allowed_destination_ids: list[int] | None = None
-    active_content_action: Literal["block", "allow"] | None = None
+    active_content_action: Literal["block", "allow", "clean"] | None = None
     archive_action: Literal["extract", "block"] | None = None
     software_action: Literal["block", "approved"] | None = None
     software_approvals: int | None = Field(default=None, ge=1, le=2)
@@ -606,6 +684,9 @@ def api_delete_custom_format(fmt_id: int, admin: CurrentUser = Depends(require_a
     if not row:
         raise HTTPException(status_code=404, detail="Custom format not found")
     ext = row.ext
+    from backend.app.central import shared
+
+    shared.check_local("formats", ext, None)
     for role in db.query(RoleProfile).all():
         exts = json.loads(role.allowed_extensions_json or "[]")
         if ext in exts:
@@ -700,6 +781,11 @@ def api_update_role(
     row = db.query(RoleProfile).filter(RoleProfile.id == role_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Role not found")
+    from backend.app.central import shared
+
+    now = _serialize_role(row)
+    shared.check_local("roles", row.name, [k for k, v in payload.model_dump(exclude_none=True, exclude={"is_admin"}).items()
+                                           if (sorted(v) if isinstance(v, list) else v) != (sorted(now[k]) if isinstance(v, list) else now[k])])
     before_exts = json.loads(row.allowed_extensions_json or "[]")
     software_was = row.software_action or "block"
     if payload.display_name is not None:
@@ -748,6 +834,40 @@ def api_update_role(
     return _serialize_role(row)
 
 
+def _refuse_role_if_used(db: Session, row: RoleProfile) -> None:
+    """2.17: everything that names a role, so that nobody is left with one that is gone."""
+    from backend.app.db import ApprovedSoftware, SoftwareRequest, TrustedPublisher
+    from backend.app.pipeline.engine import ACTIVE_STATUSES
+
+    why = []
+    if used := db.query(User).filter(User.role == row.name).count():
+        why.append(f"به {used} کاربر داده شده (اول نقش آن‌ها را عوض کنید)")
+    auth = get_config_manager().config.auth
+    for title, cfg in (("LDAP", auth.ldap), ("ورود یکپارچه (SSO)", auth.oidc)):
+        groups = [g for g, role in cfg.group_role_map.items() if role == row.name]
+        if groups:
+            why.append(f"در {title} به گروه «{groups[0][:80]}» وصل است")
+        if cfg.enabled and cfg.default_role == row.name:
+            why.append(f"نقش پیش‌فرض {title} است")
+    if db.query(TransferSession.id).filter(TransferSession.user_role == row.name,
+                                           TransferSession.status.in_(list(ACTIVE_STATUSES))).first():
+        why.append("یک انتقال با آن در جریان است")
+    if n := db.query(SoftwareRequest).filter(SoftwareRequest.user_role == row.name,
+                                             SoftwareRequest.status.in_(("waiting", "approved"))).count():
+        why.append(f"{n} نرم‌افزار منتظر تأیید دارد (در «تأیید نرم‌افزار» تعیین تکلیف کنید)")
+    if why:
+        raise HTTPException(status_code=409, detail="این نقش هنوز لازم است: " + "؛ ".join(why) + ".")
+    named: list[Any] = [*db.query(ApprovedSoftware).all(), *db.query(TrustedPublisher).all()]
+    for sw in named:
+        roles = json.loads(sw.roles_json or "[]")
+        if row.name in roles:
+            left = [r for r in roles if r != row.name]
+            if left:
+                sw.roles_json = json.dumps(left, ensure_ascii=False)
+            else:  # an empty list would mean "every role"
+                db.delete(sw)
+
+
 @router.delete("/roles/{role_id}")
 def api_delete_role(
     role_id: int,
@@ -759,9 +879,10 @@ def api_delete_role(
         raise HTTPException(status_code=404, detail="Role not found")
     if row.is_system:
         raise HTTPException(status_code=400, detail="نقش‌های اصلی سیستم (admin و user) را نمی‌شود حذف کرد")
-    used = db.query(User).filter(User.role == row.name).count()
-    if used > 0:
-        raise HTTPException(status_code=400, detail=f"این نقش به {used} کاربر داده شده؛ اول نقش آن‌ها را عوض کنید.")
+    from backend.app.central import shared
+
+    shared.check_local("roles", row.name, None)
+    _refuse_role_if_used(db, row)
     rname = row.name
     db.delete(row)
     db.commit()
@@ -824,7 +945,7 @@ def _list_needs(db: Session, roles: list[str]) -> int:
 
 @router.get("/software")
 def api_list_software(admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
-    from backend.app.db import ApprovedSoftware, SoftwareRequest
+    from backend.app.db import ApprovedSoftware, SoftwareRequest, TrustedPublisher
     from backend.app.software_release import admin_usernames, serialize
 
     order = {"pending": 0, "approved": 1, "rejected": 2, "revoked": 3, "requested": 4}
@@ -838,6 +959,8 @@ def api_list_software(admin: CurrentUser = Depends(require_admin), db: Session =
     return {
         "requests": [serialize(db, r) for r in open_reqs], "closed": [serialize(db, r) for r in closed],
         "items": [_serialize_software(r) for r in rows],
+        "publishers": [_publisher_view(r) for r in db.query(TrustedPublisher).filter(TrustedPublisher.status != "revoked")
+                       .order_by(TrustedPublisher.id.desc()).all()],
         "roles_with_software": [x.display_name or x.name for x in roles],
         "software_roles": [{"name": x.name, "label": x.display_name or x.name,
                             "approvals": 2 if (getattr(x, "software_approvals", 1) or 1) >= 2 else 1} for x in roles],
@@ -859,7 +982,8 @@ def api_approve_software_request(req_id: int, payload: SoftwareRequestDecision,
                                  admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
     from backend.app import software_release
 
-    row = _release_call(software_release.approve, db, req_id, admin.username, payload.scope, payload.note)
+    row = _release_call(software_release.approve, db, req_id, admin.username, payload.scope, payload.note,
+                        admin.provider)
     return software_release.serialize(db, row)
 
 
@@ -879,6 +1003,84 @@ def api_retry_software_request(req_id: int, admin: CurrentUser = Depends(require
 
     row = _release_call(software_release.retry, db, req_id, admin.username)
     return software_release.serialize(db, row)
+
+
+class PublisherIn(BaseModel):
+    request_id: int
+    roles: list[str] = Field(default_factory=list, max_length=100)  # [] = every role with software on
+
+
+def _publisher_view(r: Any) -> dict[str, Any]:
+    from backend.app.software_gate import roles_of
+
+    return {"id": r.id, "publisher": r.publisher, "pin": json.loads(r.pin_json), "roles": roles_of(r), "status": r.status,
+            "from_request": r.from_request, "proposed_by": r.proposed_by, "approved_by": r.approved_by, "approved_at": r.approved_at,
+            "used_count": r.used_count, "last_used_at": r.last_used_at, "created_at": r.created_at}
+
+
+@router.post("/software/publishers")
+def api_trust_publisher(payload: PublisherIn, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    """2.17: from a file that waits (or waited) for approval: from now on every program with a correct signature of the
+    same publisher goes through for these roles. Needs as many administrators as the strictest of the roles."""
+    from backend.app.db import SoftwareRequest, TrustedPublisher, utcnow
+    from backend.app.scanners.authenticode import Signature
+
+    req = db.get(SoftwareRequest, payload.request_id)
+    if req is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    check = ((json.loads(req.info_json or "{}").get("signature") or {}).get("check")) or {}
+    if check.get("state") != "valid":
+        raise HTTPException(status_code=400, detail={"code": "NO_SIGNATURE", "message": "این فایل امضای درستی ندارد؛ ناشرش را نمی‌شود مورد اعتماد کرد."})
+    known = {r.name for r in _software_roles(db)}
+    roles = list(dict.fromkeys(payload.roles))
+    if unknown := [r for r in roles if r not in known]:
+        raise HTTPException(status_code=400, detail="این نقش‌ها نرم‌افزار ندارند: " + "، ".join(unknown))
+    pin = json.dumps(Signature(**check).pin, ensure_ascii=False, sort_keys=True)
+    if any(r.pin_json == pin and json.loads(r.roles_json) == roles for r in
+           db.query(TrustedPublisher).filter(TrustedPublisher.status.in_(("pending", "approved"))).all()):
+        raise HTTPException(status_code=409, detail={"code": "EXISTS", "message": "این ناشر از قبل در فهرست هست."})
+    one = _list_needs(db, roles) < 2
+    row = TrustedPublisher(publisher=check["publisher"][:255], pin_json=pin, roles_json=json.dumps(roles, ensure_ascii=False),
+                           status="approved" if one else "pending", from_request=req.code, proposed_by=admin.username,
+                           proposed_provider=admin.provider, approved_by=admin.username if one else "", approved_at=utcnow() if one else None)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit(action="admin.publisher_trusted" if one else "admin.publisher_proposed", actor=admin.username, severity="WARNING",
+                 resource_type="trusted_publisher", resource_id=str(row.id), details=_publisher_view(row), db=db)
+    return _publisher_view(row)
+
+
+@router.post("/software/publishers/{pub_id}/approve")
+def api_approve_publisher(pub_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.db import TrustedPublisher, utcnow
+
+    row = db.get(TrustedPublisher, pub_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.status != "pending":
+        raise HTTPException(status_code=409, detail="این ناشر منتظر تأیید دوم نیست.")
+    if (row.proposed_provider, row.proposed_by) == (admin.provider, admin.username):
+        raise HTTPException(status_code=409, detail="شما این ناشر را اضافه کرده‌اید. تأیید دوم باید با حساب یک مدیر دیگر انجام شود.")
+    row.status, row.approved_by, row.approved_at = "approved", admin.username, utcnow()
+    db.commit()
+    record_audit(action="admin.publisher_trusted", actor=admin.username, severity="WARNING", resource_type="trusted_publisher",
+                 resource_id=str(row.id), details=_publisher_view(row), db=db)
+    return _publisher_view(row)
+
+
+@router.delete("/software/publishers/{pub_id}")
+def api_revoke_publisher(pub_id: int, admin: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.db import TrustedPublisher
+
+    row = db.get(TrustedPublisher, pub_id)
+    if row is None or row.status == "revoked":
+        raise HTTPException(status_code=404, detail="Not found")
+    row.status, row.closed_by = "revoked", admin.username
+    db.commit()
+    record_audit(action="admin.publisher_revoked", actor=admin.username, severity="WARNING", resource_type="trusted_publisher",
+                 resource_id=str(row.id), details=_publisher_view(row), db=db)
+    return {"ok": True}
 
 
 @router.post("/software")

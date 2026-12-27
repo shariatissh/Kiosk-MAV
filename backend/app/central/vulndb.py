@@ -211,6 +211,18 @@ def cvss3_score(vector: str) -> float | None:
     return _roundup(min(1.08 * (impact + expl), 10)) if scope_changed else _roundup(min(impact + expl, 10))
 
 
+def cvss4_score(vector: str) -> float | None:
+    """2.17: CVSS v4.0 score (newer records have only this one). v4 has no formula, only a table of 270 classes, so
+    the reference implementation (package ``cvss``) does it."""
+    from cvss import CVSS4
+    from cvss.exceptions import CVSSError
+
+    try:
+        return float(CVSS4(vector).base_score)
+    except (CVSSError, KeyError, ValueError, TypeError):
+        return None
+
+
 LEVELS = ["unknown", "negligible", "low", "medium", "high", "critical"]
 
 
@@ -248,8 +260,8 @@ def severity_of(rec: dict[str, Any]) -> tuple[str, float | None]:
     best, score = "unknown", None
     for _typ, val in found:
         lvl = None
-        if val.startswith("CVSS:3"):
-            sc = cvss3_score(val)
+        if val.startswith(("CVSS:3", "CVSS:4")):
+            sc = cvss3_score(val) if val.startswith("CVSS:3") else cvss4_score(val)
             if sc is not None:
                 score = max(score or 0.0, sc)
                 lvl = level_of_score(sc)

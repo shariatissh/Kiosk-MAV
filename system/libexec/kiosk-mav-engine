@@ -37,6 +37,7 @@ The container model (same for every engine, see docs/ENGINE-CONTAINERS.md):
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -737,23 +738,89 @@ def _stage(bundle_dir: str) -> Path:
     return dst
 
 
+# 2.17: the keys whose packages root installs live in a file only root can write. They used to be read from config.yaml
+# and the agent's state, which the web service writes itself: whoever took over the service could have added a key.
+UNTRUSTED = ("the package is signed with a key root has not accepted on this device yet; check the key and run: "
+             "sudo kiosk-mav-ctl trusted-keys accept")
+TRUST_FILE = Path(os.environ.get("KMAV_TRUST_FILE", "/etc/kiosk-mav/trusted-pack-keys"))
+CONFIG_FILE = Path(os.environ.get("KIOSK_MAV_CONFIG", "/etc/kiosk-mav/config.yaml"))
+KEY_RE = re.compile(r"^[A-Za-z0-9+/]{43}=$")
+
+
+def trusted_keys() -> list[str]:
+    try:
+        lines = TRUST_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [w for w in (ln.split("#", 1)[0].strip() for ln in lines) if KEY_RE.match(w)]
+
+
+def _write_trust(keys: list[str]) -> None:
+    text = ("# Kiosk-MAV: public keys whose antivirus packages root installs. Written by root only:\n"
+            "#   sudo kiosk-mav-ctl trusted-keys [list|accept]\n" + "".join(f"{k}\n" for k in dict.fromkeys(keys)))
+    tmp = TRUST_FILE.with_name(TRUST_FILE.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.chmod(0o644)
+    tmp.replace(TRUST_FILE)
+
+
+def _configured_keys() -> list[str]:
+    """What the web service trusts now: fleet.trusted_public_keys and the connected console's key."""
+    code = ("import json,sys,yaml\n"
+            "c=yaml.safe_load(open(sys.argv[1],encoding='utf-8')) or {}\n"
+            "k=[x for x in ((c.get('fleet') or {}).get('trusted_public_keys') or []) if x]\n"
+            "try:\n s=json.load(open(sys.argv[2],encoding='utf-8'))\n"
+            " k+=[s['state_key']] if s.get('state_key') and s.get('device_id') and not s.get('revoked') else []\n"
+            "except (OSError,ValueError): pass\nprint(json.dumps(k))")
+    py = APP_ROOT / ".venv" / "bin" / "python"
+    p = subprocess.run([str(py) if py.exists() else sys.executable, "-I", "-c", code, str(CONFIG_FILE),
+                        str(DATA_DIR / "agent" / "state.json")], capture_output=True, text=True, timeout=60, env=ENV)
+    if p.returncode != 0:
+        raise EngineError(f"the configuration could not be read: {p.stderr.strip()[-200:]}")
+    return [k for k in json.loads(p.stdout) if KEY_RE.match(k)]
+
+
+def _key_id(k: str) -> str:
+    return hashlib.sha256(base64.b64decode(k)).hexdigest()[:16]
+
+
+def cmd_trust(action: str, key: str = "") -> int:
+    """seed: once, by the installer/upgrade. first KEY: from the web service, only while root trusts no key at all.
+    accept: root takes over what is configured now. list."""
+    have = trusted_keys()
+    if action == "seed":
+        if not TRUST_FILE.exists():
+            _write_trust(_configured_keys())
+        return 0
+    if action == "first":
+        if not KEY_RE.match(key):
+            raise EngineError("not a public key")
+        if not have:
+            _write_trust([key])
+            say(f"KMAV-TRUSTED {_key_id(key)}")
+        elif key not in have:
+            raise EngineError(UNTRUSTED)
+        return 0
+    if action == "accept":
+        _write_trust(_configured_keys())
+    now, want = trusted_keys(), _configured_keys()
+    for k in now:
+        print(f"trusted   {_key_id(k)}  {k}" + ("" if k in want else "   (no longer configured)"))
+    for k in want:
+        if k not in now:
+            print(f"WAITING   {_key_id(k)}  {k}   (configured, not accepted by root)")
+    if not now and not want:
+        print("no key: this device installs no signed package yet")
+    return 0
+
+
 VERIFY_CODE = """
 import base64, json, sys
 from pathlib import Path
-import yaml
 sys.path.insert(0, sys.argv[1])
 from backend.app.enginepack import contract
-stage, packs, data_dir = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
-# the same keys the web service trusts, read without loading the whole configuration (its secrets are not ours):
-# fleet.trusted_public_keys, and the key of the central console this device is connected to
-cfg = yaml.safe_load(open("/etc/kiosk-mav/config.yaml", encoding="utf-8")) or {}
-keys = [base64.b64decode(k) for k in ((cfg.get("fleet") or {}).get("trusted_public_keys") or []) if k]
-try:
-    st = json.load(open(data_dir / "agent" / "state.json", encoding="utf-8"))
-    if st.get("state_key") and st.get("device_id") and not st.get("revoked"):
-        keys.append(base64.b64decode(st["state_key"]))
-except (OSError, ValueError):
-    pass
+stage, packs = Path(sys.argv[2]), Path(sys.argv[3])
+keys = [base64.b64decode(k) for k in sys.argv[5:]]
 data = (stage / "manifest.json").read_bytes()
 sig = json.loads((stage / "manifest.sig").read_text(encoding="utf-8"))
 man, kid = contract.verify_manifest(data, sig, keys)
@@ -768,9 +835,11 @@ def _verify_signature(stage: Path) -> None:
     py = APP_ROOT / ".venv" / "bin" / "python"
     if not py.exists():
         raise EngineError("the application's Python environment was not found; the signature cannot be checked")
-    p = subprocess.run([str(py), "-I", "-c", VERIFY_CODE, str(APP_ROOT), str(stage), str(PACKS), str(DATA_DIR)], capture_output=True, text=True,
+    p = subprocess.run([str(py), "-I", "-c", VERIFY_CODE, str(APP_ROOT), str(stage), str(PACKS), "-", *trusted_keys()], capture_output=True, text=True,
                        timeout=120, env=ENV)
     if p.returncode != 0 or "KMAV-SIGNED-BY" not in p.stdout:
+        if "trusted key" in p.stderr or "untrusted key" in p.stderr or not trusted_keys():
+            raise EngineError(UNTRUSTED)
         raise EngineError(f"signature check failed: {(p.stderr.strip().splitlines() or ['?'])[-1][:300]}")
     say(p.stdout.strip().splitlines()[-1])
 
@@ -950,6 +1019,8 @@ def main(argv: list[str]) -> int:
             return cmd_install(rest[0])
         if cmd == "status" and not rest:
             return cmd_status()
+        if cmd == "trust" and rest and rest[0] in ("seed", "list", "accept", "first") and len(rest) == (2 if rest[0] == "first" else 1):
+            return cmd_trust(*rest)
         if cmd == "prepare" and not rest:
             return cmd_prepare()
         if cmd == "diag" and len(rest) in (1, 2) and PACK_ID_RE.match(rest[0]):

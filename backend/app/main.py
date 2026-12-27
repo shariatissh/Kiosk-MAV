@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import sys
 import time
@@ -32,6 +33,7 @@ from backend.app.auth.router import router as auth_router
 from backend.app.auth.security import CurrentUser, client_ip, ip_in_networks, is_local_kiosk_client, require_admin
 from backend.app.config import get_config_manager, is_dev_mode
 from backend.app.db import ScannerEngine, TransferSession, get_session_factory, init_db
+from backend.app.period_report import router as reports_router
 from backend.app.pipeline.router import router as transfers_router
 from backend.app.scanners.router import router as scanners_router
 from backend.app.storage.router import router as storage_router
@@ -40,9 +42,13 @@ from backend.app.branding import router as branding_router
 from backend.app.central.agent import router as agent_admin_router
 from backend.app.central.console import agent_router as central_agent_router
 from backend.app.central.console import router as central_router
+from backend.app.central.rollouts import agent_router as rollout_agent_router
+from backend.app.central.rollouts import router as rollout_router
 from backend.app.mav import router as mav_router
+from backend.app.request_guard import RequestGuard
 from backend.app.setup import router as setup_router
 from backend.app.support import router as support_router
+from backend.app.backups import router as backups_router
 from backend.app.system_router import router as system_router
 from backend.app.usb.router import router as usb_router
 
@@ -67,7 +73,7 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=()",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
@@ -106,6 +112,9 @@ async def lifespan(_app: FastAPI):
     log = logging.getLogger("kiosk_mav")
     get_config_manager().load()
     init_db()
+    from backend.app.sandbox import decide_default
+
+    decide_default()
     recovered = recover_interrupted_sessions()
     from backend.app.filetest import cleanup_leftovers
 
@@ -113,12 +122,17 @@ async def lifespan(_app: FastAPI):
         log.warning("removed the files of a file test interrupted by the restart")
     if recovered:
         log.warning("recovered %d interrupted transfer(s): %s", len(recovered), ", ".join(recovered))
+    if get_config_manager().config.deployment.role == "kiosk":  # 2.17: approved software the restart held up
+        from backend.app.db import get_session_factory
+        from backend.app.software_release import resume
+
+        with get_session_factory()() as db:
+            resume(db)
+    from backend.app.backups import backup_loop
+
     if os.environ.get("KIOSK_MAV_DISABLE_JANITOR") != "1":
         janitor.start()
-    from backend.app.fleet import fleet_agent
-
-    if get_config_manager().config.fleet.enabled and os.environ.get("KIOSK_MAV_DISABLE_FLEET") != "1":
-        fleet_agent.start()
+        backup_loop.start()
     from backend.app.scanners.updates import av_update_scheduler
 
     if os.environ.get("KIOSK_MAV_DISABLE_AV_SCHEDULER") != "1":
@@ -143,7 +157,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         janitor.stop()
-        fleet_agent.stop()
+        backup_loop.stop()
         agent_loop.stop()
         monitor.stop()
         av_update_scheduler.stop()
@@ -163,7 +177,7 @@ def collect_health() -> dict[str, Any]:
     from backend.app.audit import siem
     from backend.app.pipeline.worker import _WorkerPool, janitor
     from backend.app.privileged import HELPER_SOCKET
-    from backend.app.sandbox import sandbox_status
+    from backend.app.sandbox import sandbox_problem, sandbox_status
     from backend.app.scanners.validator import deep_validation_available
 
     cm = get_config_manager()
@@ -199,8 +213,8 @@ def collect_health() -> dict[str, Any]:
     if not scratch_ok:
         problems.append("scratch_disk")
 
-    deep = deep_validation_available()
-    checks["deep_validation"] = {"ok": deep or not cfg.policy.require_deep_validation or role == "central",
+    deep = deep_validation_available()[0]  # (available, why not)
+    checks["deep_validation"] = {"ok": deep or not (cfg.policy.require_deep_validation and cfg.policy.verify_ffprobe_media) or role == "central",
                                  "available": deep}
     if not checks["deep_validation"]["ok"]:
         problems.append("deep_validation")
@@ -239,7 +253,8 @@ def collect_health() -> dict[str, Any]:
 
     return {
         "status": "ok" if not problems else "degraded",
-        "ready": not any(p in problems for p in ("database", "engines", "scratch_disk", "deep_validation")),
+        "ready": not any(p in problems for p in ("database", "engines", "scratch_disk", "deep_validation"))
+        and not (role != "central" and sandbox_problem()),
         "problems": problems,
         "version": __version__,
         "role": role,
@@ -280,6 +295,8 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json" if is_dev_mode() else None,
     )
 
+    run_id = secrets.token_hex(4)
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
@@ -287,7 +304,10 @@ def create_app() -> FastAPI:
             response.headers.setdefault(k, v)
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+            response.headers["X-Kiosk-MAV-Run"] = run_id  # 2.17: another one after a restart: the page loads again
         return response
+
+    app.add_middleware(RequestGuard)  # 2.17: outermost: before any body is read
 
     app.include_router(auth_router)
     app.include_router(setup_router)
@@ -296,13 +316,17 @@ def create_app() -> FastAPI:
     app.include_router(secure_storage_router)
     app.include_router(support_router)
     app.include_router(system_router)
+    app.include_router(backups_router)
     app.include_router(branding_router)
     app.include_router(usb_router)
     app.include_router(transfers_router)
     app.include_router(admin_router)
+    app.include_router(reports_router)  # 2.17: the report of a month
     app.include_router(filetest_router)  # 2.13: File protection › File test
     app.include_router(central_router)
     app.include_router(central_agent_router)
+    app.include_router(rollout_router)  # 2.17: upgrades of the devices
+    app.include_router(rollout_agent_router)
     app.include_router(agent_admin_router)
     app.include_router(mav_router)
 

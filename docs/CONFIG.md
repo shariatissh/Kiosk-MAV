@@ -1,4 +1,4 @@
-# `config.yaml` reference (2.5.3)
+# `config.yaml` reference (2.17.0)
 
 File: `/etc/kiosk-mav/config.yaml` (override with `KIOSK_MAV_CONFIG`). Model and defaults: `backend/app/config.py`.
 Almost everything is set in the admin panel; edit the file by hand only where this page says so, then
@@ -10,7 +10,7 @@ Almost everything is set in the admin panel; edit the file by hand only where th
 `ui.allow_mock_usb` (false), `auth.ldap.verify_tls`, `auth.oidc.verify_tls`.
 
 **Root-only switches are files, not settings**: `/etc/kiosk-mav/allow-remote-support`,
-`/etc/kiosk-mav/allow-admin-shell`, `/etc/kiosk-mav/allow-external-nvme` (made by `kiosk-mav-ctl … on`).
+`/etc/kiosk-mav/allow-admin-shell`, `/etc/kiosk-mav/allow-external-nvme`, `/etc/kiosk-mav/allow-phones` (2.17) (made by `kiosk-mav-ctl … on`).
 
 ## `policy` — Scan policy
 
@@ -26,6 +26,10 @@ Almost everything is set in the admin panel; edit the file by hand only where th
 | `scratch_max_usage_percent` | 85 | scratch disk watermark |
 | `quarantine_retention_days` · `transfer_retention_days` · `audit_retention_days` | 30 · 365 · 730 | retention |
 | `verify_ffprobe_media` · `require_deep_validation` · `reject_trailing_data` · `verify_end_to_end_sha256` | true | locked |
+| `quarantine_max_gb` | 0 | 2.17: room for the encrypted quarantine; 0 = a quarter of its disk. Over it the oldest evidence is deleted first, before its retention date, and logged |
+| `software_hold_max_gb` | 0 | 2.17: room for software waiting for an administrator; 0 = a quarter of the disk. When full, new software is left out with the reason; nothing that waits is deleted for space |
+| `require_sandbox` | set at start-up | 2.17: videos and 7z/rar archives are opened only inside bubblewrap; without it nothing is transferred. New installs and upgrades where the sandbox works: true. An upgrade where it does not work: false, with a warning on Overview |
+| `allow_check_only` | true | 2.17: users may have a drive checked without a transfer |
 | `ffprobe_timeout_seconds` | 120 | |
 | `cdr_images` | false | re-encode still images and strip metadata |
 | `stale_session_minutes` | 240 | |
@@ -48,12 +52,35 @@ Allowed formats are **not** here: they live on each role (Roles & formats) since
 | `ldap.*` | off | server, TLS, bind, filters, `admin_group_dn`, `group_role_map`, nested groups, `default_role` |
 | `oidc.*` | off | issuer, client, scopes, `admin_groups`, claims, `group_role_map`, `default_role` |
 
+`oidc.trust_provider_mfa` (true, 2.17): with two-step sign-in required for administrators, a sign-in through the SSO
+server is enough. False: its token must say so (`amr` with a second factor, or `acr`), otherwise the administrator
+pages stay closed for that session.
+
+**Company sign-in at the kiosk's own screen** (2.17). The kiosk's browser may open only Kiosk-MAV itself, so the SSO
+button is not shown there until root allows the address of the SSO server:
+
+```bash
+sudo kiosk-mav-ctl enable-monitor --touch --sso-site https://sso.example.org     # repeat --sso-site for every address its page uses
+sudo kiosk-mav-ctl enable-monitor --touch --sso-site none                        # take it away again
+```
+
+Give the other options the screen already uses (`--touch`, `--rotate`, …). The addresses are kept in
+`/etc/kiosk-mav/kiosk.conf` (`SSO_SITES`) and stay through upgrades. On the SSO server add
+`http://127.0.0.1:8440/api/auth/oidc/callback` to the client's redirect URIs. From this screen the server is always
+asked for the password again (`prompt=login`), and a sign-in page left open for five minutes ends with a fresh browser.
+The on-screen keyboard of Kiosk-MAV does not work on the SSO server's page: a touch-only kiosk needs a keyboard for it.
+
 Bind password and client secret are stored encrypted in the vault (`*_secret`/`*_ref` name the vault entry).
 
 ## `siem` — Event forwarding
 
 `enabled` (false), `protocol` `tls` | `tcp` | `udp` (`tls`), `host`, `port` (6514), `facility` (`local4`), `app_name`,
 `tls_ca_file`, `tls_verify` (true), `queue_size` (10000).
+
+## `backup` (2.17) — System & network › Backups
+
+`enabled` (true), `every` (`day` or `week`), `weekday` (5; Monday is 0), `hour` · `minute` (2 · 30), `keep` (7 newest),
+`destination_id` (0 = no copy elsewhere). The passphrase of the copies is in the vault (`backup_passphrase`).
 
 ## `ui` and `branding`
 
@@ -71,10 +98,15 @@ Bind password and client secret are stored encrypted in the vault (`*_secret`/`*
 `network_rollback_seconds` (90, 30–600), `allow_remote_network_changes` (false), `allow_power_actions` (true),
 `extra_targets` (reachability check, `host:port` or URL), `shell_idle_minutes` (10), `shell_max_minutes` (60).
 
-## `fleet` — signed policy bundles (before 2.5, still supported)
+## `fleet` — keys for signed antivirus packages
 
-`enabled`, `policy_url`, `trusted_public_keys` (also the keys that may sign `.kmavpack` antivirus packages; **set
-only here**, never from the web), `poll_interval_minutes` (15), `heartbeat_url`, `kiosk_id`, `avpack_url`.
+| Key | Default | Meaning |
+| :--- | :--- | :--- |
+| `trusted_public_keys` | [] | keys that may sign `.kmavpack` and `.kmavengine` files (`kiosk-mav-avpack keygen`); on a kiosk **set only here**, never from the web |
+| `avpack_url` | "" | an own web server with packages, for the source *From central management* on a kiosk without the console: `https://…/{engine}.kmavpack` |
+
+2.17 removed the signed policy bundles of 2.0 (`enabled`, `policy_url`, `heartbeat_url`, `poll_interval_minutes`,
+`kiosk_id`); the central console does this. An upgrade turns an old `policy_url` into the `avpack_url` it implied.
 
 ## `setup` (2.4)
 
@@ -103,6 +135,14 @@ Written by the installer and the setup API: `completed` (default **true**, so up
 | `vuln_update_mode` | off | 2.8.4: `off` · `notify` (check every `vuln_check_hours`, alert `vuln_feed_update`, download on a click) · `auto` (download and load newer files in the background). Needs internet or a mirror. Replaces `vuln_online_refresh` (`true` is migrated to `auto`, `false` to `off`) |
 | `vuln_feed_urls` | OSV Ubuntu, Debian, PyPI `all.zip` | https only, up to 10 |
 | `vuln_include_ubuntu_pro` | false | count Ubuntu Pro (ESM) fixes as available |
+
+### `central.notify` (2.17) — Messages
+
+`language` (`fa`), `min_severity` (`critical`; `warning`, `info`), `send_resolved` (true), `muted_kinds`, `ca_file` (own
+certificate authority, PEM on the console). E-mail: `email_enabled`, `smtp_host`, `smtp_port` (587), `smtp_security`
+(`starttls` · `tls` · `none`), `smtp_user`, `email_from`, `email_to`. SMS: `sms_enabled`, `sms_url` and `sms_body` with
+`{to}`, `{text}`, `{token}`, `sms_method` (`POST`), `sms_to`. Webhook: `webhook_enabled`, `webhook_url`. The passwords,
+token and signing key are in the vault.
 
 ## `agent` (2.5, kiosk and MAV)
 

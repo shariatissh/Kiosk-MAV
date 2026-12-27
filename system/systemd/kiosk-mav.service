@@ -1,6 +1,6 @@
 [Unit]
 Description=Kiosk-MAV multi-AV media sanitization kiosk (API + UI)
-Documentation=file:///opt/kiosk-mav/current/docs/OPERATIONS.md
+Documentation=file:///opt/kiosk-mav/current/docs/ADMIN-GUIDE.md
 After=network-online.target kiosk-mav-helperd.service clamav-daemon.service
 Wants=network-online.target kiosk-mav-helperd.service
 
@@ -22,6 +22,11 @@ Restart=always
 RestartSec=3
 TimeoutStopSec=30
 LimitNOFILE=65536
+# 2.17: a few huge documents at once may slow this service down, never take the whole machine (display, antivirus
+# containers, SSH) with it. Large files are read through the page cache, which does not count as used here.
+MemoryHigh=60%
+MemoryMax=75%
+OOMPolicy=continue
 UMask=0027
 
 # --- sandboxing -------------------------------------------------------------------------------------
@@ -30,6 +35,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
 ReadWritePaths=/var/lib/kiosk-mav /etc/kiosk-mav
+# 2.17: where a destination folder on this computer or an NFS share is kept. The folder itself must still belong to
+# kiosk-mav (or be writable for it); every other place stays read-only for the service.
+ReadWritePaths=-/srv -/mnt
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

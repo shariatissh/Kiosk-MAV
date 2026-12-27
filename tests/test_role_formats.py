@@ -9,7 +9,6 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from backend.app import fleet
 from backend.app.config import get_config_manager, reset_config_manager
 from backend.app.db import RoleProfile, get_session_factory, init_db, reset_db_engine
 from backend.app.roles import default_role_extensions, get_effective_role_policy, migrated_extensions
@@ -104,8 +103,3 @@ def test_role_formats_validation_and_catalog(env_ctx):
     assert ok.status_code == 200 and ok.json()["allowed_extensions"] == cat["defaults"]
     upd = client.put(f"/api/admin/roles/{ok.json()['id']}", headers=hdr, json={"allowed_extensions": [".JPG", "cr3"]})
     assert upd.status_code == 200 and upd.json()["allowed_extensions"] == ["cr3", "jpg"]
-
-
-def test_fleet_bundle_cannot_set_global_formats(env_ctx):
-    with pytest.raises(fleet.BundleRejected):
-        fleet._merged_config({"policy": {"allowed_extensions": ["jpg"]}})

@@ -180,9 +180,9 @@ cannot become a way around the rules or a place where files pile up:
 ## Engine Packs and engine isolation (2.6)
 
 - A pack is used only if its manifest is signed (Ed25519, purpose `kiosk-mav-enginepack-v1`, domain-separated from
-  update packages and fleet policies) by a key in `fleet.trusted_public_keys` or the pinned central-console key, its
+  update packages and manifests) by a key in `fleet.trusted_public_keys` or the pinned central-console key, its
   serial is newer than the installed one (anti-rollback), and it allows the chosen runtime.
-- A container pack is pinned to the signed image digest (`Image=<ref>@<digest>` in the Quadlet unit) and the shim
+- A container pack is pinned to the signed image digest and the shim
   must report the same digest, otherwise the engine is an error.
 - The file is streamed to the shim over a `0660` Unix socket under `/run/kiosk-mav-engines` (group `kiosk-mav`); it
   is never mounted into the container. The container gets `Network=none`, a read-only root, `DropCapability=all`,
@@ -330,8 +330,10 @@ Details in docs/CENTRAL.md. Summary of the security choices:
 - Enrolment needs a one-time connect code (hashed, expiring, throttled) whose fingerprint pins the console CA; a
   mismatch is refused and logged CRITICAL (`agent.connect_ca_mismatch`).
 - Desired state is signed (Ed25519, pinned at enrolment) with a strictly increasing serial and checked against an
-  allow-list and the production lock; identity wiring, the local break-glass login, remote network changes, engines,
-  roles and destinations can never be set centrally, and loopback always stays in the management networks.
+  allow-list and the production lock; identity wiring, the local break-glass login and remote network changes can never
+  be set centrally, and loopback always stays in the management networks. 2.17: roles, destinations, custom formats and
+  which antivirus is on or required can come from a group, in the same signed state; they are checked with the same rules
+  as in the device's own panel, matched by name and never deleted.
 - Lockdown is optional; it never affects ordinary users, root on the device can always leave (`central-leave`,
   CRITICAL), and a removed or disconnected device is fully local at once. Emergency codes are per device and per
   request (HMAC with a per-device secret kept encrypted), 30 minutes, 5 tries, audited CRITICAL on both sides.
@@ -344,9 +346,37 @@ Details in docs/CENTRAL.md. Summary of the security choices:
 
 ## Keys
 - Manifest signing key: systemd credential `manifest_signing_key`; public key via `kiosk-mav-ctl signing-key`.
-- Fleet policy key: generated offline with `kiosk-mav-policy keygen`; kiosks only hold the public key
-  (`fleet.trusted_public_keys`). Bundles must carry a strictly increasing `serial`, cannot touch identity
-  wiring (`auth.ldap/oidc/local_enabled/local_admin_breakglass`), never the system console settings, and cannot weaken production-locked settings.
+- Release key (2.17): `system/release-keys/README.md`. The private half exists only as a GitHub secret and in the
+  organisation's safe; devices keep the public half in `/etc/kiosk-mav/release-keys` (root only).
+- Antivirus package key: generated offline with `kiosk-mav-avpack keygen`; kiosks only hold the public key
+  (`fleet.trusted_public_keys`).
+
+## Added in 2.17
+
+- **Releases** are checked file by file against a signed list before anything of them runs; no links out of the
+  archive, no extra files. A device that knows a release key refuses unsigned releases. An upgrade started from the
+  console goes through the root helper, which checks the signature again and accepts only a newer version.
+- **Trusted antivirus keys** are read by the root helper from a file only root can write, no longer from the service's
+  configuration.
+- **"Clean" means checked**: ClamAV's "gave up" (size, time) is an error, an engine with an old database gives no clean
+  vote, and hidden active content (compressed PDF streams, embedded files, DDE, remote templates) is found.
+- **Sandbox**: ffprobe, 7-Zip and unrar run only inside bubblewrap (`policy.require_sandbox`).
+- **Uploads** are refused before their body is read when the session is missing or the role may not send them
+  (`request_guard.py`).
+- **People** are (sign-in method, name). LDAP accounts have two-step sign-in; a two-step code works once; an SSO
+  sign-in is tied to the browser that started it. An LDAP outage is no longer counted as a wrong password.
+- **Event log**: a signed checkpoint of the last event shows when the end of the log was cut; the console raises
+  `audit_cut` when a device's log goes backwards.
+- **Quarantine release** needs two different administrators within 14 days and a new check with today's databases.
+  While one antivirus still reports the file it stays where it is, whoever approved it.
+- **Trusted publishers**: the Authenticode signature is verified offline (hash, chain to the pinned issuer, code-signing
+  use, time stamp). Every antivirus still has to say clean, and an administrator adds the publisher by hand. Revocation
+  is not checked, because the kiosk is offline: remove a publisher when its key is reported stolen.
+- **Backups** hold every secret. They leave the device only encrypted (scrypt and AES-256-GCM); a restore asks for the
+  administrator's password and two-step code again.
+- **Phones** (off by default) are read through MTP/PTP by a process of a user without rights; USBGuard admits only that
+  interface, no debugging or tethering.
+- **SSO at the kiosk's own screen** is off until root allows the server's address; the password is asked every time.
 
 ## Reporting
 Report vulnerabilities privately to the repository owner, not in public issues.

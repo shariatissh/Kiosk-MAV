@@ -23,8 +23,12 @@ set_opt() { sed -i "/^$1 /d" $conf; echo "$1 $2" >> $conf; }
 set_opt LocalSocket /run/clamav/clamd.ctl
 set_opt LocalSocketMode 660
 set_opt StreamMaxLength 4000M
-set_opt MaxFileSize 4000M
+set_opt MaxFileSize 2047M
 set_opt MaxScanSize 4000M
+# 2.17: without this clamd answers "OK" for a file it did not scan completely (too big, too slow, too deeply
+# nested). With it the kiosk hears about the limit and counts the file as not scanned, never as clean.
+set_opt AlertExceedsMax yes
+set_opt MaxScanTime 1500000
 set_opt MaxThreads 2
 set_opt SelfCheck 0
 set_opt ConcurrentDatabaseReload no

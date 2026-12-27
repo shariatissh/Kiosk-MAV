@@ -11,7 +11,9 @@ Commands (``KINDS``), each checked again on the device:
 * ``support.handle``: mark a support request handled ("Done" on the console);
 * ``remote.start`` / ``remote.stop``: a remote session (support.py), only if root turned remote support on on this
   device (``kiosk-mav-ctl remote-support on``), only for the address of the administrator's computer, time-limited,
-  with the banner on the kiosk screen as always.
+  with the banner on the kiosk screen as always;
+* ``setup.export`` (2.17): send this device's roles, destinations, formats and antivirus choices, to be taken over
+  into its group (shared.py). The storage passwords go along only when the console's administrator asked for them.
 
 Support requests are pushed to the console right after somebody taps "Request support" (``push_support``) and after
 every check-in, so the console can alert at once.
@@ -27,7 +29,7 @@ from typing import Any
 
 log = logging.getLogger("kiosk_mav.agent")
 
-KINDS = ("checkin", "support.handle", "remote.start", "remote.stop")
+KINDS = ("checkin", "support.handle", "remote.start", "remote.stop", "setup.export")
 WAIT_SECONDS = 25
 SUPPORT_DAYS = 7
 
@@ -110,9 +112,21 @@ def run_command(cmd: dict[str, Any]) -> dict[str, Any]:
                  resource_type="agent", resource_id=str(cmd.get("id", "")), details={"kind": kind})
     try:
         if kind == "checkin":
-            return {"ok": True, "result": ag.run_once()}
+            return {"ok": True, "result": ag.run_once(background=True)}
         if kind == "support.handle":
             return _handle(int(args.get("id") or 0), by)
+        if kind == "setup.export":
+            from backend.app.central import shared
+
+            parts = [p for p in shared.PARTS if p in (args.get("parts") or [])]
+            passwords = bool(args.get("passwords"))
+            doc = shared.export(parts, passwords)
+            code, body = ag._call("POST", "/api/agent/v1/setup", {"command": int(cmd.get("id") or 0), "setup": doc})
+            if code != 200:
+                raise RuntimeError(f"console answered {code}: {str(body)[:120]}")
+            record_audit(action="agent.setup_sent", actor=f"central:{by}", severity="WARNING", resource_type="agent",
+                         details={"objects": shared.managed_names(doc), "passwords": passwords})
+            return {"ok": True, "result": {p: len(doc.get(p) or []) for p in parts}}
         if kind == "remote.stop":
             from backend.app import support
 

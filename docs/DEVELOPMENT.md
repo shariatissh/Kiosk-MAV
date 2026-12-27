@@ -14,7 +14,8 @@ sudo apt-get install -y ffmpeg             # ffprobe, for the deep media validat
 .venv/bin/pytest -q                        # about 310 tests, a few minutes; simulated drives and engines
 .venv/bin/ruff check .
 .venv/bin/mypy backend
-shellcheck -S warning install.sh upgrade.sh system/deploy/*.sh system/kiosk/*.sh system/bin/kiosk-mav-ctl scripts/*.sh
+scripts/lint-scripts.sh          # shellcheck, ruff and a compile test for every script, also those without an extension
+scripts/audit-deps.sh            # known vulnerabilities in requirements.lock; a reviewed exception goes into this script
 ```
 
 The same steps run in GitHub Actions (`.github/workflows/ci.yml`). The `env_ctx` fixture in
@@ -56,6 +57,21 @@ mode) and add a `custom_cli` engine that points at a small script, as `env_ctx` 
 `deployment: {role: central}` or `{role: mav}`. Never set `KIOSK_MAV_DEV_MODE` on an appliance: it lifts the
 production lock.
 
+### A server with example data
+
+`python -m tests.ui.devserver kiosk|central|mav PORT STATE_DIR` starts the real application with invented people,
+drives, transfers, alerts and devices and a pretend root helper, so every page has something to show. The accounts are
+printed at start. The page tests and the guide pictures use it.
+
+### Page tests
+
+```bash
+pip install -r requirements-ui.txt && python -m playwright install chromium
+pytest -q tests/ui            # KMAV_CHROMIUM=/path/to/chrome uses an installed browser
+```
+
+They are skipped where Playwright is not installed; CI runs them in their own job.
+
 ## Rules for every change
 
 From the project owner, for every pull request:
@@ -76,9 +92,17 @@ From the project owner, for every pull request:
 
 - The version is in `backend/app/__init__.py` (`__version__`) and `pyproject.toml`; `CHANGELOG.md` gets a section
   and, if anything about upgrading changes, `docs/UPGRADE.md` too.
+- `scripts/release-sign.py` makes the signing key and signs; the workflow uses the repository secret
+  `RELEASE_SIGNING_KEY` ([system/release-keys/README.md](../system/release-keys/README.md)). Without it a release is
+  published unsigned.
+- `scripts/offline-bundle.sh` adds the Ubuntu packages, wheels and the browser for one Ubuntu version; the workflow does
+  this for 24.04 and 26.04. A package the installer newly needs goes into `system/deploy/offline-packages.txt` (a test
+  compares the two).
 - `scripts/build-release.sh` builds `dist/kiosk-mav-<version>.tar.gz` and its `.sha256`;
   `--with-wheels` also downloads the hash-locked wheels into `wheels/` for installs without PyPI.
-- Pushing a tag `v<version>` runs `.github/workflows/release.yml`, which builds and publishes the GitHub release.
+- A merge into `main` whose version has no release yet (or a pushed tag `v<version>`) runs
+  `.github/workflows/release.yml`, which builds, signs and **publishes** the GitHub release. So merging a new version is
+  releasing it.
   Releases are made only with the project owner's approval.
 - Python dependencies: edit `requirements.txt`, then regenerate the lock:
   `uv pip compile requirements.txt --python-version 3.11 --generate-hashes -o requirements.lock`.

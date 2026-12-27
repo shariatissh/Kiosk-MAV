@@ -38,6 +38,7 @@ ETC=/etc/kiosk-mav
 CRED="$ETC/credentials"
 say() { echo "  - $*"; }
 
+NGINX_OK=1
 install_nginx() {
   command -v nginx >/dev/null 2>&1 || return 0
   local site=/etc/nginx/sites-available/kiosk-mav prev="" aport=8443 owner=""
@@ -68,6 +69,12 @@ install_nginx() {
   else
     rm -f "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
   fi
+  # 2.17: with IPv6 switched off in the kernel nginx refuses to start on a "[::]" address
+  if [ ! -e "${KIOSK_MAV_IF_INET6:-/proc/net/if_inet6}" ]; then
+    sed -i '/^[[:space:]]*listen \[::\]:/d' "$site"
+    if [ -e "$agent" ]; then sed -i '/^[[:space:]]*listen \[::\]:/d' "$agent"; fi
+    say "nginx: IPv6 is off on this computer, IPv4 only"
+  fi
   if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null || true
     say "nginx config updated (X-Forwarded-For overwrite, rate limits, TLS ciphers)"
@@ -84,6 +91,7 @@ install_nginx() {
       fi
     fi
   else
+    NGINX_OK=0
     echo "  ! nginx -t failed with the v2 config – previous config restored:" >&2
     nginx -t 2>&1 | sed 's/^/      /' >&2 || true
     if [ -n "$prev" ]; then cp -a "$prev" "$site"; else rm -f "$site" /etc/nginx/sites-enabled/kiosk-mav; fi
@@ -93,7 +101,12 @@ install_nginx() {
   return 0
 }
 
-if [ "$ONLY_NGINX" = 1 ]; then install_nginx; exit 0; fi
+if [ "$ONLY_NGINX" = 1 ]; then install_nginx; [ "$NGINX_OK" = 1 ]; exit; fi
+
+# 2.17: packages of an offline release (install.sh and upgrade.sh have put them there and exported this already)
+if [ -z "${APT_CONFIG:-}" ] && [ -r /var/cache/kiosk-mav/offline/apt.conf ]; then
+  export APT_CONFIG=/var/cache/kiosk-mav/offline/apt.conf
+fi
 
 # 1. service account ------------------------------------------------------------------------------------
 if ! id -u kiosk-mav >/dev/null 2>&1; then
@@ -143,7 +156,7 @@ apt_try() {  # $1 = package; 0 = installed
 # 2.5: a central console scans and mounts nothing, so it needs none of these
 if [ "$ROLE" != central ] && [ "${KIOSK_MAV_NO_APT:-0}" != 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
-  for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
+  for pkg in bubblewrap cryptsetup-bin dislocker apfs-fuse exfat-fuse ntfs-3g jmtpfs gphotofs libarchive-tools 7zip 7zip-rar wayvnc x11vnc nftables openssl; do
     grep -q "install ok installed" <<<"$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" || missing+=("$pkg")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
@@ -199,7 +212,10 @@ install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-mount" /usr/local/bin
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-av-update" /usr/local/bin/kiosk-mav-av-update
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-ctl" /usr/local/bin/kiosk-mav-ctl
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-verify" /usr/local/bin/kiosk-mav-verify
-install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-policy" /usr/local/bin/kiosk-mav-policy
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-release" /usr/local/bin/kiosk-mav-release
+# 2.17: from now on only releases signed by the keys this one brings are installed (none: as before, with a warning)
+"$PY" /usr/local/bin/kiosk-mav-release trust "$REL" | sed 's/^/  - /' || true
+rm -f /usr/local/bin/kiosk-mav-policy  # until 2.16: signed policy bundles; "kiosk-mav-avpack keygen" makes the key now
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-avpack" /usr/local/bin/kiosk-mav-avpack
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-remote" /usr/local/bin/kiosk-mav-remote
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usb-diagnose" /usr/local/bin/kiosk-mav-usb-diagnose
@@ -207,11 +223,18 @@ ln -sfn /opt/kiosk-mav/current/system/kiosk/kiosk-mav-kiosk /usr/local/sbin/kios
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-usbguard-policy" /usr/local/sbin/kiosk-mav-usbguard-policy
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-helperd" /usr/local/sbin/kiosk-mav-helperd
 install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-netctl" /usr/local/sbin/kiosk-mav-netctl
-install -d -m 0700 -o root -g root /var/lib/kiosk-mav-netctl
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-backup" /usr/local/sbin/kiosk-mav-backup
+install -m 0755 -o root -g root "$REL/system/bin/kiosk-mav-host" /usr/local/sbin/kiosk-mav-host
+install -d -m 0755 -o root -g root /var/lib/kiosk-mav-ops
+install -d -m 0700 -o root -g root /var/cache/kiosk-mav /var/lib/kiosk-mav-netctl
+if [ -d /var/cache/kiosk-mav/offline ]; then chmod 0755 /var/cache/kiosk-mav; fi
 install -d -m 0755 /usr/local/libexec/kiosk-mav
 install -m 0755 -o root -g root "$REL/system/libexec/kesl-wrapper" /usr/local/libexec/kiosk-mav/kesl-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/eset-wrapper" /usr/local/libexec/kiosk-mav/eset-wrapper
 install -m 0755 -o root -g root "$REL/system/libexec/kiosk-mav-engine" /usr/local/libexec/kiosk-mav/kiosk-mav-engine
+# 2.17: the signing keys root accepts, in a file only root can write. Filled once from what is configured now.
+[ ! -e "$ETC/config.yaml" ] || KMAV_APP_ROOT="$REL" /usr/local/libexec/kiosk-mav/kiosk-mav-engine trust seed \
+  || say "WARNING: the trusted package keys could not be written; run: sudo kiosk-mav-ctl trusted-keys accept"
 # 2.12.2: engine socket folders live in /run (emptied at boot); without them Incus cannot start the engine
 # containers after a reboot. "prepare" lists them in /etc/tmpfiles.d/kiosk-mav-engines.conf and starts any
 # current container that is down. The hand-made workaround file of 2026-12-19 is replaced by it.
@@ -235,6 +258,12 @@ if [ "$ROLE" != central ] && [ -d /var/lib/clamav ] && [ -f /etc/clamav/clamd.co
   fi
   sed 's/^/      /' /tmp/kiosk-mav-slots.log
   rm -f /tmp/kiosk-mav-slots.log
+  # 2.17: by default clamd answers "OK" for a file it gave up on (too large, too slow). Make it say so, and give a
+  # large file the time it needs (the engine's own time limit in the panel still applies).
+  if "$REL/system/libexec/clamd-limits" /etc/clamav/clamd.conf; then
+    say "clamd now reports files it did not finish (AlertExceedsMax), restarting it"
+    systemctl try-restart clamav-daemon.service >/dev/null 2>&1 || true
+  fi
 fi
 
 # 4. v1 privilege grants are gone ------------------------------------------------------------------------
@@ -299,9 +328,13 @@ say "systemd units installed (kiosk-mav-helperd, kiosk-mav, kiosk-mav-net-guard)
 
 # 9. USBGuard (mass storage only; HID that is not already attached stays blocked) ------------------------
 if [ "$SKIP_USBGUARD" = 0 ] && [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
-  if [ -e /etc/usbguard/rules.conf ]; then cp -a /etc/usbguard/rules.conf "/etc/usbguard/rules.conf.pre-kiosk-mav-v2" 2>/dev/null || true; fi
-  /usr/local/sbin/kiosk-mav-usbguard-policy >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
-    || echo "  ! USBGuard policy not applied (run: sudo kiosk-mav-usbguard-policy)" >&2
+  case "$(systemctl is-enabled usbguard.service 2>/dev/null || true)" in
+    disabled|masked)  # 2.17: switched off on purpose (install.sh --no-usbguard): an upgrade does not switch it on
+      say "USBGuard is switched off on this kiosk and stays off (on: sudo kiosk-mav-ctl usb-open-media)" ;;
+    *)
+      /usr/local/sbin/kiosk-mav-usbguard-policy --refresh >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
+        || echo "  ! USBGuard policy not applied (run: sudo kiosk-mav-usbguard-policy)" >&2 ;;
+  esac
 fi
 
 # 10. kiosk display (re-apply v2 lock-down if the monitor kiosk is in use) -------------------------------

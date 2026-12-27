@@ -35,7 +35,7 @@ from backend.app.central import profile
 SCHEMA = "kiosk-mav-state/1"
 PURPOSE = "kiosk-mav-state-v1"
 LOCKDOWN_MODES = ("off", "normal", "strict")
-MAX_STATE = 256 * 1024
+MAX_STATE = 1024 * 1024  # 2.17: with the group's roles and destinations
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 EMERGENCY_ACTIONS = {"U": "unlock", "D": "disconnect"}
 EMERGENCY_MAX_HOURS = 24
@@ -62,6 +62,10 @@ def build(device_id: str, serial: int, group: Any | None, checkin_minutes: int,
     else:  # a device in no group: managed only by its own settings (if any), still connected and monitored
         doc = {"group": "", "settings": eff["settings"], "lockdown": eff["lockdown"], "exception_users": [],
                "auto_remediate": eff["auto_remediate"], "av_central_updates": False}
+    if group is not None and (objects := json.loads(getattr(group, "shared_json", "") or "{}")):
+        from backend.app.central import shared
+
+        doc["shared"] = shared.unseal(objects)  # 2.17; an older device ignores it
     doc.update(schema=SCHEMA, serial=int(serial), device_id=device_id,
                issued_at=_now().strftime("%Y-%m-%dT%H:%M:%SZ"), checkin_minutes=int(checkin_minutes))
     return json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -111,6 +115,12 @@ def verify(data: bytes, sig: dict[str, Any], *, device_id: str, pinned_key_b64: 
         doc["settings"] = profile.clean_settings(doc.get("settings") or {})
     except profile.ProfileError as exc:
         raise StateRejected(str(exc)) from exc
+    from backend.app.central import shared
+
+    try:
+        doc["shared"] = shared.clean(doc.get("shared"))
+    except shared.SharedError as exc:
+        raise StateRejected(f"shared: {exc}") from exc
     cm = doc.get("checkin_minutes")
     if not isinstance(cm, int) or not 1 <= cm <= 60:
         raise StateRejected("bad check-in interval")

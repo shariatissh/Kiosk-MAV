@@ -1,4 +1,4 @@
-# Architecture (2.12.5)
+# Architecture (2.17.0)
 
 A complete picture with diagrams (kiosk, console, the link between them, network, engine containers, updates) is in
 [ARCHITECTURE-OVERVIEW.md](ARCHITECTURE-OVERVIEW.md) (Persian, Mermaid) and the offline
@@ -27,7 +27,7 @@ A complete picture with diagrams (kiosk, console, the link between them, network
   systemd hardening (`ProtectSystem=strict`, `NoNewPrivileges`, write access only to `/var/lib/kiosk-mav` and
   `/etc/kiosk-mav`). Secrets arrive as systemd credentials (`secrets_key` = vault key for encrypted settings,
   `manifest_signing_key` = Ed25519 key that signs transfer manifests). Background threads: transfer workers, the AV
-  update scheduler, the janitor (retention), the fleet poller, the central-console agent (devices) or monitor (console).
+  update scheduler, the janitor (retention), the backup schedule (2.17), the central-console agent (devices) or monitor and message sender (console).
 - **kiosk-mav-helperd.service**: the root side. Accepts only the operations listed in `OPS` in
   `system/bin/kiosk-mav-helperd`; every helper re-validates its arguments. Secrets (drive passwords, VNC one-time
   passwords) go over stdin only.
@@ -53,19 +53,18 @@ A complete picture with diagrams (kiosk, console, the link between them, network
 | :--- | :--- |
 | `backend/app/main.py` | FastAPI app, routers, health, Prometheus `/metrics` (loopback or management network only) |
 | `backend/app/config.py` | `config.yaml` model (pydantic) and the config manager ([CONFIG.md](CONFIG.md)) |
-| `backend/app/db.py`, `migrations/` | SQLAlchemy models; Alembic migrations `0001`…`0005` (with downgrades for rollback) |
+| `backend/app/db.py`, `migrations/` | SQLAlchemy models; Alembic migrations `0001`…`0014` (with downgrades for rollback) |
 | `backend/app/auth/` | local (Argon2), LDAP, OIDC, sessions, throttling, TOTP, in-house QR encoder |
 | `backend/app/usb/` | drive detection, browsing, archives as virtual folders |
 | `backend/app/pipeline/` | pre-flight, the transfer engine, worker pool |
 | `backend/app/scanners/` | engine drivers (ClamAV, YARA, KESL, ICAP, REST, CLI presets, `pack_scanner.py` for Engine Packs), deep validator, verdict rules, update sources (with the ClamAV slot view and rollback) |
-| `backend/app/enginepack/` | 2.6 Engine Packs: `contract.py` (signed manifest), `protocol.py` + `shim.py` + `client.py` (`kmav-shim/1`), `runtime.py` (host/container/network, describe, Quadlet), `resources.py` (RAM budget, parallel engines) |
+| `backend/app/enginepack/` | 2.6 Engine Packs: `contract.py` (signed manifest), `protocol.py` + `shim.py` + `client.py` (`kmav-shim/1`), `runtime.py` (host/container/network, describe), `resources.py` (RAM budget, parallel engines) |
 | `backend/app/storage/` | destination drivers (SMB, SFTP, NFS, local) and secure org storage |
 | `backend/app/central/` | 2.5 console (`console.py`, `ca.py`, `profile.py`, `state.py`, `monitor.py`, `packs.py`) and device agent (`agent.py`) |
 | `backend/app/mav.py` | web MAV upload and scan (role mav) |
 | `backend/app/filetest.py` | 2.13 administrator's File test: dry run of the transfer checks on one or more uploaded files (2.16: as one transfer), live job API |
 | `backend/app/setup.py` | first-run setup API |
 | `backend/app/system_router.py`, `sysdiag.py` | system & network console, diagnostics |
-| `backend/app/fleet.py` | pre-2.5 signed policy bundles from a fleet server (still supported) |
 | `backend/app/audit.py` | hash-chained audit log, SIEM forwarding |
 | `backend/app/admin_guide.js` | administrators' guide, served only by `GET /api/guide/admin.js` |
 | `frontend/` | the whole UI: `app.js` (no build step, no framework), `guide.js` (public guide), `styles.css`, vendored fonts, icons, xterm.js, noVNC |
@@ -170,4 +169,22 @@ Roles (`RoleProfile`, `CustomFormat`, `ApprovedSoftware`), users and sessions (`
 engines and destinations (`ScannerEngine`, `StorageDestination`), transfers (`TransferSession`, `TransferFile`,
 `QuarantineRecord`), secure storage (`OrgDrive`, `SecureStorageAssignment`), support (`SupportRequest`), audit
 (`AuditLog`, hash-chained), central (`CentralGroup`, `CentralDevice`, `CentralConnectCode`, `CentralAlert`,
-`CentralCheckin`, and since 2.5.3 `CentralInventory`, `CentralVulnFeed`) and MAV (`MavScan`).
+`CentralCheckin`, since 2.5.3 `CentralInventory`, `CentralVulnFeed`, since 2.17 `CentralNotification`) and MAV
+(`MavScan`). 2.17 also adds `ExternalAccount` (two-step sign-in of LDAP and SSO people) and `TrustedPublisher`.
+
+## Added in 2.17
+
+| Part | Where |
+| :--- | :--- |
+| Signed, complete releases | `system/bin/kiosk-mav-release` (check before anything runs), `scripts/release-sign.py`, `system/release-keys/`; offline package: `scripts/offline-bundle.sh`, `system/deploy/offline-repo.sh` |
+| Upgrades from the console | `central/rollouts.py` (order, trial devices, batches, stop at a failure), `central/upgrade.py` (on the device: signed download, start through the root helper, result) |
+| Shared setup of a group | `central/shared.py`: roles, destinations, custom formats and antivirus choices, matched by name, never deleted |
+| Messages | `central/notify.py`: table `central_notifications` is the queue; retries for a day |
+| Backups | `backend/app/backups.py` (schedule, copies) and `system/bin/kiosk-mav-backup` (root: create, encrypt, restore, go back) |
+| Name, clock, certificate | `system/bin/kiosk-mav-host`; network, IPv6 and Wi-Fi: `kiosk-mav-netctl` |
+| Rebuilt documents | `docclean.py` (Office, PDF, RTF, CSV without active content), next to the photo rebuilding in `cdr.py` |
+| Trusted publishers | `scanners/authenticode.py`: offline check of the signature, chain and time stamp; the publisher is pinned with its issuer's key |
+| Release from quarantine | `quarantine_release.py` |
+| Check only, monthly report | `pipeline/check.py`, `period_report.py` |
+| Upload limits before sign-in | `request_guard.py` |
+| Pages | `frontend/`: `messages.js` (server messages in both languages), `lists.js` (paged reports), `account.js` (sign-in, users), `reports.js`, `upkeep.js` (backup, name, clock, network), `fleet.js` (console: upgrades, messages, shared setup) |

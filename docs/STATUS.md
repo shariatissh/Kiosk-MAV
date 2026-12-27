@@ -1,12 +1,17 @@
-# Status and known limitations (2.14.0) / وضعیت و محدودیت‌های شناخته‌شده
+# Status and known limitations (2.17.0) / وضعیت و محدودیت‌های شناخته‌شده
 
 Read this before a customer installation. این صفحه را پیش از نصب برای مشتری بخوانید.
 
 ## What is verified / چه چیزی آزموده شده
 
-- **Automated tests**: about 340 pytest tests (API, pipeline, policy, roles, guide split, setup, central console,
-  MAV, installer scripts, security regressions) run on every change in GitHub Actions. They use simulated drives,
+- **Automated tests**: about 1000 tests (API, pipeline, policy, roles, guide split, setup, central console,
+  MAV, installer scripts, security regressions, and since 2.17 the pages in a real Chromium) run on every change in GitHub Actions. They use simulated drives,
   a simulated antivirus engine and no systemd, so they prove the logic, not the hardware integration.
+- **Real installations of 2.17** (Ubuntu 24.04 with systemd and nginx in containers, 2026-12-27): fresh installs of a
+  kiosk, a console and a web scan server; 2.16.0 upgraded to a signed 2.17.0, rolled back and upgraded again;
+  `--force`; an encrypted backup downloaded, uploaded and restored; a kiosk connected to the console through nginx
+  mTLS on 8443 and upgraded from the console; a release that cannot start (the kiosk went back by itself, the console
+  stopped the upgrade); File test with a real clamd; the uninstaller. Not there: USB, USBGuard, a screen, Incus containers.
 - **On a real kiosk**: the base kiosk of 2.2–2.3 has run on real hardware; issues found there were fixed
   (2.2.2 fresh-install problems, 2.3.3 ClamAV CDN refusal in Iran, 2.8.1 freshclam blocked by AppArmor from reading
   the update helper's temporary config).
@@ -15,8 +20,13 @@ Read this before a customer installation. این صفحه را پیش از نص�
 
 | Area | Since | Note |
 | :--- | :--- | :--- |
-| Install role question and browser first-run setup | 2.4 / 2.5 | tested in automated tests and in a browser against a dev server only |
-| Central console: connect codes, mTLS on 8443 through nginx, signed profiles, lockdown, emergency codes, AV package distribution | 2.5 | the nginx mTLS path and the certificate renewal have not run between two real machines |
+| Phones and cameras by cable (MTP, PTP) | 2.17 | tested with fake jmtpfs/gphotofs programs and a fake USB tree; try an Android phone and a camera on a real kiosk before turning it on for people |
+| Company sign-in (SSO) at the kiosk's own screen, LDAP two-step sign-in | 2.17 | tested with a fake LDAP server and a fake SSO server; try them with your own servers |
+| Wi-Fi and IPv6 from the panel, clock and host name | 2.17 | the files and commands for NetworkManager and netplan are tested, not a real wireless card |
+| Upgrades from the console, shared setup of a group, messages by e-mail, SMS and webhook | 2.17 | the upgrade ran for real between a console and a kiosk (above); messages with a local mail server and web server, shared setup with a real console process and the kiosk agent |
+| Trusted publishers (Authenticode), rebuilt Office and PDF files | 2.17 | tested with programs signed by test certificates and documents made by LibreOffice; try files your organisation really receives |
+| Install role question and browser first-run setup | 2.4 / 2.5 | the installer with `--role` and the first-run setup ran for real in 2.17 (above); the role question on a terminal only in tests |
+| Central console: connect codes, mTLS on 8443 through nginx, signed profiles, lockdown, emergency codes, AV package distribution | 2.5 | connecting through nginx mTLS ran for real in 2.17 (above); the certificate renewal and lockdown only in tests |
 | Hardening baseline and vulnerability assessment (central console) | 2.5.3 | checks run against a fake host tree and a sample OSV file in tests; not yet run with the full Ubuntu/Debian `all.zip` files or on a real kiosk with systemd |
 | Web MAV server (role mav) | 2.5 | upload limits through nginx (3 GB) not tried with real large files |
 | 2.5.1 menu and top-bar layout | 2.5.1 | checked in screenshots, not on the touch screen of a real kiosk |
@@ -25,7 +35,6 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Remote support (noVNC in the browser, VNC with TLS) | 2.2 | depends on wayvnc/x11vnc and nftables |
 | ClamAV database A/B switch, live test and automatic rollback | 2.6.0 | the helper is tested with fake clamd/freshclam/sigtool; the real clamd reload timing, AppArmor with the `current` symlink and the 4 GB `ConcurrentDatabaseReload no` behaviour need a real 24.04 kiosk |
 | Panel ClamAV update with the temporary freshclam config in `/var/lib/clamav` | 2.8.1 | the AppArmor rule is reproduced by the test's fake freshclam and the generated config is parsed by the real freshclam 1.5.4 of Ubuntu 24.04; confirm **Update database** on Saeed's kiosk after the upgrade |
-| Engine Packs | 2.6.0 | contract, shim and adapter are tested with a fake pack; no real pack ships yet and containers are not started until 2.6.1 (Podman, rootless) |
 | Enterprise formats (CAD, GIS, science, DICOM, certificates, IT, databases) and approved software | 2.7.0 | validators are tested with hand-built sample files; try real files from the customer's own programs (AutoCAD, ArcGIS/QGIS, PACS, Wireshark…) before roll-out, and one approved installer end to end |
 | Engine containers after a reboot (`kiosk-mav-engine prepare`, tmpfiles.d) | 2.12.2 | the hand-made fix with the same tmpfiles entry was rebooted on the test kiosk once and the console twice (all engines came back, EICAR passed); the packaged version is covered by tests with a fake Incus: reboot the kiosk once after upgrading |
 | Disguised-file detection (content identification, harmless renames, damaged/other format, trailing data) | 2.12.0 | measured on a corpus of real files made by ffmpeg, LibreOffice, Pillow and python-pptx plus renamed, damaged and disguised variants (0 false alarms, 0 misses); still try one drive of the customer's real files (phone photos, bank exports, scanner PDFs) and read the notes on the review screen |
@@ -51,34 +60,30 @@ Recommendation: before a production roll-out, run `sudo kiosk-mav-ctl selftest` 
 real transfer per destination type and per drive format you expect, and for a central console connect one kiosk,
 apply a profile in each lockdown level and use an emergency code once.
 
-## Installation still needs package sources / نصب هنوز به مخزن بسته نیاز دارد
+## Installing without internet / نصب بدون اینترنت
 
-The standing requirement is a **fully self-contained offline package** (no internet, no apt or pip at install).
-That is **planned, not done yet** (it was phase 4 of the 2.5 plan and was moved to its own release). Today:
-
-- `install.sh` and `upgrade.sh` call `apt-get` for system packages (ffmpeg, ClamAV, YARA, USBGuard, nginx, …) and
-  optional packages (dislocker, apfs-fuse, 7-Zip, wayvnc, nftables, …); point the machine at an internal Ubuntu mirror.
-  `KIOSK_MAV_NO_APT=1` skips the optional ones on install and upgrade (their features are then off).
-- Python packages come from PyPI unless the release was built with `scripts/build-release.sh --with-wheels`
-  (hash-locked wheels in `wheels/`, installed with `--no-index`). Published releases do not include wheels yet.
-- Since 2.6 Ubuntu 24.04 or 26.04 is required for a fresh install (22.04 only for upgrades, with a warning).
-- ClamAV needs a first signature database: from a company mirror, or upload the official `.cvd` files
-  ([AV-UPDATES.md](AV-UPDATES.md)); the ClamAV CDN refuses Iran.
-- A git checkout is not an install source for customers; use a release tarball.
+- Since 2.17 every release also comes as `kiosk-mav-<version>-offline-ubuntu<24.04|26.04>.tar.gz` with the Ubuntu packages,
+  the Python packages and the kiosk's browser. Installing and upgrading from it needs no internet and no mirror.
+- What it does not bring: **virus databases** (they would be old on the day of installation; load them from the console,
+  a mirror or the official files, [AV-UPDATES.md](AV-UPDATES.md); the ClamAV CDN refuses Iran) and the programs of
+  commercial antivirus vendors.
+- `apfs-fuse`, `dislocker` and `jmtpfs` are in the offline file as far as Ubuntu ships them for that version.
+- The plain release file still uses an apt mirror and PyPI.
+- Ubuntu 24.04 or 26.04 is required for a fresh install (22.04 only for upgrades, with a warning).
 
 ## Other limitations / محدودیت‌های دیگر
 
 - The install role cannot be changed after installation; reinstall to change it.
-- Engines, roles and destinations cannot be pushed from the central console (by design); they are set on each device.
+- Users, Active Directory and SSO are set on each device; roles, destinations and antivirus choices can come from a
+  group since 2.17.
+- iPhones and phones with USB debugging or tethering switched on are not read. Files on a phone cannot be locked
+  against changes by the phone itself while it is connected.
+- Rebuilding (removing macros and scripts) works for docx/xlsx/pptx families, PDF, RTF and CSV, not for the old doc, xls
+  and ppt formats or encrypted files; those follow the role's rule for active content.
+- The signature check of software works offline and does not see revoked certificates.
+- Networks that need a user name (802.1X) cannot be set up from the panel.
 - The admin terminal is a Linux login prompt; keystrokes are not recorded by the app (use auditd/`pam_tty_audit`).
 - While a browser-mode remote session runs, a local process on the kiosk could also reach the loopback VNC port
   (see [SECURITY.md](SECURITY.md#remote-support-22)).
-- Without `bubblewrap`, 7-Zip archives are opened unsandboxed (shown in health).
-
-## Next / گام بعدی
-
-- Offline bundle: wheels, a signed local apt repository for the supported Ubuntu releases, initial signature
-  databases, and no network calls from the installer.
-- 2.6.1: Podman runtime for Engine Packs (helper operations, Quadlet, seccomp/AppArmor, rootless), official ClamAV
-  and YARA packs, tests on real 24.04 / 26.04. 2.6.2: image build pipeline on the central console. 2.6.3: Kaspersky
-  pack ([ENGINE-PACKS.md](ENGINE-PACKS.md)).
+- On a device upgraded from an older version where `bubblewrap` does not work, videos and 7z/rar archives are still
+  opened outside the sandbox, with a warning on Overview; new installations refuse them instead.

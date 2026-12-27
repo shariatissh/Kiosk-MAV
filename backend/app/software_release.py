@@ -12,7 +12,9 @@
   storage driver like every file) and deletes the held copy. A file an antivirus now calls infected goes to the
   quarantine instead. A destination that cannot be reached leaves the request ``approved`` with the error, and an
   administrator can try again.
-* ``expire``: requests nobody decided on are deleted after HOLD_DAYS (janitor).
+* ``expire``: requests nobody decided on are deleted after HOLD_DAYS (janitor). 2.17: so are approved ones that
+  could not be delivered for HOLD_DAYS after the approval (destination gone, engine broken), and the log says so.
+* ``resume``: approved files a restart caught before their delivery are sent on their own at the next start (2.17).
 """
 
 from __future__ import annotations
@@ -21,14 +23,14 @@ import hashlib
 import json
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from backend.app.audit import record_audit
-from backend.app.software_gate import all_clean, roles_of
+from backend.app.software_gate import HOLD_DAYS, all_clean, roles_of
 
 _delivering: set[int] = set()
 _lock = threading.Lock()
@@ -49,11 +51,26 @@ def approvals_of(row: Any) -> list[dict[str, Any]]:
     return items if isinstance(items, list) else []
 
 
-def admin_usernames(db: Session) -> list[str]:
-    from backend.app.db import RoleProfile, User
+EXTERNAL_ADMIN_DAYS = 180  # an LDAP/SSO administrator not seen for this long no longer counts as "another one"
 
-    admin_roles = [r.name for r in db.query(RoleProfile).filter(RoleProfile.is_admin.is_(True)).all()]
-    return [u.username for u in db.query(User).filter(User.is_active.is_(True), User.role.in_(admin_roles)).all()]
+
+def admins(db: Session) -> list[tuple[str, str]]:
+    """Everybody who could approve, as (sign-in method, name). 2.17: with LDAP and SSO administrators; only local ones
+    were counted, so in an office with LDAP administrators anybody was allowed to approve their own request."""
+    from backend.app.config import get_config_manager
+    from backend.app.db import ExternalAccount, RoleProfile, User
+
+    roles = [r.name for r in db.query(RoleProfile).filter(RoleProfile.is_admin.is_(True)).all()]
+    out = [("local", u.username) for u in db.query(User).filter(User.is_active.is_(True), User.role.in_(roles)).all()]
+    auth = get_config_manager().config.auth
+    on = [p for p, enabled in (("ldap", auth.ldap.enabled), ("oidc", auth.oidc.enabled)) if enabled]
+    since = datetime.now(timezone.utc) - timedelta(days=EXTERNAL_ADMIN_DAYS)
+    return out + [(x.provider, x.username) for x in db.query(ExternalAccount).filter(
+        ExternalAccount.provider.in_(on), ExternalAccount.role.in_(roles), ExternalAccount.last_login_at > since).all()]
+
+
+def admin_usernames(db: Session) -> list[str]:
+    return [name for _provider, name in admins(db)]
 
 
 def history(db: Session, sha256: str, exclude_id: int) -> dict[str, int]:
@@ -94,7 +111,9 @@ def serialize(db: Session, r: Any, admin_view: bool = True) -> dict[str, Any]:
     return data
 
 
-def approve(db: Session, request_id: int, admin: str, scope: str, note: str) -> Any:
+def approve(db: Session, request_id: int, admin: str, scope: str, note: str, provider: str = "local") -> Any:
+    """``scope`` is what this administrator agrees to. 2.17: with two approvals the file goes on the role's list only
+    when both said so; the second one can no longer widen what the first one approved."""
     from backend.app.db import ApprovedSoftware, SoftwareRequest, utcnow
 
     row = db.query(SoftwareRequest).filter(SoftwareRequest.id == request_id).first()
@@ -103,21 +122,21 @@ def approve(db: Session, request_id: int, admin: str, scope: str, note: str) -> 
     if row.status != "waiting":
         raise ReleaseError(409, "این درخواست دیگر منتظر تأیید نیست.")
     approvals = approvals_of(row)
-    if any(a.get("by") == admin for a in approvals):
+    if any(a.get("by") == admin and a.get("provider", "local") == provider for a in approvals):
         raise ReleaseError(409, "شما این فایل را تأیید کرده‌اید؛ تأیید بعدی باید با حساب یک مدیر دیگر باشد.")
     need = max(1, int(row.approvals_needed or 1))
     self_approved = False
-    if admin == row.username:
-        others = [u for u in admin_usernames(db) if u != row.username]
+    if (provider, admin) == (row.auth_provider or "local", row.username):
+        others = [a for a in admins(db) if a != (provider, admin)]
         if len(others) >= need:
             raise ReleaseError(403, "کسی که فایل را آورده نمی‌تواند خودش آن را تأیید کند؛ از مدیر دیگری بخواهید.")
         self_approved = True  # not enough other administrators: allowed, and said so in the log
-    approvals.append({"by": admin, "at": utcnow().isoformat(), "self": self_approved})
+    approvals.append({"by": admin, "at": utcnow().isoformat(), "self": self_approved, "provider": provider,
+                      "scope": scope if scope in ("once", "role") else "once"})
     row.approvals_json = json.dumps(approvals, ensure_ascii=False)
     if note.strip():
         row.note = note.strip()[:500]
-    if scope in ("once", "role"):
-        row.scope = scope
+    row.scope = "role" if all(a.get("scope", row.scope) == "role" for a in approvals) else "once"
     final = len(approvals) >= need
     if final:
         row.status, row.decided_by, row.decided_at = "approved", admin, utcnow()
@@ -198,7 +217,12 @@ def deliver(request_id: int) -> None:
     from backend.app.config import get_config_manager
     from backend.app.db import QuarantineRecord, SoftwareRequest, StorageDestination, get_session_factory, utcnow
     from backend.app.quarantine import decrypt_stream, encrypt_to_vault, purge_after_date
-    from backend.app.scanners.registry import check_fail_closed_gate, get_active_scanners, scan_file_multi_engine
+    from backend.app.scanners.registry import (
+        check_fail_closed_gate,
+        discount_unhealthy,
+        get_active_scanners,
+        scan_file_multi_engine,
+    )
     from backend.app.scanners.base import ScanVerdict
     from backend.app.signing import SIG_SUFFIX, sign_manifest
     from backend.app.storage.factory import build_driver_from_row
@@ -227,10 +251,10 @@ def deliver(request_id: int) -> None:
         if h.hexdigest() != row.sha256:
             raise RuntimeError("کد فایل نگه‌داشته با کد اصلی یکی نیست.")
 
-        gate_ok, gate_msg, _snap = check_fail_closed_gate(db=db)
+        gate_ok, gate_msg, snap = check_fail_closed_gate(db=db)
         if not gate_ok:
             raise RuntimeError(f"آنتی‌ویروس‌ها آماده نیستند: {gate_msg}")
-        scanners = get_active_scanners(db=db)
+        scanners = discount_unhealthy(get_active_scanners(db=db), snap)
         results = scan_file_multi_engine(plain, scanners)
         scan = [{"engine": r.engine_name, "verdict": r.verdict.value if hasattr(r.verdict, "value") else str(r.verdict)}
                 for r in results]
@@ -259,7 +283,7 @@ def deliver(request_id: int) -> None:
                                                    StorageDestination.enabled.is_(True)).first()
         if dest is None:
             raise RuntimeError("مقصد این انتقال دیگر فعال نیست.")
-        driver = build_driver_from_row(dest, username=row.username)
+        driver = build_driver_from_row(dest, username=row.username, provider=row.auth_provider or "local")
         folder = f"{row.dest_rel_path.strip('/')}/approved-{row.code}".strip("/")
         driver.begin_session(f"SW-{row.code}", folder)
         started = True
@@ -326,6 +350,20 @@ def retry(db: Session, request_id: int, admin: str) -> Any:
     return row
 
 
+def resume(db: Session) -> list[str]:
+    """At start-up: approved, not delivered, and no error recorded means the service stopped in between. A delivery
+    that failed keeps its error and waits for an administrator's "send again"."""
+    from backend.app.db import SoftwareRequest
+
+    codes = []
+    for row in db.query(SoftwareRequest).filter(SoftwareRequest.status == "approved", SoftwareRequest.error == "").all():
+        if start_delivery(row.id):
+            codes.append(row.code)
+            record_audit(action="software.delivery_resumed", severity="INFO", resource_type="software_request",
+                         resource_id=row.code, details={"file": row.rel_path})
+    return codes
+
+
 def expire(db: Session, now: datetime, vault_root: Path) -> int:
     """Janitor: waiting requests past ``expires_at`` are closed and their copy deleted; vault files no request
     points to (a crash mid-transfer) are removed after a day."""
@@ -340,6 +378,18 @@ def expire(db: Session, now: datetime, vault_root: Path) -> int:
         n += 1
         record_audit(action="software.expired", severity="INFO", resource_type="software_request",
                      resource_id=row.code, details={"file": row.rel_path, "requested_by": row.username})
+    for row in db.query(SoftwareRequest).filter(SoftwareRequest.status == "approved",
+                                                SoftwareRequest.decided_at.is_not(None),
+                                                SoftwareRequest.decided_at < now - timedelta(days=HOLD_DAYS)).all():
+        if row.id in _delivering:
+            continue
+        row.status = "expired"
+        row.error = row.error or "در مهلت تعیین‌شده به مقصد نرسید."
+        _drop_copy(row)
+        n += 1
+        record_audit(action="software.expired_undelivered", severity="WARNING", resource_type="software_request",
+                     resource_id=row.code, details={"file": row.rel_path, "requested_by": row.username,
+                                                    "error": row.error[:500]})
     db.commit()
     if vault_root.is_dir():
         used = {p for (p,) in db.query(SoftwareRequest.vault_path).filter(SoftwareRequest.vault_path != "").all()}

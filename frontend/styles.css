@@ -19,17 +19,17 @@
   --fill: rgba(118, 118, 128, 0.12);
   --fill-2: rgba(118, 118, 128, 0.08);
   --label: #111114;
-  --label-2: rgba(60, 60, 67, 0.72);
-  --label-3: rgba(60, 60, 67, 0.45);
+  --label-2: rgba(60, 60, 67, 0.84);
+  --label-3: rgba(60, 60, 67, 0.76);
   --line: rgba(60, 60, 67, 0.16);
   --glass: rgba(255, 255, 255, 0.72);
   --glass-strong: rgba(255, 255, 255, 0.86);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.18);
   /* states: emerald = done, amber = needs attention, rose = threat / error. Never the accent. */
-  --ok: #059669; --ok-bg: #ecfdf5; --ok-line: #a7f3d0;
+  --ok: #047857; --ok-bg: #ecfdf5; --ok-line: #a7f3d0;
   --warn: #b45309; --warn-bg: #fffbeb; --warn-line: #fde68a;
-  --err: #e11d48; --err-bg: #fff1f2; --err-line: #fecdd3;
+  --err: #be123c; --err-bg: #fff1f2; --err-line: #fecdd3;
   --info: #0369a1; --info-bg: #f0f9ff; --info-line: #bae6fd;
   --r-ctl: 14px; --r-tile: 16px; --r-card: 20px; --r-sheet: 22px;
   --font: "Vazirmatn", "Noto Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -42,7 +42,7 @@
     --tint-10: rgba(91, 140, 255, 0.16); --tint-5: rgba(91, 140, 255, 0.08);
     --bg: #000000; --surface: #1c1c1e;
     --fill: rgba(120, 120, 128, 0.32); --fill-2: rgba(120, 120, 128, 0.2);
-    --label: #f5f5f7; --label-2: rgba(235, 235, 245, 0.68); --label-3: rgba(235, 235, 245, 0.4);
+    --label: #f5f5f7; --label-2: rgba(235, 235, 245, 0.68); --label-3: rgba(235, 235, 245, 0.58);
     --line: rgba(84, 84, 88, 0.6);
     --glass: rgba(28, 28, 30, 0.72); --glass-strong: rgba(44, 44, 46, 0.88);
     --shadow: none; --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
@@ -58,7 +58,7 @@
   --tint-10: rgba(91, 140, 255, 0.16); --tint-5: rgba(91, 140, 255, 0.08);
   --bg: #000000; --surface: #1c1c1e;
   --fill: rgba(120, 120, 128, 0.32); --fill-2: rgba(120, 120, 128, 0.2);
-  --label: #f5f5f7; --label-2: rgba(235, 235, 245, 0.68); --label-3: rgba(235, 235, 245, 0.4);
+  --label: #f5f5f7; --label-2: rgba(235, 235, 245, 0.68); --label-3: rgba(235, 235, 245, 0.58);
   --line: rgba(84, 84, 88, 0.6);
   --glass: rgba(28, 28, 30, 0.72); --glass-strong: rgba(44, 44, 46, 0.88);
   --shadow: none; --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
@@ -264,6 +264,9 @@ a { color: var(--tint-text); }
 .form-grid .span-2 { grid-column: 1 / -1; }
 .field-error { color: var(--err); font-size: 13px; font-weight: 600; }
 .missing-line { color: var(--err); font-size: 14px; font-weight: 600; }
+.pw-box { position: relative; display: block; }
+.pw-box .input { width: 100%; padding-right: 52px; }  /* password fields are always left to right */
+.pw-box .pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
 .input-row { display: flex; gap: 8px; align-items: stretch; }
 .input-suffix { display: inline-flex; align-items: center; padding: 0 12px; border-radius: var(--r-ctl); background: var(--fill-2); color: var(--label-2); font-size: 14px; white-space: nowrap; }
 
@@ -323,6 +326,18 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .toolbar .input, .toolbar .select { min-height: 44px; width: auto; }
 .toolbar .search { flex: 1 1 240px; }
+.toolbar[hidden] { display: none; }
+.date-field { display: inline-flex; align-items: center; gap: 6px; }
+.date-field .select { min-width: 0; padding-inline: 10px 28px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
+.cell-main { max-width: 360px; overflow-wrap: anywhere; }
+.codes { list-style: none; margin: 12px 0; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 18px; background: var(--fill); border-radius: 14px; font-size: 17px; letter-spacing: 1px; user-select: text; text-align: center; }
+.file-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.file-pick .fp-names { overflow-wrap: anywhere; }
+.file-btn { cursor: pointer; }
+.file-btn:focus-within, input[type="file"].sr-only:focus-visible + .file-btn { outline: 3px solid var(--tint); outline-offset: 2px; }
+.check-line { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--label-2); cursor: pointer; min-height: 28px; }
+.check-line input { width: 18px; height: 18px; accent-color: var(--tint); }
 .toolbar .count { margin-inline-start: auto; color: var(--label-2); font-size: 13px; }
 
 /* tabs (ios-seg as a row of links) */
@@ -533,6 +548,9 @@ canvas.orb { display: inline-block; flex: none; }
 .pending-capsule > div { display: flex; align-items: center; gap: 10px; padding: 6px 18px 6px 6px; border-radius: 999px; background: var(--glass-strong); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--shadow-pop); font-weight: 500; }
 [dir="rtl"] .pending-capsule > div { padding: 6px 6px 6px 18px; }
 
+.upload-card { position: fixed; z-index: 96; inset-inline-start: 50%; transform: translateX(-50%); bottom: calc(24px + var(--osk-h, 0px)); width: min(440px, calc(100vw - 32px)); padding: 12px 16px; border-radius: 16px; background: var(--glass-strong); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--shadow-pop); display: grid; gap: 8px; }
+[dir="rtl"] .upload-card { transform: translateX(50%); }
+
 /* format picker */
 .search-field { position: relative; min-width: 0; }
 .fmt-search .search-field { flex: 1 1 220px; }
@@ -560,13 +578,17 @@ canvas.orb { display: inline-block; flex: none; }
 #outage-overlay p { color: var(--label-2); }
 #osk { position: fixed; inset-inline: 0; bottom: 0; z-index: 150; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--glass-strong); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-top: 0.5px solid var(--line); direction: ltr; }
 .osk-row { display: flex; justify-content: center; gap: 6px; margin-bottom: 6px; }
-.osk-key { min-width: 56px; height: 56px; border-radius: 12px; border: 0; background: var(--surface); box-shadow: 0 1px 0 rgba(0,0,0,0.2); font-size: 20px; cursor: pointer; color: var(--label); }
+.osk-key { flex: 0 1 72px; min-width: 0; height: 56px; padding: 0; border-radius: 12px; border: 0; background: var(--surface); box-shadow: 0 1px 0 rgba(0,0,0,0.2); font-size: 20px; cursor: pointer; color: var(--label); }
 .osk-key:active { background: var(--fill); }
-.osk-wide { min-width: 88px; font-size: 16px; }
-.osk-space { flex: 0 1 360px; }
-body.osk-open .flow, body.osk-open .page, body.osk-open .admin-main, body.osk-open .login-wrap { padding-bottom: 340px; }
-body.osk-open .scrim { align-items: flex-start; padding-bottom: 320px; } /* keep sheet fields above the keyboard */
-body.osk-open .actionbar { bottom: 300px; }
+.osk-key.on { background: var(--tint); color: var(--on-tint); }
+.osk-wide { flex: 0 1 96px; font-size: 16px; }
+.osk-pad .osk-key { flex-basis: 110px; }
+@media (max-height: 760px) { .osk-key { height: 46px; font-size: 18px; } .osk-row { gap: 5px; margin-bottom: 5px; } }
+.osk-space { flex: 0 1 340px; }
+/* --osk-h: the keyboard's height as drawn (it has more rows for a password and fewer for a number) */
+body.osk-open .flow, body.osk-open .page, body.osk-open .admin-main, body.osk-open .login-wrap { padding-bottom: calc(var(--osk-h, 320px) + 20px); }
+body.osk-open .scrim { align-items: flex-start; padding-bottom: var(--osk-h, 320px); } /* keep sheet fields above the keyboard */
+body.osk-open .actionbar { bottom: calc(var(--osk-h, 320px) - 20px); }
 
 html.kiosk-display, html.kiosk-display body { user-select: none; -webkit-user-select: none; }
 html.kiosk-display input, html.kiosk-display textarea { user-select: text; -webkit-user-select: text; }
@@ -684,6 +706,7 @@ html.kiosk-display .gs-hint { display: none; }
   .brand-sub, .user-chip .u-text, .hide-sm { display: none; }
   .menu .show-sm { display: flex; }
   .top-actions { gap: 6px; }
+  .topbar:has(.top-switch .seg) .brand > .truncate { display: none; }
   .top-actions .btn-plain span { display: none; }
   .g-title { font-size: 24px; }
   .guide-back { top: auto; bottom: 16px; inset-inline-end: 50%; transform: translateX(50%); }
@@ -694,7 +717,21 @@ html.kiosk-display .gs-hint { display: none; }
   .page-head h1 { font-size: 24px; }
   .sheet { max-height: 92vh; }
   .scrim { align-items: flex-end; padding: 8px; }
-  .table th, .table td { padding: 10px 12px; }
+  /* 2.17: a table row is a card: every value with the name of its column in front */
+  .table[data-cards], .table[data-cards] tbody, .table[data-cards] tr, .table[data-cards] td { display: block; width: 100%; }
+  .table[data-cards] thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table[data-cards] tr { padding: 10px 14px; border-bottom: 0.5px solid var(--line); }
+  .table[data-cards] tr:last-child { border-bottom: 0; }
+  .table[data-cards] td { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; padding: 4px 0; border: 0; text-align: end; max-width: none !important; overflow-wrap: anywhere; white-space: normal; }
+  .table[data-cards] td[data-label]::before { content: attr(data-label); flex: 0 0 auto; max-width: 40%; color: var(--label-2); font: 500 13px var(--font); text-align: start; }
+  .table[data-cards] td.cell-main { display: block; text-align: start; padding-bottom: 6px; }
+  .table[data-cards] td.cell-main::before { display: none; }
+  .table[data-cards] td:empty { display: none; }
+  .table[data-cards] .nowrap { white-space: normal; }
+  .toolbar .select, .toolbar > .btn { flex: 1 1 auto; }
+  .toolbar .search { flex-basis: 100%; }
+  .toolbar[hidden] { display: none; }
+.toolbar .count { width: 100%; margin: 0; }
   .summary-hero .sh-value { font-size: 32px; }
 }
 
@@ -1001,4 +1038,38 @@ details.ft-tech[open] summary .ic { transform: rotate(180deg); }
   .ft-file .f-end { margin-inline-start: 0; width: 100%; }
   .ft-file .f-end .btn { flex: 1; }
   .ft-phases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------------------------------------------------------------- 2.17 documents (receipt, monthly report): on screen and on paper */
+.doc { font-size: 14px; line-height: 1.7; }
+.doc h1 { font-size: 22px; margin: 2px 0; }
+.doc h2 { font-size: 15px; margin: 22px 0 8px; }
+.doc-org { font-weight: 600; color: var(--label-2); }
+.doc-sub, .doc-n { color: var(--label-2); font-size: 12.5px; }
+.doc-h { border-bottom: 2px solid var(--tint); padding-bottom: 10px; margin-bottom: 14px; }
+.doc-warn { border-inline-start: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; }
+.doc-ks { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.doc-k { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.doc-k b { display: block; font-size: 22px; line-height: 1.4; }
+.doc-k span { font-size: 13px; }
+.doc-k.bad b { color: var(--err); }
+.doc table { width: 100%; border-collapse: collapse; }
+.doc-t th, .doc-t td, .doc-kv th, .doc-kv td { text-align: start; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.doc-t th { font-size: 12.5px; color: var(--label-2); }
+.doc-kv { margin-bottom: 14px; }
+.doc-kv th { width: 22%; font-weight: 600; white-space: nowrap; }
+.doc section { overflow-x: auto; }
+.doc footer { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 8px; }
+.doc-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; }
+.doc-sign > div { border-top: 1px solid var(--label-2); padding-top: 6px; font-size: 12.5px; }
+#print-root { display: none; }
+@media print {
+  html.printing, html.printing body { background: #fff !important; color: #000; height: auto; overflow: visible; }
+  html.printing body > *:not(#print-root) { display: none !important; }
+  html.printing #print-root { display: block; --line: #bbb; --label-2: #333; --tint: #1d5bd6; --err: #a11; --warn: #a60; color: #000; font-size: 11pt; }
+  .doc section { overflow: visible; }
+  .doc tr, .doc-k, .doc h2 { break-inside: avoid; }
+  .doc h2 { break-after: avoid; }
+  .doc thead { display: table-header-group; }
+  @page { size: A4; margin: 14mm; }
 }
