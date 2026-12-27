@@ -722,3 +722,31 @@ def test_new_tools_are_installed_checked_and_removed():
         text = (ROOT / f).read_text()
         assert all(t in text for t in tools), f
     assert shutil.which("bash")
+
+
+def test_kiosk_browser_opens_the_sso_server_only_when_allowed(tmp_path):
+    """37: the allow-list is made by the script's own Python block."""
+    import json
+
+    body = (ROOT / "system/kiosk/kiosk-mav-kiosk").read_text()
+    code = re.search(r"<<'PY'\n(import json, sys\nfrom urllib.*?)\nPY\n", body, re.S)
+    assert code
+    def allowed(sites):
+        out = subprocess.run([sys.executable, "-", str(ROOT / "system/kiosk/chromium-policy.json"), "http://127.0.0.1:8440/", sites],
+                             input=code.group(1), capture_output=True, text=True, check=True).stdout
+        pol = json.loads(out)
+        assert pol["URLBlocklist"][0] == "*"
+        return pol["URLAllowlist"]
+
+    own = ["http://127.0.0.1:8440", "http://localhost:8440", "about:blank"]
+    assert allowed("") == own
+    assert allowed("https://sso.corp https://login.corp:8443") == own[:2] + ["https://sso.corp", "https://login.corp:8443", "about:blank"]
+    # an address is only a host (no path, no wildcard), and an upgrade ("enable" without the option) keeps it
+    rule = re.search(r'\[\[ "\$2" =~ (\^https\S+) \]\]', body).group(1)
+    ok = lambda v: subprocess.run(["bash", "-c", f'[[ "$1" =~ {rule} ]]', "x", v]).returncode == 0  # noqa: E731
+    assert ok("https://sso.corp") and ok("https://sso.corp:8443/")
+    assert not any(ok(v) for v in ("http://sso.corp", "https://*", "https://sso.corp/x", 'https://a" b', "*"))
+    keep = re.search(r"sed -n '(s/\^SSO_SITES[^']+)'", body).group(1)
+    (tmp_path / "kiosk.conf").write_text('TOUCH=1\nSSO_SITES="https://sso.corp https://login.corp:8443"\n')
+    assert subprocess.run(["sed", "-n", keep, str(tmp_path / "kiosk.conf")], capture_output=True, text=True).stdout.strip() \
+        == "https://sso.corp https://login.corp:8443"

@@ -49,6 +49,8 @@ enable options:
   --touch                 touch-screen kiosk: show the built-in on-screen keyboard (FA/EN)
   --keyboard LAYOUTS      XKB layouts (default: us,ir — switch with Alt+Shift)
   --lang fa|en            browser UI language (default: fa)
+  --sso-site URL          let this screen open the sign-in page of your SSO server, e.g. https://sso.example.org
+                          (repeat it for every address that page uses; "none" removes them; default: keep)
   --allow-vt-switch       keep Ctrl+Alt+F1..F6 console switching (maintenance builds only)
   --chromium-snap DIR     offline install: DIR contains chromium_*.snap and chromium_*.assert
   --no-install            do not apt/snap install anything (air-gapped, packages pre-staged)
@@ -60,6 +62,7 @@ cmd_enable() {
   need_root enable
   local backend=cage url="http://127.0.0.1:8440/" rotate=normal resolution=auto scale=1 touch=0
   local layouts="us,ir" lang=fa allow_vt=0 snap_dir="" install=1
+  local sso_sites="" sso_given=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --backend) backend="$2"; shift ;;
@@ -70,6 +73,13 @@ cmd_enable() {
       --touch) touch=1 ;;
       --keyboard) layouts="$2"; shift ;;
       --lang) lang="$2"; shift ;;
+      --sso-site)
+        sso_given=1
+        if [ "$2" != none ]; then
+          [[ "$2" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]] || die "--sso-site must be only https://HOST or https://HOST:PORT"
+          sso_sites="${sso_sites:+$sso_sites }${2%/}"
+        fi
+        shift ;;
       --allow-vt-switch) allow_vt=1 ;;
       --chromium-snap) snap_dir="$2"; shift ;;
       --no-install) install=0 ;;
@@ -91,6 +101,9 @@ cmd_enable() {
     url="http://127.0.0.1:8440/"
   fi
   [[ "$url" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/.*)?$ ]] || die "--url must point at the local backend (http://127.0.0.1:PORT/)"
+
+  # running "enable" again for another reason must not take the SSO button away from this screen
+  if [ "$sso_given" = 0 ] && [ -r "$CONF" ]; then sso_sites="$(sed -n 's/^SSO_SITES="\([A-Za-z0-9:/. -]*\)"$/\1/p' "$CONF" | tail -n 1)"; fi
 
   echo "== Kiosk-MAV physical display: backend=$backend rotate=$rotate resolution=$resolution scale=$scale touch=$touch"
 
@@ -151,6 +164,7 @@ UI_LANG=$lang
 XKB_DEFAULT_LAYOUT=$layouts
 XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle
 HEALTH_WAIT_SECONDS=180
+SSO_SITES="$sso_sites"
 EOF
   chmod 0644 "$CONF"
   install -d -m 0755 "$PREFIX_LIB"
@@ -162,14 +176,14 @@ EOF
   echo "[4/7] Installing managed Chromium policy (URL allow-list, no devtools/downloads/printing)..."
   local d policy_tmp
   policy_tmp="$(mktemp)"
-  python3 - "$SRC_DIR/chromium-policy.json" "$url" > "$policy_tmp" <<'PY'
+  python3 - "$SRC_DIR/chromium-policy.json" "$url" "$sso_sites" > "$policy_tmp" <<'PY'
 import json, sys
 from urllib.parse import urlsplit
 pol = json.load(open(sys.argv[1]))
 u = urlsplit(sys.argv[2])
 origin = f"{u.scheme}://{u.netloc}"
 start = sys.argv[2]
-pol["URLAllowlist"] = sorted({origin, origin.replace("127.0.0.1", "localhost"), origin.replace("localhost", "127.0.0.1")}) + ["about:blank"]
+pol["URLAllowlist"] = sorted({origin, origin.replace("127.0.0.1", "localhost"), origin.replace("localhost", "127.0.0.1")}) + sys.argv[3].split() + ["about:blank"]
 for k in ("HomepageLocation", "NewTabPageLocation"):
     pol[k] = start
 pol["RestoreOnStartupURLs"] = [start]
@@ -397,6 +411,7 @@ cmd_selftest() {
      || python3 -c "import json,sys; json.load(open(sys.argv[1]))" /var/snap/chromium/current/policies/managed/kiosk-mav.json 2>/dev/null; then
     c_ok "managed Chromium policy installed"
   else c_fail "managed Chromium policy missing"; fail=1; fi
+  if [ -n "${SSO_SITES:-}" ]; then c_ok "company sign-in (SSO) allowed on this screen: $SSO_SITES"; fi
   local shell; shell="$(getent passwd "$DISPLAY_USER" | cut -d: -f7)"
   if [ "$shell" = /usr/sbin/nologin ] || [ "$shell" = /bin/false ]; then c_ok "$DISPLAY_USER has no login shell"; else c_fail "$DISPLAY_USER shell is '$shell'"; fail=1; fi
   if grep -qxE 'tty|input|sudo|adm|disk' <<<"$(id -nG "$DISPLAY_USER" 2>/dev/null | tr ' ' '\n')"; then c_fail "$DISPLAY_USER is in a privileged group: $(id -nG "$DISPLAY_USER")"; fail=1; else c_ok "$DISPLAY_USER group membership minimal"; fi

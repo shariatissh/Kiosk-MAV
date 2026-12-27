@@ -19,6 +19,7 @@ from backend.app.auth.local_auth import authenticate_local, ensure_local_user
 from backend.app.auth.oidc_auth import (
     build_authorization_url,
     complete_oidc_callback,
+    kiosk_sso,
     test_oidc_discovery,
 )
 from backend.app.auth.security import (
@@ -133,6 +134,8 @@ def list_auth_providers(request: Request):
 
     cfg = get_config_manager().config
     brand = public_brand()
+    if is_local_kiosk_client(request):
+        kiosk_sso.came_back()  # the kiosk's own page is open again
     return {
         "site_name": brand["name"],  # 2.2: the organisation's public name when branding sets one
         "brand": brand,
@@ -476,71 +479,99 @@ def revoke_session(session_id: int, admin: CurrentUser = Depends(require_admin),
 
 
 SSO_COOKIE = "kiosk_mav_sso"
+SSO_UI_COOKIE = "kiosk_mav_sso_ui"
+SSO_UI_FLAGS = ("kiosk", "osk", "sso")  # what the display session puts in the kiosk screen's address
 
 
-def _sso_error(code: str) -> RedirectResponse:
-    """2.17: back to the sign-in page, which says in the person's language what went wrong (it was raw JSON)."""
-    resp = RedirectResponse(url=f"/?sso_error={code}", status_code=303)
+def _back_to_app(ui: str, error: str = "") -> RedirectResponse:
+    """The start page, with the kiosk screen's own address flags kept (``?kiosk=1&osk=1``: without them the kiosk
+    would come back without its on-screen keyboard)."""
+    query = [f"{k}=1" for k in SSO_UI_FLAGS if k in ui.split(".")] + ([f"sso_error={error}"] if error else [])
+    resp = RedirectResponse(url="/" + (f"?{'&'.join(query)}" if query else ""), status_code=303)
     resp.delete_cookie(SSO_COOKIE, path="/api/auth/oidc")
+    resp.delete_cookie(SSO_UI_COOKIE, path="/api/auth/oidc")
     return resp
 
 
+def _sso_error(code: str, ui: str = "") -> RedirectResponse:
+    """2.17: back to the sign-in page, which says in the person's language what went wrong (it was raw JSON)."""
+    return _back_to_app(ui, code)
+
+
+@router.get("/oidc/kiosk-wait")
+def oidc_kiosk_wait(request: Request):
+    """For the kiosk's display session: somebody left the kiosk on the SSO server's page, start the browser again."""
+    if not is_local_kiosk_client(request):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"overdue": kiosk_sso.overdue()}
+
+
 @router.get("/oidc/start")
-def oidc_start(request: Request):
+def oidc_start(request: Request, ui: str = ""):
     cfg = get_config_manager().config.auth.oidc
+    ui = ".".join(k for k in SSO_UI_FLAGS if k in ui.split("."))
     if not cfg.enabled:
-        return _sso_error("off")
-    redirect_uri = cfg.redirect_uri or str(request.url_for("oidc_callback"))
+        return _sso_error("off", ui)
+    # 2.17: at the kiosk's own screen the browser is on the loopback address, so it must come back there (the public
+    # address is not on its allow-list), and the SSO server must ask for the password again: the screen is shared
+    own_screen = "kiosk" in ui.split(".") and is_local_kiosk_client(request)
+    here = str(request.url_for("oidc_callback"))
+    redirect_uri = here if own_screen else cfg.redirect_uri or here
     browser = secrets.token_urlsafe(24)
     try:
-        url = build_authorization_url(redirect_uri_override=redirect_uri, browser=browser)
+        url = build_authorization_url(redirect_uri, browser=browser, ask_again=own_screen)
     except Exception as exc:
         record_audit(action="auth.oidc_failed", actor="anonymous", severity="ERROR", resource_type="auth",
                      source_ip=client_ip(request), details={"step": "start", "error": str(exc)[:500]})
-        return _sso_error("unreachable")
+        return _sso_error("unreachable", ui)
+    if own_screen:
+        kiosk_sso.left()
     resp = RedirectResponse(url=url)
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     # Lax, not Strict: the browser comes back from the SSO server's address
     resp.set_cookie(SSO_COOKIE, browser, max_age=600, httponly=True, secure=secure, samesite="lax",
                     path="/api/auth/oidc")
+    resp.set_cookie(SSO_UI_COOKIE, ui, max_age=600, httponly=True, secure=secure, samesite="lax", path="/api/auth/oidc")
     return resp
 
 
 @router.get("/oidc/callback", name="oidc_callback")
 def oidc_callback(request: Request, code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)):
     ip = client_ip(request)
+    ui = request.cookies.get(SSO_UI_COOKIE, "")
+    if is_local_kiosk_client(request):
+        kiosk_sso.came_back()
     if error or not code or not state:
         record_audit(action="auth.oidc_failed", actor="anonymous", severity="WARNING", resource_type="auth",
                      source_ip=ip, details={"step": "provider", "error": error[:200]}, db=db)
-        return _sso_error("cancelled" if error in ("access_denied", "login_required") else "failed")
+        return _sso_error("cancelled" if error in ("access_denied", "login_required") else "failed", ui)
     try:
         user = complete_oidc_callback(code=code, state=state, browser=request.cookies.get(SSO_COOKIE, ""))
     except Exception as exc:
         record_audit(action="auth.oidc_failed", actor="anonymous", severity="WARNING", resource_type="auth",
                      source_ip=ip, details={"step": "token", "error": str(exc)[:500]}, db=db)
-        return _sso_error("failed")
+        return _sso_error("failed", ui)
     rp = db.query(RoleProfile).filter(RoleProfile.name == user.role).first()
     if rp is None:
         record_audit(action="auth.login_denied_unknown_role", actor=user.username, severity="WARNING",
                      resource_type="auth", source_ip=ip, details={"role": user.role, "provider": "oidc"}, db=db)
-        return _sso_error("role")
+        return _sso_error("role", ui)
     user.is_admin = bool(rp.is_admin)
     if not user.is_admin and not get_config_manager().config.setup.completed:
-        return _sso_error("setup")
+        return _sso_error("setup", ui)
     cfg = get_config_manager().config.auth
     if not is_local_kiosk_client(request):
         if not user.is_admin and not users_may_sign_in_remotely(cfg):
-            return _sso_error("kiosk_only")
+            return _sso_error("kiosk_only", ui)
         if user.is_admin and not ip_in_networks(ip, cfg.admin_allowed_networks):
-            return _sso_error("network")
+            return _sso_error("network", ui)
     totp.remember_external(db, user)
     release_left(db)
     token, sess = create_session(db, user, request, mfa_verified=user.mfa_verified)
     record_audit(action="auth.login_success", actor=user.username, resource_type="auth", source_ip=ip,
                  details={"provider": "oidc", "role": user.role, "mfa": user.mfa_verified}, db=db)
-    resp = RedirectResponse(url="/", status_code=303)
+    resp = _back_to_app(ui)
     set_session_cookies(resp, token, sess.csrf_token, request)
-    resp.delete_cookie(SSO_COOKIE, path="/api/auth/oidc")
     return resp
 
 

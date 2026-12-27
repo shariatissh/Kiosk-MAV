@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
@@ -88,12 +89,38 @@ def test_oidc_discovery(cfg: OidcConfig | None = None) -> dict[str, Any]:
         return {"ok": False, "message": f"OIDC discovery failed: {exc}"}
 
 
+class KioskSso:
+    """2.17: the kiosk's own browser is on the SSO server's page, where nothing of ours runs. When nobody comes back in
+    time, the display session (``kiosk-session``) starts the browser again, so the screen is never left there."""
+
+    LIMIT_S = 300
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+
+    def left(self) -> None:
+        self._since = time.monotonic()
+
+    def came_back(self) -> None:
+        self._since = None
+
+    def overdue(self) -> bool:
+        """True once: the browser is started again right after."""
+        if self._since is None or time.monotonic() - self._since < self.LIMIT_S:
+            return False
+        self._since = None
+        return True
+
+
+kiosk_sso = KioskSso()
+
+
 def _purge_expired(db) -> None:
     cutoff = datetime.now(timezone.utc) - STATE_TTL
     db.query(OidcState).filter(OidcState.created_at < cutoff).delete(synchronize_session=False)
 
 
-def build_authorization_url(redirect_uri_override: str = "", browser: str = "") -> str:
+def build_authorization_url(redirect_uri: str, browser: str = "", ask_again: bool = False) -> str:
     cfg = get_config_manager().config.auth.oidc
     if not cfg.enabled:
         raise ValueError("OIDC authentication is disabled")
@@ -103,7 +130,6 @@ def build_authorization_url(redirect_uri_override: str = "", browser: str = "") 
     nonce = secrets.token_urlsafe(32)
     code_verifier = secrets.token_urlsafe(64)
     code_challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
-    redirect_uri = cfg.redirect_uri or redirect_uri_override
 
     db = get_session_factory()()
     try:
@@ -124,6 +150,8 @@ def build_authorization_url(redirect_uri_override: str = "", browser: str = "") 
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
     }
+    if ask_again:
+        params["prompt"] = "login"
     return f"{doc['authorization_endpoint']}?{urlencode(params)}"
 
 

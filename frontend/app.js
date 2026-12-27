@@ -337,7 +337,10 @@ function LM(fa, en) {
   const w = isCentral() ? ["کنسول", "console"] : ["سرور", "server"];
   return L(fa.replaceAll("کیوسک", w[0]), en.replace(/\b([Kk])iosks?\b(?!-)/g, (m, k) => (k === "K" ? w[1][0].toUpperCase() + w[1].slice(1) : w[1])));
 }
-const OWN_SCREEN = new URLSearchParams(location.search).get("kiosk") === "1";
+const SCREEN_FLAGS = ["kiosk", "osk", "sso"].filter((k) => new URLSearchParams(location.search).get(k) === "1");
+const OWN_SCREEN = SCREEN_FLAGS.includes("kiosk");
+/* 2.17: the kiosk's own browser opens only this program; the SSO server's page only after `enable-monitor --sso-site` */
+const ssoHere = () => !OWN_SCREEN || SCREEN_FLAGS.includes("sso");
 /* Small form helpers */
 /* A label belongs to its input, and every password field gets the "show" button (2.17). */
 const field = (label, input, hint = "") => {
@@ -676,8 +679,8 @@ function renderLogin(main) {
         ${p.breakglass ? `<div class="small muted" id="login-breakglass">${ic("key", "ic-sm")} ${L("ورود با حساب‌های محلی اینجا بسته است، ولی مدیرِ محلی می‌تواند از روی صفحه خود کیوسک وارد شود (مثلاً وقتی شبکه قطع است).", "Local accounts are off here, but a local admin can sign in at this kiosk screen (for example when the network is down).")}</div>` : ""}
         <div class="missing-line hidden" id="login-error" role="alert"></div>
         <button type="submit" class="btn btn-primary btn-lg btn-block" id="login-btn">${ic("login")}<span>${L("ورود", "Sign in")}</span></button>
-        ${p.oidc_enabled ? `<div class="divider">${L("یا", "or")}</div>
-          <a class="btn btn-secondary btn-lg btn-block" href="/api/auth/oidc/start">${ic("key")}<span>${esc(p.oidc_provider_name || L("ورود سازمانی (SSO)", "Company sign-in (SSO)"))}</span></a>` : ""}
+        ${p.oidc_enabled && ssoHere() ? `<div class="divider">${L("یا", "or")}</div>
+          <a class="btn btn-secondary btn-lg btn-block" href="/api/auth/oidc/start${SCREEN_FLAGS.length ? `?ui=${SCREEN_FLAGS.join(".")}` : ""}">${ic("key")}<span>${esc(p.oidc_provider_name || L("ورود سازمانی (SSO)", "Company sign-in (SSO)"))}</span></a>` : ""}
       </form>
     </div>`;
   let provider = "auto";
@@ -8076,6 +8079,7 @@ const SEARCH_INDEX = () => {
   const POL = (sec) => L("تنظیمات بررسی", "Scan policy") + " › " + sec;
   const pages = Object.entries(P).map(([id, p]) => ({ kind: "page", title: p.label, sub: p.group, icon: p.icon, kw: id, go: { page: id } }));
   const tabsList = [
+    ["users", "external", L("کاربران LDAP و SSO", "LDAP and SSO users"), "ldap sso external directory outside phone authenticator reset کاربر بیرونی سازمانی دامنه"],
     ["users", "sessions", L("نشست‌های باز", "Signed-in sessions"), "sessions online"],
     ["roles", "custom", L("فرمت‌های سفارشی", "Custom formats"), "custom format signature extension magic فرمت سفارشی امضا"],
     ["auth", "ldap", "LDAP / Active Directory", "ldap ad active directory"], ["auth", "oidc", "SSO (OIDC)", "sso oidc keycloak azure"],
@@ -8090,6 +8094,8 @@ const SEARCH_INDEX = () => {
     ["monitoring", "transfers", L("گزارش انتقال‌ها", "Transfer reports"), "transfer report csv export user project threat گزارش انتقال خروجی کاربر پروژه"],
     ["security", "db", L("بانک آسیب‌پذیری", "Vulnerability database"), "osv cve vulnerability database feed all.zip ubuntu debian pypi بانک آسیب پذیری فید"],
     ["system", "network", L("شبکه کیوسک", "Kiosk network"), "network ip dhcp static dns gateway interface ethernet شبکه آی پی دی ان اس گیت وی کارت شبکه"],
+    ["system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "hostname clock time ntp timezone certificate https tls csr نام دستگاه ساعت تاریخ گواهی منطقه زمانی"],
+    ["system", "backup", L("پشتیبان‌گیری و بازیابی", "Backups and restore"), "backup restore kmavbak بکاپ پشتیبان بازیابی ریستور"],
     ["system", "tools", L("عیب‌یابی شبکه", "Network troubleshooting"), "ping traceroute reachability diagnose پینگ تریس روت عیب یابی دسترسی"],
     ["system", "maint", L("نگه‌داری سیستم", "System maintenance"), "logs export diagnostics restart reboot shutdown لاگ خروجی ری استارت خاموش"],
     ["system", "terminal", L("ترمینال مدیر", "Admin terminal"), "shell terminal bash console ssh linux شل ترمینال لینوکس"],
@@ -8131,7 +8137,7 @@ const SEARCH_INDEX = () => {
     set(L("زبان پیش‌فرض", "Default language"), "settings", "general", G, "#ui-lang", "language persian english زبان"),
     set(L("نام نمایشی و لوگوی سازمان", "Organisation name and logo"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-name", "branding logo brand name white label لوگو نام سازمان برند"),
     set(L("رنگ سازمان", "Organisation colour"), "settings", "branding", L("ظاهر سازمان", "Branding"), "#br-color", "colour color theme accent رنگ تم"),
-    set(L("پس‌زمینه صفحه ورود", "Sign-in background"), "settings", "branding", L("ظاهر سازمان", "Branding"), '[data-file="background"]', "background login image پس زمینه ورود تصویر"),
+    set(L("پس‌زمینه صفحه ورود", "Sign-in background"), "settings", "branding", L("ظاهر سازمان", "Branding"), '[data-up="background"]', "background login image پس زمینه ورود تصویر"),
     set(L("شروع در حالت لمسی", "Start in touch mode"), "settings", "general", G, "#ui-kiosk", "touch kiosk keyboard لمسی تاچ"),
     set(L("ارسال رویدادها به SIEM", "Send events to the SIEM"), "settings", "siem", "SIEM", "#si-on", "siem syslog"),
     set(L("سرور و پورت SIEM", "SIEM server and port"), "settings", "siem", "SIEM", "#si-host", "host port tls"),
@@ -8186,6 +8192,27 @@ const SEARCH_INDEX = () => {
     set(L("رسید امضاشده کنار فایل‌ها (فایل‌های json در مقصد)", "Signed receipt next to the files (.json files in the destination)"), "destinations", null, null, "#add-dest", "receipt manifest _SCAN_MANIFEST json sig kiosk-mav-verify audit رسید مانیفست فهرست امضا فایل json اضافه مقصد ممیزی"),
     set(L("رسید امضاشده روی حافظه‌های سازمانی", "Signed receipt on org drives"), "securestore", null, null, "#ss-receipt", "receipt manifest _SCAN_MANIFEST json org drive رسید مانیفست حافظه سازمانی فایل json"),
     set(L("بررسی دست‌نخوردگی سوابق", "Verify the event chain"), "audit", null, null, "#au-verify", "verify chain audit tamper"),
+    // 2.17
+    { ...set(L("کاربران بتوانند فقط بررسی کنند، بدون انتقال", "Let users only check a drive, without a transfer"), "policy", null, null, "#pol-check", "check only scan without copy فقط بررسی بدون انتقال"), sub: POL(PR) },
+    { ...set(L("حداکثر حجم قرنطینه", "Largest size of the quarantine"), "policy", null, null, "#pol-qgb", "quarantine size limit disk full حجم قرنطینه پر شدن دیسک"), sub: POL(A) },
+    { ...set(L("حداکثر حجم نرم‌افزارهای منتظر تأیید", "Largest size of software waiting for approval"), "policy", null, null, "#pol-hgb", "held software size limit disk نرم افزار نگه داشته حجم"), sub: POL(A) },
+    set(L("آزاد کردن فایل قرنطینه با تأیید دو مدیر", "Release a quarantined file (two administrators)"), "quarantine", null, null, "[data-q]", "release false positive approve two admins recover آزاد کردن بازگرداندن تأیید دو مدیر اشتباه"),
+    set(L("ناشران مورد اعتماد نرم‌افزار", "Trusted software publishers"), "software", null, null, "#sw-publishers", "trusted publisher signature authenticode automatic ناشر امضا مورد اعتماد خودکار"),
+    set(L("آزمایش ارسال به SIEM", "Test the SIEM connection"), "settings", "siem", "SIEM", "#si-test", "test siem syslog connection آزمایش"),
+    set(L("ورود دومرحله‌ای سامانه سازمان کافی است", "The organisation's two-step sign-in is enough"), "auth", "oidc", "SSO", "#oi-mfa", "mfa two-step sso amr acr دومرحله ای"),
+    set(L("بازنشانی ورود دومرحله‌ای یک کاربر", "Reset a user's two-step sign-in"), "users", "users", null, "#add-user", "reset two-step 2fa totp lost phone recovery code گوشی گم شده دومرحله ای بازنشانی کد بازیابی"),
+    set(L("گزارش چاپی یا PDF یک دوره", "Printable or PDF report of a period"), "report", null, null, "#rp-print", "monthly report pdf print period management ماهانه گزارش مدیریت چاپ"),
+    set("Wi-Fi", "system", "network", L("شبکه", "Network"), "[data-wifi]", "wifi wireless ssid وای فای بی سیم"),
+    set(L("نشانی IPv6", "IPv6 address"), "system", "network", L("شبکه", "Network"), "[data-iface]", "ipv6 prefix gateway"),
+    set(L("ساعت و سرور زمان (NTP)", "Clock and time server (NTP)"), "system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "#ho-clock", "ntp clock time zone date ساعت تاریخ منطقه زمانی سرور زمان"),
+    set(L("نام دستگاه در شبکه", "Name on the network"), "system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "#ho-name", "hostname computer name نام رایانه"),
+    set(L("نصب گواهی HTTPS سازمان", "Install your HTTPS certificate"), "system", "host", L("نام، ساعت و HTTPS", "Name, clock, HTTPS"), "#ho-inst", "certificate https tls ssl csr pem browser warning گواهی هشدار مرورگر"),
+    set(L("پشتیبان خودکار", "Automatic backup"), "system", "backup", L("پشتیبان", "Backups"), "#bk-set", "automatic backup schedule copy passphrase زمان بندی کپی عبارت رمز"),
+    set(L("بازیابی از فایل پشتیبان", "Restore from a backup file"), "system", "backup", L("پشتیبان", "Backups"), "#bk-file", "restore backup file kmavbak new computer بازیابی دستگاه تازه"),
+    set(L("ارسال هشدارها با ایمیل، پیامک یا وب‌هوک", "Send alerts by e-mail, SMS or webhook"), "notify", null, null, "#nt-sev", "email smtp sms webhook message notification ایمیل پیامک وب هوک خبر"),
+    set(L("ارتقای Kiosk-MAV روی همه دستگاه‌ها", "Upgrade Kiosk-MAV on every device"), "rollout", null, null, "#ro-file, #ro-new", "upgrade update version release rollout trial package ارتقا نسخه بسته آزمایشی آپدیت"),
+    set(L("نقش‌ها، مقصدها و آنتی‌ویروس‌های مشترک گروه", "A group's shared roles, destinations and antivirus choices"), "groups", null, null, "#gr-add", "shared template copy roles destinations group مشترک الگو کپی"),
+    set(L("اثر انگشت فایل نصب آنتی‌ویروس (SHA-256)", "Installer fingerprint (SHA-256)"), "enginectr", null, null, "[data-isrc]", "installer sha256 fingerprint verify اثر انگشت فایل نصب"),
     set(L("کلید بررسی امضای فهرست فایل‌ها (مانیفست)", "Manifest signing key"), "overview", null, null, "#ov-key", "manifest key verify signature"),
   ];
   // 2.4: while first-run setup is open its steps are searchable too

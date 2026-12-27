@@ -246,6 +246,42 @@ def test_sso_errors_come_back_to_the_sign_in_page_and_browser_is_bound(client, e
     assert loc(client.get("/api/auth/oidc/callback?code=c&state=s", follow_redirects=False)) == "/?sso_error=role"
 
 
+def test_sso_from_the_kiosks_own_screen(client, env_ctx, monkeypatch):
+    """37: comes back to the loopback address with the screen's flags, asks for the password again, never stays there."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from backend.app.auth import oidc_auth
+
+    cfg = env_ctx["cm"].config.model_copy(deep=True)
+    oi = cfg.auth.oidc
+    oi.enabled, oi.issuer_url, oi.client_id, oi.redirect_uri = True, "https://sso.corp", "kiosk", "https://kiosk.corp/api/auth/oidc/callback"
+    env_ctx["cm"].save(cfg)
+    monkeypatch.setattr(oidc_auth, "fetch_discovery", lambda *_a: {"authorization_endpoint": "https://sso.corp/a"})
+
+    def start(query=""):
+        r = client.get(f"/api/auth/oidc/start{query}", follow_redirects=False)
+        return {k: v[0] for k, v in parse_qs(urlsplit(r.headers["location"]).query).items()}
+
+    office = start()
+    assert office["redirect_uri"] == "https://kiosk.corp/api/auth/oidc/callback" and "prompt" not in office
+    assert client.get("/api/auth/oidc/kiosk-wait").json() == {"overdue": False}
+    own = start("?ui=kiosk.osk.sso.evil")
+    assert own["redirect_uri"].endswith("/api/auth/oidc/callback") and "kiosk.corp" not in own["redirect_uri"]
+    assert own["prompt"] == "login"
+    back = client.get("/api/auth/oidc/callback?error=access_denied", follow_redirects=False)
+    assert back.headers["location"] == "/?kiosk=1&osk=1&sso=1&sso_error=cancelled"
+
+    # nobody comes back from the SSO page: the display session is told once
+    start("?ui=kiosk")
+    monkeypatch.setattr(oidc_auth.KioskSso, "LIMIT_S", 0)
+    assert client.get("/api/auth/oidc/kiosk-wait").json() == {"overdue": True}
+    assert client.get("/api/auth/oidc/kiosk-wait").json() == {"overdue": False}
+    # the kiosk page opened again (back key): nothing to do
+    start("?ui=kiosk")
+    client.get("/api/auth/providers")
+    assert client.get("/api/auth/oidc/kiosk-wait").json() == {"overdue": False}
+
+
 # ------------------------------------------------------------------------------------------------ 34, 35
 def test_admins_of_every_sign_in_method_are_counted(client, ldap):
     from backend.app.software_release import admins
