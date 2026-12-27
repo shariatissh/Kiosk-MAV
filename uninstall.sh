@@ -11,7 +11,7 @@
 # /opt/kiosk-mav, the configuration, credentials (vault key and manifest signing key), database, quarantine,
 # scratch and branding in /etc/kiosk-mav and /var/lib/kiosk-mav, and the kiosk-mav user.
 # Not removed: Ubuntu packages (ffmpeg, clamav, nginx, usbguard ...), files already delivered to your archive
-# destinations, and /var/backups/kiosk-mav unless you ask for it.
+# destinations (a destination folder inside /var/lib/kiosk-mav is moved to /srv first), and /var/backups/kiosk-mav unless you ask for it.
 #
 # A final backup (configuration, credentials and database, without quarantine/scratch/staging) is written to
 # /root first, because a new installation generates a NEW manifest signing key.
@@ -25,7 +25,7 @@ for a in "$@"; do
     --yes) ASSUME_YES=1 ;;
     --no-backup) BACKUP=0 ;;
     --purge-backups) PURGE_BACKUPS=1 ;;
-    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "[ERROR] unknown option: $a (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -143,6 +143,43 @@ else
   fi
 fi
 
+# --------------------------------------------------------------------------------------------- delivered files
+# 2.17: a destination folder on this computer may lie inside /var/lib/kiosk-mav (the suggested one does). What people
+# delivered there is theirs: it is moved out before the folder is removed.
+DATA="${KIOSK_MAV_DATA:-/var/lib/kiosk-mav}"; DELIVERED="${KIOSK_MAV_DELIVERED:-/srv/kiosk-mav-delivered-$TS}"
+step "Delivered files on this computer"
+if [ -f "$DATA/kiosk_mav.db" ]; then
+  python3 -I - "$DATA" "$DELIVERED" <<'PY' || { echo "[ERROR] delivered files under $DATA could not be moved to $DELIVERED; $DATA is not deleted. Move them yourself, then run this again." >&2; exit 1; }
+import json, os, shutil, sqlite3, sys
+from pathlib import Path
+data, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
+own = {data / n for n in ("quarantine", "scratch", "branding", "keys", "agent", "central")}
+try:
+    rows = sqlite3.connect(data / "kiosk_mav.db").execute("select name, config_json from storage_destinations where driver = 'local'").fetchall()
+except sqlite3.Error as exc:
+    sys.exit(f"  ! the list of destinations cannot be read: {exc}")
+moved = 0
+for name, config in rows:
+    try:
+        base = Path(str(json.loads(config or "{}").get("base_path") or data / "staging")).resolve()
+    except ValueError:
+        continue
+    if data not in base.parents or base in own or not base.is_dir():
+        continue
+    if not any(p.is_file() for p in base.rglob("*")):
+        continue
+    out.mkdir(parents=True, exist_ok=True)
+    to = out / base.relative_to(data).as_posix().replace("/", "_")
+    shutil.move(str(base), str(to))
+    for p in (to, *to.rglob("*")):
+        os.lchown(p, 0, 0)  # the user kiosk-mav goes away; its number must not pass them on to somebody else
+    moved += 1
+    print(f"  - \"{name}\": moved to {to}")
+if not moved:
+    print("  - none inside " + str(data))
+PY
+fi
+
 # --------------------------------------------------------------------------------------------- files
 step "Removing files"
 rm -f /etc/systemd/system/kiosk-mav.service /etc/systemd/system/kiosk-mav-helperd.service /etc/systemd/system/kiosk-mav-display.service \
@@ -184,6 +221,7 @@ id -u kiosk-mav >/dev/null 2>&1 && { echo "  ! user kiosk-mav still exists" >&2;
 if [ "$left" = 0 ]; then say "nothing of Kiosk-MAV is left on this computer"; fi
 echo
 echo "Done. Reboot now so the hardening settings and the display revert completely:  sudo reboot"
+[ -d "$DELIVERED" ] && echo "Delivered files: $DELIVERED"
 [ "$BACKUP" = 1 ] && [ -e "$FINAL_BACKUP" ] && echo "Final backup: $FINAL_BACKUP"
 echo "Then install again: see docs/UPGRADE.md (fresh installation) or run  sudo ./install.sh  from the new checkout."
 exit "$left"

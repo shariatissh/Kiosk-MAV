@@ -149,7 +149,8 @@ do not. Switch the old computer off first: two devices with the same keys confus
 ## 8. Remove everything (clean reinstall)
 
 ```bash
-sudo ./uninstall.sh            # type WIPE; a final backup goes to /root first
+sudo ./uninstall.sh            # type WIPE; a final backup goes to /root first; files delivered to a folder on this
+                               # computer inside /var/lib/kiosk-mav are moved to /srv
 sudo ./uninstall.sh --yes --no-backup --purge-backups   # unattended, nothing kept
 ```
 

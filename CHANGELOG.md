@@ -54,7 +54,8 @@
 - Found by installing it for real, besides the report: the installer says "running" only after the service and the web
   page answered; the web page also starts where IPv6 is switched off; `--no-usbguard` really leaves USBGuard off (the
   Ubuntu package switched itself on and blocked new drives) and an upgrade does not switch it on; the uninstaller gets
-  the rules from before Kiosk-MAV back; a destination on this computer or on NFS can be under `/srv` or `/mnt` (the
+  the rules from before Kiosk-MAV back and moves files delivered to a folder inside `/var/lib/kiosk-mav` to `/srv`
+  instead of deleting them; a failed upgrade loses no event and raises no false "event log was cut" alarm; a destination on this computer or on NFS can be under `/srv` or `/mnt` (the
   service could not write there at all).
 - 13, 53, 54, 61: `upgrade --force` no longer deletes the running release; rollback checks its target first; old backups
   go; clearer commands. An upgrade no longer switches a kiosk with registered drives back to "any drive".

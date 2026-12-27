@@ -842,3 +842,24 @@ def test_a_local_destination_says_why_it_cannot_be_written(tmp_path, monkeypatch
         monkeypatch.setattr(Path, "write_bytes", refuse)
         got = drv.test_connection()
         assert not got["ok"] and says in got["message"]
+
+
+def test_the_uninstaller_keeps_delivered_files(tmp_path):
+    data, out = tmp_path / "data", tmp_path / "out"
+    (data / "archive/2026").mkdir(parents=True)
+    (data / "archive/2026/a.txt").write_text("news")
+    (data / "quarantine").mkdir()
+    (data / "quarantine/x").write_text("virus")
+    with sqlite3.connect(data / "kiosk_mav.db") as db:
+        db.execute("create table storage_destinations (name, driver, config_json)")
+        db.executemany("insert into storage_destinations values (?,?,?)", [
+            ("Archive", "local", json.dumps({"base_path": str(data / "archive")})), ("Outside", "local", '{"base_path": "/srv/else"}'),
+            ("Odd", "local", json.dumps({"base_path": str(data / "quarantine")})), ("Empty", "local", "{}"), ("NAS", "smb", "{}")])
+    script = (ROOT / "uninstall.sh").read_text()
+    start = script.index('DATA="${KIOSK_MAV_DATA')
+    block = script[start:script.index("# ----", start)]
+    r = subprocess.run(["bash", "-uc", f'TS=1; step() {{ :; }}\n{block}'], capture_output=True, text=True,
+                       env={**os.environ, "KIOSK_MAV_DATA": str(data), "KIOSK_MAV_DELIVERED": str(out)})
+    assert r.returncode == 0, r.stderr
+    assert (out / "archive/2026/a.txt").read_text() == "news" and "Archive" in r.stdout
+    assert (data / "quarantine/x").exists() and [p.name for p in out.iterdir()] == ["archive"]
