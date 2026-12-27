@@ -26,6 +26,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from sqlalchemy.orm import Session
 
+from backend.app.central import profile
 from backend.app.config import NotifyConfig, get_config_manager
 
 log = logging.getLogger("kiosk_mav.central")
@@ -68,6 +69,17 @@ KIND_TEXT: dict[str, tuple[str, str]] = {
     "engine_build_failed": ("ساخت زمان‌بندی‌شده آنتی‌ویروس ناموفق بود", "A scheduled antivirus build failed"),
     "backup_failed": ("پشتیبان‌گیری زمان‌بندی‌شده ناموفق بود", "A scheduled backup failed"),
     "rollout_stopped": ("ارتقای دستگاه‌ها متوقف شد", "The upgrade of the devices stopped"),
+}
+# parts of a device, as named in "problems" and "checks"
+PART_TEXT: dict[str, tuple[str, str]] = {
+    "database": ("پایگاه داده", "database"), "engines": ("آنتی‌ویروس‌ها", "antivirus engines"), "scratch_disk": ("فضای موقت بررسی", "scratch space"),
+    "deep_validation": ("بررسی عمیق ویدیو", "deep video check"), "sandbox": ("جعبه شنی", "sandbox"), "privileged_helper": ("برنامه کمکی سیستم", "system helper"),
+    "sysctl_file": ("فایل تنظیمات امنیتی هسته", "kernel hardening file"), "sysctl_live": ("تنظیمات امنیتی هسته", "kernel hardening settings"),
+    "udev_media_rule": ("قانون udev برای حافظه‌ها", "udev drive rule"), "helpers_root_owned": ("ابزارهای سیستمی", "system tools"),
+    "app_code_readonly": ("کد برنامه", "program code"), "no_v1_sudoers": ("sudo قدیمی", "old sudo grant"), "private_files": ("فایل‌های خصوصی", "private files"),
+    "services": ("سرویس‌های امنیتی", "security services"), "usbguard": ("USBGuard", "USBGuard"), "kernel_usb_cves": ("وصله USB هسته", "kernel USB patch"),
+    "reboot_pending": ("راه‌اندازی مجدد لازم است", "reboot pending"), "usb_deny_before_bind": ("فقط حافظه‌های تأییدشده", "approved media only"),
+    "secure_boot": ("Secure Boot", "Secure Boot"), "apparmor": ("AppArmor", "AppArmor"), "ssh": ("SSH", "SSH"),
 }
 SEV_TEXT = {"critical": ("بحرانی", "Critical"), "warning": ("هشدار", "Warning"), "info": ("اطلاع", "Information")}
 
@@ -122,7 +134,12 @@ def compose(kind: str, severity: str, device: str, event: str, detail: dict[str,
     for key in ("engines", "problems", "checks", "settings"):
         vals = detail.get(key)
         if isinstance(vals, list) and vals:
-            extra.append(", ".join(_one_line(v.get("name", "") if isinstance(v, dict) else v, 60) for v in vals[:5]))
+            names = [str(v.get("name", "") if isinstance(v, dict) else v) for v in vals[:5]]
+            if key == "settings":
+                names = [x["fa" if i == 0 else "en"] for x in profile.labels(names)]
+            elif key != "engines":
+                names = [PART_TEXT.get(n, (n, n))[i] for n in names]
+            extra.append(", ".join(_one_line(n, 60) for n in names))
     if detail.get("engine"):
         extra.append(_one_line(detail["engine"], 60))
     if isinstance(detail.get("count"), int):

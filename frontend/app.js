@@ -5421,6 +5421,8 @@ PAGES.settings = async (box) => {
           <div class="span-2">${field(L("فایل CA برای TLS", "CA file for TLS"), `<input class="input ltr" id="si-ca" value="${esc(s.tls_ca_file)}" placeholder="/etc/kiosk-mav/siem-ca.pem" />`)}</div>
         </div></div>
         <div class="group">${toggleRow("si-verify", L("بررسی گواهی سرور", "Verify the server certificate"), "", s.tls_verify)}</div>
+        <div><button type="button" class="btn btn-secondary" id="si-test">${ic("check-circle", "ic-sm")}<span>${L("فرستادن رویداد آزمایشی", "Send a test event")}</span></button></div>
+        <div role="status" id="si-res"></div>
       </div>
       <div class="actionbar"><div class="actionbar-inner"><div class="ab-info"></div><button type="button" class="btn btn-primary btn-lg" id="si-save">${L("ذخیره", "Save")}</button></div></div>`;
     bindTabs(box, "settings");
@@ -5432,9 +5434,18 @@ PAGES.settings = async (box) => {
       if (proto === "tls" && port.value === "514") port.value = "6514";
       if (prev === "tls" && proto !== "tls" && port.value === "6514") port.value = "514";
     }));
+    const siem = () => ({ enabled: checked("si-on"), protocol: proto, host: val("si-host").trim(), port: intVal("si-port"), facility: val("si-fac").trim(), tls_ca_file: val("si-ca").trim(), tls_verify: checked("si-verify") });
+    $("#si-test").addEventListener("click", (e) => busy(e.currentTarget, L("در حال فرستادن…", "Sending…"), async () => {
+      const out = $("#si-res"); out.innerHTML = "";
+      try {
+        const r = await api("/api/admin/siem/test", { method: "POST", json: siem() });
+        const title = !r.ok ? TEST_RESULT()[r.kind] || TEST_RESULT().other : r.confirmed ? L("رویداد آزمایشی به سرور رسید؛ در SIEM ببینید ثبت شده باشد.", "The test event reached the server; check that the SIEM shows it.") : L("رویداد آزمایشی فرستاده شد. UDP خبر رسیدن نمی‌دهد؛ حتماً در SIEM ببینید رسیده است یا نه.", "The test event was sent. UDP gives no confirmation, so check in the SIEM that it arrived.");
+        out.innerHTML = `<div class="banner ${!r.ok ? "err" : r.confirmed ? "ok" : "info"}">${ic(r.ok ? "check-circle" : "alert")}<div class="b-body"><div class="b-title">${title}</div>${r.error ? `<div class="b-text ltr mono small">${esc(r.error)}</div>` : ""}</div></div>`;
+      } catch (err) { toast(err.message, "err"); }
+    }));
     $("#si-save").addEventListener("click", (e) => busy(e.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
       try {
-        await api("/api/admin/siem", { method: "PUT", json: { enabled: checked("si-on"), protocol: proto, host: val("si-host").trim(), port: intVal("si-port"), facility: val("si-fac").trim(), tls_ca_file: val("si-ca").trim(), tls_verify: checked("si-verify") } });
+        await api("/api/admin/siem", { method: "PUT", json: siem() });
         toast(L("تنظیمات SIEM ذخیره شد.", "SIEM settings saved."), "ok"); drawPage();
       } catch (err) { toast(err.message, "err"); }
     }));
@@ -5598,8 +5609,8 @@ function isCentral() { return appRole() === "central"; }
 function isMav() { return appRole() === "mav"; }
 
 const CENTRAL_NAV = () => [
-  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
-  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")], ["enginectr", "server", L("آنتی‌ویروس‌های کانتینری", "Engine containers")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["notify", "send", L("اطلاع‌رسانی", "Messages")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
+  { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["rollout", "arrow-up", L("ارتقای دستگاه‌ها", "Upgrade devices")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")], ["enginectr", "server", L("آنتی‌ویروس‌های کانتینری", "Engine containers")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
@@ -5646,7 +5657,7 @@ function alertText(a) {
     profile_rejected: [L("دستگاه تنظیمات گروه را نپذیرفت", "The device refused the profile"), said(d.reason)],
     stale_db: [L("بانک ویروس قدیمی است", "Antivirus database is old"), list((d.engines || []).map((e) => L(`${e.name} (${num(e.hours)} ساعت)`, `${e.name} (${e.hours} h)`)))],
     engine_problem: [L("یک آنتی‌ویروس آماده نیست", "An antivirus engine is not healthy"), list((d.engines || []).map((e) => e.name))],
-    not_compliant: [L("متفاوت با تنظیمات گروه", "Not compliant with the group profile"), list(d.settings)],
+    not_compliant: [L("متفاوت با تنظیمات گروه", "Not compliant with the group profile"), list((d.settings || []).map((k) => managedName(k, d.labels?.[S.lang])))],
     emergency_open: [L("پنل دستگاه با کد اضطراری باز است", "The device panel was opened with an emergency code"), d.until ? L(`تا ${when(d.until)}`, `until ${when(d.until)}`) : ""],
     cert_expiring: [L("گواهی امنیتی دستگاه به‌زودی منقضی می‌شود", "The device certificate expires soon"), d.not_after ? when(d.not_after) : ""],
     kernel_usb: [L("وصله امنیتی USB روی هسته لینوکس دستگاه نصب نیست", "The device's Linux kernel lacks the USB patches"), ""],
@@ -5660,6 +5671,10 @@ function alertText(a) {
     support_waiting: [L("درخواست پشتیبانی منتظر است", "A support request is waiting"), [d.user || "", d.message ? `«${d.message}»` : "", d.count > 1 ? L(`${num(d.count)} درخواست`, `${d.count} requests`) : "", d.at ? when(d.at) : ""].filter(Boolean).join(" · ")],
     drift_corrected: [L("تغییری که روی خود دستگاه داده شده بود به تنظیمات گروه برگردانده شد", "A local change was put back to the profile"), list(d.settings)],
     threats_blocked: [L("فایل خطرناک پیدا و جلویش گرفته شد", "A threat was found and stopped"), d.count ? L(`${num(d.count)} مورد در ۲۴ ساعت`, `${d.count} in 24 h`) : ""],
+    audit_cut: [L("بخشی از گزارش رویدادهای دستگاه کم شده یا دست خورده است", "The device's event log was cut or changed"), d.reason === "shorter" ? L(`شماره آخرین رویداد از ${num(d.before)} به ${num(d.now)} برگشته است`, `the last event number went back from ${d.before} to ${d.now}`) : L("زنجیره رویدادها با آخرین نشانه ثبت‌شده در کنسول نمی‌خواند", "the event chain does not match the last mark the console kept")],
+    engine_build_failed: [L("ساخت زمان‌بندی‌شده آنتی‌ویروس ناموفق بود", "A scheduled antivirus build failed"), (d.engines || []).map((e) => `${AV_NAMES[e.name] || e.name}${e.message ? ` (${codeText(e.message)})` : ""}`).join(L("، ", ", "))],
+    backup_failed: [L("پشتیبان‌گیری زمان‌بندی‌شده ناموفق بود", "A scheduled backup failed"), codeText(d.reason || d.error || "")],
+    rollout_stopped: [L("ارتقای دستگاه‌ها متوقف شد", "The upgrade of the devices stopped"), [d.device || "", d.reason ? rolloutError({ error: d.reason }) : ""].filter(Boolean).join(": ")],
     device_left: [L("دستگاه از کنسول جدا شد", "The device left the console"), d.reason === "emergency" ? L("با کد اضطراری", "with an emergency code") : said(d.reason)],
   })[a.kind] || [a.kind, ""];
 }
@@ -5815,19 +5830,19 @@ const CMD_ERRORS = () => ({
 /* Sends a command and waits (up to ~45 s) for the device's answer over its open connection. */
 async function runDeviceCommand(devId, payload, label) {
   const c = await api(`/api/central/devices/${devId}/commands`, { method: "POST", json: payload });
-  return withPending(label, async () => {
-    const end = Date.now() + 45000;
-    while (Date.now() < end) {
-      await new Promise((r) => setTimeout(r, 1000));
-      const s = await api(`/api/central/commands/${c.id}`);
-      if (s.status === "done") return s;
-      if (s.status === "failed" || s.status === "expired") {
-        const e = new Error(CMD_ERRORS()[s.error] || (s.status === "expired" ? L("دستگاه جواب نداد. اگر خاموش یا قطع است، یا نسخه‌اش قدیمی‌تر از ۲.۸.۹ است، فرمان به آن نمی‌رسد.", "The device did not answer. A device that is off, offline or older than 2.8.9 does not get commands.") : s.error));
-        throw e;
-      }
+  return withPending(label, () => commandResult(c.id));
+}
+async function commandResult(id) {
+  const end = Date.now() + 45000;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const s = await api(`/api/central/commands/${id}`);
+    if (s.status === "done") return s;
+    if (s.status === "failed" || s.status === "expired") {
+      throw new Error(CMD_ERRORS()[s.error] || (s.status === "expired" ? L("دستگاه جواب نداد. اگر خاموش یا قطع است، یا نسخه‌اش قدیمی‌تر از ۲.۸.۹ است، فرمان به آن نمی‌رسد.", "The device did not answer. A device that is off, offline or older than 2.8.9 does not get commands.") : said(s.error)));
     }
-    throw new Error(L("دستگاه هنوز جواب نداده است؛ کمی بعد وضعیت را ببینید.", "No answer from the device yet; check again in a moment."));
-  });
+  }
+  throw new Error(L("دستگاه هنوز جواب نداده است؛ کمی بعد وضعیت را ببینید.", "No answer from the device yet; check again in a moment."));
 }
 function consoleRemoteSheet(dev, requestId) {
   const s = sheet({
@@ -6291,7 +6306,7 @@ PAGES.device = async (box) => {
   if (t.cur === "summary") {
     body = `${d.compliance.length ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L("متفاوت با تنظیمات کنسول", "Not compliant with the console's settings")}</div>
         <div class="b-text">${L("روی خود دستگاه عوض شده‌اند:", "Changed on the device itself:")}</div>
-        <ul class="plain-list small">${d.compliance.map((c) => `<li><span class="mono">${esc(c.key)}</span>: ${L("دستگاه", "device")} <span class="mono">${esc(JSON.stringify(c.device))}</span> · ${L("کنسول", "console")} <span class="mono">${esc(JSON.stringify(c.profile))}</span></li>`).join("")}</ul>
+        <ul class="plain-list small">${d.compliance.map((c) => `<li><b>${esc(managedName(c.key, d.compliance_labels?.[S.lang]))}</b>: ${L("روی دستگاه", "on the device")} «${esc(plainValue(c.device))}» · ${L("در کنسول", "on the console")} «${esc(plainValue(c.profile))}»</li>`).join("")}</ul>
         ${active ? `<button type="button" class="btn btn-secondary btn-sm" id="dp-reapply2">${ic("undo", "ic-sm")}<span>${L("برگرداندن به تنظیمات کنسول", "Put back to the console's settings")}</span></button>` : ""}</div></div>` : ""}
       <div class="cols">
         <div class="card"><div class="section-title" style="margin-top:0">${L("مشخصات", "Details")}</div>
@@ -6394,7 +6409,7 @@ async function deviceSettingsHtml(d) {
         <td class="small">${r.source === "local" || r.source === "none" ? `<span class="muted">${L("هرچه روی خود دستگاه تنظیم شده", "Whatever is set on the device")}</span>` : esc(settingValueText(r, r.value))}
           ${r.source === "device" && r.group_manages ? `<div class="muted">${L("در گروه", "In the group")}: ${esc(settingValueText(r, r.group_value))}</div>` : ""}
           ${r.source === "local" && r.group_manages ? `<div class="muted">${L("در گروه", "In the group")}: ${esc(settingValueText(r, r.group_value))}</div>` : ""}
-          ${cmp ? `<div style="color:var(--warn)">${ic("alert", "ic-sm")} ${L("روی دستگاه عوض شده", "Changed on the device")}: <span class="mono">${esc(JSON.stringify(cmp.device))}</span></div>` : ""}</td>
+          ${cmp ? `<div style="color:var(--warn)">${ic("alert", "ic-sm")} ${L("روی دستگاه عوض شده", "Changed on the device")}: ${esc(settingValueText(r, cmp.device))}</div>` : ""}</td>
         <td>${stateChip(k, r.source === "group" ? L(`از گروه «${v.group}»`, `From group “${v.group}”`) : l)}</td>
         <td class="nowrap">${active ? `<button type="button" class="btn btn-secondary btn-sm" data-ds-edit="${esc(r.id)}">${L("تغییر…", "Change…")}</button>
           ${["device", "local"].includes(r.source) ? `<button type="button" class="btn btn-quiet btn-sm" data-ds-inherit="${esc(r.id)}">${ic("undo", "ic-sm")}<span>${r.group_manages ? L("برگشت به مقدار گروه", "Use the group's value") : L("حذف تنظیم مخصوص", "Remove own setting")}</span></button>` : ""}` : ""}</td></tr>`; }).join("")}
@@ -6494,7 +6509,7 @@ PAGES.groups = async (box) => {
   box.innerHTML = `${pageHead(L("گروه‌ها و تنظیماتشان", "Groups & profiles"), L("هر گروه مجموعه‌ای از تنظیمات دارد که روی همه دستگاه‌هایش اعمال می‌شود، و می‌تواند قفل هم داشته باشد تا کسی روی خود دستگاه‌ها آن تنظیمات را عوض نکند.", "Each group has a settings profile applied to all its devices, and an optional lockdown level (like ESXi lockdown)."),
     `<button type="button" class="btn btn-primary" id="gr-add">${ic("plus")}<span>${L("گروه تازه", "New group")}</span></button>`)}
     ${groups.length ? `<div class="group">${groups.map((g) => `<button type="button" class="item" data-g="${g.id}"><span class="item-icon">${ic(g.lockdown === "off" ? "sliders" : "lock", "ic-sm")}</span>
-      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", (g.devices_with_own_settings || []).length ? L(`${num(g.devices_with_own_settings.length)} دستگاه با تنظیم مخصوص`, `${g.devices_with_own_settings.length} device(s) with own settings`) : "", g.description].filter(Boolean).join(" · "))}</div></div>
+      <div class="grow"><div class="item-title">${esc(g.name)}</div><div class="item-sub">${esc([L(`${num(g.devices)} دستگاه`, `${g.devices} device(s)`), L(`${num(g.managed.length)} تنظیم از کنسول`, `${g.managed.length} managed setting(s)`), g.av_central_updates ? L("به‌روزرسانی آنتی‌ویروس از کنسول", "antivirus updates from the console") : "", setupTotal(g.shared) ? L(`${num(setupTotal(g.shared))} مورد مشترک`, `${setupTotal(g.shared)} shared item(s)`) : "", (g.devices_with_own_settings || []).length ? L(`${num(g.devices_with_own_settings.length)} دستگاه با تنظیم مخصوص`, `${g.devices_with_own_settings.length} device(s) with own settings`) : "", g.description].filter(Boolean).join(" · "))}</div></div>
       <span class="item-end">${lockdownChip(g.lockdown)}${ic("chev-left", "flip faint")}</span></button>`).join("")}</div>`
       : `<div class="card">${emptyState("sliders", L("هنوز گروهی نیست", "No group yet"), L("دستگاهی که گروه ندارد فقط زیر نظر است و هیچ تنظیمی از کنسول نمی‌گیرد.", "A device without a group is only monitored and takes no settings from the console."))}</div>`}
     <div class="banner info" style="margin-top:16px">${ic("info")}<div class="b-body"><div class="b-text">${L("این تنظیم‌ها عمداً روی خود هر دستگاه می‌مانند و کنسول نمی‌تواند عوضشان کند: اتصال Active Directory و SSO، ورود اضطراری مدیر محلی، تغییر شبکه از راه دور، مشخصات آنتی‌ویروس‌ها، نقش‌ها و مقصدها.", "What a profile can never change stays local on purpose: Active Directory and SSO wiring, the local admin's break-glass sign-in, remote network changes, the antivirus engines' details, roles and destinations.")}</div></div></div>`;
@@ -6554,6 +6569,7 @@ async function groupSheet(g) {
             <div class="grow"><div class="item-title">${esc(L(f.fa, f.en))}</div>${f.hint_fa ? `<div class="item-sub">${esc(L(f.hint_fa, f.hint_en))}</div>` : ""}</div>
             <span class="item-end">${profileInput(f, v, on)}</span></div>`; }).join("")}</div></details>`).join("")}
       </div>
+      ${g ? groupSetupHtml(g) : `<div class="hint">${L("نقش‌ها، مقصدها و آنتی‌ویروس‌های مشترک را بعد از ساختن گروه می‌توانید از یک دستگاه بردارید.", "After the group exists you can take shared roles, destinations and antivirus choices from a device.")}</div>`}
       <div class="missing-line hidden" id="gp-err" role="alert"></div>
     </div>`,
     foot: `${g ? `<button type="button" class="btn btn-quiet" id="gp-del">${ic("trash")}<span>${L("حذف گروه", "Delete group")}</span></button>` : ""}<span class="grow"></span>
@@ -6561,6 +6577,15 @@ async function groupSheet(g) {
   });
   const counts = () => Object.keys(bySection).forEach((sec) => { const n = $$(`[data-pf^="${sec}."]:checked`, s.el).length; const el = $(`[data-count="${sec}"]`, s.el); if (el) el.textContent = n ? L(`(${num(n)} تنظیم از کنسول)`, `(${n} managed)`) : ""; });
   counts();
+  const redrawSetup = async () => {
+    const fresh = (await api("/api/central/groups")).find((x) => x.id === g.id);
+    if (S.view === "admin") drawPage();
+    if (!fresh) { s.close(); return; }
+    Object.assign(g, { shared: fresh.shared, shared_draft: fresh.shared_draft });  // the rest of this form may hold unsaved typing
+    const old = $("#gp-take", s.el).parentElement.parentElement; const el = document.createElement("div");
+    el.innerHTML = groupSetupHtml(g); old.replaceWith(el.firstElementChild); bindGroupSetup(s.el, g, redrawSetup);
+  };
+  if (g) bindGroupSetup(s.el, g, redrawSetup);
   $$("[data-lock]", s.el).forEach((b) => b.addEventListener("click", () => {
     st.lockdown = b.dataset.lock;
     $$("[data-lock]", s.el).forEach((x) => { const on = x === b; x.setAttribute("aria-checked", String(on)); x.querySelector(".item-icon").classList.toggle("neutral", !on); x.querySelector(".item-end").innerHTML = on ? ic("check") : ""; });
@@ -7068,12 +7093,13 @@ function installerSourceSheet(e) {
   const s = sheet({ title: L("نشانی دانلود فایل نصب", "Installer download address"),
     body: `<p class="muted small">${L("کنسول فایل نصب را از این نشانی می‌گیرد: پیش از هر ساخت خودکار بررسی می‌کند سازنده نسخه تازه‌ای منتشر کرده یا نه و فقط در آن صورت دانلود و از نو می‌سازد. اگر کنسول به اینترنت دسترسی ندارد، نشانی آینه داخلی سازمان را بدهید یا خالی بگذارید و فایل نصب را با «ساختن» بدهید.", "The console takes the installer from this address: before every automatic build it checks whether the vendor published a newer one, and only then downloads it and builds from scratch. Without internet on the console, give your internal mirror's address, or leave it empty and give the installer with “Build”.")}</p>
       ${field(L("نشانی", "Address"), `<input class="input ltr mono" id="is-url" maxlength="500" value="${esc(i.url || "")}" placeholder="https://">`, i.default_url ? L(`نشانی رسمی سازنده: ${esc(i.default_url)}`, `The vendor's official address: ${esc(i.default_url)}`) : L("این سازنده نشانی عمومی ثابتی ندارد؛ نشانی آینه داخلی یا نشانی‌ای که سازنده به شما داده را بنویسید.", "This vendor has no fixed public address; give your internal mirror or the address the vendor gave you."))}
+      ${field(L("اثر انگشت فایل، SHA-256 (اختیاری)", "File fingerprint, SHA-256 (optional)"), `<input class="input ltr mono" id="is-sha" maxlength="100" value="${esc(i.want_sha256 || "")}" autocapitalize="none" spellcheck="false" />`, L("اگر نوشته شود، فقط همان فایل پذیرفته می‌شود. برای نشانی http (بدون رمزگذاری) لازم است.", "When given, only exactly that file is accepted. An http address (without encryption) needs it."))}
       <div class="group">${toggleRow("is-auto", L("پیش از هر ساخت خودکار بررسی شود", "Check before every automatic build"), L("اگر خاموش باشد، فقط با دکمه «دریافت و ساختن» دانلود می‌شود.", "When off, it downloads only with “Download and build”."), i.auto !== false)}</div>
       <div class="field-error" id="is-err" hidden></div>`,
     foot: `${i.default_url ? `<button type="button" class="btn btn-quiet" id="is-default">${L("نشانی رسمی", "Official address")}</button>` : ""}<button type="button" class="btn btn-primary" id="is-go">${L("ذخیره", "Save")}</button>` });
   if ($("#is-default", s.el)) $("#is-default", s.el).addEventListener("click", () => { $("#is-url", s.el).value = i.default_url; });
   $("#is-go", s.el).addEventListener("click", (ev) => busy(ev.currentTarget, L("در حال ذخیره…", "Saving…"), async () => {
-    try { await api(`/api/central/engines/${encodeURIComponent(e.pack_id)}/installer`, { method: "PUT", json: { url: $("#is-url", s.el).value.trim(), auto: $("#is-auto", s.el).checked } }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); drawPage(); }
+    try { await api(`/api/central/engines/${encodeURIComponent(e.pack_id)}/installer`, { method: "PUT", json: { url: $("#is-url", s.el).value.trim(), sha256: $("#is-sha", s.el).value.trim(), auto: $("#is-auto", s.el).checked } }); s.close(); toast(L("ذخیره شد.", "Saved."), "ok"); drawPage(); }
     catch (err) { const el = $("#is-err", s.el); el.textContent = err.message; el.hidden = false; }
   }));
 }
@@ -7378,7 +7404,8 @@ async function drawAgent(box, tabsHtml) {
     </dl></div>
     ${a.managed.length ? `<div><div class="section-title">${L("تنظیم‌هایی که کنسول مدیریت می‌کند", "Settings the console manages")}</div>
       <div class="group">${a.managed.map((k) => { const c = a.compliance.find((x) => x.key === k); return `<div class="item"><span class="item-icon ${c ? "warn" : "ok"}">${ic(c ? "alert" : "check", "ic-sm")}</span>
-        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? L(`اینجا: ${JSON.stringify(c.device)} · در تنظیمات گروه: ${JSON.stringify(c.profile)}`, `Changed here: ${JSON.stringify(c.device)} · profile: ${JSON.stringify(c.profile)}`) : L("مطابق تنظیمات گروه", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
+        <div class="grow"><div class="item-title">${esc(labels[k] || k)}</div><div class="item-sub">${c ? esc(L(`اینجا: ${plainValue(c.device)} · در تنظیمات گروه: ${plainValue(c.profile)}`, `Changed here: ${plainValue(c.device)} · profile: ${plainValue(c.profile)}`)) : L("مطابق تنظیمات گروه", "As in the profile")}</div></div></div>`; }).join("")}</div></div>` : ""}
+    ${managedObjectsHtml(a)}
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <button type="button" class="btn btn-secondary" id="ag-checkin">${ic("refresh")}<span>${L("همین حالا به کنسول وصل شو", "Check in now")}</span></button>
       <button type="button" class="btn btn-secondary" id="ag-emerg">${ic("unlock")}<span>${L("کد اضطراری", "Emergency code")}</span></button>

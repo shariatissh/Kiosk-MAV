@@ -70,6 +70,7 @@ def seed(role: str, base: Path) -> None:
     ensure_local_user(db, *ADMIN, role="admin", display_name="رضا کریمی")
     if role == "central":
         _seed_console(db, M)
+        seed_rollout(base)
     else:
         ensure_local_user(db, *USER, role="user", display_name="سارا احمدی")
         engine = {"binary_path": str(base / "bin/mock_av.py"), "args": ["{file_path}"], "clean_exit_codes": [0], "infected_exit_codes": [1],
@@ -108,22 +109,46 @@ def _seed_transfers(db, M, usb: Path) -> None:  # type: ignore[no-untyped-def]
 
 def _seed_console(db, M) -> None:  # type: ignore[no-untyped-def]
     now = datetime.now(timezone.utc)
-    db.add(M.CentralGroup(name="شعبه‌ها"))
+    shared = {"destinations": [{"name": "آرشیو خبر", "driver": "smb", "config": {"host": "nas.local", "share": "news"}, "is_default": True, "enabled": True}],
+              "roles": [{"name": "photographer", "display_name": "عکاس", "allowed_extensions": ["jpg", "png", "cr3"], "max_file_size_mb": 500, "destinations": ["آرشیو خبر"]}],
+              "engines": [{"engine_type": "container", "pack_id": "clamav", "name": "ClamAV", "enabled": True, "required": True}]}
+    draft = {**shared, "formats": [{"ext": "r3d", "label": "RED"}], "roles": [*shared["roles"], {"name": "reporter", "display_name": "خبرنگار", "allowed_extensions": ["docx", "pdf"], "destinations": None}]}  # type: ignore[list-item]
+    db.add(M.CentralGroup(name="شعبه‌ها", shared_json=json.dumps(shared), shared_draft_json=json.dumps(draft)))
     db.commit()
     facts = {"version": "2.17.0", "role": "kiosk", "hostname": "kiosk-01", "transfers_24h": 12, "threats_24h": 1, "health": {"ready": True, "problems": []},
              "engines": [{"name": "ClamAV", "type": "clamav", "enabled": True, "required": True, "health": "healthy", "db_version": "27501",
                           "db_age_hours": 5, "update_source": "central"}],
-             "compliance": [{"key": "auth.idle_timeout_minutes", "profile": 10, "device": 30}]}
+             "compliance": [{"key": "auth.idle_timeout_minutes", "profile": 10, "device": 30}, {"key": "shared.roles.photographer.max_file_size_mb", "profile": 500, "device": 900}],
+             "can_upgrade": True}
     for i, (name, minutes) in enumerate((("کیوسک ورودی شمالی", 0), ("کیوسک خبر", 300), ("کیوسک انبار مرکزی", 0))):
         db.add(M.CentralDevice(device_id=f"dev{i}", name=name, group_id=1 if i < 2 else None, cert_fingerprint=f"a{i}", last_ip=f"10.0.0.{i + 5}",
                                last_seen_at=now - timedelta(minutes=minutes), enrolled_at=now - timedelta(days=20), applied_serial=1,
                                facts_json=json.dumps({**facts, "version": "2.16.0" if i == 1 else "2.17.0"}), cert_not_after=now + timedelta(days=200)))
     db.commit()
-    for kind, severity in (("offline", "critical"), ("transfer_threat", "critical"), ("engine_licence", "warning"), ("non_compliant", "warning")):
-        db.add(M.CentralAlert(device_pk=2, kind=kind, severity=severity, detail_json="{}"))
+    for kind, severity, detail in (
+            ("offline", "critical", {}), ("threats_blocked", "critical", {"count": 2}), ("not_compliant", "warning", {"settings": ["auth.idle_timeout_minutes", "shared.roles.photographer.max_file_size_mb"]}),
+            ("engine_build_failed", "warning", {"engines": [{"name": "eset", "message": "TIMEOUT"}]}), ("backup_failed", "warning", {"reason": "COPY_FAILED"}),
+            ("rollout_stopped", "critical", {"device": "کیوسک خبر", "reason": "TIMEOUT"})):
+        db.add(M.CentralAlert(device_pk=2 if kind in ("offline", "threats_blocked", "not_compliant") else None, kind=kind, severity=severity, detail_json=json.dumps(detail)))
+        db.add(M.CentralNotification(channel="email", kind=kind, severity=severity, event="opened", device="کیوسک خبر", subject=kind, body=kind, created_at=now, tries=1,
+                                     status="failed" if kind == "offline" else "sent", error="connection refused" if kind == "offline" else ""))
     for i in range(30):
         db.add(M.CentralTransfer(device_pk=1 + i % 3, uid=f"T{i}", status=("completed", "aborted_policy", "aborted_malware")[i % 3],
                                  username="sara", project="آرشیو", destination="آرشیو خبر", total_files=8, clean_files=7, total_bytes=9_000_000, started_at=now - timedelta(hours=i), finished_at=now - timedelta(hours=i)))
+
+
+def seed_rollout(base: Path, state: str = "stopped") -> None:
+    """A release that is ready and an upgrade that stopped at its second device."""
+    from backend.app.central import rollouts as ro
+
+    now = ro._iso(ro._now())
+    ro._dir().mkdir(parents=True, exist_ok=True)
+    ro.release_file().write_bytes(b"example")
+    ro._save("release.json", {"version": "2.18.0", "sha256": "0" * 64, "size": 85_000_000, "uploaded_at": now, "uploaded_by": "reza"})
+    devices = {"1": ("done", ""), "2": ("failed", "NOT_READY: engines"), "3": ("pending", "")}
+    ro._save("rollout.json", {"id": "example", "version": "2.18.0", "state": state, "started_at": now, "started_by": "reza", "canary": 1, "batch": 5, "soak_minutes": 30,
+                              "hours": [20, 6], "order": list(devices), "log": [],
+                              "devices": {k: {"state": s, "at": now, "from": "2.17.0", "attempt": 1, "error": e} for k, (s, e) in devices.items()}})
 
 
 def main(role: str, port: int, base: Path) -> None:

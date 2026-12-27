@@ -20,6 +20,7 @@ import secrets
 import shutil
 import time
 from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -566,9 +567,18 @@ def _alerts_by_device(db: Session) -> dict[int, list[CentralAlert]]:
     return out
 
 
+def _setting_labels(keys: Iterable[str]) -> dict[str, dict[str, str]]:
+    """Names of settings for a list of differences; objects of a group ("shared.…") are named by the page itself."""
+    found = [x for x in profile.labels([k for k in keys if not str(k).startswith("shared.")]) if x["fa"] != x["key"]]
+    return {lang: {x["key"]: x[lang] for x in found} for lang in ("fa", "en")}
+
+
 def _alert_view(a: CentralAlert, devs: dict[int, CentralDevice]) -> dict[str, Any]:
     d = devs.get(a.device_pk or -1)
-    return {"id": a.id, "kind": a.kind, "severity": a.severity, "status": a.status, "detail": json.loads(a.detail_json or "{}"),
+    detail = json.loads(a.detail_json or "{}")
+    if a.kind == "not_compliant":
+        detail["labels"] = _setting_labels(detail.get("settings") or [])
+    return {"id": a.id, "kind": a.kind, "severity": a.severity, "status": a.status, "detail": detail,
             "device_id": d.id if d else None, "device": d.name if d else "", "opened_at": _iso(a.opened_at),
             "last_seen_at": _iso(a.last_seen_at), "resolved_at": _iso(a.resolved_at),
             "acknowledged_by": a.acknowledged_by, "event": a.kind in monitor.EVENT_KINDS}
@@ -641,6 +651,7 @@ def api_device(dev_id: int, _admin: CurrentUser = Depends(central_admin), db: Se
             .order_by(CentralCheckin.at).all())
     view = _device_view(dev, groups, [a for a in alerts if a.status in ("open", "acknowledged")])
     view["facts"] = json.loads(dev.facts_json or "{}")
+    view["compliance_labels"] = _setting_labels(str(c.get("key", "")) for c in view["compliance"])
     view["alert_list"] = [_alert_view(a, {dev.id: dev}) for a in alerts]
     view["history"] = [{"at": _iso(h.at), "ready": h.ready, "threats": h.threats, "transfers": h.transfers} for h in hist]
     view["desired_serial"] = dev.desired_serial
