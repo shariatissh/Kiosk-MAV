@@ -158,6 +158,7 @@
         {
           id: "central-intro", who: "admin", roles: ["central"], title: T("کنسول مرکزی چیست و چطور کار می‌کند", "What the central console is and how it works"),
           summary: T("دستگاه‌ها خودشان هر چند دقیقه یک بار به کنسول وصل می‌شوند، وضعیتشان را گزارش می‌دهند و تنظیمات گروهشان را می‌گیرند؛ کنسول هیچ‌وقت خودش به دستگاه وصل نمی‌شود.", "Devices call the console every few minutes, send their state and take their group's profile; the console never connects to a device."),
+          shots: [{ img: "admin-central", cap: T("نمای کلی کنسول: همه دستگاه‌ها و آن‌هایی که رسیدگی می‌خواهند.", "The console's overview: all devices, and the ones that need attention.") }],
           pages: ["central:overview"], where: { view: "admin", page: "overview" },
           steps: [
             T("**نمای کلی** تعداد دستگاه‌های آنلاین (وصل به کنسول)، هشدارهای رسیدگی‌نشده، بانک‌های ویروس قدیمی و تهدیدهای ۲۴ ساعت گذشته را نشان می‌دهد. روی هر دستگاه در **نیاز به توجه** بزنید تا جزئیاتش باز شود.", "**Overview** shows how many devices are online, open alerts, old databases and threats in the last 24 hours. Tap a device under **Needs attention** to open its details."),
@@ -417,6 +418,7 @@
         {
           id: "central-notify", who: "admin", roles: ["central"], title: T("خبر دادن هشدارها با ایمیل، پیامک و وب‌هوک", "Alert messages by e-mail, SMS and webhook"),
           summary: T("وقتی کنسول هشداری می‌دهد، بیرون از کنسول هم به شما خبر بدهد.", "Be told about the console's alerts outside the console."),
+          shots: [{ img: "admin-notify", cap: T("اطلاع‌رسانی: چه هشدارهایی فرستاده شود و از چه راهی.", "Messages: which alerts are sent, and how.") }],
           pages: ["central:notify"], where: { view: "admin", page: "notify" },
           steps: [
             T("در کنسول **اطلاع‌رسانی** را باز کنید. زیر **چه چیزی فرستاده شود** انتخاب کنید **فقط بحرانی** یا **هشدار و بحرانی**، زبان پیام‌ها، و اینکه **برطرف شدن هم خبر داده شود** یا نه.", "In the console open **Messages**. Under **What is sent** choose **Critical only** or **Warnings and critical**, the language, and whether to **Also say when it is solved**."),
@@ -524,6 +526,7 @@
         {
           id: "central-rollout", who: "admin", roles: ["central"], title: T("ارتقای نسخه Kiosk-MAV روی همه دستگاه‌ها", "Upgrading Kiosk-MAV on every device"),
           summary: T("نسخه تازه را یک بار به کنسول بدهید. کنسول آن را اول به دستگاه آزمایشی و بعد گروه‌گروه به بقیه می‌رساند و با اولین خطا می‌ایستد.", "Give the console a new version once. It goes to a trial device first, then to the others in groups, and stops at the first failure."),
+          shots: [{ img: "admin-rollout", cap: T("ارتقای دستگاه‌ها: نسخه آماده، پیشرفت و نتیجه هر دستگاه. اینجا ارتقا بعد از خطای یک دستگاه ایستاده است.", "Upgrade devices: the ready version, the progress and each device's result. Here the upgrade stopped after one device failed.") }],
           pages: ["central:rollout"], where: { view: "admin", page: "rollout" },
           steps: [
             T("در کنسول **ارتقای دستگاه‌ها** را باز کنید، **انتخاب بسته…** را بزنید و فایل kiosk-mav-X.Y.Z.tar.gz را بدهید. کنسول امضایش را بررسی می‌کند.", "In the console open **Upgrade devices**, tap **Choose the package…** and give kiosk-mav-X.Y.Z.tar.gz. The console checks its signature."),
@@ -627,7 +630,7 @@
       intro: T("وضعیت کیوسک، آنتی‌ویروس‌ها، قرنطینه و گزارش‌ها.", "Kiosk status, antivirus engines, quarantine and reports."),
       sections: [
         {
-          id: "overview", who: "admin", title: T("نمای کلی", "Overview"),
+          id: "overview", who: "admin", roles: ["kiosk"], title: T("نمای کلی", "Overview"),
           summary: T("در یک نگاه: آیا انتقال ممکن است، آنتی‌ویروس‌ها آماده‌اند، و فضای کار و قرنطینه چه وضعی دارند.", "At a glance: can transfers run, are the engines healthy, how are scratch space and quarantine."),
           shots: [{ img: "admin-overview", cap: T("نمای کلی: وضعیت انتقال، آنتی‌ویروس‌ها، فضا و قرنطینه در یک صفحه.", "Overview: transfers, engines, space and quarantine on one page.") }],
           pages: ["admin:overview"], where: { view: "admin", page: "overview", spot: "#ov-audit" },
@@ -681,7 +684,7 @@
           keywords: T("پشتیبانی درخواست کمک ریموت راه دور novnc مرورگر vnc wayvnc x11vnc صفحه کیوسک دیدن کنترل رمز یکبار مصرف", "support request help remote novnc browser viewer vnc wayvnc x11vnc kiosk screen view control one-time password"),
         },
         {
-          id: "drive-support", who: "admin", title: T("پشتیبانی از حافظه‌ها و قالب‌ها", "Drive and format support"),
+          id: "drive-support", who: "admin", roles: ["kiosk"], title: T("پشتیبانی از حافظه‌ها و قالب‌ها", "Drive and format support"),
           summary: T("ببینید کیوسک کدام نوع حافظه‌های مک، ویندوز و حافظه‌های رمزگذاری‌شده را می‌خواند و بسته‌ای را که کم است نصب کنید.", "See which Mac, Windows and encrypted drives the kiosk reads, and install anything missing."),
           pages: [], where: { view: "admin", page: "overview", spot: "#ov-media" },
           steps: [
@@ -959,7 +962,7 @@
           id: "reports", who: "admin", title: T("گزارش انتقال‌ها و بررسی فایل‌ها", "Transfer and file-check reports"),
           summary: T("همه انتقال‌ها با رسیدشان، و نتیجه بررسی هر فایل با نتیجه تک‌تک آنتی‌ویروس‌ها.", "Every transfer with its receipt, and every file with each engine's verdict."),
           shots: [{ img: "admin-transfers", cap: T("انتقال‌ها: همه انتقال‌ها، با جست‌وجو و انتخاب بر اساس نتیجه.", "Transfers: every transfer, with search and a result filter.") }],
-          pages: ["admin:transfers", "admin:scanlogs"], where: { view: "admin", page: "transfers", spot: "#tx-q" },
+          pages: ["admin:transfers", "admin:scanlogs"], where: { view: "admin", page: "transfers", spot: "#ls-q" },
           steps: [
             T("**انتقال‌ها**: در کادر جستجو نام پروژه، کاربر، مقصد، حافظه یا کد انتقال را بنویسید و با **نتیجه** (انجام‌شده، با فایل خطرناک، توقف طبق قوانین، ناموفق، لغو شده، فقط بررسی) و **بازه زمانی** فهرست را کوتاه کنید. روی هر ردیف بزنید تا رسیدش باز شود.", "**Transfers**: type a project, user, destination, drive or transfer ID in the search box and narrow with the **Filter** (Completed, With a threat, Stopped by policy, Failed, Cancelled, Check only) and the **Period**. Tap a row to open the receipt."),
             T("**بررسی فایل‌ها**: نام فایل، کاربر، پروژه، نام ویروس یا SHA-256 را در کادر جستجو بنویسید. روی ردیف بزنید تا مسیر، نوع واقعی فایل، دلیل تصمیم و نتیجه هر آنتی‌ویروس را ببینید.", "**File checks**: type a file name, user, project, threat or SHA-256 in the search box. Tap a row to see the path, real type, reason and each engine's verdict."),
@@ -977,6 +980,7 @@
         {
           id: "monthly-report", who: "admin", title: T("گزارش ماهانه و PDF برای مدیران سازمان", "The monthly report and a PDF for management"),
           summary: T("یک صفحه خلاصه از هر ماه یا هر بازه‌ای: چند انتقال و فایل، چه چیزهای خطرناکی پیدا شد، چه کسانی و کدام مقصدها، و وضعیت حفاظت؛ آماده چاپ یا PDF.", "One page that sums up a month or any period: how many transfers and files, what was found, which users and destinations, and the state of the protection; ready to print or save as PDF."),
+          shots: [{ img: "admin-report", cap: T("گزارش ماهانه: خلاصه یک ماه، آماده چاپ یا PDF.", "The monthly report: one month in short, ready to print or save as PDF.") }],
           pages: ["admin:report", "central:report", "mav:report"], where: { view: "admin", page: "report" },
           steps: [
             T("زیر **گزارش‌ها**، **گزارش ماهانه** را باز کنید.", "Under **Reports** open **Monthly report**."),
@@ -1027,7 +1031,7 @@
           summary: T("هر کاربر یک نقش دارد. نقش تعیین می‌کند کاربر چه نوع فایل‌هایی، تا چه حجمی و به کدام مقصد منتقل کند. فرمت‌ها فقط همین‌جا تعیین می‌شوند.", "Every user has one role. The role decides which formats, how much and to which destination. Formats are set nowhere else."),
           shots: [{ img: "admin-roles", cap: T("نقش‌ها و فرمت‌ها: هر نقش چه فرمت‌هایی، چه حجمی و به کدام مقصد منتقل کند.", "Roles and formats: which formats, how much and to which destination each role may transfer.") },
             { img: "admin-role-formats", cap: T("ویرایش نقش: «شروع از یک الگو»، جستجوی فرمت یا برنامه، و دسته‌های فرمت.", "Editing a role: “Start from a template”, the format or program search, and the format families.") }],
-          pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
+          pages: ["admin:roles"], where: { view: "admin", page: "roles", tab: "roles", spot: "#add-role" },
           steps: [
             T("**نقش‌ها و فرمت‌ها** را باز کنید و **نقش تازه** را بزنید (یا در منوی **مدیریت** یک نقش، **ویرایش نقش و فرمت‌ها**).", "Open **Roles & formats** and tap **New role** (or **Edit role and formats** in a role's **Manage** menu)."),
             T("**نام فنی** (فقط حروف انگلیسی، عدد، - و _؛ بعداً قابل تغییر نیست)، **نام نمایشی** و **توضیح** را بنویسید.", "Type the **Technical name** (Latin letters, digits, - and _; cannot be changed later), **Display name** and **Description**."),
@@ -1060,7 +1064,7 @@
           id: "format-families", who: "admin", title: T("دسته‌های فرمت و الگوهای آماده نقش", "Format families and role templates"),
           summary: T("کیوسک فقط برای رسانه نیست. فرمت‌ها بر اساس کاربرد دسته‌بندی شده‌اند و کیوسک محتوای واقعی هر کدام را خودش بررسی می‌کند.", "The kiosk is not only for media. Formats are grouped by use, and the kiosk checks each one's real content itself."),
           shots: [{ img: "admin-role-families", cap: T("چند دسته از فرمت‌ها؛ کادر خط‌چین یعنی خطر متوسط.", "Some format families; a dashed border means medium risk.") }],
-          pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
+          pages: ["admin:roles"], where: { view: "admin", page: "roles", tab: "roles", spot: "#add-role" },
           steps: [
             T("**عکس و تصویر**، **خام دوربین**، **ویدیو**، **دوربین سینمایی و اسکن فیلم**، **صدا**، **فایل‌های همراه فیلم و عکس** و **فایل‌های فهرست کارت دوربین**: کار رسانه.", "**Photos and images**, **Camera RAW**, **Video**, **Cinema cameras and film scans**, **Audio**, **Sidecar files** and **Camera card index files**: media work."),
             T("**سند و کتاب** (PDF، RTF، EPUB)، **آفیس** (Word، Excel، PowerPoint، Visio، LibreOffice و قالب‌هایشان)، **ایمیل، تقویم و مخاطب** (eml، msg، mbox، ics، vcf)، **متن ساده و تنظیمات** و **داده** (CSV، JSON، JSON Lines، Parquet، Avro): کار اداری.", "**Documents and e-books** (PDF, RTF, EPUB), **Office** (Word, Excel, PowerPoint, Visio, LibreOffice and their templates), **E-mail, calendar and contacts** (eml, msg, mbox, ics, vcf), **Plain text and settings** and **Data** (CSV, JSON, JSON Lines, Parquet, Avro): office work."),
@@ -1085,7 +1089,7 @@
         {
           id: "format-risk", who: "admin", title: T("سطح خطر فرمت‌ها", "Format risk levels"),
           summary: T("هر فرمت یک سطح خطر دارد: کم، متوسط یا زیاد. سطح خطر نشان می‌دهد حتی یک فایل سالم از آن نوع چقدر می‌تواند کد یا اطلاعات حساس داشته باشد.", "Every format has a risk level: low, medium or high. It shows how much even a genuine file of that kind can carry code or sensitive data."),
-          pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
+          pages: ["admin:roles"], where: { view: "admin", page: "roles", tab: "roles", spot: "#add-role" },
           steps: [
             T("**کم‌خطر** (کادر معمولی): عکس، ویدیو، صدا، متن، داده، نقشه، مدل سه‌بعدی، تصویر پزشکی و مانند این‌ها.", "**Low risk** (plain border): photos, video, audio, text, data, maps, 3D models, medical images and the like."),
             T("**خطر متوسط** (کادر خط‌چین): اسناد و آفیس، ایمیل، SQL، پایگاه داده SQLite، قلم‌ها، فایل‌های فتوشاپ و ایلاستریتور و فرمت‌های سفارشی. کیوسک داخلشان را دنبال ماکرو، اسکریپت، شیء جاسازی‌شده یا پیوست خطرناک می‌گردد ([[active-content]]).", "**Medium risk** (dashed border): documents and Office, e-mail, SQL, SQLite databases, fonts, Photoshop and Illustrator files and custom formats. The kiosk looks inside for macros, scripts, embedded objects or dangerous attachments ([[active-content]])."),
@@ -1156,7 +1160,7 @@
         {
           id: "content-check", who: "admin", title: T("تشخیص فایل جعلی: محتوای واقعی هر فایل", "Disguised-file detection: what each file really is"),
           summary: T("از نسخه ۲.۱۲ کیوسک اول محتوای واقعی هر فایل را تشخیص می‌دهد و بعد تصمیم می‌گیرد؛ فقط محتوای واقعاً خطرناک «جعلی» است و بقیه یا با یادداشت منتقل می‌شوند یا فقط کنار می‌روند.", "Since 2.12 the kiosk first identifies what each file really is, then decides; only really dangerous content is “disguised”, the rest is transferred with a note or simply left out."),
-          pages: ["admin:roles", "admin:policy"], where: { view: "admin", page: "roles", spot: "#add-role" },
+          pages: ["admin:roles", "admin:policy"], where: { view: "admin", page: "roles", tab: "roles", spot: "#add-role" },
           steps: [
             T("**مطابق**: محتوا همان فرمت پسوند است، یا یکی از پسوندهای هم‌ارزش (.jpg/.jpeg/.jpe/.jfif، .tif/.tiff، .aif/.aiff، .mpg/.mpeg، .yml/.yaml، .heic/.heif و چند فرمت مهندسی و علمی). نقشی که یکی را دارد بقیه را هم دارد؛ در انتخاب فرمت‌های نقش، نام‌های هم‌ارز در راهنمای کوچک هر فرمت آمده است.", "**Match**: the content is the extension's format, or one of its equivalents (.jpg/.jpeg/.jpe/.jfif, .tif/.tiff, .aif/.aiff, .mpg/.mpeg, .yml/.yaml, .heic/.heif and a few engineering and science formats). A role that has one has them all; the format picker shows the equivalent names in each format's tooltip."),
             T("**پسوند نادرست ولی بی‌خطر**: محتوا فرمت بی‌خطر دیگری از همان نوع است (عکس با عکس، صدا و ویدیو با هم، Word با Word، صفحه‌گسترده با صفحه‌گسترده، متن با متن)، یا فرمتی است که نقش اجازه‌اش را دارد. فایل با بررسی‌های فرمت واقعی‌اش (ساختار، ffprobe، ماکرو و محتوای فعال) سنجیده می‌شود و با یادداشت، بدون تغییر، منتقل می‌شود. خروجی بانک و حسابداری که جدول HTML بدون اسکریپت، CSV یا XML اکسل ۲۰۰۳ با پسوند .xls است هم همین‌جاست.", "**Wrong name, but safe**: the content is another harmless format of the same kind (image for image, audio and video together, Word for Word, spreadsheet for spreadsheet, text for text), or a format the role allows. The file gets the checks of its real format (structure, ffprobe, macros and active content) and is transferred unchanged with a note. Bank and accounting exports that are a script-free HTML table, CSV or Excel 2003 XML named .xls are here too."),
@@ -1181,7 +1185,7 @@
         {
           id: "active-content", who: "admin", title: T("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents"),
           summary: T("سند Word، Excel یا PDF می‌تواند کدی داشته باشد که خودش اجرا می‌شود. در هر نقش تعیین می‌کنید چنین سندی مسدود شود (حالت اولیه) یا منتقل شود و در گزارش ثبت شود.", "A Word, Excel or PDF document can carry running code. Each role decides whether such a document is blocked (the default) or transferred and logged."),
-          pages: ["admin:roles"], where: { view: "admin", page: "roles", spot: "#add-role" },
+          pages: ["admin:roles"], where: { view: "admin", page: "roles", tab: "roles", spot: "#add-role" },
           steps: [
             T("در **نقش‌ها و فرمت‌ها** منوی **مدیریت** نقش را باز کنید و **ویرایش نقش و فرمت‌ها** را بزنید.", "In **Roles & formats** open the role's **Manage** menu and tap **Edit role and formats**."),
             T("پایین فهرست فرمت‌ها، در **ماکرو و محتوای فعال در اسناد** یکی را انتخاب کنید: **مسدود شود (پیشنهادی)**، **حذف شود و بقیه سند برود** یا **مجاز باشد، ولی ثبت شود**.", "Below the formats, under **Macros and active content in documents**, pick **Block it (recommended)**, **Remove it and send the rest** or **Allow it, but log it**."),
@@ -1541,6 +1545,7 @@
         {
           id: "clock-certificate", who: "admin", title: T("نام دستگاه، ساعت و گواهی HTTPS", "Computer name, clock and HTTPS certificate"),
           summary: T("نام دستگاه را عوض کنید، ساعتش را به سرور زمان سازمان وصل کنید و گواهی سازمان را نصب کنید تا مرورگرها دیگر هشدار ندهند.", "Change the computer's name, connect its clock to your time server and install your organisation's certificate, so browsers stop warning."),
+          shots: [{ img: "admin-host", cap: T("نام دستگاه، ساعت و گواهی HTTPS در یک صفحه.", "The device name, the clock and the HTTPS certificate on one page.") }],
           pages: ["admin:system:host"], where: { view: "admin", page: "system", tab: "host" },
           steps: [
             T("**سیستم و شبکه** › زبانه **نام، ساعت و HTTPS** را باز کنید.", "Open **System & network** › tab **Name, clock, HTTPS**."),
@@ -1614,6 +1619,7 @@
         {
           id: "backup", who: "admin", title: T("پشتیبان‌گیری و بازیابی", "Backup and restore"),
           summary: T("کاربران، گزارش‌ها، تنظیمات، رمزها و کلیدهای دستگاه را خودکار ذخیره کنید و هر وقت لازم شد، روی همین دستگاه یا یک دستگاه تازه، برگردانید.", "Save the users, reports, settings, passwords and keys of this computer automatically, and put them back on this or on a new computer when you need to."),
+          shots: [{ img: "admin-backup", cap: T("پشتیبان: پشتیبان خودکار، نسخه‌های موجود و بازیابی از فایل.", "Backups: the automatic backup, the kept copies and restoring from a file.") }],
           pages: ["admin:system:backup"], where: { view: "admin", page: "system", tab: "backup" },
           steps: [
             T("**سیستم و شبکه** › زبانه **پشتیبان** را باز کنید. **همین حالا پشتیبان بگیر** یک پشتیبان می‌سازد و در **پشتیبان‌های این دستگاه** نشان می‌دهد.", "Open **System & network** › tab **Backups**. **Back up now** makes one and shows it under **Backups on this computer**."),

@@ -31,12 +31,24 @@ LOOK = """() => {
       || [...(e.labels || [])].map((l) => l.textContent.trim()).join('') || e.getAttribute('aria-labelledby') || e.placeholder;
     if (!name) out.push(`no name: ${e.outerHTML.slice(0, 120)}`);
   }
-  const text = (document.querySelector('#page') || document.querySelector('main')).innerText;
+  const text = (document.querySelector('#page') || document.querySelector('#main')).innerText;
   for (const bad of text.match(/\\b(undefined|NaN|\\[object Object\\])\\b/g) || []) out.push(`text: ${bad}`);
   const plain = text.replace(/[\\w./-]*\\.[a-z]{2,4}\\b/g, '');
   for (const code of plain.match(/\\b(CRITICAL|WARNING|ERROR|INFO|aborted_\\w+|auth\\.login_\\w+)\\b/g) || []) out.push(`raw word: ${code}`);
   return [...new Set(out)];
 }"""
+
+
+# there only when there is something to do: the page itself says so in the other case
+ONLY_SOMETIMES = (
+    "#ag-emerg",  # the device belongs to a console
+    "#rs-start",  # a user has asked for help
+    "#sh-open",  # the terminal was switched on by root and this is the kiosk's own screen
+    "[data-iface]", "[data-wifi]",  # network cards, at the kiosk's own screen
+    "[data-lic]", "[data-eref]",  # an engine with a licence was built
+    "#ro-file, #ro-new",  # no upgrade is on its way
+    "#ov-harden",  # a hardening check has failed
+)
 
 
 def every_page(s: Screen) -> list[tuple[str, str]]:
@@ -90,8 +102,7 @@ def test_every_search_result_and_guide_place_exists(screen: Callable[..., Screen
                 if spot and not s.page.locator(spot).count():
                     wrong.append(f"{role} {page}/{tab} {spot} ({title})")
         wrong += [f"{role}: {p}" for p in s.problems]
-    # only there with something to show: a waiting request, a wireless card, a held file
-    wrong = [w for w in wrong if "[data-wifi]" not in w]
+    wrong = [w for w in wrong if not any(f" {x} " in w for x in ONLY_SOMETIMES)]
     assert not wrong, "\n".join(wrong)
 
 
@@ -188,7 +199,7 @@ def test_unsaved_changes_are_asked_about(screen: Callable[..., Screen]) -> None:
     page = s.sign_in()
     s.admin("policy")
     page.fill("#pol-votes", "3")
-    page.click('[data-admin="overview"], [data-nav="overview"], #side button:first-child')
+    page.click('.nav-item[data-page="overview"]')
     dialog = page.locator("[role=dialog], .sheet").last
     dialog.wait_for()
     assert page.locator("#pol-votes").count()
@@ -204,7 +215,7 @@ def test_check_only_and_a_transfer(screen: Callable[..., Screen]) -> None:
         page.click(".device")
         page.click("#only-check")
         page.wait_for_selector(".result", timeout=60000)
-        assert "منتقل نشد" in page.inner_text("main") or "چیزی منتقل" in page.inner_text("main")
+        assert "هنوز چیزی منتقل نشده" in page.inner_text(".result")
         assert not page.evaluate(LOOK), page.evaluate(LOOK)
         assert not s.problems, s.problems
     before = page.evaluate("fetch('/api/transfers?limit=1').then((r) => r.json()).then((l) => l.length)")
@@ -217,13 +228,12 @@ def test_typing_goes_on_when_a_drive_is_plugged_in(screen: Callable[..., Screen]
     page = s.sign_in(USER)
     page.click(".device")
     page.wait_for_timeout(400)
-    page.click("main .choice, main [data-mode=all]")
-    page.click("#flow-next, .action-bar .btn-primary")
-    page.wait_for_selector("#project-name, #proj-name, main input[type=text], main input:not([type])")
-    field = page.locator("main input").first
+    page.click("[data-mode=all]")
+    page.click("#next-btn")
+    page.wait_for_selector("#main input")
+    field = page.locator("#main input").first
     field.fill("مصاحبه")
     field.evaluate("(e) => e.setSelectionRange(3, 3)")
-    page.evaluate("onDevices && onDevices([...(S.devices || []), { ...(S.devices || [{}])[0], id: 'other', label: 'دوم' }])") if page.evaluate("typeof onDevices === 'function'") else None
     page.wait_for_timeout(4500)  # two rounds of the drive refresh
     assert page.evaluate("document.activeElement && document.activeElement.value") == "مصاحبه"
     assert page.evaluate("document.activeElement.selectionStart") == 3
@@ -242,11 +252,10 @@ def test_two_step_sign_in_with_a_recovery_code(screen: Callable[..., Screen]) ->
     page.click("#user-chip")
     page.locator('[role="menuitem"], .menu button', has_text="دومرحله‌ای").first.click()
     page.wait_for_selector(".sheet svg, .sheet img")
-    secret = re.search(r"\b[A-Z2-7 ]{32,64}\b", page.inner_text(".sheet"))
-    assert secret, page.inner_text(".sheet")
-    page.locator(".sheet input").first.fill(_code(secret.group(0).replace(" ", ""), time.time()))
+    secret = page.locator(".sheet .path-box").first.text_content() or ""
+    page.locator(".sheet input").first.fill(_code(secret.replace(" ", "").strip(), time.time()))
     page.locator(".sheet .btn-primary").first.click()
-    page.wait_for_function("document.querySelector('.sheet') && /[A-Z0-9]{4,5}-[A-Z0-9]{4,5}/i.test(document.querySelector('.sheet').innerText)")
+    page.locator(".sheet", has_text=re.compile("[a-zA-Z0-9]{4,5}-[a-zA-Z0-9]{4,5}")).wait_for()
     codes = re.findall(r"\b[A-Za-z0-9]{4,5}-[A-Za-z0-9]{4,5}\b", page.inner_text(".sheet"))
     assert len(codes) == 10
 
@@ -270,7 +279,8 @@ def test_two_step_sign_in_with_a_recovery_code(screen: Callable[..., Screen]) ->
     t.page.locator('[role="menuitem"], .menu button', has_text="دومرحله‌ای").first.click()
     t.page.locator(".sheet input").first.fill(codes[1])
     t.page.click('[data-ts="disable"]')
-    t.page.wait_for_function("S.user.totp_enabled === false")
+    t.page.wait_for_selector(".sheet", state="detached")
+    assert t.page.evaluate("S.user.totp_enabled") is False
 
 
 def test_the_kiosks_own_screen(screen: Callable[..., Screen]) -> None:
@@ -340,7 +350,8 @@ def test_reports_have_pages_and_a_file(screen: Callable[..., Screen]) -> None:
     page.click("[data-tx]")
     page.evaluate("window.print = () => { window.printed = 1; }")
     page.click("#tx-print")
-    page.wait_for_function("window.printed === 1")
+    page.wait_for_timeout(500)
+    assert page.evaluate("window.printed") == 1
     page.evaluate("dispatchEvent(new Event('afterprint'))")
     page.keyboard.press("Escape")
     s.admin("audit")

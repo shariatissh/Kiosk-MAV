@@ -24,12 +24,12 @@ ROOT = Path(__file__).resolve().parents[2]
 ROLES = ("kiosk", "central", "mav")
 
 
-def start_server(role: str, folder: Path) -> tuple[subprocess.Popen[bytes], str]:
+def start_server(role: str, folder: Path, **extra: str) -> tuple[subprocess.Popen[bytes], str]:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     log = open(folder.with_suffix(".log"), "wb")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("KIOSK_MAV_")}
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("KIOSK_MAV_")}, **extra}
     proc = subprocess.Popen([sys.executable, "-m", "tests.ui.devserver", role, str(port), str(folder)], cwd=ROOT, env=env, stdout=log, stderr=log)
     url = f"http://127.0.0.1:{port}"
     for _ in range(240):
@@ -90,7 +90,10 @@ class Screen:
         self.page.fill("#login-username", who[0])
         self.page.fill("#login-password", who[1])
         self.page.click("#login-btn")
-        self.page.wait_for_selector("#user-chip")
+        try:
+            self.page.wait_for_selector("#user-chip")
+        except Exception as exc:
+            raise AssertionError(f"no sign-in: {self.problems} {self.page.inner_text('body')[:600]}") from exc
         if lang == "en":
             self.page.evaluate("setLang('en')")
         self.quiet()
@@ -99,7 +102,7 @@ class Screen:
     def quiet(self) -> None:
         """Until the page has fetched what it shows (the live refresh goes on, so no 'network idle')."""
         self.page.wait_for_timeout(150)
-        self.page.wait_for_function("!document.querySelector('#page .skeleton, main .skeleton, .page-loading')", timeout=8000)
+        self.page.wait_for_selector("#page .skeleton, #main .skeleton", state="detached", timeout=8000)
         self.page.wait_for_timeout(350)
 
     def admin(self, page: str, tab: str = "") -> None:

@@ -527,7 +527,7 @@ def nm_wifi(iface: str, wifi: dict) -> dict:
     # a file nmcli reads, not an argument: arguments are visible to every program on the computer
     sec = ""
     if wifi["password"]:
-        sec = f"\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={wifi['password'].replace(chr(92), chr(92) * 2)}\n"
+        sec = f"\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={wifi['password'].replace(chr(92), chr(92) * 2).replace(' ', chr(92) + 's')}\n"
     path = Path("/etc/NetworkManager/system-connections") / f"{new}.nmconnection"
     ssid = ";".join(str(b) for b in wifi["ssid"].encode()) + ";"
     text = (f"[connection]\nid={new}\ntype=wifi\ninterface-name={iface}\nautoconnect=true\nautoconnect-priority=10\n"

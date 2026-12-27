@@ -205,7 +205,8 @@ def checkin(db: Session, dev: CentralDevice, facts: dict[str, Any]) -> dict[str,
         ro = _load("rollout.json")
         pk = str(dev.id)
         d = (ro.get("devices") or {}).get(pk)
-        if not d or ro.get("state") not in ("running", "stopped"):
+        # after "cancel" a device that is already installing still finishes: its row must not say "installing" for ever
+        if not d or not (ro.get("state") in ("running", "stopped") or (ro.get("state") == "cancelled" and d["state"] == "installing")):
             return None
         before = json.dumps(ro, sort_keys=True)
         raw = facts.get("upgrade")

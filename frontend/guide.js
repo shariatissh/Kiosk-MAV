@@ -312,6 +312,7 @@
         {
           id: "check-only", roles: ["kiosk"], title: T("فقط بررسی حافظه، بدون انتقال", "Only checking a drive, no transfer"),
           summary: T("کیوسک همه فایل‌های حافظه را با آنتی‌ویروس‌ها بررسی می‌کند و نتیجه را می‌گوید. چیزی جایی فرستاده نمی‌شود و چیزی روی حافظه عوض یا پاک نمی‌شود.", "The kiosk checks every file on the drive with its antivirus engines and tells you the result. Nothing is sent anywhere, and nothing on the drive is changed or deleted."),
+          shots: [{ img: "kiosk-check", cap: T("نتیجه «فقط بررسی»: حافظه سالم است و هنوز چیزی منتقل نشده.", "The result of “only check”: the drive is clean and nothing has been transferred.") }],
           pages: [], where: { view: "kiosk" },
           steps: [
             T("حافظه را وصل کنید و انتخابش کنید ([[step-drive]]).", "Plug in the drive and pick it ([[step-drive]])."),

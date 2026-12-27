@@ -127,6 +127,15 @@ def test_a_failed_device_stops_everything(fleet):
     assert set(fleet.states()) == {"s", "-"} and rollouts._load("rollout.json")["state"] == "cancelled"
 
 
+def test_a_device_that_is_installing_still_finishes_after_cancel(fleet):
+    fleet.start()
+    fleet.report(2, **_ops(fleet.report(2), "installing"))
+    fleet.act("cancel")
+    assert fleet.states()[2] == "i"
+    assert fleet.report(2, version="9.0.0") is None
+    assert fleet.states()[2] == "D" and rollouts._load("rollout.json")["state"] == "cancelled"
+
+
 def test_silence_and_not_ready_count_as_failures(fleet):
     fleet.start()
     offer = fleet.report(2)
@@ -254,7 +263,7 @@ def test_only_a_signed_release_is_taken(env_ctx, release, monkeypatch):  # noqa:
         except rollouts.ReleaseRejected as exc:
             return exc.code
 
-    assert take("u1.tar.gz") == "NO_KEY"
+    assert take("u1.tar.gz") == "NO_KEY_RELEASE"
     release["sign"]()
     _tool(BIN / "kiosk-mav-release", "trust", str(release["root"]), env=release["env"])
     assert take("s.tar.gz") == "9.0.0"

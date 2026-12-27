@@ -58,6 +58,8 @@ function duration(sec) {
   if (s < 60) return L(`${num(s)} ثانیه`, `${s} s`);
   const m = Math.round(s / 60);
   if (m < 60) return L(`${num(m)} دقیقه`, `${m} min`);
+  const h = Math.floor(m / 60);
+  if (h >= 48) return L(`${num(Math.floor(h / 24))} روز${h % 24 ? ` و ${num(h % 24)} ساعت` : ""}`, `${Math.floor(h / 24)} days${h % 24 ? ` ${h % 24} h` : ""}`);
   return L(`${num(Math.floor(m / 60))} ساعت و ${num(m % 60)} دقیقه`, `${Math.floor(m / 60)} h ${m % 60} min`);
 }
 function initials(name) {
@@ -737,7 +739,8 @@ function renderLogin(main) {
       }
     });
   });
-  setTimeout(() => { const u = $("#login-username"); if (u && !document.documentElement.classList.contains("kiosk-display")) u.focus(); }, 50);
+  // only while nothing has the focus: a quick visitor who is already typing the password must not land in the name field
+  setTimeout(() => { const u = $("#login-username"); if (u && (document.activeElement || document.body) === document.body && !document.documentElement.classList.contains("kiosk-display")) u.focus(); }, 50);
 }
 
 function signedIn(me) {
@@ -1903,6 +1906,7 @@ function checkResult(p) {
   else if (st === "completed" && missed) { kind = "warn"; icon = "alert"; title = L("بعضی فایل‌ها بررسی نشدند", "Some files were not checked"); text = L(`${num(missed)} فایل بررسی نشد (خوانده نشد یا برای کیوسک خیلی بزرگ بود)، پس نمی‌شود گفت همه حافظه سالم است. در بقیه چیز خطرناکی پیدا نشد.`, `${missed} file(s) could not be checked (unreadable, or too large for the kiosk), so the drive cannot be called clean. Nothing dangerous was found in the rest.`); }
   if (st === "completed" && !bad && p.blocked_policy_files) text += " " + L(`نقش شما اجازه انتقال ${num(p.blocked_policy_files)} فایل را ندارد.`, `Your role may not transfer ${p.blocked_policy_files} of them.`);
   const go = st === "completed" && !bad && p.clean_files > 0 && !f.ejected;
+  if (go) text += " " + L("هنوز چیزی منتقل نشده است.", "Nothing has been transferred yet.");
   return {
     html: `<div class="result ${kind}"><div class="r-icon">${ic(icon)}</div><div class="r-title">${title}</div><div class="r-text">${text}</div>
         ${f.ejected ? `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("حافظه را بردارید", "You can remove the drive")}</div></div></div>` : ""}
@@ -4183,7 +4187,7 @@ PAGES.destinations = async (box) => {
       <span class="item-icon ${d.enabled ? (d.last_test_status === "error" ? "err" : d.last_test_status === "ok" ? "ok" : "neutral") : "neutral"}">${ic("server", "ic-sm")}</span>
       <div class="grow" style="min-width:0">
         <div class="row wrap"><span class="item-title">${esc(d.name)}</span>${d.is_default ? stateChip("tint", L("پیش‌فرض", "Default")) : ""}${d.enabled ? "" : stateChip("", L("خاموش", "Off"))}
-          ${d.last_test_status ? stateChip(d.last_test_status === "ok" ? "ok" : "err", d.last_test_status === "ok" ? L("اتصال سالم", "Connected") : L("اتصال ناموفق", "Connection failed")) : ""}
+          ${d.last_test_status === "ok" ? stateChip("ok", L("اتصال سالم", "Connected")) : d.last_test_status === "error" ? stateChip("err", L("اتصال ناموفق", "Connection failed")) : stateChip("off", L("هنوز آزمایش نشده", "Not tested yet"))}
           ${d.write_manifest ? stateChip("", L("رسید امضاشده در پوشه", "Signed receipt in folder")) : ""}</div>
         <div class="item-sub">${esc(dLabel(d.driver))} · <span class="mono">${esc(d.path_template)}</span></div>
         ${d.last_test_status === "error" && d.last_test_message ? `<div class="item-sub" style="color:var(--err)">${esc(d.last_test_message)}</div>` : ""}
@@ -5186,7 +5190,7 @@ async function sysStatus(box, top) {
       <div class="kpi ${h.cpu.percent > 90 ? "warn" : ""}"><div class="k-label">${L("پردازنده", "CPU")}</div><div class="k-value">${pct(h.cpu.percent)}</div><div class="k-hint">${L(`${num(h.cpu.count)} هسته · میزان مشغولی ${num(h.cpu.load[0] || 0, { maximumFractionDigits: 2 })}`, `${h.cpu.count} cores · load ${(h.cpu.load[0] || 0).toFixed(2)}`)}</div></div>
       <div class="kpi ${mem.used_percent > 90 ? "warn" : ""}"><div class="k-label">${L("حافظه (RAM)", "Memory (RAM)")}</div><div class="k-value">${pct(mem.used_percent)}</div><div class="k-hint">${L(`${bytes(mem.available)} آزاد از ${bytes(mem.total)}`, `${bytes(mem.available)} free of ${bytes(mem.total)}`)}</div></div>
       <div class="kpi ${disk.used_percent > 90 ? "err" : disk.used_percent > 80 ? "warn" : ""}"><div class="k-label">${L("دیسک داده", "Data disk")}</div><div class="k-value">${pct(disk.used_percent)}</div><div class="k-hint">${L(`${bytes(disk.free)} آزاد`, `${bytes(disk.free)} free`)}</div></div>
-      <div class="kpi"><div class="k-label">${L("روشن از", "Up for")}</div><div class="k-value" style="font-size:20px">${h.uptime_seconds != null ? duration(h.uptime_seconds) : "—"}</div><div class="k-hint">${temp > -999 ? L(`دما ${num(temp)}°`, `${temp}°C`) : esc(h.kernel)}</div></div>
+      <div class="kpi"><div class="k-label">${L("روشن از", "Up for")}</div><div class="k-value" style="font-size:20px">${h.uptime_seconds != null ? duration(h.uptime_seconds) : "—"}</div><div class="k-hint">${temp > -999 ? L(`دما ${num(temp)}°`, `${temp}°C`) : `<bdi dir="ltr">${esc(h.kernel)}</bdi>`}</div></div>
     </div>
     <div class="cols">
       <div><div class="section-title">${L("سرویس‌ها", "Services")}${badSvc.length ? ` · ${num(badSvc.length)} ${L("مشکل", "problem(s)")}` : ""}</div>
@@ -5198,7 +5202,7 @@ async function sysStatus(box, top) {
           <dt>${LM("ساعت کیوسک", "Kiosk time")}</dt><dd>${esc(when(tm.utc))} <span class="faint small">(${esc(tm.timezone || "")})</span></dd>
           <dt>${L("همگام با ساعت شبکه (NTP)", "In sync with network time (NTP)")}</dt><dd>${tm.ntp_synced == null ? "—" : tm.ntp_synced ? stateChip("ok", L("بله", "Yes")) : stateChip("warn", L("خیر", "No"))}</dd>
           <dt>${L("نام دستگاه", "Host name")}</dt><dd class="mono">${esc(h.hostname)}</dd>
-          <dt>${L("سیستم‌عامل", "Operating system")}</dt><dd>${esc(h.os || "—")} · <span class="mono">${esc(h.kernel)}</span></dd>
+          <dt>${L("سیستم‌عامل", "Operating system")}</dt><dd><bdi dir="ltr">${esc(h.os || "—")}</bdi> · <bdi class="mono" dir="ltr">${esc(h.kernel)}</bdi></dd>
           <dt>Kiosk-MAV</dt><dd class="mono">${esc(h.version)}</dd>
           ${appRole() === "kiosk" ? `<dt>${L("انتقال در حال اجرا", "Transfers running")}</dt><dd>${num(h.active_transfers)}</dd>` : ""}
         </dl>
@@ -6360,7 +6364,7 @@ PAGES.devices = async (box) => {
   const stale = S.cache.staleHours || 48;
   box.innerHTML = `${head}${t.html}
     <div class="toolbar"><input class="input search" id="dv-q" placeholder="${L("نام، نشانی یا شماره دستگاه…", "Name, address or ID…")}" value="${esc(f.q)}" />
-      ${removed ? "" : `<select class="select" id="dv-g"><option value="">${L("همه گروه‌ها", "All groups")}</option><option value="none" ${f.g === "none" ? "selected" : ""}>${L("بدون گروه", "No group")}</option>${groups.map((g) => `<option value="${g.id}" ${f.g === String(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`}
+      ${removed ? "" : `<select class="select" id="dv-g" aria-label="${L("گروه", "Group")}"><option value="">${L("همه گروه‌ها", "All groups")}</option><option value="none" ${f.g === "none" ? "selected" : ""}>${L("بدون گروه", "No group")}</option>${groups.map((g) => `<option value="${g.id}" ${f.g === String(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`}
       <span class="count">${L(`${num(rows.length)} دستگاه`, `${rows.length} devices`)}</span></div>
     ${rows.length ? `<div class="table-card"><div class="table-scroll"><table class="table">
       <thead><tr><th>${L("دستگاه", "Device")}</th><th>${L("وضعیت", "State")}</th><th>${L("گروه", "Group")}</th><th>${L("آنتی‌ویروس", "Antivirus")}</th><th>${L("تنظیمات گروه", "Profile")}</th><th>${L("نسخه", "Version")}</th><th>${L("آخرین ارتباط", "Last seen")}</th></tr></thead>
@@ -7094,9 +7098,9 @@ function scheduleLine(e, tz) {
   const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(s.hour) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
   return `<div class="stack-sm" style="border-top:1px solid var(--border);padding-top:8px">
     <label class="row" style="gap:8px"><input type="checkbox" data-es-on="${esc(e.pack_id)}" ${s.enabled ? "checked" : ""} ${!auto && !(e.kept_inputs || []).length ? "disabled" : ""}><span>${L("ساخت خودکار با بانک ویروس تازه", "Rebuild automatically with a fresh database")}</span></label>
-    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}">${hrs}</select>${tz ? `<span class="small muted">${L(`به ساعت کنسول، ${esc(tz)}`, `console time, ${esc(tz)}`)}</span>` : ""}
-      <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, `${n} day(s)`)}</option>`).join("")}</select>
-      ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="small">${L("ساعت", "At")}</span><select class="select" style="width:auto" data-es-hour="${esc(e.pack_id)}" aria-label="${L("ساعت ساخت", "Build hour")}">${hrs}</select>${tz ? `<span class="small muted">${L(`به ساعت کنسول، ${esc(tz)}`, `console time, ${esc(tz)}`)}</span>` : ""}
+      <span class="small">${L("هر", "every")}</span><select class="select" style="width:auto" data-es-days="${esc(e.pack_id)}" aria-label="${L("هر چند روز", "Every how many days")}">${[1, 2, 3, 7, 14].map((n) => `<option value="${n}" ${Number(s.every_days) === n ? "selected" : ""}>${L(`${num(n)} روز`, n === 1 ? "day" : `${n} days`)}</option>`).join("")}</select>
+      ${e.pack_id === "clamav" ? `<select class="select" style="width:auto" data-es-src="clamav" aria-label="${L("منبع", "Source")}"><option value="official" ${s.source !== "console" ? "selected" : ""}>${L("از تصویر رسمی", "official image")}</option><option value="console" ${s.source === "console" ? "selected" : ""}>${L("از .cvd های کنسول", "console's .cvd files")}</option></select>` : ""}</div>
     <div class="small muted">${e.pack_id === "clamav" ? L("اگر بانک ویروس عوض نشده باشد نسخه جدیدی منتشر نمی‌شود.", "Nothing is published when the database did not change.") : auto ? "" : (e.kept_inputs || []).length ? L(`با فایل‌های آخرین ساخت: ${(e.kept_inputs || []).join("، ")}`, `Uses the files of the last build: ${(e.kept_inputs || []).join(", ")}`) : L("یک بار دستی بسازید؛ ساخت خودکار فایل‌های همان ساخت را دوباره به کار می‌برد.", "Build it once by hand; the automatic build reuses that build's files.")}${s.last_run ? ` · ${L("آخرین اجرای خودکار", "last automatic run")} ${esc(when(s.last_run))}` : ""}</div></div>`;
 }
 /* 2.14: licences and installers of the container engines: nothing to hand over again */

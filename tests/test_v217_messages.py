@@ -192,3 +192,32 @@ def test_every_event_has_a_name_in_both_languages():
     assert not (used - set(rows)), "add these to ACTIONS in frontend/messages.js"
     for code, fa, en in rows.values():
         assert FA.search(fa) and not FA.search(en) and "موتور" not in fa, code
+
+
+def test_every_code_of_the_root_tools_and_jobs_has_words():
+    """They answer "CODE: details"; the page shows the words of the code."""
+    used: dict[str, str] = {}
+    for name in ("system/bin/kiosk-mav-host", "system/bin/kiosk-mav-backup", "system/bin/kiosk-mav-netctl", "system/bin/kiosk-mav-release",
+                 "backend/app/backups.py", "backend/app/central/rollouts.py", "backend/app/central/shared.py"):
+        path = ROOT / name
+        if not path.exists():
+            continue
+        for call in re.findall(r"(?:raise \w+|_fail)\((.*?)\)(?: from \w+)?\n", path.read_text(encoding="utf-8"), re.S):
+            for code in re.findall(r'"([A-Z][A-Z_]{2,})(?::[^"]*)?"', call):
+                used.setdefault(code, name)
+    assert len(used) > 25, used
+    known = {r[0] for r in catalogue("CODES")} | {"CENTRALLY_MANAGED"}  # that one carries its own words in both languages
+    assert not {c: w for c, w in used.items() if c not in known}
+
+
+def test_messages_about_alerts_name_every_part():
+    """A new check of the device must not reach an e-mail or SMS as a code."""
+    from backend.app import hardening
+    from backend.app.central.notify import PART_TEXT
+
+    src = Path(hardening.__file__).read_text(encoding="utf-8")
+    ids = set(re.findall(r'_result\("([a-z_0-9]+)"', src))
+    assert len(ids) > 5, "the way checks are written has changed"
+    assert ids <= set(PART_TEXT), ids - set(PART_TEXT)
+    for fa, en in PART_TEXT.values():
+        assert fa and en and not FA.search(en)

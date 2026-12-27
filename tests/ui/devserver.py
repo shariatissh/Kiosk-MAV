@@ -17,11 +17,36 @@ from pathlib import Path
 ADMIN = ("reza", "Dev-Throwaway-71!")
 USER = ("sara", "Dev-Throwaway-72!")
 
+# The invented names, for the English pictures (KMAV_DEV_NAMES=en).
+ENGLISH = {
+    "رضا کریمی": "Reza Karimi",
+    "سارا احمدی": "Sara Ahmadi",
+    "آرشیو خبر": "News archive",
+    "تصاویر مراسم": "Ceremony photos",
+    "گزارش میدانی": "Field report",
+    "ابزار تدوین": "Editing tools",
+    "نصب روی رایانه تدوین": "For the editing computer",
+    "عکاس": "Photographer",
+    "خبرنگار": "Reporter",
+    "شعبه‌ها": "Branches",
+    "کیوسک ورودی شمالی": "North entrance kiosk",
+    "کیوسک خبر": "News kiosk",
+    "کیوسک انبار مرکزی": "Central store kiosk",
+    "آرشیو": "Archive",
+    "خبر": "News",
+    "گزارش نهایی جلسه هماهنگی واحد خبر و تصویر در ساختمان مرکزی سازمان - نسخه بازبینی‌شده": "Final report of the coordination meeting of the news and picture departments at the head office - reviewed version",
+}
+
+
+def N(name: str) -> str:
+    return ENGLISH[name] if os.environ.get("KMAV_DEV_NAMES") == "en" else name
+
+
 MOCK_AV = """#!/usr/bin/env python3
 import sys, time
 if "--version" in sys.argv:
     print("MockAV 2026.12 DB-9981"); sys.exit(0)
-time.sleep(0.15)
+time.sleep(SECONDS)
 if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in open(sys.argv[-1], "rb").read():
     print("FOUND: EICAR.Test.Signature"); sys.exit(1)
 print("CLEAN")
@@ -42,7 +67,7 @@ def prepare(role: str, base: Path) -> bool:
             "deployment": {"role": role}, "setup": {"completed": True},
             "ui": {"allow_mock_usb": True, "mock_usb_root": str(base / "usb")}}), encoding="utf-8")
         av = base / "bin" / "mock_av.py"
-        av.write_text(MOCK_AV, encoding="utf-8")
+        av.write_text(MOCK_AV.replace("SECONDS", os.environ.get("KMAV_DEV_AV_SECONDS", "0.15")), encoding="utf-8")
         av.chmod(0o755)
     os.environ.update({"KIOSK_MAV_DEV_MODE": "1", "KIOSK_MAV_CONFIG": str(base / "config.yaml"), "KIOSK_MAV_SECRETS": str(base / "secrets.json"),
                        "KIOSK_MAV_EXTRA_BIN_DIR": str(base / "bin"), "KIOSK_MAV_HELPER_SOCKET": str(base / "helper.sock")})
@@ -53,10 +78,10 @@ def fill_drive(usb: Path) -> None:
     from tests.test_kiosk_mav import _generate_valid_jpeg_bytes
 
     (usb / "DCIM/100").mkdir(parents=True, exist_ok=True)
-    (usb / "خبر").mkdir(exist_ok=True)
+    (usb / N("خبر")).mkdir(exist_ok=True)
     for i in range(12):
         (usb / f"DCIM/100/IMG_{i:04d}.jpg").write_bytes(_generate_valid_jpeg_bytes())
-    (usb / "خبر/گزارش نهایی جلسه هماهنگی واحد خبر و تصویر در ساختمان مرکزی سازمان - نسخه بازبینی‌شده.jpg").write_bytes(_generate_valid_jpeg_bytes())
+    (usb / N("خبر") / f'{N("گزارش نهایی جلسه هماهنگی واحد خبر و تصویر در ساختمان مرکزی سازمان - نسخه بازبینی‌شده")}.jpg').write_bytes(_generate_valid_jpeg_bytes())
 
 
 def seed(role: str, base: Path) -> None:
@@ -67,18 +92,18 @@ def seed(role: str, base: Path) -> None:
     cfg = get_config_manager(base / "config.yaml").config
     M.init_db(cfg.paths.database_url)
     db = M.get_session_factory()()
-    ensure_local_user(db, *ADMIN, role="admin", display_name="رضا کریمی")
+    ensure_local_user(db, *ADMIN, role="admin", display_name=N("رضا کریمی"))
     if role == "central":
         _seed_console(db, M)
         seed_rollout(base)
     else:
-        ensure_local_user(db, *USER, role="user", display_name="سارا احمدی")
+        ensure_local_user(db, *USER, role="user", display_name=N("سارا احمدی"))
         engine = {"binary_path": str(base / "bin/mock_av.py"), "args": ["{file_path}"], "clean_exit_codes": [0], "infected_exit_codes": [1],
                   "threat_regex": r"FOUND:\s*(.+)", "health_args": ["--version"]}
         for name, required in (("ClamAV", True), ("Kaspersky", True), ("ESET", False)):
             db.add(M.ScannerEngine(name=name, engine_type="custom_cli", enabled=True, required=required, config_json=json.dumps(engine),
                                    last_health_status="healthy"))
-        db.add(M.StorageDestination(name="آرشیو خبر", driver="local", enabled=True, is_default=True,
+        db.add(M.StorageDestination(name=N("آرشیو خبر"), driver="local", enabled=True, is_default=True,
                                     config_json=json.dumps({"base_path": str(base / "data/staging")})))
         db.commit()
         if role == "kiosk":
@@ -99,13 +124,13 @@ def _seed_transfers(db, M, usb: Path) -> None:  # type: ignore[no-untyped-def]
         run_transfer_pipeline(session_id=sid, username=user, auth_provider="local", device_id="mock_usb0", destination_id=1, project_name=project)
 
     fill_drive(usb)
-    transfer("TX-A1", "آرشیو خبر")
-    (usb / "خبر/virus.jpg").write_bytes(_generate_valid_jpeg_bytes(EICAR_TEST_STRING.encode()))
-    transfer("TX-A2", "تصاویر مراسم", "reza")
-    (usb / "خبر/virus.jpg").unlink()
-    (usb / "خبر/fake.jpg").write_bytes(b"MZ\x90\0" + b"\0" * 300)
-    transfer("TX-A3", "گزارش میدانی")
-    (usb / "خبر/fake.jpg").unlink()
+    transfer("TX-A1", N("آرشیو خبر"))
+    (usb / N("خبر") / "virus.jpg").write_bytes(_generate_valid_jpeg_bytes(EICAR_TEST_STRING.encode()))
+    transfer("TX-A2", N("تصاویر مراسم"), "reza")
+    (usb / N("خبر") / "virus.jpg").unlink()
+    (usb / N("خبر") / "fake.jpg").write_bytes(b"MZ\x90\0" + b"\0" * 300)
+    transfer("TX-A3", N("گزارش میدانی"))
+    (usb / N("خبر") / "fake.jpg").unlink()
 
 
 def _seed_software(db, M) -> None:  # type: ignore[no-untyped-def]
@@ -116,7 +141,7 @@ def _seed_software(db, M) -> None:  # type: ignore[no-untyped-def]
     check = {"state": "valid", "publisher": "Example Software GmbH", "country": "DE", "registration": "HRB 1", "issuer": "Example Code Signing CA", "issuer_key": "ab" * 32,
              "valid_until": "2028-01-01", "signed_at": "2026-11-02T10:00:00Z", "time_authority": "Example Time Stamping", "time_key": "cd" * 32, "known": True}
     db.add(M.SoftwareRequest(code="R-7KQ2MA", session_id="TX-A1", sha256="5e" * 32, file_name="ToolSetup-4.2.exe", rel_path="ToolSetup-4.2.exe", size_bytes=48_300_000, username="sara",
-                             user_role="user", destination_id=1, destination_name="آرشیو خبر", project_name="ابزار تدوین", reason="نصب روی رایانه تدوین",
+                             user_role="user", destination_id=1, destination_name=N("آرشیو خبر"), project_name=N("ابزار تدوین"), reason=N("نصب روی رایانه تدوین"),
                              scan_json=json.dumps([{"engine": e, "verdict": "clean"} for e in ("ClamAV", "Kaspersky", "ESET")]),
                              info_json=json.dumps({"kind": "pe", "version": {"ProductName": "Tool", "ProductVersion": "4.2", "CompanyName": "Example Software GmbH"},
                                                    "signature": {"state": "named", "publisher": "Example Software GmbH", "check": check}}),
@@ -125,18 +150,18 @@ def _seed_software(db, M) -> None:  # type: ignore[no-untyped-def]
 
 def _seed_console(db, M) -> None:  # type: ignore[no-untyped-def]
     now = datetime.now(timezone.utc)
-    shared = {"destinations": [{"name": "آرشیو خبر", "driver": "smb", "config": {"host": "nas.local", "share": "news"}, "is_default": True, "enabled": True}],
-              "roles": [{"name": "photographer", "display_name": "عکاس", "allowed_extensions": ["jpg", "png", "cr3"], "max_file_size_mb": 500, "destinations": ["آرشیو خبر"]}],
+    shared = {"destinations": [{"name": N("آرشیو خبر"), "driver": "smb", "config": {"host": "nas.local", "share": "news"}, "is_default": True, "enabled": True}],
+              "roles": [{"name": "photographer", "display_name": N("عکاس"), "allowed_extensions": ["jpg", "png", "cr3"], "max_file_size_mb": 500, "destinations": [N("آرشیو خبر")]}],
               "engines": [{"engine_type": "container", "pack_id": "clamav", "name": "ClamAV", "enabled": True, "required": True}]}
-    draft = {**shared, "formats": [{"ext": "r3d", "label": "RED"}], "roles": [*shared["roles"], {"name": "reporter", "display_name": "خبرنگار", "allowed_extensions": ["docx", "pdf"], "destinations": None}]}  # type: ignore[list-item]
-    db.add(M.CentralGroup(name="شعبه‌ها", shared_json=json.dumps(shared), shared_draft_json=json.dumps(draft)))
+    draft = {**shared, "formats": [{"ext": "r3d", "label": "RED"}], "roles": [*shared["roles"], {"name": "reporter", "display_name": N("خبرنگار"), "allowed_extensions": ["docx", "pdf"], "destinations": None}]}  # type: ignore[list-item]
+    db.add(M.CentralGroup(name=N("شعبه‌ها"), shared_json=json.dumps(shared), shared_draft_json=json.dumps(draft)))
     db.commit()
     facts = {"version": "2.17.0", "role": "kiosk", "hostname": "kiosk-01", "transfers_24h": 12, "threats_24h": 1, "health": {"ready": True, "problems": []},
              "engines": [{"name": "ClamAV", "type": "clamav", "enabled": True, "required": True, "health": "healthy", "db_version": "27501",
                           "db_age_hours": 5, "update_source": "central"}],
              "compliance": [{"key": "auth.idle_timeout_minutes", "profile": 10, "device": 30}, {"key": "shared.roles.photographer.max_file_size_mb", "profile": 500, "device": 900}],
              "can_upgrade": True}
-    for i, (name, minutes) in enumerate((("کیوسک ورودی شمالی", 0), ("کیوسک خبر", 300), ("کیوسک انبار مرکزی", 0))):
+    for i, (name, minutes) in enumerate(((N("کیوسک ورودی شمالی"), 0), (N("کیوسک خبر"), 300), (N("کیوسک انبار مرکزی"), 0))):
         db.add(M.CentralDevice(device_id=f"dev{i}", name=name, group_id=1 if i < 2 else None, cert_fingerprint=f"a{i}", last_ip=f"10.0.0.{i + 5}",
                                last_seen_at=now - timedelta(minutes=minutes), enrolled_at=now - timedelta(days=20), applied_serial=1,
                                facts_json=json.dumps({**facts, "version": "2.16.0" if i == 1 else "2.17.0"}), cert_not_after=now + timedelta(days=200)))
@@ -144,13 +169,13 @@ def _seed_console(db, M) -> None:  # type: ignore[no-untyped-def]
     for kind, severity, detail in (
             ("offline", "critical", {}), ("threats_blocked", "critical", {"count": 2}), ("not_compliant", "warning", {"settings": ["auth.idle_timeout_minutes", "shared.roles.photographer.max_file_size_mb"]}),
             ("engine_build_failed", "warning", {"engines": [{"name": "eset", "message": "TIMEOUT"}]}), ("backup_failed", "warning", {"reason": "COPY_FAILED"}),
-            ("rollout_stopped", "critical", {"device": "کیوسک خبر", "reason": "TIMEOUT"})):
+            ("rollout_stopped", "critical", {"device": N("کیوسک خبر"), "reason": "TIMEOUT"})):
         db.add(M.CentralAlert(device_pk=2 if kind in ("offline", "threats_blocked", "not_compliant") else None, kind=kind, severity=severity, detail_json=json.dumps(detail)))
-        db.add(M.CentralNotification(channel="email", kind=kind, severity=severity, event="opened", device="کیوسک خبر", subject=kind, body=kind, created_at=now, tries=1,
+        db.add(M.CentralNotification(channel="email", kind=kind, severity=severity, event="opened", device=N("کیوسک خبر"), subject=kind, body=kind, created_at=now, tries=1,
                                      status="failed" if kind == "offline" else "sent", error="connection refused" if kind == "offline" else ""))
     for i in range(30):
         db.add(M.CentralTransfer(device_pk=1 + i % 3, uid=f"T{i}", status=("completed", "aborted_policy", "aborted_malware")[i % 3],
-                                 username="sara", project="آرشیو", destination="آرشیو خبر", total_files=8, clean_files=7, total_bytes=9_000_000, started_at=now - timedelta(hours=i), finished_at=now - timedelta(hours=i)))
+                                 username="sara", project=N("آرشیو"), destination=N("آرشیو خبر"), total_files=8, clean_files=7, total_bytes=9_000_000, started_at=now - timedelta(hours=i), finished_at=now - timedelta(hours=i)))
 
 
 def seed_rollout(base: Path, state: str = "stopped") -> None:

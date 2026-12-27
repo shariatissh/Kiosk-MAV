@@ -1296,6 +1296,13 @@
   ["FAILED", "انجام نشد؛ جزئیات در رویدادهای سیستم همان دستگاه است.", "It failed; the details are in that device's system events."],
   ["MISSING_DESTINATION", "یکی از نقش‌ها به مقصدی وصل است که در این تنظیم نیست؛ «مقصدها» را هم انتخاب کنید.", "One of the roles uses a destination that is not in this setup; choose “Destinations” too."],
   ["BAD_SETUP", "این تنظیم مشترک درست نیست.", "This shared setup is not valid."],
+  ["NOT_NEWER", "همین نسخه یا نسخه تازه‌تری روی دستگاه نصب است.", "This version or a newer one is already on the device."],
+  ["RUNNING", "ارتقای دیگری در حال انجام است؛ اول آن را تمام یا لغو کنید.", "Another upgrade is going on; finish or cancel it first."],
+  ["NOT_RUNNING", "هیچ ارتقایی در حال انجام نیست.", "No upgrade is going on."],
+  ["FAILED_FIRST", "اول درباره دستگاه‌های ناموفق تصمیم بگیرید: دوباره یا رد شود.", "Decide about the failed devices first: try again or skip."],
+  ["NO_RELEASE", "هنوز بسته‌ای به کنسول نداده‌اید.", "The console has no release package yet."],
+  ["NO_DEVICES", "هیچ‌کدام از این دستگاه‌ها را نمی‌شود از اینجا ارتقا داد.", "None of these devices can be upgraded from here."],
+  ["BAD_HOURS", "ساعت شروع و پایان باید بین ۰ و ۲۴ باشد.", "The hours must be between 0 and 24."],
   ["ENGINE_STOPPED", "آنتی‌ویروس وسط کار متوقف شد.", "The antivirus stopped in the middle of the work."]
   ];
   const FA = /[\u0600-\u06ff]/;

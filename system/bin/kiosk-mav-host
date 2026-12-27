@@ -299,8 +299,11 @@ def tls_install(path: str) -> None:
     m = re.search(rb"-----BEGIN ([A-Z ]*)PRIVATE KEY-----.+?-----END \1PRIVATE KEY-----", data, re.S)
     if m and (b"ENCRYPTED" in m.group(1) or b"Proc-Type: 4,ENCRYPTED" in m.group(0)):
         raise HostError("KEY_LOCKED: the private key is protected by a password; save it without one")
-    candidates = [ser.load_pem_private_key(m.group(0), None)] if m else [
-        _private_key(p) for p in (NEW_KEY, KEY) if p.exists()]
+    try:
+        candidates = [ser.load_pem_private_key(m.group(0), None)] if m else [
+            _private_key(p) for p in (NEW_KEY, KEY) if p.exists()]
+    except (ValueError, TypeError):
+        raise HostError("BAD_FILE: the private key is damaged") from None
 
     def pub(k) -> bytes:
         return k.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo)
@@ -329,7 +332,10 @@ def tls_install(path: str) -> None:
 def tls_refresh() -> bool:
     if not CRT.exists() or not KEY.exists():
         return False
-    cert = _load()
+    try:
+        cert = _load()
+    except ValueError:
+        return False
     if cert.subject != cert.issuer:
         return False
     dns, ips = _sans(cert)
@@ -347,7 +353,10 @@ def tls_status() -> dict:
         return {"present": False}
     from cryptography.hazmat.primitives import hashes
 
-    c = _load()
+    try:
+        c = _load()
+    except ValueError:  # the page must open, or nobody could install a good one
+        return {"present": False, "damaged": True}
     dns, ips = _sans(c)
     now = dt.datetime.now(dt.timezone.utc)
     missing = [a for a in addresses() if a not in ips]
