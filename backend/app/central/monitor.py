@@ -207,7 +207,9 @@ def evaluate(db: Session, dev: CentralDevice, facts: dict[str, Any], prev: dict[
         last = now_a.get("last_id")
         if not isinstance(last, int) or last < was_a["last_id"] or (
                 last == was_a["last_id"] and now_a.get("head") != was_a.get("head")):
-            open_alert(db, dev, "audit_cut", {"reason": "shorter", "before": was_a["last_id"], "now": last})
+            restored = bool(now_a.get("restored")) and now_a["restored"] != was_a.get("restored")
+            open_alert(db, dev, "audit_cut", {"reason": "restored" if restored else "shorter", "before": was_a["last_id"], "now": last},
+                       severity="warning" if restored else None)
     threats = int(facts.get("threats_24h") or 0)
     if threats > int(prev.get("threats_24h") or 0):
         open_alert(db, dev, "threats_blocked", {"count": threats})

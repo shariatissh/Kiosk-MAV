@@ -377,5 +377,10 @@ def verify_audit_chain(db: Session | None = None) -> dict[str, Any]:
 
 def chain_facts() -> dict[str, Any]:
     """What a connected device tells its console: where its event log ends."""
+    from backend.app.backups import ops_state
+
     state, cp = read_checkpoint()
-    return {"state": state, "last_id": cp.get("last_id"), "head": cp.get("head"), "at": cp.get("at")}
+    restore = ops_state("restore")
+    # a restored backup brings its own, older log: the console names that reason instead of raising the alarm
+    return {"state": state, "last_id": cp.get("last_id"), "head": cp.get("head"), "at": cp.get("at"),
+            "restored": str(restore.get("id") or "") if restore.get("state") == "done" else ""}

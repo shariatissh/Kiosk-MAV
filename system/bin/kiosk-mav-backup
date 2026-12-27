@@ -153,6 +153,11 @@ def create(keep: int = 0) -> Path:
     with tempfile.TemporaryDirectory(dir=STORE, prefix=".new-") as tmpd:
         tmp = Path(tmpd)
         snap = tmp / "kiosk_mav.db"
+        # the signed end mark of the event log before the database: events written meanwhile only follow it. The other
+        # way round the mark would name an event that the copy does not have, as if the log had been cut
+        mark, mark_copy = DATA / "audit-checkpoint.json", tmp / "audit-checkpoint.json"
+        if mark.is_file():
+            shutil.copy2(mark, mark_copy)
         src, dst = sqlite3.connect(f"file:{db}?mode=ro", uri=True), sqlite3.connect(snap)
         try:
             src.backup(dst)
@@ -162,7 +167,10 @@ def create(keep: int = 0) -> Path:
         files: list[tuple[str, Path]] = [(str(p.relative_to(ROOT)), p) for p in _walk(ETC)]
         files.append(("var/lib/kiosk-mav/kiosk_mav.db", snap))
         for item in DATA_ITEMS:
-            files += [(str(p.relative_to(ROOT)), p) for p in _walk(DATA / item, CENTRAL_SKIP if item == "central" else ())]
+            if item != mark.name:
+                files += [(str(p.relative_to(ROOT)), p) for p in _walk(DATA / item, CENTRAL_SKIP if item == "central" else ())]
+        if mark_copy.exists():
+            files.append((str(mark.relative_to(ROOT)), mark_copy))
         meta = {"schema": SCHEMA, "version": _version(RELEASE), "db_revision": _db_revision(snap), "role": _role(ETC),
                 "hostname": socket.gethostname(), "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                 "files": {}}
@@ -260,15 +268,16 @@ def decrypt(src: Path, dst: Path, passphrase: str) -> None:
                 n += 1
 
 
-def _passphrase() -> str:
+def _passphrase(new: bool = False) -> str:
     if sys.stdin.isatty():
         import getpass
 
         p = getpass.getpass("Passphrase: ")
     else:
         p = sys.stdin.readline().rstrip("\n")
-    if len(p) < 8:
-        raise BackupError("the passphrase needs at least 8 characters")
+    if len(p) < 8:  # a short one can never open a copy: the same answer as for any other wrong one
+        raise BackupError("WEAK_PASSPHRASE: the passphrase needs at least 8 characters" if new else
+                          "BAD_PASSPHRASE: wrong passphrase, or the file is damaged")
     return p
 
 
@@ -578,7 +587,7 @@ def main(argv: list[str]) -> int:
                 raise BackupError("no such backup")
             (STORE / a.name).unlink(missing_ok=True)
         elif a.cmd == "export":
-            print(export(a.name, _passphrase(), a.out))
+            print(export(a.name, _passphrase(new=True), a.out))
         elif a.cmd == "start-restore":
             start_restore(a.source)
         elif a.cmd == "run-restore":

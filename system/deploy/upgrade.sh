@@ -97,7 +97,9 @@ restore_from_backup() {
   local dbp; dbp="$(db_path)"
   if [ "$restore_db" = copy ] && [ -f "$B/kiosk_mav.db" ] && [ -n "$dbp" ]; then
     cp -f "$B/kiosk_mav.db" "$dbp"; rm -f "$dbp-wal" "$dbp-shm"
-    rm -f /var/lib/kiosk-mav/audit-checkpoint.json   # 2.17: it speaks of the newer database's last event
+    # 2.17: the signed end mark of the event log that belongs to this copy
+    if [ -f "$B/audit-checkpoint.json" ]; then cp -pf "$B/audit-checkpoint.json" /var/lib/kiosk-mav/audit-checkpoint.json
+    else rm -f /var/lib/kiosk-mav/audit-checkpoint.json; fi
     info "database restored from the pre-upgrade copy"
   elif [ "$restore_db" = downgrade ] && [ -n "$dbp" ] && [ -x "$BASE/current/.venv/bin/python" ]; then
     local pre="$B/kiosk_mav.before-rollback-$TS.db"
@@ -309,6 +311,9 @@ step "Stopping services"
 systemctl stop kiosk-mav-display.service 2>/dev/null || true
 systemctl stop kiosk-mav.service
 STOPPED=1
+# 2.17: once more now that nothing writes: a failed upgrade then loses no event and no transfer of the last moments
+if sqlite_backup "$DBP" "$B/kiosk_mav.db.new"; then mv -f "$B/kiosk_mav.db.new" "$B/kiosk_mav.db"; fi
+if [ -f /var/lib/kiosk-mav/audit-checkpoint.json ]; then cp -p /var/lib/kiosk-mav/audit-checkpoint.json "$B/"; fi
 
 REL="$BASE/releases/$NEW_VERSION"
 if [ "$PREV_LAYOUT" = v2 ] && [ -e "$REL" ] && [ "$(readlink -f "$REL")" = "$(readlink -f "$CUR_DIR")" ]; then

@@ -420,6 +420,11 @@ def test_console_raises_an_alarm_when_a_device_log_gets_shorter(env_ctx):
         assert opened(facts(last_id=60, head="b" * 64), a) == []
         assert opened(a, a) == []
         assert opened(facts(last_id=40), a) == ["audit_cut"]
+        assert db.query(CentralAlert).one().severity == "critical"
+        assert opened(facts(last_id=40, restored="r1"), a) == ["audit_cut"]  # a backup was put back: said, no alarm
+        assert (db.query(CentralAlert).one().severity, json.loads(db.query(CentralAlert).one().detail_json)["reason"]) == ("warning", "restored")
+        assert opened(facts(last_id=40, restored="r1"), facts(restored="r1")) == ["audit_cut"]  # an old restore excuses nothing
+        assert db.query(CentralAlert).one().severity == "critical"
         assert opened(facts(head="c" * 64), a) == ["audit_cut"]
         assert opened(facts(state="invalid", last_id=None), a) == ["audit_cut"]
         assert opened({"ready": True, "version": "2.16.0"}, a) == []  # went back to a version without checkpoints
