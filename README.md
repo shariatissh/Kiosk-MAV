@@ -153,7 +153,7 @@ screens.
   "check only", a printable receipt and monthly report, release from quarantine by two administrators, rebuilt
   Office/PDF files, trusted software publishers, and phones and cameras by cable (off by default).
 
-**Status**: covered by about 800 automated tests, including the pages in a real browser; what has and has not run on
+**Status**: covered by about 1000 automated tests, including the pages in a real browser; what has and has not run on
 real hardware is listed in the status file. See
 [docs/STATUS.md](docs/STATUS.md). Start with [docs/INSTALL.md](docs/INSTALL.md); all documents are listed in
 [docs/README.md](docs/README.md).

@@ -307,6 +307,31 @@ def test_a_failed_message_is_kept_and_tried_again_without_showing_the_token(cons
     assert _rows()[0][2] == "failed"  # a day is enough
 
 
+def test_one_bad_number_blocks_nobody_and_nobody_is_told_twice(cons, monkeypatch):
+    from datetime import timedelta
+
+    _set(sms_enabled=True, sms_url="http://127.0.0.1:9/x", sms_to=["0911", "0912", "0913"])
+    monkeypatch.setattr(notify, "_got", {})
+    told, bad = [], {"0911"}
+
+    def one(cfg, to, text):
+        if to in bad:
+            raise notify.NotifyError("rejected", "bad number")
+        told.append(to)
+
+    monkeypatch.setattr(notify, "_send_one_sms", one)
+    with get_session_factory()() as db:
+        monitor.open_alert(db, None, "console_disk", {}, severity="critical")
+        monitor.commit(db)
+    assert notify.tick()["failed"] == 1 and told == ["0912", "0913"]
+    bad.clear()
+    with get_session_factory()() as db:
+        r = db.query(CentralNotification).one()
+        r.next_try_at = r.next_try_at - timedelta(hours=1)
+        db.commit()
+    assert notify.tick()["sent"] == 1 and told == ["0912", "0913", "0911"] and notify._got == {}
+
+
 def test_a_worse_alert_is_told_again(cons, gateway):
     _set(min_severity="warning", webhook_enabled=True, webhook_url=gateway.url)
     with get_session_factory()() as db:

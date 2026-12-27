@@ -142,6 +142,8 @@ def compose(kind: str, severity: str, device: str, event: str, detail: dict[str,
             extra.append(", ".join(_one_line(n, 60) for n in names))
     if detail.get("engine"):
         extra.append(_one_line(detail["engine"], 60))
+    if detail.get("reason") == "restored":
+        extra.append("علت: پشتیبان روی دستگاه بازیابی شده است" if i == 0 else "Reason: a backup was restored on the device")
     if isinstance(detail.get("count"), int):
         extra.append(f"تعداد: {detail['count']}" if i == 0 else f"Count: {detail['count']}")
     if isinstance(detail.get("days"), int):
@@ -225,7 +227,16 @@ def _tls(cfg: NotifyConfig) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cfg.ca_file or None)
 
 
-def _send_email(cfg: NotifyConfig, subject: str, body: str) -> None:
+# who already got a message that is tried again for the others: nobody gets the same alert twice
+_got: dict[int, set[str]] = {}
+
+
+def _still_to(nid: int, people: list[str]) -> list[str]:
+    return [p for p in people if p not in _got.get(nid, set())]
+
+
+def _send_email(cfg: NotifyConfig, subject: str, body: str, nid: int = 0) -> None:
+    people = _still_to(nid, cfg.email_to)
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = _one_line(subject), cfg.email_from, ", ".join(cfg.email_to)
     msg["Date"], msg["Message-ID"] = formatdate(localtime=True), make_msgid(domain="kiosk-mav.invalid")
@@ -241,8 +252,10 @@ def _send_email(cfg: NotifyConfig, subject: str, body: str) -> None:
             server.starttls(context=_tls(cfg))
         if cfg.smtp_user:
             server.login(cfg.smtp_user, get_config_manager().get_secret(SECRETS["smtp_password"]))
-        refused = server.send_message(msg)
+        refused = server.send_message(msg, to_addrs=people)
     if refused:
+        if nid:
+            _got.setdefault(nid, set()).update(p for p in people if p not in refused)
         raise NotifyError("rejected", _one_line("refused: " + ", ".join(refused)))
 
 
@@ -255,20 +268,33 @@ def _http(cfg: NotifyConfig, method: str, url: str, **kw: Any) -> None:
         raise NotifyError("rejected", _hide(f"HTTP {r.status_code}: {r.text[:200]}"))
 
 
-def _send_sms(cfg: NotifyConfig, subject: str, body: str) -> None:
-    text = body[:300]
-    for to in cfg.sms_to:
-        vals = _sms_values(cfg, to, text)
-        url = _fill(cfg.sms_url, vals, lambda s: quote(s, safe=""))
-        if cfg.sms_method == "GET":
-            _http(cfg, "GET", url)
-        elif cfg.sms_body.lstrip().startswith(("{", "[")):
-            data = _fill(cfg.sms_body, vals, lambda s: json.dumps(s, ensure_ascii=False)[1:-1])
-            _http(cfg, "POST", url, content=data.encode("utf-8"), headers={"Content-Type": "application/json"})
+def _send_sms(cfg: NotifyConfig, subject: str, body: str, nid: int = 0) -> None:
+    """Every number is tried, also after one that failed; the first error is reported."""
+    error: Exception | None = None
+    for to in _still_to(nid, cfg.sms_to):
+        try:
+            _send_one_sms(cfg, to, body[:300])
+        except (NotifyError, OSError, httpx.HTTPError) as exc:
+            error = error or exc
         else:
-            data = _fill(cfg.sms_body, vals, lambda s: quote(s, safe=""))
-            _http(cfg, "POST", url, content=data.encode("ascii", "ignore"),
-                  headers={"Content-Type": "application/x-www-form-urlencoded"})
+            if nid:
+                _got.setdefault(nid, set()).add(to)
+    if error is not None:
+        raise error
+
+
+def _send_one_sms(cfg: NotifyConfig, to: str, text: str) -> None:
+    vals = _sms_values(cfg, to, text)
+    url = _fill(cfg.sms_url, vals, lambda s: quote(s, safe=""))
+    if cfg.sms_method == "GET":
+        _http(cfg, "GET", url)
+    elif cfg.sms_body.lstrip().startswith(("{", "[")):
+        data = _fill(cfg.sms_body, vals, lambda s: json.dumps(s, ensure_ascii=False)[1:-1])
+        _http(cfg, "POST", url, content=data.encode("utf-8"), headers={"Content-Type": "application/json"})
+    else:
+        data = _fill(cfg.sms_body, vals, lambda s: quote(s, safe=""))
+        _http(cfg, "POST", url, content=data.encode("ascii", "ignore"),
+              headers={"Content-Type": "application/x-www-form-urlencoded"})
 
 
 def _send_webhook(cfg: NotifyConfig, row: dict[str, Any]) -> None:
@@ -289,9 +315,9 @@ def deliver(channel: str, row: dict[str, Any], cfg: NotifyConfig | None = None) 
         raise NotifyError("not_set", "not configured: " + ", ".join(missing(cfg, channel)))
     try:
         if channel == "email":
-            _send_email(cfg, row["subject"], row["body"])
+            _send_email(cfg, row["subject"], row["body"], int(row.get("id") or 0))
         elif channel == "sms":
-            _send_sms(cfg, row["subject"], row["body"])
+            _send_sms(cfg, row["subject"], row["body"], int(row.get("id") or 0))
         else:
             _send_webhook(cfg, row)
     except NotifyError:
@@ -342,6 +368,9 @@ def tick() -> dict[str, int]:
                     row.next_try_at = _now() + timedelta(minutes=wait)
                     if row.next_try_at - (_aware(row.created_at) or now) > GIVE_UP:
                         row.status = "failed"
+                if row.status != "queued":
+                    _got.pop(nid, None)
+                if err is not None:
                     log.warning("alert message by %s not sent (%s)", channel, err.kind)
                 db.commit()
     finally:

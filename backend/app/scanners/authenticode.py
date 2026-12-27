@@ -36,6 +36,8 @@ SPC_INDIRECT = "1.3.6.1.4.1.311.2.1.4"
 TST_INFO = "1.2.840.113549.1.9.16.1.4"
 A_CONTENT_TYPE, A_DIGEST = "1.2.840.113549.1.9.3", "1.2.840.113549.1.9.4"
 U_TIMESTAMP = "1.3.6.1.4.1.311.3.3.1"
+# the only additions Windows' own tools make after signing: time stamps (new and old form) and a second signature
+U_KNOWN = {U_TIMESTAMP, "1.2.840.113549.1.9.6", "1.3.6.1.4.1.311.2.4.1"}
 EKU_CODE, EKU_TIME = "1.3.6.1.5.5.7.3.3", "1.3.6.1.5.5.7.3.8"
 
 
@@ -233,7 +235,10 @@ def signed_message(der: bytes, content_type: str, usage: str) -> Signed:
     if len(si) > 6 and si[6].tag == 0xA1:
         for a in si[6].children():
             kv = a.children()
-            unsigned.setdefault(_want(kv, 0, 6).oid(), []).extend(_want(kv, 1, 0x31).children())
+            oid = _want(kv, 0, 6).oid()
+            if usage == EKU_CODE and oid not in U_KNOWN:  # nothing protects these: text for an installer could hide here
+                raise Bad("unsupported", "something unknown was added to the signature")
+            unsigned.setdefault(oid, []).extend(_want(kv, 1, 0x31).children())
     others = [c for c in certs if c is not leaf]
     return Signed(leaf, _find_issuer(leaf, others), inner.value, sig, unsigned, others)
 

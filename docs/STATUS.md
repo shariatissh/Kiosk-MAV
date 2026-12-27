@@ -4,9 +4,14 @@ Read this before a customer installation. این صفحه را پیش از نص�
 
 ## What is verified / چه چیزی آزموده شده
 
-- **Automated tests**: about 800 tests (API, pipeline, policy, roles, guide split, setup, central console,
+- **Automated tests**: about 1000 tests (API, pipeline, policy, roles, guide split, setup, central console,
   MAV, installer scripts, security regressions, and since 2.17 the pages in a real Chromium) run on every change in GitHub Actions. They use simulated drives,
   a simulated antivirus engine and no systemd, so they prove the logic, not the hardware integration.
+- **Real installations of 2.17** (Ubuntu 24.04 with systemd and nginx in containers, 2026-12-27): fresh installs of a
+  kiosk, a console and a web scan server; 2.16.0 upgraded to a signed 2.17.0, rolled back and upgraded again;
+  `--force`; an encrypted backup downloaded, uploaded and restored; a kiosk connected to the console through nginx
+  mTLS on 8443 and upgraded from the console; a release that cannot start (the kiosk went back by itself, the console
+  stopped the upgrade); File test with a real clamd; the uninstaller. Not there: USB, USBGuard, a screen, Incus containers.
 - **On a real kiosk**: the base kiosk of 2.2–2.3 has run on real hardware; issues found there were fixed
   (2.2.2 fresh-install problems, 2.3.3 ClamAV CDN refusal in Iran, 2.8.1 freshclam blocked by AppArmor from reading
   the update helper's temporary config).
@@ -18,10 +23,10 @@ Read this before a customer installation. این صفحه را پیش از نص�
 | Phones and cameras by cable (MTP, PTP) | 2.17 | tested with fake jmtpfs/gphotofs programs and a fake USB tree; try an Android phone and a camera on a real kiosk before turning it on for people |
 | Company sign-in (SSO) at the kiosk's own screen, LDAP two-step sign-in | 2.17 | tested with a fake LDAP server and a fake SSO server; try them with your own servers |
 | Wi-Fi and IPv6 from the panel, clock and host name | 2.17 | the files and commands for NetworkManager and netplan are tested, not a real wireless card |
-| Upgrades from the console, shared setup of a group, messages by e-mail, SMS and webhook | 2.17 | tested end to end with a real console process and the kiosk agent, a local mail server and web server; the upgrade itself with a fake upgrade program |
+| Upgrades from the console, shared setup of a group, messages by e-mail, SMS and webhook | 2.17 | the upgrade ran for real between a console and a kiosk (above); messages with a local mail server and web server, shared setup with a real console process and the kiosk agent |
 | Trusted publishers (Authenticode), rebuilt Office and PDF files | 2.17 | tested with programs signed by test certificates and documents made by LibreOffice; try files your organisation really receives |
-| Install role question and browser first-run setup | 2.4 / 2.5 | tested in automated tests and in a browser against a dev server only |
-| Central console: connect codes, mTLS on 8443 through nginx, signed profiles, lockdown, emergency codes, AV package distribution | 2.5 | the nginx mTLS path and the certificate renewal have not run between two real machines |
+| Install role question and browser first-run setup | 2.4 / 2.5 | the installer with `--role` and the first-run setup ran for real in 2.17 (above); the role question on a terminal only in tests |
+| Central console: connect codes, mTLS on 8443 through nginx, signed profiles, lockdown, emergency codes, AV package distribution | 2.5 | connecting through nginx mTLS ran for real in 2.17 (above); the certificate renewal and lockdown only in tests |
 | Hardening baseline and vulnerability assessment (central console) | 2.5.3 | checks run against a fake host tree and a sample OSV file in tests; not yet run with the full Ubuntu/Debian `all.zip` files or on a real kiosk with systemd |
 | Web MAV server (role mav) | 2.5 | upload limits through nginx (3 GB) not tried with real large files |
 | 2.5.1 menu and top-bar layout | 2.5.1 | checked in screenshots, not on the touch screen of a real kiosk |
