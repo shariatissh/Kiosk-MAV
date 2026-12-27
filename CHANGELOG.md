@@ -2,8 +2,7 @@
 
 ## 2.17.0
 
-**Everything found in the full review of 2.16** (Saeed, 2026-12-24 and 26: "all items must be solved, so well that a
-later review does not find this much again"). The numbers are those of the review report (1 to 99). See
+**Everything found in the full review of 2.16.** The numbers are those of the review report (1 to 99). See
 [docs/UPGRADE.md](docs/UPGRADE.md#upgrading-to-2170) before upgrading. Migration `0014_v217`.
 
 **Checking files**
@@ -52,6 +51,11 @@ later review does not find this much again"). The numbers are those of the revie
   destinations and antivirus choices** of a group. Fixed besides: cancelled and stopped transfers were counted as clean.
 
 **Installing and running**
+- Found by installing it for real, besides the report: the installer says "running" only after the service and the web
+  page answered; the web page also starts where IPv6 is switched off; `--no-usbguard` really leaves USBGuard off (the
+  Ubuntu package switched itself on and blocked new drives) and an upgrade does not switch it on; the uninstaller gets
+  the rules from before Kiosk-MAV back; a destination on this computer or on NFS can be under `/srv` or `/mnt` (the
+  service could not write there at all).
 - 13, 53, 54, 61: `upgrade --force` no longer deletes the running release; rollback checks its target first; old backups
   go; clearer commands. An upgrade no longer switches a kiosk with registered drives back to "any drive".
 - 50, 51, 89: **offline and signed releases**.

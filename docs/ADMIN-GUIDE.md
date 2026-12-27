@@ -128,7 +128,9 @@ start-up; an upload left half way after 2 minutes). One test runs at a time on t
   receipt next to the files** (2.11, off for new destinations; destinations from before 2.11 keep it on) writes
   `_SCAN_MANIFEST.json` and `.sig` into every transfer folder. Turn it on only where the archive runs
   `kiosk-mav-verify` or an audit needs the files there; everyday users (photographers, office staff) only see clutter.
-  The receipt is always kept on the kiosk either way.
+  The receipt is always kept on the kiosk either way. A local folder or a mounted NFS share must be under `/srv`,
+  `/mnt` or `/var/lib/kiosk-mav` and belong to the service (`sudo chown kiosk-mav: /srv/archive`); the service can
+  write nowhere else.
 - **Secure org storage** (kiosk only, under Transfer): a registered organisation drive per user (serial + marker
   signed with the kiosk key, writable only during that user's transfer) or a personal folder on a destination.
   One switch decides whether org drives also get the signed receipt; personal folders follow their destination.

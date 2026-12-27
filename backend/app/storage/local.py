@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import secrets
@@ -61,6 +62,12 @@ class LocalStorageDriver(BaseStorageDriver):
                 "message": f"Local staging path writable ({base}) — {free_gb:.1f} GB free",
                 "free_gb": round(free_gb, 2),
             }
+        except OSError as exc:
+            if exc.errno == errno.EROFS:
+                return {"ok": False, "message": f"{base} is read-only for Kiosk-MAV. Put the folder under /srv, /mnt or /var/lib/kiosk-mav"}
+            if exc.errno in (errno.EACCES, errno.EPERM):
+                return {"ok": False, "message": f"Kiosk-MAV may not write to {base}. Give it the folder: sudo chown kiosk-mav: {base}"}
+            return {"ok": False, "message": f"Local path test failed ({base}): {exc}"}
         except Exception as exc:
             return {"ok": False, "message": f"Local path test failed ({base}): {exc}"}
 

@@ -657,7 +657,7 @@ def tls_ownership_and_services() -> None:
         # 2.17: for every address and the name, valid 800 days (browsers refuse longer ones) and renewed by itself
         run_cmd([sys.executable, str(APP_ROOT / "system" / "bin" / "kiosk-mav-host"), "tls", "self-signed"], quiet=True)
         if not (crt_path.exists() and key_path.exists()):
-            console.print("[red]✗ The HTTPS certificate could not be made.[/red] See: sudo kiosk-mav-host tls self-signed")
+            console.print("[red]✗ The HTTPS certificate could not be made.[/red] See: sudo kiosk-mav-ctl host tls self-signed")
             sys.exit(1)
         console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
 

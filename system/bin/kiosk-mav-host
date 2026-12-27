@@ -242,11 +242,10 @@ def _activate(cert_pem: bytes, key_pem: bytes) -> None:
         return
     p = run("nginx", "-t", check=False)
     if p.returncode != 0:
+        if len(old) < 2:  # the first certificate: no nginx site uses it yet, so nginx complains about something else
+            return
         for path in (CRT, KEY):
-            if path in old:
-                write(path, old[path], 0o600 if path == KEY else 0o644)
-            else:
-                path.unlink(missing_ok=True)
+            write(path, old[path], 0o600 if path == KEY else 0o644)
         raise HostError(f"NGINX: the web server refused the certificate; the one before stays ({(p.stderr or '').strip()[-200:]})")
     run("systemctl", "reload-or-restart", "nginx.service")
 

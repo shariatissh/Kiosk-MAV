@@ -815,3 +815,30 @@ def test_without_usbguard_means_really_off(monkeypatch, tmp_path):
     monkeypatch.setattr(installer, "run_cmd", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0, stdout="", stderr=""))
     installer.base_usb_and_screen(SimpleNamespace(no_usbguard=True, kiosk_screen=False))
     assert ["systemctl", "disable", "--now", "usbguard.service"] in calls
+
+
+def test_the_first_certificate_is_made_even_when_nginx_has_another_fault(host):
+    """A fresh computer without IPv6: nginx's own default site fails, and no certificate was ever made."""
+    for f in ("kiosk-mav.crt", "kiosk-mav.key"):
+        (host["tls"] / f).unlink(missing_ok=True)
+    r = host["run"]("tls", "self-signed", KMAV_HOST_FAIL="nginx")
+    assert r.returncode == 0, r.stderr
+    assert (host["tls"] / "kiosk-mav.crt").exists() and (host["tls"] / "kiosk-mav.key").exists()
+
+
+def test_a_local_destination_says_why_it_cannot_be_written(tmp_path, monkeypatch):
+    import errno
+
+    from backend.app.storage.local import LocalStorageDriver
+
+    unit = (ROOT / "system/systemd/kiosk-mav.service").read_text()
+    assert "ReadWritePaths=-/srv -/mnt" in unit and "ProtectSystem=strict" in unit
+    drv = LocalStorageDriver("a", {"base_path": str(tmp_path / "a")})
+    assert drv.test_connection()["ok"]
+    for code, says in ((errno.EROFS, "under /srv, /mnt"), (errno.EACCES, "chown kiosk-mav:")):
+        def refuse(self, *a, _c=code, **k):
+            raise OSError(_c, "x")
+
+        monkeypatch.setattr(Path, "write_bytes", refuse)
+        got = drv.test_connection()
+        assert not got["ok"] and says in got["message"]

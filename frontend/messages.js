@@ -871,6 +871,8 @@
   ["حافظه جدا نشد: {1}", "Safe eject failed: {1}"],
   ["برنامه کمکی سیستم برای جدا کردن حافظه در دسترس نیست: {1}", "Privileged helper unavailable for safe eject: {1}"],
   ["پوشه محلی قابل نوشتن است ({1})؛ {2} گیگابایت آزاد", "Local staging path writable ({1}) — {2} GB free"],
+  ["پوشه «{1}» برای Kiosk-MAV فقط خواندنی است. پوشه مقصد را زیر ‎/srv، ‎/mnt یا ‎/var/lib/kiosk-mav بسازید.", "{1} is read-only for Kiosk-MAV. Put the folder under /srv, /mnt or /var/lib/kiosk-mav"],
+  ["‏Kiosk-MAV اجازه نوشتن در «{1}» را ندارد. مالک پوشه را عوض کنید: sudo chown kiosk-mav: {2}", "Kiosk-MAV may not write to {1}. Give it the folder: sudo chown kiosk-mav: {2}"],
   ["آزمایش پوشه محلی انجام نشد ({1}): {2}", "Local path test failed ({1}): {2}"],
   ["مسیر «{1}» به سرور NFS وصل نیست؛ اول آن را وصل کنید.", "Path '{1}' is not currently mounted as NFS! Mount the NFS export first (or set require_nfs_mount=false for testing)."],
   ["سرور SFTP {1}:{2} درست کار می‌کند (کلید سرور و نوشتن آزمایشی تأیید شد)", "SFTP {1}:{2} verified (pinned host key, read-back SHA-256 OK)"],

@@ -1381,6 +1381,7 @@
             T("رسید در هر حال در کیوسک نگه داشته می‌شود؛ از **انتقال‌ها** با **دریافت رسید امضاشده** هر وقت لازم شد آن را بگیرید ([[reports]]). روشن و خاموش کردن فقط روی انتقال‌های بعدی اثر دارد و در **رویدادهای سیستم** (admin.destination_updated) ثبت می‌شود.", "The receipt is always kept on the kiosk; download it from **Transfers** with **Download signed receipt** whenever needed ([[reports]]). The switch affects later transfers only and is logged in **System events** (admin.destination_updated)."),
             T("مقصدهایی که پیش از نسخه ۲.۱۱ ساخته شده‌اند، بعد از به‌روزرسانی مثل قبل رسید را کنار فایل‌ها می‌نویسند تا چیزی بی‌خبر عوض نشود. اگر لازم ندارید، برای هر کدام خاموشش کنید. مقصدهایی که این گزینه برایشان روشن است در فهرست برچسب **رسید امضاشده در پوشه** دارند.", "Destinations created before 2.11 keep writing the receipt after the upgrade, so nothing changes without you knowing. Turn it off for each one that does not need it. Destinations with it on carry the **Signed receipt in folder** label in the list."),
             T("حسابی که کیوسک با آن به مقصد وصل می‌شود فقط باید اجازه نوشتن داشته باشد، نه خواندن یا پاک کردن.", "The destination's service account should only be able to write, not read or delete."),
+            T("**پوشه محلی** و پوشه وصل‌شده **NFS** باید زیر ‎/srv، ‎/mnt یا ‎/var/lib/kiosk-mav باشند؛ برنامه جای دیگری از این دستگاه نمی‌تواند چیزی بنویسد. پوشه را بسازید و به برنامه بدهید: sudo mkdir -p /srv/archive && sudo chown kiosk-mav: /srv/archive", "A **local folder** or a mounted **NFS** share must be under /srv, /mnt or /var/lib/kiosk-mav; the program can write nowhere else on this computer. Make the folder and hand it over: sudo mkdir -p /srv/archive && sudo chown kiosk-mav: /srv/archive"),
             T("با حذف مقصد، فایل‌هایی که قبلاً کپی شده‌اند سر جایشان می‌مانند.", "Deleting a destination leaves the files already copied where they are."),
             T("حافظه امن سازمانی اینجا فهرست نمی‌شود؛ آن را در **انتقال › حافظه امن سازمانی** برای هر کاربر تعیین کنید. پوشه شخصی کاربران روی یکی از همین مقصدها ساخته می‌شود ([[secure-storage-admin]]).", "Secure org storage is not listed here; set it per user under **Transfer › Secure org storage**. Users' personal folders live on one of these destinations ([[secure-storage-admin]])."),
             T("رمز ذخیره‌شده مقصد دیده نمی‌شود. خالی گذاشتن کادر آن را نگه می‌دارد و **رمز ذخیره‌شده پاک شود** پاکش می‌کند.", "A destination's saved password is never shown. An empty field keeps it, and **Delete the saved password** removes it."),
@@ -2005,10 +2006,11 @@
           steps: [
             T("**ویرایش** را بزنید و نشانی سرور، نام پوشه اشتراکی و حسابی را که کیوسک با آن وصل می‌شود بررسی کنید.", "Tap **Edit** and check the server address, share name and service account."),
             T("مطمئن شوید این حساب اجازه نوشتن در پوشه مقصد را دارد.", "Make sure the service account may write to the destination folder."),
+            T("برای پوشه محلی یا NFS، جای پوشه و مالک آن را ببینید ([[destinations]]).", "For a local folder or NFS, check where the folder is and who owns it ([[destinations]])."),
             T("دوباره **آزمایش اتصال** را بزنید.", "Tap **Test connection** again."),
           ],
           example: T("رمز حسابی که کیوسک با آن به NAS وصل می‌شد عوض شده بود. رضا رمز تازه را در مقصد نوشت و اتصال درست شد.", "The NAS service account's password had changed. Reza entered the new one and the connection worked."),
-          keywords: T("مقصد اتصال ناموفق smb sftp دسترسی", "destination connection failed smb sftp permission"),
+          keywords: T("مقصد اتصال ناموفق smb sftp nfs دسترسی فقط خواندنی chown", "destination connection failed smb sftp nfs permission read-only chown"),
         },
         {
           id: "p-receipt", who: "admin", title: T("kiosk-mav-verify می‌گوید _SCAN_MANIFEST.json پیدا نشد", "kiosk-mav-verify says _SCAN_MANIFEST.json was not found"),
