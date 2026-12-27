@@ -83,6 +83,7 @@ def seed(role: str, base: Path) -> None:
         db.commit()
         if role == "kiosk":
             _seed_transfers(db, M, base / "usb")
+            _seed_software(db, M)
     db.commit()
     db.close()
 
@@ -105,6 +106,21 @@ def _seed_transfers(db, M, usb: Path) -> None:  # type: ignore[no-untyped-def]
     (usb / "خبر/fake.jpg").write_bytes(b"MZ\x90\0" + b"\0" * 300)
     transfer("TX-A3", "گزارش میدانی")
     (usb / "خبر/fake.jpg").unlink()
+
+
+def _seed_software(db, M) -> None:  # type: ignore[no-untyped-def]
+    """A signed program that waits for an administrator."""
+    M.seed_default_roles()
+    role = db.query(M.RoleProfile).filter(M.RoleProfile.name == "user").one()
+    role.software_action = "approved"
+    check = {"state": "valid", "publisher": "Example Software GmbH", "country": "DE", "registration": "HRB 1", "issuer": "Example Code Signing CA", "issuer_key": "ab" * 32,
+             "valid_until": "2028-01-01", "signed_at": "2026-11-02T10:00:00Z", "time_authority": "Example Time Stamping", "time_key": "cd" * 32, "known": True}
+    db.add(M.SoftwareRequest(code="R-7KQ2MA", session_id="TX-A1", sha256="5e" * 32, file_name="ToolSetup-4.2.exe", rel_path="ToolSetup-4.2.exe", size_bytes=48_300_000, username="sara",
+                             user_role="user", destination_id=1, destination_name="آرشیو خبر", project_name="ابزار تدوین", reason="نصب روی رایانه تدوین",
+                             scan_json=json.dumps([{"engine": e, "verdict": "clean"} for e in ("ClamAV", "Kaspersky", "ESET")]),
+                             info_json=json.dumps({"kind": "pe", "version": {"ProductName": "Tool", "ProductVersion": "4.2", "CompanyName": "Example Software GmbH"},
+                                                   "signature": {"state": "named", "publisher": "Example Software GmbH", "check": check}}),
+                             expires_at=datetime.now(timezone.utc) + timedelta(days=7)))
 
 
 def _seed_console(db, M) -> None:  # type: ignore[no-untyped-def]

@@ -904,7 +904,9 @@ function rerenderFlow() {
 }
 
 function stepsBar(step) {
-  return `<div class="steps" aria-label="${L(`مرحله ${num(step)} از ۵`, `Step ${step} of 5`)}">${STEP_NAMES().map((n, i) =>
+  const names = S.flow?.check ? [STEP_NAMES()[0], STEP_NAMES()[1], L("فقط بررسی", "Check only")] : STEP_NAMES();
+  if (S.flow?.check) step = Math.min(step, 3);
+  return `<div class="steps" aria-label="${L(`مرحله ${num(step)} از ${num(names.length)}`, `Step ${step} of ${names.length}`)}">${names.map((n, i) =>
     `<div class="s ${i + 1 < step ? "done" : i + 1 === step ? "now" : ""}" ${i + 1 === step ? 'aria-current="step"' : ""}><div class="bar"></div><div class="lbl">${esc(n)}</div></div>`).join("")}</div>`;
 }
 function actionBar({ back, info = "", primary, primaryId = "next-btn", primaryDisabled = false, extra = "" }) {
@@ -960,6 +962,10 @@ async function loadDests() {
 
 /* ---- gate: transfers are blocked until the antivirus engines are healthy ---- */
 function gateBlocked(g) {
+  if (g.upgrading) return `<div class="flow"><div class="result warn" style="margin-top:24px"><div class="r-icon">${ic("refresh")}</div>
+      <div class="r-title">${L("کیوسک در حال ارتقاست", "The kiosk is being upgraded")}</div>
+      <div class="r-text">${L("چند دقیقه صبر کنید؛ خودش دوباره آماده می‌شود و لازم نیست کاری بکنید. کیوسک را خاموش نکنید.", "Wait a few minutes; it comes back by itself. Do not turn the kiosk off.")}</div>
+      <div class="r-actions"><button type="button" class="btn btn-secondary" id="gate-retry">${ic("refresh")}<span>${L("بررسی دوباره", "Check again")}</span></button></div></div></div>`;
   const sick = (g.engines || []).filter((e) => !e.healthy);
   return `<div class="flow"><div class="result warn" style="margin-top:24px">
       <div class="r-icon">${ic("shield-alert")}</div>
@@ -988,6 +994,7 @@ const MEDIA_CAPS = () => ({
   luks: ["LUKS", L("حافظه‌های رمزگذاری‌شده لینوکس", "Encrypted Linux drives")],
   ext_xfs_btrfs: ["ext4, XFS, Btrfs", L("حافظه‌های لینوکسی", "Linux drives")],
   optical: ["CD / DVD / Blu-ray", L("دیسک‌های داده (ISO9660 و UDF)", "Data discs (ISO9660 and UDF)")],
+  phones: [L("گوشی و دوربین با کابل", "Phones and cameras by cable"), L("به طور پیش‌فرض خاموش است. روی خود دستگاه روشن می‌شود:", "Off by default. Turned on at the device itself:")],
   external_nvme: [L("NVMe تاندربولت / USB4", "Thunderbolt / USB4 NVMe"), L("برای امنیت، به طور پیش‌فرض کار نمی‌کند، چون این نوع اتصال می‌تواند مستقیم به حافظه داخلی کیوسک دسترسی پیدا کند. NVMe در قاب USB همیشه کار می‌کند.", "Off by default for security (these devices get direct memory access). NVMe in a USB enclosure always works.")],
 });
 /* ---- step 1: drive ---- */
@@ -998,6 +1005,8 @@ const DEVICE_KINDS = () => ({
   hdd: { icon: "drive", name: L("هارد بیرونی", "External hard disk") },
   card: { icon: "card", name: L("کارت حافظه", "Memory card") },
   optical: { icon: "disc", name: L("دیسک نوری", "Optical disc") },
+  phone: { icon: "phone", name: L("گوشی", "Phone") },
+  camera: { icon: "camera", name: L("دوربین", "Camera") },
   mock: { icon: "usb", name: L("حافظه آزمایشی", "Test drive") },
 });
 function deviceRow(d, f) {
@@ -1005,7 +1014,7 @@ function deviceRow(d, f) {
   const locked = d.status === "locked";
   const org = d.org_drive;
   const unsupported = d.status === "unsupported" || !!org;
-  const meta = [kind.name, d.filesystem_label, bytes(d.size_bytes), [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
+  const meta = [kind.name, d.filesystem_label, d.size_bytes ? bytes(d.size_bytes) : "", [d.vendor, d.model].filter(Boolean).join(" ")].filter(Boolean).map(esc).join(" · ");
   const lockText = d.encryption === "bitlocker" ? L("رمزگذاری‌شده با BitLocker؛ برای باز کردن بزنید", "Encrypted with BitLocker. Tap to unlock")
     : L("رمزگذاری‌شده؛ برای باز کردن بزنید", "Encrypted. Tap to unlock");
   const status = org ? `<div class="d-state off">${ic("shield", "ic-sm")}<span>${org.mine
@@ -1190,6 +1199,8 @@ function stepFiles() {
         <span class="c-text" style="display:block">${L("پوشه‌ها یا فایل‌های مشخص را از هر جای حافظه انتخاب کنید.", "Pick folders or files from anywhere on the drive.")}</span></span></button>
     </div>`;
   if (f.mode === "pick") html += `<div style="margin-top:16px">${browserHtml()}</div>`;
+  if (f.gate?.check_only) html += `<div class="group" style="margin-top:16px"><button type="button" class="item" id="only-check"><span class="item-icon">${ic("scan", "ic-sm")}</span><span class="grow"><span class="item-title" style="display:block">${f.mode === "pick" && pickedN ? L("فقط بررسی انتخاب‌شده‌ها، بدون انتقال", "Only check what I picked, no transfer") : L("فقط بررسی کل حافظه، بدون انتقال", "Only check the whole drive, no transfer")}</span>
+      <span class="item-sub">${L("ببینید چیز خطرناکی روی این حافظه هست یا نه. چیزی جایی فرستاده نمی‌شود و حافظه تغییر نمی‌کند.", "See whether something dangerous is on this drive. Nothing is sent anywhere and the drive is not changed.")}</span></span>${ic("chev-left", "flip faint")}</button></div>`;
   html += formatsLine + missingLine(f);
   const info = f.mode === "pick"
     ? (pickedN ? L(`<strong>${num(pickedN)}</strong> مورد انتخاب شد`, `<strong>${pickedN}</strong> selected`) : L("هنوز چیزی انتخاب نشده", "Nothing selected yet"))
@@ -1204,6 +1215,7 @@ function stepFiles() {
         rerenderFlow();
       }));
       bindBrowser(root);
+      $("#only-check", root)?.addEventListener("click", (e) => startCheck(e.currentTarget));
       if ($("#op-fmt-q", root)) bindSearchField(root, "op-fmt-q", (v) => {
         const q = fold(v); let n = 0;
         $$("#op-fmt [data-x]", root).forEach((c) => { const ok = !q || c.dataset.x.includes(q); c.classList.toggle("hidden", !ok); if (ok) n++; });
@@ -1365,6 +1377,18 @@ function liveText(mode) {
       ["valid", L("مجاز", "allowed"), "tint"], ["blocked", L("منتقل نمی‌شود", "won't transfer"), "warn"],
       ["spoofed", L("جعلی", "disguised"), "err"],
     ],
+  } : mode === "check" ? {
+    phases: [
+      { id: "list", icon: "folder", t: L("فهرست فایل‌ها", "Listing files") },
+      { id: "precheck", icon: "file-type", t: L("بررسی محتوا", "Checking contents") },
+      { id: "scan", icon: "shield", t: L("بررسی با آنتی‌ویروس‌ها", "Antivirus check") },
+      { id: "done", icon: "check-circle", t: L("نتیجه", "Result") },
+    ],
+    bins: [L("سالم", "Clean"), L("سالم، برای شما غیرمجاز", "Clean, not allowed for you"), L("آلوده یا جعلی", "Infected or disguised")],
+    stats: [
+      ["clean", L("سالم", "clean"), "ok"], ["blocked", L("سالم ولی غیرمجاز", "clean, not allowed"), "warn"],
+      ["threat", L("آلوده یا جعلی", "infected or disguised"), "err"], ["missed", L("بررسی نشد", "not checked"), "warn"],
+    ],
   } : {
     phases: [
       { id: "list", icon: "folder", t: L("فهرست فایل‌ها", "Listing files") },
@@ -1384,6 +1408,9 @@ function liveKind(mode, k) {
   const map = mode === "review" ? {
     valid: ["ok", L("مجاز", "Allowed"), "tint"], blocked: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
     spoofed: ["err", L("جعلی", "Disguised"), "err"], archive: ["", L("فایل فشرده باز شد", "Archive opened"), ""],
+  } : mode === "check" ? {
+    clean: ["ok", L("سالم", "Clean"), "ok"], blocked_policy: ["warn", L("سالم، غیرمجاز", "Clean, not allowed"), "warn"], spoofed: ["err", L("جعلی", "Disguised"), "err"],
+    infected: ["err", L("آلوده", "Infected"), "err"], skipped_junk: ["", L("فایل سیستمی", "System file"), ""], scan_error: ["warn", L("بررسی نشد", "Not checked"), "warn"],
   } : {
     clean: ["ok", L("سالم، منتقل شد", "Clean, sent"), "ok"], blocked_policy: ["warn", L("منتقل نمی‌شود", "Won't transfer"), "warn"],
     spoofed: ["err", L("جعلی", "Disguised"), "err"], infected: ["err", L("آلوده", "Infected"), "err"],
@@ -1421,7 +1448,7 @@ function liveBuild(lv) {
       <div class="lv-feed-head"><span class="lv-feed-title">${L("نتیجهٔ هر فایل، همین لحظه", "Each file's result, as it happens")}</span>
         <div class="seg lv-tabs" role="tablist">
           <button type="button" role="tab" data-lt="all" aria-selected="true">${L("همه", "All")}</button>
-          <button type="button" role="tab" data-lt="out" aria-selected="false">${L("منتقل نمی‌شوند", "Left out")} <span data-ltn="out"></span></button>
+          <button type="button" role="tab" data-lt="out" aria-selected="false">${lv.mode === "check" ? L("بقیه", "Others") : L("منتقل نمی‌شوند", "Left out")} <span data-ltn="out"></span></button>
           <button type="button" role="tab" data-lt="threat" aria-selected="false">${L("خطرناک", "Threats")} <span data-ltn="threat"></span></button>
         </div></div>
       <div class="lv-list" data-k="list"></div>
@@ -1485,6 +1512,7 @@ function liveDrawFeed(lv, force) {
     rows.push(`<div class="lv-row ${lane ? "l-" + lane : ""}${x.seq > (lv.shownSeq || 0) ? " fresh" : ""}"><span class="lv-dot"></span><span class="lv-row-main"><span class="lv-row-p mono">${esc(x.path)}</span>${x.reason ? `<span class="lv-why">${esc(x.reason)}</span>` : ""}</span><span class="chip ${chip}">${esc(label)}</span></div>`);
   }
   const empty = lv.tab === "all" ? (lv.mode === "review" ? L("هنوز فایلی بررسی نشده است.", "No file checked yet.") : L("هنوز فایلی تمام نشده است.", "No file finished yet."))
+    : lv.tab === "out" && lv.mode === "check" ? L("تا این لحظه همه فایل‌ها سالم و مجازند.", "So far every file is clean and allowed.")
     : lv.tab === "out" ? L("تا این لحظه همهٔ فایل‌ها قابل انتقال بوده‌اند.", "So far every file can be transferred.")
       : L("تا این لحظه فایل خطرناکی پیدا نشده است.", "No threat so far.");
   box.innerHTML = rows.join("") || `<div class="lv-empty">${esc(empty)}</div>`;
@@ -1610,8 +1638,9 @@ function liveRenderTransfer(lv) {
   }
   setText(lv.el, "[data-k=meter]", parts.join(" · "));
   const threat = (p.infected_files || 0);
-  liveStats(lv, { clean: p.clean_files || 0, blocked: p.blocked_policy_files || 0, threat, junk: p.skipped_junk_files || 0 });
-  setText(lv.el, '[data-ltn="out"]', p.blocked_policy_files ? `(${num(p.blocked_policy_files)})` : "");
+  liveStats(lv, { clean: p.clean_files || 0, blocked: p.blocked_policy_files || 0, threat, junk: p.skipped_junk_files || 0, missed: p.unchecked_files || 0 });
+  const others = (p.blocked_policy_files || 0) + (p.unchecked_files || 0);
+  setText(lv.el, '[data-ltn="out"]', others ? `(${num(others)})` : "");
   setText(lv.el, '[data-ltn="threat"]', threat ? `(${num(threat)})` : "");
 }
 
@@ -1848,6 +1877,48 @@ async function startTransfer(btn) {
   });
 }
 
+/* 2.17: every antivirus looks at the drive and nothing is transferred (pipeline/check.py) */
+async function startCheck(btn) {
+  const f = S.flow;
+  btn.disabled = true;
+  try {
+    const t = await withPending(L("در حال شروع…", "Starting…"), () => api("/api/transfers/check", { method: "POST", json: { device_id: f.deviceId, selected_paths: f.mode === "pick" ? Array.from(f.picked) : [] } }));
+    Object.assign(f, { txId: t.id, step: 5, check: true, live: t, log: [], finished: false, missing: "", tv: newLive("check") });
+    stopTimers();
+    openLive(t.id);
+    rerenderFlow();
+  } catch (err) { btn.disabled = false; if (!handleLocked(err)) toast(err.message, "err"); }
+}
+function checkResult(p) {
+  const f = S.flow; const st = p.status;
+  const bad = p.infected_files || 0;
+  const missed = p.unchecked_files ?? Math.max(0, (p.total_files || 0) - (p.clean_files || 0) - (p.blocked_policy_files || 0) - (p.skipped_junk_files || 0) - bad);
+  let kind = "ok", icon = "check", title = L("فایل خطرناکی پیدا نشد", "Nothing dangerous was found"), text = L(`هر ${num(p.total_files)} فایل با آنتی‌ویروس‌ها بررسی شد.`, `All ${p.total_files} files were checked by the antivirus engines.`);
+  if (st === "aborted_user") { kind = "warn"; icon = "x"; title = L("بررسی لغو شد", "Check cancelled"); text = L("همه فایل‌ها بررسی نشده‌اند.", "Not every file was checked."); }
+  else if (st !== "completed") { kind = "err"; icon = "octagon"; title = L("بررسی انجام نشد", "The check failed"); text = esc(p.message || ""); }
+  if (bad) { kind = "err"; icon = "bug"; title = L("این حافظه فایل خطرناک دارد", "This drive has dangerous files"); text = L(`${num(bad)} فایل آلوده یا جعلی است. حافظه را به رایانه دیگری وصل نکنید و آن را به واحد فناوری اطلاعات تحویل دهید. کیوسک چیزی از روی حافظه پاک نکرده است.`, `${bad} file(s) are infected or disguised. Do not plug the drive into another computer; hand it to IT. The kiosk deleted nothing from it.`); }
+  else if (st === "completed" && missed) { kind = "warn"; icon = "alert"; title = L("بعضی فایل‌ها بررسی نشدند", "Some files were not checked"); text = L(`${num(missed)} فایل بررسی نشد (خوانده نشد یا برای کیوسک خیلی بزرگ بود)، پس نمی‌شود گفت همه حافظه سالم است. در بقیه چیز خطرناکی پیدا نشد.`, `${missed} file(s) could not be checked (unreadable, or too large for the kiosk), so the drive cannot be called clean. Nothing dangerous was found in the rest.`); }
+  if (st === "completed" && !bad && p.blocked_policy_files) text += " " + L(`نقش شما اجازه انتقال ${num(p.blocked_policy_files)} فایل را ندارد.`, `Your role may not transfer ${p.blocked_policy_files} of them.`);
+  const go = st === "completed" && !bad && p.clean_files > 0 && !f.ejected;
+  return {
+    html: `<div class="result ${kind}"><div class="r-icon">${ic(icon)}</div><div class="r-title">${title}</div><div class="r-text">${text}</div>
+        ${f.ejected ? `<div class="banner ok">${ic("check")}<div class="b-body"><div class="b-title">${L("حافظه را بردارید", "You can remove the drive")}</div></div></div>` : ""}
+        <div class="r-actions">
+          ${go ? `<button type="button" class="btn btn-primary btn-lg" id="chk-send">${ic("send")}<span>${L("انتقال فایل‌ها", "Transfer the files")}</span></button>` : ""}
+          ${!f.ejected ? `<button type="button" class="btn ${go ? "btn-secondary" : "btn-primary"} btn-lg" id="res-eject">${ic("eject")}<span>${L("جدا کردن امن حافظه", "Eject the drive")}</span></button>` : ""}
+          <button type="button" class="btn ${f.ejected ? "btn-primary" : "btn-quiet"} btn-lg" id="res-new">${L("بازگشت به شروع", "Back to the start")}</button>
+          <button type="button" class="btn btn-quiet btn-lg" id="res-out">${ic("logout")}<span>${L("خروج", "Sign out")}</span></button></div></div>
+      ${transferFilesLink(f.txId)}`,
+    bind() {
+      $("#chk-send")?.addEventListener("click", () => { Object.assign(f, { check: false, txId: null, live: null, tv: null, finished: false, step: 2, review: null }); rerenderFlow(); loadGate(true); });
+      $("#res-eject")?.addEventListener("click", (e) => ejectDevice(f.deviceId, e.currentTarget).then(() => rerenderFlow()));
+      $("#res-new").addEventListener("click", () => { S.flow = null; rerenderFlow(); });
+      $("#res-out").addEventListener("click", signOut);
+      $("#res-details")?.addEventListener("click", () => showTransfer(f.txId));
+    },
+  };
+}
+
 /* ---- step 5: live progress and result ---- */
 function openLive(id) {
   const f = S.flow;
@@ -1876,7 +1947,7 @@ async function pollLive(id) {
 function onLive(p) {
   const f = S.flow; if (!f) return;
   f.live = Object.assign({}, f.live || {}, p);
-  if (!f.tv) f.tv = newLive("transfer");
+  if (!f.tv) f.tv = newLive(f.check ? "check" : "transfer");
   if (p.events) liveAddEvents(f.tv, p.events);
   else if (p.recent_event && !p.seq) liveAddEvents(f.tv, [Object.assign({ seq: f.tv.seq + 1 }, p.recent_event)]);
   f.tv.snap = f.live;
@@ -1886,7 +1957,7 @@ function onLive(p) {
     if (f.tv) f.tv.running = false;
     if (f.ws) { try { f.ws.close(1000); } catch { /* closed */ } }
     rerenderFlow();
-    if (p.status === "completed") loadHeldSoftware(f);
+    if (p.status === "completed" && !f.check) loadHeldSoftware(f);
     return;
   }
   if (S.view === "kiosk" && f.step === 5) updateLive();
@@ -1898,20 +1969,20 @@ function liveNumbers(p) {
 }
 function stepRun() {
   const f = S.flow; const p = f.live || {};
-  if (f.finished) return resultView(p);
+  if (f.finished) return f.check ? checkResult(p) : resultView(p);
   const { pct } = liveNumbers(p);
-  if (!f.tv) f.tv = newLive("transfer");
+  if (!f.tv) f.tv = newLive(f.check ? "check" : "transfer");
   return {
-    html: `${stepHead(L("در حال اسکن و انتقال", "Scanning and transferring"), L("هر فایل جدا کپی، بررسی و با همهٔ آنتی‌ویروس‌ها اسکن می‌شود و فقط اگر سالم بود، بدون هیچ تغییری در مقصد ذخیره می‌شود. تا پایان کار حافظه را بیرون نکشید.", "Each file is copied, checked and scanned by every antivirus engine, and only a clean file is saved, bit for bit. Do not remove the drive."))}
+    html: `${f.check ? stepHead(L("در حال بررسی حافظه", "Checking the drive"), L("همه آنتی‌ویروس‌ها تک‌تک فایل‌ها را بررسی می‌کنند. چیزی منتقل نمی‌شود. تا پایان کار حافظه را بیرون نکشید.", "Every antivirus checks each file. Nothing is transferred. Do not remove the drive until it is done.")) : stepHead(L("در حال اسکن و انتقال", "Scanning and transferring"), L("هر فایل جدا کپی، بررسی و با همهٔ آنتی‌ویروس‌ها اسکن می‌شود و فقط اگر سالم بود، بدون هیچ تغییری در مقصد ذخیره می‌شود. تا پایان کار حافظه را بیرون نکشید.", "Each file is copied, checked and scanned by every antivirus engine, and only a clean file is saved, bit for bit. Do not remove the drive."))}
       <div id="live-slot"></div>
       <details class="fold" style="margin-top:16px"><summary><span class="item-icon neutral">${ic("activity", "ic-sm")}</span><span class="grow item-title">${L("جزئیات فنی", "Technical details")}</span>${ic("chev-down", "chev")}</summary>
         <div class="fold-body" style="padding:12px 16px"><div class="small muted">${L("شماره انتقال", "Transfer ID")}: <span class="mono">${esc(f.txId)}</span></div>
           <div class="small muted" id="live-msg" style="margin-top:4px">${esc(p.message || "")}</div></div></details>`,
-    bar: { info: `<span class="num">${L(`${num(pct)}٪`, `${pct}%`)}</span>`, extra: `<button type="button" class="btn btn-danger-text" id="cancel-btn">${ic("x")}<span>${L("لغو انتقال", "Cancel transfer")}</span></button>` },
+    bar: { info: `<span class="num">${L(`${num(pct)}٪`, `${pct}%`)}</span>`, extra: `<button type="button" class="btn btn-danger-text" id="cancel-btn">${ic("x")}<span>${f.check ? L("لغو بررسی", "Cancel the check") : L("لغو انتقال", "Cancel transfer")}</span></button>` },
     bind(root) {
       liveMount(f.tv, $("#live-slot", root));
       $("#cancel-btn").addEventListener("click", async (e) => {
-        const ok = await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی هم که تا الان به مقصد رسیده‌اند پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
+        const ok = f.check || await confirmSheet({ title: L("انتقال لغو شود؟", "Cancel the transfer?"), text: L("فایل‌هایی هم که تا الان به مقصد رسیده‌اند پاک می‌شوند.", "Files already copied are removed from the destination too."), confirm: L("لغو انتقال", "Cancel transfer"), danger: true });
         if (!ok) return;
         await busy(e.currentTarget, L("در حال لغو…", "Cancelling…"), async () => {
           try { await api(`/api/transfers/${encodeURIComponent(f.txId)}/cancel`, { method: "POST" }); } catch (err) { toast(err.message, "err"); }
@@ -2032,7 +2103,8 @@ function transferFilesLink(id) {
 /* ==================================================================================== transfers (history) */
 function statusInfo(st, t = {}) {
   const map = {
-    completed: t.infected_files ? ["warn", L("با استثنا", "With exceptions"), "alert"] : ["ok", L("کامل شد", "Complete"), "check"],
+    completed: t.kind === "check" ? (t.infected_files ? ["err", L("فایل خطرناک دارد", "Has threats"), "bug"] : ["ok", L("بررسی شد", "Checked"), "scan"])
+      : t.infected_files ? ["warn", L("با استثنا", "With exceptions"), "alert"] : ["ok", L("کامل شد", "Complete"), "check"],
     running: ["tint", L("در حال انجام", "Running"), "activity"],
     queued: ["tint", L("در صف", "Queued"), "history"],
     pending: ["tint", L("در صف", "Queued"), "history"],
@@ -2047,7 +2119,7 @@ function statusInfo(st, t = {}) {
 function fileStatus(st) {
   return ({
     clean: ["ok", L("سالم", "Clean")], skipped_junk: ["", L("سیستمی", "System file")], blocked_policy: ["warn", L("غیرمجاز", "Not allowed")],
-    infected: ["err", L("آلوده", "Infected")], spoofed: ["err", L("جعلی", "Disguised")], error: ["err", L("خطا", "Error")],
+    infected: ["err", L("آلوده", "Infected")], spoofed: ["err", L("جعلی", "Disguised")], error: ["err", L("خطا", "Error")], scan_error: ["warn", L("بررسی نشد", "Not checked")],
     held_approval: ["warn", L("منتظر تأیید مدیر", "Waiting for approval")],
   })[st] || ["", st];
 }
@@ -2096,19 +2168,20 @@ async function showTransfer(id) {
     const [k, label] = statusInfo(t.status, t);
     const files = t.files || [];
     sheet({
-      title: t.project_name || L("انتقال", "Transfer"),
+      title: t.kind === "check" ? L("فقط بررسی، بدون انتقال", "Check only, no transfer") : t.project_name || L("انتقال", "Transfer"),
       sub: `${stateChip(k, label)} <span class="muted">${esc(when(t.started_at))}</span>`,
       wide: true,
       body: `
         <dl class="kv">
           <dt>${L("کاربر", "User")}</dt><dd>${esc(t.username)}</dd>
-          <dt>${L("مقصد", "Destination")}</dt><dd>${esc(t.destination_name)}${t.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(t.destination_path)}</div>` : ""}</dd>
+          ${t.kind === "check" ? "" : `<dt>${L("مقصد", "Destination")}</dt><dd>${esc(t.destination_name)}${t.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(t.destination_path)}</div>` : ""}</dd>`}
           <dt>${L("حافظه", "Drive")}</dt><dd>${esc([t.usb_vendor, t.usb_model].filter(Boolean).join(" "))} <span class="mono faint">${esc(t.usb_serial || "")}</span></dd>
           <dt>${L("نتیجه", "Result")}</dt><dd>${esc(said(t.status_message))}</dd>
           ${t.has_receipt && isAdmin() ? `<dt>${L("رسید امضاشده", "Signed receipt")}</dt><dd>${t.receipt_in_folder ? L("در پوشه مقصد هم ذخیره شده است.", "Also saved in the destination folder.") : L("فقط در کیوسک نگه داشته شده است (کنار فایل‌ها نیست).", "Kept on the kiosk only (not next to the files).")}
             <div style="margin-top:6px"><button type="button" class="btn btn-secondary btn-sm" id="tx-receipt">${ic("download", "ic-sm")}<span>${L("دریافت رسید امضاشده", "Download signed receipt")}</span></button></div></dd>` : ""}
           <dt>${L("شناسه", "ID")}</dt><dd class="mono">${esc(t.id)}</dd>
         </dl>
+        ${(t.released_files || []).length ? `<div class="group" style="margin-bottom:12px">${t.released_files.map((r) => `<div class="item"><span class="item-icon ok">${ic("check", "ic-sm")}</span><div class="grow" style="min-width:0"><div class="item-title">${L("بعداً از قرنطینه آزاد شد و به مقصد رسید", "Released from quarantine later and delivered")}</div><div class="item-sub mono ltr" style="overflow-wrap:anywhere">${esc(r.path)}</div>${r.destination_path ? `<div class="path-box" style="margin-top:6px">${esc(r.destination_path)}</div>` : ""}</div></div>`).join("")}</div>` : ""}
         ${(t.software_requests || []).length ? `<div class="group" style="margin-bottom:12px">${t.software_requests.map(swRequestRow).join("")}</div>` : ""}
         <div class="table-card" style="box-shadow:none;border:0.5px solid var(--line)"><div class="table-scroll"><table class="table">
           <thead><tr><th>${L("فایل", "File")}</th><th>${L("وضعیت", "Status")}</th><th>${L("نتیجه بررسی", "Check result")}</th></tr></thead>
@@ -2117,8 +2190,11 @@ async function showTransfer(id) {
             const eng = (x.scan_results || []).map((r) => `${r.engine_name}: ${ftEngLabel(r.verdict)}${r.threat_name ? ` (${r.threat_name})` : ""}`).join(" · ");
             const cnote = x.status === "clean" && (x.reason || "").includes(" | ") ? x.reason.split(" | ").slice(1).map(said).join(" | ") : "";  // 2.12: content note
             return `<tr><td class="mono small" style="max-width:320px;overflow-wrap:anywhere">${esc(x.relative_path)}</td><td>${stateChip(fk, fl)}</td><td class="small muted">${esc(x.status === "clean" ? eng || said(x.reason) : [said(x.reason), eng].filter(Boolean).join(" · "))}${cnote ? `<div>${ic("info", "ic-sm")} ${esc(cnote)}</div>` : ""}</td></tr>`;
-          }).join("") || `<tr><td colspan="3" class="muted">${L("فایلی ثبت نشده", "No files recorded")}</td></tr>`}</tbody></table></div></div>`,
+          }).join("") || `<tr><td colspan="3" class="muted">${L("فایلی ثبت نشده", "No files recorded")}</td></tr>`}</tbody></table></div></div>
+        ${t.files_total > files.length ? `<p class="small muted">${L(`${num(files.length)} فایل اول از ${num(t.files_total)} فایل.`, `The first ${files.length} of ${t.files_total} files.`)}</p>` : ""}`,
+      foot: OWN_SCREEN || !TERMINAL.includes(t.status) ? "" : `<button type="button" class="btn btn-secondary" id="tx-print">${ic("file-text", "ic-sm")}<span>${L("چاپ یا ذخیره PDF", "Print or save as PDF")}</span></button>`,
     });
+    $("#tx-print")?.addEventListener("click", () => printReceipt(t));
     const rb = $("#tx-receipt");
     if (rb) rb.addEventListener("click", (e) => busy(e.currentTarget, L("در حال دریافت…", "Downloading…"), async () => {
       try { await downloadCsv(`/api/transfers/${encodeURIComponent(t.id)}/receipt.zip`, `receipt-${t.id}.zip`); } catch (err) { toast(err.message, "err"); }
@@ -2475,7 +2551,7 @@ const KIOSK_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["support", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
   { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")], ["filetest", "flask", L("آزمایش فایل", "File test")], ["quarantine", "archive-x", L("قرنطینه", "Quarantine")], ["software", "package", L("تأیید نرم‌افزار", "Software approval")]] },
   { title: L("انتقال", "Transfer"), color: "#b45309", items: [["roles", "key", L("نقش‌ها و فرمت‌ها", "Roles & formats")], ["destinations", "server", L("مقصدها", "Destinations")], ["securestore", "usb", L("حافظه امن سازمانی", "Secure org storage")]] },
-  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
+  { title: L("گزارش‌ها", "Reports"), color: "#0369a1", items: [["report", "book", L("گزارش ماهانه", "Monthly report")], ["transfers", "history", L("انتقال‌ها", "Transfers")], ["scanlogs", "scan", L("بررسی فایل‌ها", "File checks")], ["audit", "file-text", L("رویدادهای سیستم", "System events")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const PAGES = {};
@@ -2551,6 +2627,16 @@ function bindTabs(box, page) {
 const manageBtn = (attr) => `<button type="button" class="btn btn-secondary btn-sm" ${attr}>${L("مدیریت", "Manage")}${ic("chev-down", "ic-sm")}</button>`;
 
 /* ---------------------------------------------------------------- overview */
+/* 2.17: things that went wrong while nobody was looking (admin_router._notices) */
+function noticeBanner(n) {
+  const [title, text, tab] = {
+    backup_failed: [L("آخرین پشتیبان گرفته نشد", "The last backup failed"), codeText(n.reason), "backup"],
+    certificate: [n.days < 0 ? L("گواهی HTTPS تمام شده است", "The HTTPS certificate has ended") : L(`گواهی HTTPS ${num(n.days)} روز دیگر تمام می‌شود`, `The HTTPS certificate ends in ${n.days} days`), L("گواهی تازه سازمان را نصب کنید؛ وگرنه مرورگرها هشدار می‌دهند.", "Install a new certificate, or browsers will show warnings."), "host"],
+    restore_failed: [L("بازیابی انجام نشد و وضع قبلی برگشت", "The restore failed and was undone"), codeText(n.reason), "backup"],
+    upgrade_failed: [L("ارتقا انجام نشد و نسخه قبلی برگشت", "The upgrade failed and was undone"), codeText(n.reason), "status"],
+  }[n.code] || [n.code, "", "status"];
+  return `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${title}</div><div class="b-text">${esc(text)}</div><div class="b-actions"><button type="button" class="btn btn-secondary btn-sm" data-sys-tab="${tab}">${L("دیدن", "Open")}${ic("chev-left", "ic-sm flip")}</button></div></div></div>`;
+}
 const HEALTH = () => ({
   database: [L("پایگاه داده", "Database"), L("جای نگه‌داری سوابق و تنظیمات", "Records and settings")],
   engines: [L("آنتی‌ویروس‌ها", "Antivirus engines"), L("تعداد آنتی‌ویروس آماده کافی است", "Enough healthy engines")],
@@ -2588,6 +2674,7 @@ PAGES.overview = async (box) => {
   box.innerHTML = `${pageHead(L("نمای کلی", "Overview"), L("وضعیت کیوسک در یک نگاه", "The kiosk at a glance"))}
     <div class="stack">
       ${h && !h.ready ? `<div class="banner err">${ic("octagon")}<div class="b-body"><div class="b-title">${L("انتقال‌ها فعلاً مسدودند", "Transfers are blocked")}</div><div class="b-text">${bad.map(([key]) => esc((H[key] || [key])[0])).join(L("، ", ", ")) || L("یکی از بررسی‌های سلامت سیستم مشکل نشان داده است.", "A health check failed.")}</div>${firstFix ? `<div class="b-actions">${fixBtn(firstFix)}</div>` : ""}</div></div>` : ""}
+      ${(o.notices || []).map(noticeBanner).join("")}
       ${k && !k.ok ? `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-title">${L(`وصله امنیتی هسته لینوکس (${esc(k.kernel)}) نصب نیست`, `Kernel ${esc(k.kernel)} is not patched`)}</div>
         <div class="b-text">${esc((k.findings || []).filter((x) => x.state === "vulnerable").map((x) => `${x.cve} (${x.name})`).join(L("، ", ", ")))} — ${L("این حمله همان لحظه وصل کردن حافظه انجام می‌شود، پیش از آنکه اسکنی شروع شود. هسته را به‌روز کنید و دستگاه را دوباره راه‌اندازی کنید؛ تا آن موقع حالت «فقط حافظه‌های تأییدشده» (USBGuard) را روشن کنید.", "This attack happens when a drive is plugged in, before any scan. Update the kernel and reboot; until then turn on USBGuard's approved-media mode.")}${k.reboot_pending ? " " + L("هسته تازه نصب شده، ولی دستگاه هنوز دوباره راه‌اندازی نشده است.", "A new kernel is installed but the system has not rebooted yet.") : ""}</div></div></div>` : ""}
       ${k && k.ok && k.verified === false && !k.not_applicable ? `<div class="banner info">${ic("info")}<div class="b-body"><div class="b-title">${L(`نمی‌شود فهمید وصله امنیتی هسته (${esc(k.kernel)}) نصب است یا نه`, `Whether kernel ${esc(k.kernel)} is patched cannot be checked`)}</div>
@@ -2600,7 +2687,7 @@ PAGES.overview = async (box) => {
       <div class="kpis">
         <button type="button" class="kpi kpi-link ${engOk ? "" : "err"}" data-open-page="engines"><div class="k-label">${L("آنتی‌ویروس آماده", "Healthy engines")}</div><div class="k-value">${num(o.scanners_healthy)} / ${num(o.scanners_enabled)}</div><div class="k-hint">${engOk ? L("همه آماده‌اند", "All ready") : L("بعضی آماده نیستند", "Some are not ready")}</div></button>
         <button type="button" class="kpi kpi-link ${o.scratch_disk.used_percent > 85 ? "warn" : ""}" data-open-page="system"><div class="k-label">${L("فضای آزاد برای بررسی", "Free scratch space")}</div><div class="k-value">${num(o.scratch_disk.free_gb, { maximumFractionDigits: 1 })} GB</div><div class="k-hint">${L(`${num(o.scratch_disk.used_percent)}٪ پر`, `${o.scratch_disk.used_percent}% used`)}</div></button>
-        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div><div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر فایل خطرناک متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
+        <button type="button" class="kpi kpi-link" data-open-page="transfers"><div class="k-label">${L("انتقال موفق", "Completed transfers")}</div><div class="k-value">${num(o.transfers_completed)}</div>${o.checks_total ? `<div class="k-hint">${L(`و ${num(o.checks_total)} بار فقط بررسی`, `and ${o.checks_total} check(s) only`)}</div>` : ""}<div class="k-hint">${o.transfers_blocked_threats ? L(`${num(o.transfers_blocked_threats)} انتقال به‌خاطر فایل خطرناک متوقف شد`, `${o.transfers_blocked_threats} stopped for a threat`) : L(`از ${num(o.transfers_total)} انتقال`, `of ${o.transfers_total} transfers`)}</div></button>
         <button type="button" class="kpi kpi-link ${o.quarantine_count ? "err" : ""}" data-open-page="quarantine"><div class="k-label">${L("در قرنطینه", "In quarantine")}</div><div class="k-value">${num(o.quarantine_count)}</div><div class="k-hint">${o.quarantine_count ? L("باید بررسی شوند", "Needs a look") : L("خالی", "Empty")}</div></button>
       </div>
       <div class="cols">
@@ -2625,6 +2712,7 @@ PAGES.overview = async (box) => {
     </div>`;
   $("#ov-ref").addEventListener("click", drawPage);
   $$("[data-open-page]", box).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.openPage)));
+  $$("[data-sys-tab]", box).forEach((b) => b.addEventListener("click", () => { S.adminTab.system = b.dataset.sysTab; openPage("system"); }));
   if ($("#ov-harden-show", box)) $("#ov-harden-show", box).addEventListener("click", () => localHardeningSheet());
   $("#ov-audit").addEventListener("click", async () => {
     try {
@@ -3276,6 +3364,7 @@ PAGES.policy = async (box) => {
           ${toggleRow("pol-trailing", L("دادهٔ ناشناختهٔ بزرگ در انتهای فایل رد شود", "Reject large unknown data after a file's end"), L("برنامه، فایل فشرده یا اسکریپتی که پشت یک فایل چسبانده شده همیشه «جعلی» است. این گزینه بیش از ۶۴ کیلوبایت دادهٔ ناشناخته را هم رد می‌کند (فایل خراب). داده‌های شناخته‌شدهٔ دوربین، مثل ویدیوی «عکس زنده»، همیشه پذیرفته می‌شوند.", "A program, archive or script glued after a file is always disguised. This also refuses more than 64 KB of unknown data (damaged file). Known camera data, such as a motion-photo clip, is always accepted."), p.reject_trailing_data)}
           ${toggleRow("pol-sha", L("اطمینان از یکی بودن فایل مقصد با فایل اصلی (SHA-256)", "End-to-end SHA-256 check"), "", p.verify_end_to_end_sha256)}
           ${toggleRow("pol-cdr", L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)"), L("عکس‌ها از نو ساخته می‌شوند و اطلاعات همراهشان (متادیتا) پاک می‌شود؛ پس فایل مقصد دیگر دقیقاً همان فایل اصلی نیست.", "Photos are re-encoded and their metadata removed, so the file is no longer bit-identical."), p.cdr_images)}
+          ${toggleRow("pol-check", L("کاربران بتوانند فقط بررسی کنند، بدون انتقال", "Let users only check a drive, without a transfer"), L("کاربر می‌بیند روی حافظه‌اش چیز خطرناکی هست یا نه؛ چیزی منتقل نمی‌شود.", "People see whether their drive has something dangerous; nothing is transferred."), p.allow_check_only)}
         </div>
         <div class="hint" style="margin:8px 16px 0">${ic("lock", "ic-sm")} ${L("محافظت‌های اصلی را فقط روی خود دستگاه (در فایل config.yaml) می‌شود خاموش کرد.", "The main protections can only be turned off on the appliance itself (config.yaml).")}</div></div>
       <details class="fold"><summary><span class="item-icon neutral">${ic("sliders", "ic-sm")}</span><span class="grow item-title">${L("پیشرفته", "Advanced")}</span>${ic("chev-down", "chev")}</summary>
@@ -3285,13 +3374,15 @@ PAGES.policy = async (box) => {
             ${field(L("انتقال هم‌زمان", "Transfers at the same time"), `<input class="input ltr" type="number" min="1" max="16" id="pol-workers" value="${p.max_concurrent_workers}" />`)}
             ${field(L("حداکثر پر شدن فضای موقت", "Scratch space limit"), `<div class="input-row"><input class="input ltr" type="number" min="50" max="98" id="pol-scratch" value="${p.scratch_max_usage_percent}" /><span class="input-suffix">%</span></div>`)}
             ${field(L("نگه‌داری قرنطینه", "Keep quarantine for"), `<div class="input-row"><input class="input ltr" type="number" min="1" id="pol-qdays" value="${p.quarantine_retention_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
+            ${field(L("حداکثر حجم قرنطینه", "Largest size of the quarantine"), `<div class="input-row"><input class="input ltr" type="number" min="0" max="100000" id="pol-qgb" value="${p.quarantine_max_gb}" /><span class="input-suffix">GB</span></div>`, L("صفر یعنی یک‌چهارم دیسک. وقتی پر شود، قدیمی‌ترین فایل‌ها پاک می‌شوند.", "0 means a quarter of the disk. When it is full, the oldest files are deleted."))}
+            ${field(L("حداکثر حجم نرم‌افزارهای منتظر تأیید", "Largest size of software waiting for approval"), `<div class="input-row"><input class="input ltr" type="number" min="0" max="100000" id="pol-hgb" value="${p.software_hold_max_gb}" /><span class="input-suffix">GB</span></div>`, L("صفر یعنی یک‌چهارم دیسک. وقتی پر شود، نرم‌افزار تازه‌ای نگه داشته نمی‌شود.", "0 means a quarter of the disk. When it is full, no more software is kept."))}
             ${field(L("نگه‌داری سوابق انتقال", "Keep transfer records for"), `<div class="input-row"><input class="input ltr" type="number" min="7" id="pol-tdays" value="${p.transfer_retention_days}" /><span class="input-suffix">${L("روز", "days")}</span></div>`)}
           </div></div></div></details>
     </div>
     <div class="actionbar hidden" id="pol-bar"><div class="actionbar-inner"><div class="ab-info">${L("تغییرات ذخیره نشده", "Unsaved changes")}</div>
       <button type="button" class="btn btn-quiet" id="pol-undo">${L("برگرداندن", "Undo")}</button><button type="button" class="btn btn-primary btn-lg" id="pol-save">${L("ذخیره تغییرات", "Save changes")}</button></div></div>`;
-  const ids = { "pol-min": "min_required_engines", "pol-votes": "min_clean_verdicts_per_file", "pol-workers": "max_concurrent_workers", "pol-scratch": "scratch_max_usage_percent", "pol-qdays": "quarantine_retention_days", "pol-tdays": "transfer_retention_days" };
-  const toggles = { "pol-fc-err": "fail_closed_on_av_error", "pol-fc-db": "fail_closed_on_stale_db", "pol-ffprobe": "verify_ffprobe_media", "pol-deep": "require_deep_validation", "pol-trailing": "reject_trailing_data", "pol-sha": "verify_end_to_end_sha256", "pol-cdr": "cdr_images" };
+  const ids = { "pol-min": "min_required_engines", "pol-votes": "min_clean_verdicts_per_file", "pol-workers": "max_concurrent_workers", "pol-scratch": "scratch_max_usage_percent", "pol-qdays": "quarantine_retention_days", "pol-qgb": "quarantine_max_gb", "pol-hgb": "software_hold_max_gb", "pol-tdays": "transfer_retention_days" };
+  const toggles = { "pol-fc-err": "fail_closed_on_av_error", "pol-fc-db": "fail_closed_on_stale_db", "pol-ffprobe": "verify_ffprobe_media", "pol-deep": "require_deep_validation", "pol-trailing": "reject_trailing_data", "pol-sha": "verify_end_to_end_sha256", "pol-cdr": "cdr_images", "pol-check": "allow_check_only" };
   const changes = () => {
     const out = {};
     ["malware_action", "spoof_action", "unsupported_action"].forEach((k) => { if (draft[k] !== p[k]) out[k] = draft[k]; });
@@ -3363,7 +3454,7 @@ PAGES.roles = async (box) => {
         <div class="grow" style="min-width:0">
           <div class="row wrap"><span class="item-title">${esc(r.display_name)}</span><span class="mono faint small">${esc(r.name)}</span>
             ${r.is_admin ? stateChip("tint", L("مدیر", "Admin")) : ""}${r.is_system ? stateChip("", L("سیستمی", "System")) : ""}
-            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", r.software_approvals >= 2 ? L("نرم‌افزار با تأیید دو مدیر", "Software, 2 approvals") : L("نرم‌افزار با تأیید مدیر", "Software, admin approval")) : ""}</div>
+            ${r.active_content_action === "allow" ? stateChip("warn", L("ماکرو و اسکریپت مجاز", "Macros & scripts allowed")) : r.active_content_action === "clean" ? stateChip("tint", L("ماکرو حذف می‌شود", "Macros removed")) : ""}${r.archive_action === "block" ? stateChip("", L("فایل‌های فشرده باز نمی‌شوند", "Archives stay closed")) : ""}${r.software_action === "approved" ? stateChip("warn", r.software_approvals >= 2 ? L("نرم‌افزار با تأیید دو مدیر", "Software, 2 approvals") : L("نرم‌افزار با تأیید مدیر", "Software, admin approval")) : ""}</div>
           <div class="item-sub">${exts.length ? L(`${num(exts.length)} فرمت`, `${exts.length} formats`) : `<span style="color:var(--err)">${L("هیچ فرمتی ندارد؛ کاربران این نقش هیچ فایلی منتقل نمی‌کنند", "No formats: this role transfers nothing")}</span>`}
             · ${L("هر فایل", "per file")} ${mbText(r.max_file_size_mb)} · ${L("هر انتقال", "per transfer")} ${mbText(r.max_session_size_mb)}
             · ${destNames.length ? esc(destNames.join(L("، ", ", "))) : L("همه مقصدها", "all destinations")}</div>
@@ -3432,6 +3523,7 @@ function roleSheet(existing) {
       <div><div class="section-title">${L("ماکرو و محتوای فعال در اسناد", "Macros and active content in documents")}</div>
         <div class="choices" role="radiogroup" id="role-active">
           <button type="button" class="choice" role="radio" data-act="block" aria-checked="${act === "block"}"><span class="c-icon">${ic("shield")}</span><span><span class="c-title">${L("مسدود شود (پیشنهادی)", "Block it (recommended)")}</span><span class="c-text" style="display:block">${L("سندی که کد خودکار (ماکرو یا JavaScript)، شیء جاسازی‌شده، الگویی که از اینترنت خوانده می‌شود یا رمز داشته باشد منتقل نمی‌شود و دلیلش به کاربر نشان داده می‌شود.", "A document with macros, JavaScript, embedded objects, a remote template or a password is not transferred, and the user sees why.")}</span></span></button>
+          <button type="button" class="choice" role="radio" data-act="clean" aria-checked="${act === "clean"}"><span class="c-icon">${ic("refresh")}</span><span><span class="c-title">${L("حذف شود و بقیه سند برود", "Remove it and send the rest")}</span><span class="c-text" style="display:block">${L("کیوسک نسخه‌ای بدون ماکرو، کد و شیء جاسازی‌شده می‌سازد، دوباره با آنتی‌ویروس‌ها بررسی می‌کند و همان را می‌فرستد. اگر نشود پاکش کرد (مثل Word و Excel قدیمی یا سند رمزدار)، سند منتقل نمی‌شود.", "The kiosk makes a copy without macros, code and embedded objects, checks it with every antivirus again and sends that copy. A document that cannot be cleaned (old Word and Excel files, or one with a password) is not transferred.")}</span></span></button>
           <button type="button" class="choice" role="radio" data-act="allow" aria-checked="${act === "allow"}"><span class="c-icon">${ic("alert")}</span><span><span class="c-title">${L("مجاز باشد، ولی ثبت شود", "Allow it, but log it")}</span><span class="c-text" style="display:block">${L("فقط برای نقشی که واقعاً لازم دارد. سند بعد از اسکن منتقل می‌شود و آنچه در آن پیدا شده در رویدادها و فهرست امضاشده انتقال ثبت می‌شود.", "Only for a role that really needs it. The document is transferred after the scan and the findings go to the events and the manifest.")}</span></span></button>
         </div></div>
       <div><div class="section-title">${L("فایل‌های فشرده (zip، 7z، rar، tar)", "Archives (zip, 7z, rar, tar)")}</div>
@@ -4468,7 +4560,8 @@ function ftRule(res, f) {
     other: ["key", "warn", L(`محتوای واقعی فرمتی است که نقش «${role}» اجازه نمی‌دهد`, `The real content is a format role “${role}” does not allow`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
     archive: ["key", "warn", L("فایل فشرده باز نشد (رمز دارد، خراب است یا بیش از حد تودرتوست)", "The archive could not be opened (password, damaged or nested too deep)"), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role} › ${L("فایل‌های فشرده", "Archives")}`, L("رفتن به نقش", "Go to the role"), roleGo],
     size: ["key", "warn", L(`حجم فایل از سقف نقش «${role}» بیشتر است`, `The file is bigger than role “${role}” allows`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
-    active_content: ["key", "warn", L(`ماکرو و محتوای فعال در نقش «${role}» مجاز نیست`, `Macros and active content are not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
+    cdr: ["image", "warn", L("عکس بازسازی نشد، پس منتقل نمی‌شود", "The photo could not be rebuilt, so it is not transferred"), POL(PR, L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", text: L("بازسازی عکس‌ها (CDR)", "Rebuild photos (CDR)") }],
+    active_content: ["key", "warn", res.role.active_content_action === "clean" ? L("ماکرو و محتوای فعال این سند را نمی‌شود حذف کرد", "This document's macros and active content cannot be removed") : L(`ماکرو و محتوای فعال در نقش «${role}» مجاز نیست`, `Macros and active content are not allowed in role “${role}”`), `${L("نقش‌ها و فرمت‌ها", "Roles & formats")} › ${role}`, L("رفتن به نقش", "Go to the role"), roleGo],
 software: ["package", "warn", v === "held" ? L("نرم‌افزار سالم تا تأیید مدیر در کیوسک نگه داشته می‌شود", "Clean software waits on the kiosk for an administrator") : L("نرم‌افزار فقط وقتی منتقل می‌شود که همهٔ آنتی‌ویروس‌ها آن را سالم بدانند", "Software goes through only when every antivirus says clean"), L("تأیید نرم‌افزار", "Software approval"), L("رفتن به تأیید نرم‌افزار", "Go to software approval"), { page: "software" }],
     spoof_action: ["shield", "err", v === "strict_abort_rollback" ? L("فایل جعلی: کل انتقال متوقف شود", "Disguised file: stop the whole transfer") : L("فایل جعلی: فقط همان فایل قرنطینه شود", "Disguised file: quarantine only that file"), POL(T, L("وقتی فایل جعلی پیدا شد", "When a disguised file is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="spoof_action"]' }],
     malware_action: ["bug", "err", v === "strict_abort_rollback" ? L("اگر حتی یک آنتی‌ویروس ویروس بیابد: کل انتقال متوقف شود", "If any engine finds a threat: stop the whole transfer") : L("اگر حتی یک آنتی‌ویروس ویروس بیابد: فقط همان فایل قرنطینه شود", "If any engine finds a threat: quarantine only that file"), POL(T, L("وقتی بدافزار پیدا شد", "When malware is found")), L("رفتن به تنظیم", "Go to the setting"), { page: "policy", spot: '[data-choice="malware_action"]' }],
@@ -4497,7 +4590,9 @@ function ftActions(res, f) {
   if (v === "pass") return [
     L(`کاری لازم نیست. کاربری با نقش «${role}» می‌تواند این فایل را به «${dest}» منتقل کند.`, `Nothing to do. A user with role “${role}” can transfer this file to “${dest}”.`),
     ...(f?.note ? [L("فایل با یک یادداشت منتقل می‌شود (پایین‌تر آمده است)؛ این یادداشت در گزارش انتقال هم ثبت می‌شود.", "The file goes through with a note (shown below); the note is also written to the transfer report.")] : []),
-    ...(f?.cdr ? [L("عکس پیش از رفتن به مقصد بازسازی می‌شود (CDR)؛ پس فایل مقصد بایت‌به‌بایت همان فایل اصلی نیست.", "The photo is rebuilt (CDR) before it is sent, so the copy is not byte-identical.")] : []),
+    ...(f?.rebuilt ? [L(`سند بدون محتوای فعال فرستاده می‌شود (حذف‌شده: ${f.rebuilt.removed.join("، ")}) و نامش در مقصد «${f.rebuilt.saved_as}» است.`, `The document is sent without its active content (removed: ${f.rebuilt.removed.join(", ")}) and is saved as “${f.rebuilt.saved_as}”.`)] : []),
+    ...(f?.trusted_publisher ? [L(`چون ناشر «${f.trusted_publisher}» مورد اعتماد است و امضا درست است، بدون انتظار می‌رود.`, `It goes through without waiting because its publisher “${f.trusted_publisher}” is trusted and the signature is correct.`)] : []),
+    ...(f?.cdr && !f?.rebuilt ? [L("عکس پیش از رفتن به مقصد بازسازی می‌شود (CDR)؛ پس فایل مقصد بایت‌به‌بایت همان فایل اصلی نیست.", "The photo is rebuilt (CDR) before it is sent, so the copy is not byte-identical.")] : []),
     L("اگر انتظار داشتید رد شود، فرمت‌های این نقش را در «نقش‌ها و فرمت‌ها» ببینید.", "If you expected it to be refused, check this role's formats in “Roles & formats”."),
   ];
   if (v === "infected") return [
@@ -4790,12 +4885,25 @@ function swKindText(info) {
 function swSignText(info) {
   if (info?.kind !== "pe") return `<span class="muted">${L("برای این نوع فایل بررسی نمی‌شود", "Not checked for this kind of file")}</span>`;
   const sg = info.signature || {};
+  if (sg.check?.state) return swCheckedSign(sg.check);
   if (sg.state === "named" && sg.publisher) {
     return `${stateChip("tint", L("امضا دارد", "Signed"))} <bdi dir="ltr">${esc(sg.publisher)}</bdi>${sg.issuer ? ` <span class="muted small">(${L("صادرکننده", "issuer")}: <bdi dir="ltr">${esc(sg.issuer)}</bdi>${sg.valid_until ? ` · ${L("تا", "until")} ${esc(sg.valid_until)}` : ""})</span>` : ""}
       <div class="small muted">${L("این نام از خود امضا خوانده شده است. کیوسک بدون اینترنت درستی امضا را بررسی نمی‌کند؛ اگر نام ناشر برایتان مهم است، کد فایل را با کدی که سازنده منتشر کرده مقایسه کنید.", "This name is read from the signature itself. Offline, the kiosk does not verify the signature; if the publisher matters, compare the file code with the one the vendor published.")}</div>`;
   }
   if (sg.state === "unreadable") return stateChip("warn", L("امضا دارد ولی خوانده نشد", "Has a signature that could not be read"));
   return stateChip("warn", L("امضای دیجیتال ندارد", "Not signed"));
+}
+/* 2.17: the signature is checked on the kiosk itself (scanners/authenticode.py) */
+function swCheckedSign(c) {
+  const [kind, label, note] = {
+    valid: ["ok", L("امضا درست است", "Correct signature"), c.known ? L("فایل بعد از امضا تغییر نکرده و صادرکننده گواهی شناخته‌شده است.", "The file was not changed after signing and the certificate comes from a known authority.") : L("فایل بعد از امضا تغییر نکرده است، ولی صادرکننده گواهی در فهرست این دستگاه نیست؛ نام ناشر را با سایت سازنده مقایسه کنید.", "The file was not changed after signing, but the certificate's authority is not in this device's list; compare the publisher with the vendor's site.")],
+    changed: ["err", L("فایل بعد از امضا تغییر کرده", "Changed after signing"), L("تأییدش نکنید؛ این فایل همانی نیست که سازنده امضا کرده است.", "Do not approve it: this is not the file the vendor signed.")],
+    damaged: ["err", L("امضا خراب است", "Damaged signature"), ""], certificate: ["warn", L("گواهی امضا معتبر نیست", "The signing certificate is not valid"), ""],
+    weak: ["warn", L("امضا با روش قدیمی و ناامن", "Signed with an old, unsafe method"), ""], unsupported: ["warn", L("نوع این امضا را کیوسک نمی‌تواند بررسی کند", "The kiosk cannot check this kind of signature"), ""],
+    none: ["warn", L("امضای دیجیتال ندارد", "Not signed"), ""],
+  }[c.state] || ["warn", c.state, ""];
+  const who = c.publisher && c.state !== "none" ? ` <bdi dir="ltr">${esc(c.publisher)}</bdi>${c.issuer ? ` <span class="muted small">(${L("صادرکننده", "issuer")}: <bdi dir="ltr">${esc(c.issuer)}</bdi>${c.signed_at ? ` · ${L("زمان امضا", "signed")} ${esc(when(c.signed_at))}` : ""})</span>` : ""}` : "";
+  return `${stateChip(kind, label)}${who}${note ? `<div class="small muted">${note}</div>` : ""}`;
 }
 function swHistoryText(h) {
   if (!h) return "";
@@ -4843,6 +4951,7 @@ function swRequestCard(r, me, admins) {
       ${blockedSelf ? `<div class="small" style="color:var(--warn);margin-top:10px">${L("این فایل را خودتان آورده‌اید؛ یک مدیر دیگر باید تأییدش کند.", "You brought this file; another administrator must approve it.")}</div>` : ""}
       <div class="row wrap" style="gap:8px;margin-top:12px">
         ${canApprove ? `<button type="button" class="btn btn-primary" data-sw-approve="${r.id}">${ic("check", "ic-sm")}<span>${last ? L("تأیید و ارسال به مقصد", "Approve and send") : L(`تأیید (${num(got + 1)} از ${num(r.approvals_needed)})`, `Approve (${got + 1} of ${r.approvals_needed})`)}</span></button>` : ""}
+        ${info.signature?.check?.state === "valid" ? `<button type="button" class="btn btn-secondary" data-sw-trust="${r.id}">${ic("shield", "ic-sm")}<span>${L("اعتماد به این ناشر…", "Trust this publisher…")}</span></button>` : ""}
         <button type="button" class="btn btn-danger-text" data-sw-reject="${r.id}">${ic("x", "ic-sm")}<span>${L("رد و پاک کردن", "Turn down and delete")}</span></button>
       </div>` : ""}
   </div>`;
@@ -4880,6 +4989,7 @@ PAGES.software = async (box) => {
         ${r.status === "rejected" || r.status === "revoked" ? "" : `<button type="button" class="btn btn-danger-text btn-sm" data-sreject="${r.id}">${ic("x", "ic-sm")}<span>${r.status === "approved" ? L("لغو تأیید", "Revoke") : L("رد", "Turn down")}</span></button>`}</span></div>`;
     }).join("")}</div>`
     : `<div class="card">${emptyState("package", L("فهرست خالی است", "The list is empty"), L("با «فقط همین یک بار» چیزی به این فهرست اضافه نمی‌شود. برای فایلی که مرتب لازم است، هنگام تأیید گزینه «از این به بعد هم مجاز باشد» را بزنید یا با «افزودن با کد فایل» از قبل اضافه‌اش کنید.", "“This once” adds nothing here. For a file needed often, choose “from now on” when approving, or add it in advance with “Add by file code”."))}</div>`}
+    ${publishersHtml(data, roleNames, me)}
     ${(data.closed || []).length ? `<details class="fold" style="margin-top:18px"><summary><span class="item-icon neutral">${ic("history", "ic-sm")}</span><span class="grow item-title">${L("درخواست‌های بسته‌شده", "Closed requests")} (${num(data.closed.length)})</span>${ic("chev-down", "chev")}</summary>
       <div class="fold-body"><div class="group">${data.closed.map((r) => {
         const [k, label] = SW_REQ_STATUS()[r.status] || ["", r.status];
@@ -4888,6 +4998,7 @@ PAGES.software = async (box) => {
           <span class="item-end">${stateChip(k, label)}</span></div>`;
       }).join("")}</div></div></details>` : ""}`;
   $("#add-soft").addEventListener("click", () => softwareSheet(data.software_roles || []));
+  bindPublishers(box, data);
   const find = (id) => reqs.find((x) => x.id === Number(id));
   $$("[data-sw-scope]", box).forEach((g) => $$("[data-scope]", g).forEach((b) => b.addEventListener("click", () => $$("[data-scope]", g).forEach((x) => x.setAttribute("aria-checked", String(x === b))))));
   $$("[data-sw-approve]", box).forEach((b) => b.addEventListener("click", (e) => {
@@ -4929,6 +5040,45 @@ PAGES.software = async (box) => {
     try { await api(`/api/admin/software/${r.id}/reject`, { method: "POST", json: {} }); toast(L("ثبت شد.", "Saved."), "ok"); drawPage(); } catch (err) { toast(err.message, "err"); }
   }));
 };
+/* 2.17: every program with a correct signature of a trusted publisher goes through without waiting */
+function publishersHtml(data, roleNames, me) {
+  const list = data.publishers || [];
+  return `<div class="section-title" style="margin-top:18px" id="sw-publishers">${L("ناشران مورد اعتماد", "Trusted publishers")}</div>
+    <div class="small muted" style="margin-bottom:8px">${L("هر برنامه ویندوز که امضای درست یکی از این ناشران را داشته باشد بدون انتظار منتقل می‌شود، به شرط این‌که همه آنتی‌ویروس‌ها سالم بدانند. ناشر را از روی درخواست یک فایل اضافه کنید.", "Any Windows program with a correct signature of one of these publishers goes through without waiting, as long as every antivirus says clean. Add a publisher from the request of a file.")}</div>
+    ${list.length ? `<div class="group">${list.map((p) => `<div class="item"><span class="item-icon ${p.status === "approved" ? "ok" : "warn"}">${ic("shield", "ic-sm")}</span><div class="grow" style="min-width:0">
+      <div class="row wrap"><span class="item-title"><bdi dir="ltr">${esc(p.publisher)}</bdi></span>${p.status === "approved" ? stateChip("ok", L("مورد اعتماد", "Trusted")) : stateChip("tint", L("منتظر تأیید دوم", "Waiting for a second approval"))}</div>
+      <div class="item-sub">${L("برای", "For")}: ${esc(roleNames(p.roles))} · ${p.used_count ? L(`${num(p.used_count)} فایل تا حالا، آخرین بار ${when(p.last_used_at)}`, `${p.used_count} file(s) so far, last ${when(p.last_used_at)}`) : L("هنوز به کار نرفته", "not used yet")}</div>
+      <div class="item-sub">${L("صادرکننده گواهی", "Certificate from")}: <bdi dir="ltr">${esc(p.pin?.issuer || "")}</bdi> · ${L("ثبت: ", "Added by: ")}<bdi>${esc(p.proposed_by)}</bdi>${p.approved_by && p.approved_by !== p.proposed_by ? ` · ${L("تأیید: ", "approved by: ")}<bdi>${esc(p.approved_by)}</bdi>` : ""}</div></div>
+      <span class="item-end row" style="gap:6px">${p.status === "pending" && p.proposed_by !== me ? `<button type="button" class="btn btn-secondary btn-sm" data-pub-ok="${p.id}">${ic("check", "ic-sm")}<span>${L("تأیید دوم", "Second approval")}</span></button>` : ""}<button type="button" class="btn btn-danger-text btn-sm" data-pub-off="${p.id}">${ic("x", "ic-sm")}<span>${L("پایان اعتماد", "Stop trusting")}</span></button></span></div>`).join("")}</div>`
+      : `<div class="card">${emptyState("shield", L("هنوز ناشری نیست", "No publisher yet"), L("وقتی برنامه‌ای با امضای درست منتظر تأیید باشد، دکمه «اعتماد به این ناشر» را کنارش می‌بینید.", "When a program with a correct signature waits for approval, it has a “Trust this publisher” button."))}</div>`}`;
+}
+function bindPublishers(box, data) {
+  const act = async (fn, done) => { try { await fn(); toast(done, "ok"); drawPage(); } catch (err) { toast(err.message, "err"); } };
+  $$("[data-pub-ok]", box).forEach((b) => b.addEventListener("click", () => act(() => api(`/api/admin/software/publishers/${b.dataset.pubOk}/approve`, { method: "POST" }), L("ثبت شد؛ ناشر از همین حالا مورد اعتماد است.", "Saved; the publisher is trusted from now on."))));
+  $$("[data-pub-off]", box).forEach((b) => b.addEventListener("click", async () => {
+    const p = data.publishers.find((x) => x.id === Number(b.dataset.pubOff));
+    if (await confirmSheet({ title: L(`اعتماد به «${p.publisher}» تمام شود؟`, `Stop trusting “${p.publisher}”?`), text: L("از همین حالا برنامه‌های این ناشر هم منتظر تأیید می‌مانند. فایل‌هایی که قبلاً رفته‌اند دست نمی‌خورند.", "From now on this publisher's programs wait for approval too. Files already sent are not affected."), confirm: L("پایان اعتماد", "Stop trusting"), danger: true }))
+      await act(() => api(`/api/admin/software/publishers/${p.id}`, { method: "DELETE" }), L("ثبت شد.", "Saved."));
+  }));
+  $$("[data-sw-trust]", box).forEach((b) => b.addEventListener("click", () => trustSheet(data.requests.find((x) => x.id === Number(b.dataset.swTrust)), data.software_roles || [])));
+}
+function trustSheet(r, roles) {
+  const c = r.info.signature.check;
+  const s = sheet({ title: L("اعتماد به این ناشر", "Trust this publisher"), sub: `<bdi dir="ltr">${esc(c.publisher)}</bdi>`,
+    body: `<p class="muted">${L("از این به بعد هر برنامه ویندوز با امضای درست همین ناشر، بدون انتظار منتقل می‌شود؛ نه فقط این فایل. آنتی‌ویروس‌ها همچنان همه را بررسی می‌کنند.", "From now on every Windows program with a correct signature of this publisher goes through without waiting, not only this file. The antivirus engines still check them all.")}</p>
+      ${c.known ? "" : `<div class="banner warn">${ic("alert")}<div class="b-body"><div class="b-text">${L("صادرکننده گواهی این ناشر در فهرست این دستگاه نیست. فقط اگر مطمئنید گواهی مال خود سازنده است (مثلاً برنامه داخلی سازمان) ادامه دهید.", "The authority of this certificate is not in this device's list. Go on only if you are sure it belongs to the vendor (for example your organisation's own program).")}</div></div></div>`}
+      <div class="section-title">${L("برای کدام نقش‌ها", "For which roles")}</div>
+      <div class="group">${roles.map((x) => toggleRow(`tp-${x.name}`, esc(x.label), x.approvals >= 2 ? L("دو مدیر لازم است", "needs two administrators") : "", x.name === r.user_role)).join("")}</div>${errLine("tp-err")}`,
+    foot: `<button type="button" class="btn btn-quiet" data-close>${L("انصراف", "Cancel")}</button><button type="button" class="btn btn-primary" id="tp-ok">${L("اعتماد", "Trust")}</button>` });
+  $("#tp-ok", s.el).addEventListener("click", (e) => busy(e.currentTarget, L("در حال ثبت…", "Saving…"), async () => {
+    const pick = roles.filter((x) => checked(`tp-${x.name}`)).map((x) => x.name);
+    if (!pick.length) { showErr("tp-err", s.el, L("دست‌کم یک نقش را انتخاب کنید.", "Choose at least one role.")); return; }
+    try {
+      const p = await api("/api/admin/software/publishers", { method: "POST", json: { request_id: r.id, roles: pick } });
+      s.close(); toast(p.status === "approved" ? L("ناشر مورد اعتماد شد. همین فایل را هم جدا تأیید کنید.", "The publisher is trusted. Approve this waiting file too.") : L("ثبت شد؛ یک مدیر دیگر هم باید تأیید کند.", "Saved; another administrator must approve too."), "ok"); drawPage();
+    } catch (ex) { showErr("tp-err", s.el, ex.message); }
+  }));
+}
 function softwareSheet(roles) {
   const strict = roles.some((r) => r.approvals >= 2);
   const s = sheet({
@@ -5611,10 +5761,10 @@ function isMav() { return appRole() === "mav"; }
 const CENTRAL_NAV = () => [
   { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["monitoring", "activity", L("پایش", "Monitoring")], ["alerts", "bell", L("هشدارها", "Alerts")], ["notify", "send", L("اطلاع‌رسانی", "Messages")], ["csupport", "lifebuoy", L("درخواست‌های پشتیبانی", "Support requests")]] },
   { title: L("دستگاه‌ها", "Devices"), color: "#059669", items: [["devices", "monitor", L("دستگاه‌ها", "Devices")], ["groups", "sliders", L("گروه‌ها و تنظیماتشان", "Groups & profiles")], ["rollout", "arrow-up", L("ارتقای دستگاه‌ها", "Upgrade devices")], ["security", "shield-alert", L("امنیت دستگاه‌ها", "Device security")], ["avupdates", "package", L("به‌روزرسانی آنتی‌ویروس", "Antivirus updates")], ["enginectr", "server", L("آنتی‌ویروس‌های کانتینری", "Engine containers")]] },
-  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
+  { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("مدیران", "Administrators")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["report", "book", L("گزارش ماهانه", "Monthly report")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];
 const MAV_NAV = () => [
-  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")]] },
+  { title: "", color: "#1d5bd6", items: [["overview", "dashboard", L("نمای کلی", "Overview")], ["mavscans", "scan", L("فایل‌های بررسی‌شده", "Checked files")], ["report", "book", L("گزارش ماهانه", "Monthly report")]] },
   { title: L("حفاظت فایل", "File protection"), color: "#e11d48", items: [["engines", "bug", L("آنتی‌ویروس‌ها", "Antivirus engines")], ["policy", "shield", L("تنظیمات بررسی", "Scan policy")]] },
   { title: L("مدیریت", "Administration"), color: "#6b7280", items: [["users", "users", L("کاربران", "Users")], ["auth", "fingerprint", L("روش‌های ورود", "Sign-in methods")], ["audit", "file-text", L("رویدادهای سیستم", "System events")], ["system", "activity", L("سیستم و شبکه", "System & network")], ["settings", "sliders", L("تنظیمات", "Settings")]] },
 ];

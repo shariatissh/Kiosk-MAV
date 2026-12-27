@@ -1039,3 +1039,37 @@ details.ft-tech[open] summary .ic { transform: rotate(180deg); }
   .ft-file .f-end .btn { flex: 1; }
   .ft-phases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------------------------------------------------------------- 2.17 documents (receipt, monthly report): on screen and on paper */
+.doc { font-size: 14px; line-height: 1.7; }
+.doc h1 { font-size: 22px; margin: 2px 0; }
+.doc h2 { font-size: 15px; margin: 22px 0 8px; }
+.doc-org { font-weight: 600; color: var(--label-2); }
+.doc-sub, .doc-n { color: var(--label-2); font-size: 12.5px; }
+.doc-h { border-bottom: 2px solid var(--tint); padding-bottom: 10px; margin-bottom: 14px; }
+.doc-warn { border-inline-start: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; }
+.doc-ks { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.doc-k { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.doc-k b { display: block; font-size: 22px; line-height: 1.4; }
+.doc-k span { font-size: 13px; }
+.doc-k.bad b { color: var(--err); }
+.doc table { width: 100%; border-collapse: collapse; }
+.doc-t th, .doc-t td, .doc-kv th, .doc-kv td { text-align: start; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.doc-t th { font-size: 12.5px; color: var(--label-2); }
+.doc-kv { margin-bottom: 14px; }
+.doc-kv th { width: 22%; font-weight: 600; white-space: nowrap; }
+.doc section { overflow-x: auto; }
+.doc footer { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 8px; }
+.doc-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; }
+.doc-sign > div { border-top: 1px solid var(--label-2); padding-top: 6px; font-size: 12.5px; }
+#print-root { display: none; }
+@media print {
+  html.printing, html.printing body { background: #fff !important; color: #000; height: auto; overflow: visible; }
+  html.printing body > *:not(#print-root) { display: none !important; }
+  html.printing #print-root { display: block; --line: #bbb; --label-2: #333; --tint: #1d5bd6; --err: #a11; --warn: #a60; color: #000; font-size: 11pt; }
+  .doc section { overflow: visible; }
+  .doc tr, .doc-k, .doc h2 { break-inside: avoid; }
+  .doc h2 { break-after: avoid; }
+  .doc thead { display: table-header-group; }
+  @page { size: A4; margin: 14mm; }
+}

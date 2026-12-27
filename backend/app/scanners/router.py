@@ -619,11 +619,13 @@ def api_gate_status(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    from backend.app.central import upgrade
+
     ok, message, snapshots = check_fail_closed_gate(db=db)
     if not user.is_admin:  # 2.17: paths, addresses and versions are for administrators
         message = "" if ok else "Fail-Closed: antivirus not ready"
         snapshots = [{k: s[k] for k in ("id", "name", "engine_type", "required", "healthy", "status")} for s in snapshots]
-    return {"ok": ok, "message": message, "engines": snapshots}
+    return {"ok": ok, "message": message, "engines": snapshots, "upgrading": upgrade.in_progress(), "check_only": get_config_manager().config.policy.allow_check_only}
 
 
 @router.get("/resources")

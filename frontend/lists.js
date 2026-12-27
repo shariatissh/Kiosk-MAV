@@ -132,7 +132,7 @@ function scanResultRows(list) {
 PAGES.scanlogs = (box) => listPage(box, pageHead(L("بررسی فایل‌ها", "File checks"), L("همه فایل‌های بررسی‌شده، با نظر تک‌تک آنتی‌ویروس‌ها درباره هر کدام.", "Every file with each engine's verdict.")), {
   key: "scanF", url: "/api/admin/scan-logs", csv: "kiosk-mav-file-checks.csv",
   search: L("نام فایل، کاربر، پروژه، ویروس یا SHA-256…", "File name, user, project, threat or SHA-256…"),
-  filters: [["", L("همه نتیجه‌ها", "All results")], ...["clean", "infected", "spoofed", "blocked_policy", "held_approval", "error"].map((s) => [s, fileStatus(s)[1]])],
+  filters: [["", L("همه نتیجه‌ها", "All results")], ...["clean", "infected", "spoofed", "blocked_policy", "held_approval", "scan_error", "error"].map((s) => [s, fileStatus(s)[1]])],
   params: (f) => ({ search: f.q, status: f.st }), count: (n) => L(`${num(n)} فایل`, `${num(n)} files`),
   empty: () => emptyState("scan", L("در این بازه فایلی بررسی نشده است", "No files were checked in this period")),
   draw: (rows) => `<div class="table-card"><div class="table-scroll"><table class="table">
