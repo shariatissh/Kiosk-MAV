@@ -83,9 +83,10 @@ def decide_default() -> None:
     cm = get_config_manager()
     if cm.config.policy.require_sandbox is None and not is_dev_mode():
         need = bool(sandbox_status().get("available")) or not cm.config.setup.completed
-        cfg = cm.config.model_copy(deep=True)
-        cfg.policy.require_sandbox = need
-        cm.save(cfg)
+        with cm.lock:
+            cfg = cm.config.model_copy(deep=True)
+            cfg.policy.require_sandbox = need
+            cm.save(cfg)
 
 
 def wrap(cmd: list[str], read_only_files: list[Path], writable_dirs: list[Path] | None = None) -> list[str]:

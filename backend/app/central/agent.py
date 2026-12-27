@@ -235,7 +235,8 @@ def _merged(settings: dict[str, dict[str, Any]]) -> AppConfig:
 
 def _apply_settings(settings: dict[str, dict[str, Any]]) -> None:
     cm = get_config_manager()
-    cm.save(_merged(settings))
+    with cm.lock:
+        cm.save(_merged(settings))
 
 
 # ------------------------------------------------------------------------------------------------ transport

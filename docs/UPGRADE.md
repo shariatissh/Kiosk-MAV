@@ -22,7 +22,7 @@ the Ubuntu packages, the Python packages and the kiosk's browser. The plain file
 
 # Upgrading to 2.17.1
 
-- Nothing to do: the program is that of 2.17.0. Take this version for a device without internet, because 2.17.0 was
+- Nothing to do: no migration and no setting changes. Take this version for a device without internet, because 2.17.0 was
   published without the offline packages. Coming from 2.16 or older, read the section below.
 
 # Upgrading to 2.17.0
