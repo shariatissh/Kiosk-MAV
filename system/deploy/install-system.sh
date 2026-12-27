@@ -38,6 +38,7 @@ ETC=/etc/kiosk-mav
 CRED="$ETC/credentials"
 say() { echo "  - $*"; }
 
+NGINX_OK=1
 install_nginx() {
   command -v nginx >/dev/null 2>&1 || return 0
   local site=/etc/nginx/sites-available/kiosk-mav prev="" aport=8443 owner=""
@@ -68,6 +69,12 @@ install_nginx() {
   else
     rm -f "$agent" /etc/nginx/sites-enabled/kiosk-mav-agent
   fi
+  # 2.17: with IPv6 switched off in the kernel nginx refuses to start on a "[::]" address
+  if [ ! -e "${KIOSK_MAV_IF_INET6:-/proc/net/if_inet6}" ]; then
+    sed -i '/^[[:space:]]*listen \[::\]:/d' "$site"
+    if [ -e "$agent" ]; then sed -i '/^[[:space:]]*listen \[::\]:/d' "$agent"; fi
+    say "nginx: IPv6 is off on this computer, IPv4 only"
+  fi
   if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null || true
     say "nginx config updated (X-Forwarded-For overwrite, rate limits, TLS ciphers)"
@@ -84,6 +91,7 @@ install_nginx() {
       fi
     fi
   else
+    NGINX_OK=0
     echo "  ! nginx -t failed with the v2 config – previous config restored:" >&2
     nginx -t 2>&1 | sed 's/^/      /' >&2 || true
     if [ -n "$prev" ]; then cp -a "$prev" "$site"; else rm -f "$site" /etc/nginx/sites-enabled/kiosk-mav; fi
@@ -93,7 +101,7 @@ install_nginx() {
   return 0
 }
 
-if [ "$ONLY_NGINX" = 1 ]; then install_nginx; exit 0; fi
+if [ "$ONLY_NGINX" = 1 ]; then install_nginx; [ "$NGINX_OK" = 1 ]; exit; fi
 
 # 2.17: packages of an offline release (install.sh and upgrade.sh have put them there and exported this already)
 if [ -z "${APT_CONFIG:-}" ] && [ -r /var/cache/kiosk-mav/offline/apt.conf ]; then
@@ -320,9 +328,13 @@ say "systemd units installed (kiosk-mav-helperd, kiosk-mav, kiosk-mav-net-guard)
 
 # 9. USBGuard (mass storage only; HID that is not already attached stays blocked) ------------------------
 if [ "$SKIP_USBGUARD" = 0 ] && [ "$ROLE" = kiosk ] && command -v usbguard >/dev/null 2>&1; then
-  if [ -e /etc/usbguard/rules.conf ]; then cp -a /etc/usbguard/rules.conf "/etc/usbguard/rules.conf.pre-kiosk-mav-v2" 2>/dev/null || true; fi
-  /usr/local/sbin/kiosk-mav-usbguard-policy --refresh >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
-    || echo "  ! USBGuard policy not applied (run: sudo kiosk-mav-usbguard-policy)" >&2
+  case "$(systemctl is-enabled usbguard.service 2>/dev/null || true)" in
+    disabled|masked)  # 2.17: switched off on purpose (install.sh --no-usbguard): an upgrade does not switch it on
+      say "USBGuard is switched off on this kiosk and stays off (on: sudo kiosk-mav-ctl usb-open-media)" ;;
+    *)
+      /usr/local/sbin/kiosk-mav-usbguard-policy --refresh >/dev/null 2>&1 && say "USBGuard policy regenerated (strict 'equals' mass-storage rule)" \
+        || echo "  ! USBGuard policy not applied (run: sudo kiosk-mav-usbguard-policy)" >&2 ;;
+  esac
 fi
 
 # 10. kiosk display (re-apply v2 lock-down if the monitor kiosk is in use) -------------------------------

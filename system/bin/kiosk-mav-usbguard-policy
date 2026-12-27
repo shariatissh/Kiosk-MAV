@@ -93,6 +93,8 @@ trap 'rm -f "$TMP"' EXIT
   echo 'allow with-interface equals { 09:00:* 09:00:* }'   # hubs with a second interface (multi-TT)
 } > "$TMP"
 
+# 2.17: the rules from before Kiosk-MAV are kept once, for the uninstaller (upgrades used to overwrite this copy)
+if [ -e "$RULES" ] && [ ! -e "$RULES.pre-kiosk-mav-v2" ] && ! grep -q kiosk-mav "$RULES"; then cp -a "$RULES" "$RULES.pre-kiosk-mav-v2"; fi
 install -m 0600 -o root -g root "$TMP" "$RULES"
 
 CONF=/etc/usbguard/usbguard-daemon.conf

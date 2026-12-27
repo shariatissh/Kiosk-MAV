@@ -29,8 +29,11 @@ import pwd
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1]
@@ -653,6 +656,9 @@ def tls_ownership_and_services() -> None:
         console.print("[cyan]Making the HTTPS certificate of this computer...[/cyan]")
         # 2.17: for every address and the name, valid 800 days (browsers refuse longer ones) and renewed by itself
         run_cmd([sys.executable, str(APP_ROOT / "system" / "bin" / "kiosk-mav-host"), "tls", "self-signed"], quiet=True)
+        if not (crt_path.exists() and key_path.exists()):
+            console.print("[red]✗ The HTTPS certificate could not be made.[/red] See: sudo kiosk-mav-host tls self-signed")
+            sys.exit(1)
         console.print("[green]✓[/green] TLS certificate ready at /etc/kiosk-mav/tls/.")
 
     # Ownership: the service may rewrite config/secrets; credentials and TLS keys stay root-only.
@@ -668,9 +674,47 @@ def tls_ownership_and_services() -> None:
     run_cmd(["systemctl", "restart", "kiosk-mav-helperd.service"], quiet=True)
     run_cmd(["systemctl", "restart", "kiosk-mav.service"], quiet=True)
     if shutil.which("nginx"):
-        run_cmd(["bash", str(APP_ROOT / "system" / "deploy" / "install-system.sh"), str(APP_ROOT), "--only-nginx"], quiet=True)
         run_cmd(["systemctl", "enable", "--now", "nginx"], quiet=True)
-    console.print("[green]✓[/green] Kiosk-MAV systemd service and HTTPS Nginx proxy are running.")
+        done = run_cmd(["bash", str(APP_ROOT / "system" / "deploy" / "install-system.sh"), str(APP_ROOT), "--only-nginx"], quiet=True)
+        if done.returncode != 0:
+            console.print((done.stderr or done.stdout or "").strip(), markup=False)
+    wait_until_running()
+
+
+def answers(url: str) -> bool:
+    # this computer's own address: never through a proxy; the certificate is the self-signed one made just now
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    try:
+        with opener.open(url, timeout=3) as r:
+            return r.status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def wait_until_running(seconds: int = 60) -> None:
+    """2.17: "running" is said only after both the service and the web page have answered; otherwise the reason."""
+    page = "https://127.0.0.1/api/health" if shutil.which("nginx") else ""
+    end = time.monotonic() + seconds
+    service = web = False
+    while time.monotonic() < end and not (service and web):
+        service = service or answers("http://127.0.0.1:8440/api/health")
+        web = service and (not page or answers(page))
+        if not (service and web):
+            time.sleep(1)
+    if service and web:
+        console.print("[green]✓[/green] Kiosk-MAV and its HTTPS web page are running.")
+        return
+    unit = "nginx" if service else "kiosk-mav"
+    what = "the web page (nginx) does not answer" if service else "the Kiosk-MAV service does not start"
+    log = run_cmd(["journalctl", "-u", unit, "-n", "15", "--no-pager", "-o", "cat"], quiet=True)
+    console.print(f"[bold red]✗ The installation is not finished: {what}.[/bold red] Its last messages:")
+    console.print((log.stdout or "").strip(), markup=False)
+    again = ("sudo systemctl restart kiosk-mav" if unit == "kiosk-mav" else
+             f"sudo bash {APP_ROOT}/system/deploy/install-system.sh {APP_ROOT} --only-nginx")
+    console.print(f"Look at: systemctl status {unit}\nOnce it is solved: {again}\n"
+                  "Then the setup code for the browser: sudo kiosk-mav-ctl setup-code", markup=False)
+    sys.exit(1)
 
 
 def base_usb_and_screen(args: argparse.Namespace) -> None:
@@ -681,8 +725,14 @@ def base_usb_and_screen(args: argparse.Namespace) -> None:
     console.print("[green]✓[/green] Desktop auto-mount of USB drives is blocked.")
     if shutil.which("usbguard") and not args.no_usbguard:
         run_cmd([str(APP_ROOT / "system" / "bin" / "kiosk-mav-usbguard-policy")], quiet=True)
-        console.print("[green]✓[/green] USBGuard on: the keyboard/mouse plugged in now + USB storage only (anti-BadUSB).")
+        time.sleep(1)
+        if run_cmd(["systemctl", "is-active", "--quiet", "usbguard"], quiet=True).returncode == 0:
+            console.print("[green]✓[/green] USBGuard on: the keyboard/mouse plugged in now + USB storage only (anti-BadUSB).")
+        else:
+            console.print("[yellow]![/yellow] USBGuard did not start; see: journalctl -u usbguard. Then: sudo kiosk-mav-ctl usb-open-media")
     elif args.no_usbguard:
+        # the Ubuntu package switches itself on and then blocks every device plugged in later
+        run_cmd(["systemctl", "disable", "--now", "usbguard.service"], quiet=True)
         console.print("[yellow]![/yellow] USBGuard left off (--no-usbguard). Turn it on later: sudo kiosk-mav-ctl usb-open-media")
     if args.kiosk_screen:
         kiosk_cmd = [str(APP_ROOT / "system" / "kiosk" / "kiosk-mav-kiosk"), "enable", "--rotate", args.rotate]
@@ -905,8 +955,6 @@ def main() -> None:
         db.close()
 
     header(8, 8, "Automated 7-Point Post-Install Acceptance Self-Test")
-    import time
-
     time.sleep(2)
     from wizard.selftest import run_all_selftests
 

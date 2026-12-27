@@ -375,6 +375,10 @@ fi
 trap - ERR
 
 step "Post-upgrade checks"
+if [ -e /etc/nginx/sites-available/kiosk-mav ] || [ -e /etc/nginx/conf.d/kiosk-mav.conf ]; then
+  curl -fsSk --max-time 5 https://127.0.0.1/api/health >/dev/null 2>&1 && info "the web page answers over HTTPS" \
+    || info "WARNING: Kiosk-MAV runs, but its web page does not answer over HTTPS. Check: sudo nginx -t; systemctl status nginx"
+fi
 (cd "$REL" && KIOSK_MAV_SECRETS_KEY_FILE=/etc/kiosk-mav/credentials/secrets_key \
   .venv/bin/python -m backend.app.manage audit-verify >/dev/null 2>&1) && info "audit chain verified" || info "audit chain check reported a problem – run: kiosk-mav-ctl audit-verify"
 if [ -e /etc/systemd/system/kiosk-mav-display.service ]; then
@@ -402,7 +406,9 @@ cat <<EOF
      log:       $LOG
      rollback:  sudo kiosk-mav-ctl rollback
      signing key for the archive side (kiosk-mav-verify):  sudo kiosk-mav-ctl signing-key
-
-  Operator-visible changes: sign-in now uses a session cookie (everyone signs in again once),
-  passwords need 12+ characters on next change, admins can enable TOTP under the user menu.
 EOF
+if [ "$PREV_LAYOUT" = v1 ]; then
+  echo
+  echo "  Changes for people: sign-in now uses a session cookie (everyone signs in again once), passwords need"
+  echo "  12+ characters on the next change, and administrators can switch two-step sign-in on in the user menu."
+fi

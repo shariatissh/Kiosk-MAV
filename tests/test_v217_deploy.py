@@ -750,3 +750,68 @@ def test_kiosk_browser_opens_the_sso_server_only_when_allowed(tmp_path):
     (tmp_path / "kiosk.conf").write_text('TOUCH=1\nSSO_SITES="https://sso.corp https://login.corp:8443"\n')
     assert subprocess.run(["sed", "-n", keep, str(tmp_path / "kiosk.conf")], capture_output=True, text=True).stdout.strip() \
         == "https://sso.corp https://login.corp:8443"
+
+
+# ------------------------------------------------------------------ found by a real installation in a virtual machine
+@pytest.mark.parametrize("ipv6", [True, False])
+def test_the_web_page_also_starts_where_ipv6_is_switched_off(tmp_path, ipv6):
+    """nginx refuses the whole configuration for one "[::]" line when the kernel has no IPv6."""
+    script = (ROOT / "system/deploy/install-system.sh").read_text()
+    start = script.index("  # 2.17: with IPv6 switched off")
+    block = script[start:script.index("  if nginx -t", start)]
+    site, agent, marker = tmp_path / "site", tmp_path / "agent", tmp_path / "if_inet6"
+    site.write_text((ROOT / "system/nginx/kiosk-mav.conf").read_text())
+    agent.write_text((ROOT / "system/nginx/kiosk-mav-agent.conf").read_text())
+    if ipv6:
+        marker.write_text("")
+    subprocess.run(["bash", "-euc", f'say() {{ :; }}; site="{site}"; agent="{agent}"\n{block}'], check=True,
+                   env={**os.environ, "KIOSK_MAV_IF_INET6": str(marker)})
+    for f in (site, agent):
+        assert ("listen [::]:" in f.read_text()) is ipv6
+        assert re.search(r"^\s*listen \d+", f.read_text(), re.M), "IPv4 stays"
+
+
+def test_the_installer_says_running_only_when_it_is(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from wizard import installer
+
+    monkeypatch.setattr(installer.shutil, "which", lambda name: "/usr/sbin/nginx")
+    monkeypatch.setattr(installer.time, "sleep", lambda s: None)
+    monkeypatch.setattr(installer, "run_cmd", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="the reason", stderr=""))
+
+    monkeypatch.setattr(installer, "answers", lambda url: True)
+    installer.wait_until_running(1)
+    assert "are running" in capsys.readouterr().out
+
+    for up, says in ((lambda url: False, "service does not start"), (lambda url: "8440" in url, "web page (nginx) does not answer")):
+        monkeypatch.setattr(installer, "answers", up)
+        with pytest.raises(SystemExit):
+            installer.wait_until_running(0.05)
+        out = " ".join(capsys.readouterr().out.split())
+        assert says in out and "the reason" in out and "are running" not in out
+
+
+@pytest.mark.parametrize("state, runs", [("enabled", True), ("", True), ("disabled", False), ("masked", False)])
+def test_an_upgrade_leaves_usbguard_off_where_it_was_switched_off(tmp_path, state, runs):
+    script = (ROOT / "system/deploy/install-system.sh").read_text()
+    start = script.index('  case "$(systemctl is-enabled usbguard.service')
+    block = script[start:script.index("  esac\n", start) + 7].replace("/usr/local/sbin/kiosk-mav-usbguard-policy", "policy")
+    ran = tmp_path / "ran"
+    out = subprocess.run(["bash", "-euc", f'say() {{ echo "$*"; }}; systemctl() {{ echo "{state}"; [ "{state}" = enabled ]; }}; '
+                                          f'policy() {{ touch "{ran}"; }}\n{block}'], check=True, capture_output=True, text=True).stdout
+    assert ran.exists() is runs
+    assert ("stays off" in out) is not runs
+
+
+def test_without_usbguard_means_really_off(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from wizard import installer
+
+    calls = []
+    monkeypatch.setattr(installer.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(installer.shutil, "copy2", lambda *a: None)
+    monkeypatch.setattr(installer, "run_cmd", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+    installer.base_usb_and_screen(SimpleNamespace(no_usbguard=True, kiosk_screen=False))
+    assert ["systemctl", "disable", "--now", "usbguard.service"] in calls

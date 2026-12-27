@@ -131,12 +131,16 @@ say "Kiosk-MAV site removed"
 
 # --------------------------------------------------------------------------------------------- USBGuard
 step "USBGuard"
-if [ -e /etc/usbguard/rules.conf.pre-kiosk-mav-v2 ]; then
+if [ -e /etc/usbguard/rules.conf.pre-kiosk-mav-v2 ] && ! grep -q kiosk-mav /etc/usbguard/rules.conf.pre-kiosk-mav-v2; then
   cp -a /etc/usbguard/rules.conf.pre-kiosk-mav-v2 /etc/usbguard/rules.conf && rm -f /etc/usbguard/rules.conf.pre-kiosk-mav-v2
   systemctl restart usbguard >/dev/null 2>&1 || true
   say "restored the USBGuard rules from before Kiosk-MAV"
 else
+  rm -f /etc/usbguard/rules.conf.pre-kiosk-mav-v2
   say "no earlier rules were saved; /etc/usbguard/rules.conf is left as it is (a fresh install rebuilds it)"
+  if systemctl is-active --quiet usbguard 2>/dev/null; then
+    say "USBGuard still runs: a keyboard or stick plugged in later may stay blocked. Off: systemctl disable --now usbguard"
+  fi
 fi
 
 # --------------------------------------------------------------------------------------------- files
