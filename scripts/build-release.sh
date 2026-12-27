@@ -31,7 +31,7 @@ elif [ "$MODE" = --offline ]; then
   mkdir -p "$STAGE/out"
   docker run --rm -v "$ROOT:/src:ro" -v "$STAGE/out:/out" "ubuntu:$UBUNTU" bash /src/scripts/offline-bundle.sh
   python3 scripts/fetch-snaps.py "$STAGE/out/offline/snaps" chromium
-  cp -r "$STAGE/out/offline" "$STAGE/out/wheels" "$STAGE/$NAME/"
+  cp -R "$STAGE/out/offline" "$STAGE/out/wheels" "$STAGE/$NAME/"
 fi
 python3 scripts/release-sign.py sums "$STAGE/$NAME"
 if [ -n "${RELEASE_SIGNING_KEY:-}" ]; then

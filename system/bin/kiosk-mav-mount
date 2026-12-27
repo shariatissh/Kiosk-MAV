@@ -309,7 +309,7 @@ do_mount_rw() {
   mkdir -p "$MOUNT_ROOT"
   chmod 0750 "$MOUNT_ROOT"; chgrp "$KIOSK_GID" "$MOUNT_ROOT" 2>/dev/null || true
   if mountpoint -q "$TARGET_DIR"; then
-    if findmnt -no OPTIONS "$TARGET_DIR" | grep -qE '(^|,)rw(,|$)'; then exit 0; fi
+    if grep -qE '(^|,)rw(,|$)' <<<"$(findmnt -no OPTIONS "$TARGET_DIR")"; then exit 0; fi
     umount "$TARGET_DIR" || die "cannot remount $DEV_PATH for writing" 13
   fi
   mkdir -p "$TARGET_DIR"
@@ -418,7 +418,7 @@ phone_mount() {
     die "the phone or camera shows no files: ${err}" 17
   fi
   rm -f "$log"
-  findmnt -no OPTIONS "$TARGET_DIR" | grep -qE '(^|,)ro(,|$)' || { umount -l "$TARGET_DIR"; rmdir "$TARGET_DIR" 2>/dev/null || true; die "not read-only" 15; }
+  grep -qE '(^|,)ro(,|$)' <<<"$(findmnt -no OPTIONS "$TARGET_DIR")" || { umount -l "$TARGET_DIR"; rmdir "$TARGET_DIR" 2>/dev/null || true; die "not read-only" 15; }
 }
 
 if [[ "$DEV_PATH" == /dev/bus/usb/* ]]; then

@@ -281,8 +281,8 @@ fc_conf_reason() {
   local conf="$1" out="$2" line
   line="$(grep -m1 -E "Parse error at|Unknown option|Incorrect argument|Missing argument" <<<"$out")"
   if [[ -n "$line" ]]; then printf '%s' "${line#ERROR: }"; return; fi
-  if { journalctl -k -q --no-pager -n 300 2>/dev/null || dmesg 2>/dev/null; } \
-       | grep -F 'apparmor="DENIED"' | grep -F "name=\"$conf\"" | grep -qF freshclam; then
+  if grep -F 'apparmor="DENIED"' <<<"$(journalctl -k -q --no-pager -n 300 2>/dev/null || dmesg 2>/dev/null)" \
+       | grep -F "name=\"$conf\"" | grep -F freshclam >/dev/null; then
     printf 'AppArmor blocked freshclam from reading %s' "$conf"; return
   fi
   if [[ ! -r "$conf" ]]; then printf '%s is missing or not readable' "$conf"; return; fi

@@ -7,7 +7,7 @@ set -uo pipefail
 echo "== USBGuard =="
 if systemctl is-active --quiet usbguard 2>/dev/null; then
   usbguard list-devices 2>/dev/null | sed -E 's/ hash .*with-interface/ with-interface/; s/ serial "[^"]{12,}"/ serial "…"/' | cut -c1-200
-  if usbguard list-devices 2>/dev/null | grep -q ': block '; then
+  if grep -q ': block ' <<<"$(usbguard list-devices 2>/dev/null)"; then
     echo "-> a device above is BLOCKED by USBGuard. For a storage drive: sudo kiosk-mav-ctl usb-open-media"
   fi
 else
