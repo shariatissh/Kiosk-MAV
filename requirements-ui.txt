@@ -1,0 +1,3 @@
+# The page tests (tests/ui) and the guide pictures. The browser: playwright install chromium
+playwright>=1.55,<2
+pillow
